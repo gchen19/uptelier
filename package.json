@@ -1,0 +1,19 @@
+{
+  "name": "claude-dash",
+  "version": "1.0.0",
+  "description": "Mobile-friendly web dashboard for managing Claude Code tmux sessions",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "build-ttyd": "bash scripts/build-ttyd-touch.sh",
+    "install-launchagent": "bash scripts/install-launchagent.sh",
+    "setup": "npm install && npm run build-ttyd && bash scripts/install-launchagent.sh"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "type": "commonjs",
+  "dependencies": {
+    "express": "^5.2.1"
+  }
+}

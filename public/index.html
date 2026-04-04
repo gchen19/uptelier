@@ -1,0 +1,148 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover">
+  <meta name="apple-mobile-web-app-capable" content="yes">
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <title>Claude Sessions</title>
+  <link rel="stylesheet" href="style.css">
+</head>
+<body>
+
+  <!-- List View -->
+  <div id="list-view" class="view active">
+    <div class="header">
+      <h1>Claude Sessions</h1>
+      <button class="btn-refresh" onclick="refresh()">Refresh</button>
+    </div>
+    <div id="window-list" class="window-list">
+      <div class="empty-state">Loading...</div>
+    </div>
+  </div>
+
+  <!-- Session View -->
+  <div id="session-view" class="view">
+    <div class="session-header">
+      <button class="btn-back" onclick="goBack()">&larr;</button>
+      <span id="session-title" class="session-title"></span>
+      <div class="scroll-controls">
+        <button class="btn-scroll" onclick="sendAction('scroll-up')">&#9650;</button>
+        <button class="btn-scroll" onclick="sendAction('scroll-down')">&#9660;</button>
+        <button class="btn-scroll btn-scroll-exit" onclick="sendAction('scroll-exit')">ESC</button>
+      </div>
+    </div>
+    <iframe id="terminal-frame" class="terminal-frame"></iframe>
+  </div>
+
+  <script>
+    let pollTimer = null;
+    let currentSession = null;
+    let currentIndex = null;
+
+    async function fetchWindows() {
+      const res = await fetch('/api/windows');
+      return res.json();
+    }
+
+    function renderWindows(windows) {
+      const container = document.getElementById('window-list');
+
+      if (windows.length === 0) {
+        container.innerHTML = '<div class="empty-state">No active Claude sessions.<br>Start one with <code>claude</code> in your terminal.</div>';
+        return;
+      }
+
+      container.innerHTML = windows.map(w => {
+        const badgeClass = w.session.includes('yolo') ? 'badge-yolo' : 'badge-hub';
+        const badgeLabel = w.session.includes('yolo') ? 'yolo' : 'hub';
+        const bellClass = w.hasBell ? ' has-bell' : '';
+        const bellDot = w.hasBell ? '<div class="bell-dot"></div>' : '';
+        const shortPath = w.path ? w.path.replace(/^\/Users\/[^/]+/, '~') : '';
+
+        return `
+          <div class="window-card${bellClass}" onclick="openSession('${w.session}', ${w.index}, '${escapeHtml(w.name)}')">
+            <span class="badge ${badgeClass}">${badgeLabel}</span>
+            <div class="window-info">
+              <div class="window-name">${escapeHtml(w.name)}</div>
+              <div class="window-path">${escapeHtml(shortPath)}</div>
+            </div>
+            ${bellDot}
+            <span class="window-index">#${w.index}</span>
+          </div>
+        `;
+      }).join('');
+    }
+
+    function escapeHtml(str) {
+      const div = document.createElement('div');
+      div.textContent = str;
+      return div.innerHTML;
+    }
+
+    async function refresh() {
+      try {
+        const windows = await fetchWindows();
+        renderWindows(windows);
+      } catch (e) {
+        document.getElementById('window-list').innerHTML =
+          '<div class="empty-state">Could not connect to server.</div>';
+      }
+    }
+
+    function startPolling() {
+      refresh();
+      pollTimer = setInterval(refresh, 3000);
+    }
+
+    function stopPolling() {
+      if (pollTimer) {
+        clearInterval(pollTimer);
+        pollTimer = null;
+      }
+    }
+
+    async function openSession(session, index, name) {
+      stopPolling();
+      currentSession = session;
+      currentIndex = index;
+
+      document.getElementById('session-title').textContent = `${session}:${index} - ${name}`;
+
+      const res = await fetch(`/api/terminal/${session}/${index}`, { method: 'POST' });
+      const data = await res.json();
+
+      await new Promise(r => setTimeout(r, 500));
+
+      const frame = document.getElementById('terminal-frame');
+      frame.src = `http://${location.hostname}:${data.port}`;
+
+      document.getElementById('list-view').classList.remove('active');
+      document.getElementById('session-view').classList.add('active');
+    }
+
+    async function sendAction(action) {
+      if (currentSession === null) return;
+      await fetch(`/api/action/${currentSession}/${currentIndex}/${action}`, { method: 'POST' });
+    }
+
+    async function goBack() {
+      const frame = document.getElementById('terminal-frame');
+      frame.src = 'about:blank';
+
+      if (currentSession !== null) {
+        await fetch(`/api/terminal/${currentSession}/${currentIndex}`, { method: 'DELETE' });
+        currentSession = null;
+        currentIndex = null;
+      }
+
+      document.getElementById('session-view').classList.remove('active');
+      document.getElementById('list-view').classList.add('active');
+      startPolling();
+    }
+
+    // Start
+    startPolling();
+  </script>
+</body>
+</html>
