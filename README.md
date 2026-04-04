@@ -9,9 +9,12 @@ Built for accessing [Claude Code](https://docs.anthropic.com/en/docs/claude-code
 - **Session list** — shows all `claude-hub` and `claude-yolo-hub` tmux windows, auto-refreshes every 3s
 - **Bell alerts** — windows with pending bells are highlighted red (pulsing)
 - **Terminal access** — tap a session to open a full terminal via [ttyd](https://github.com/nicedining/ttyd)
+- **Create sessions** — tap + to create a new named session, with the option to start claude immediately or drop into bash first
+- **Kill sessions** — swipe left on a session card to reveal a kill button
 - **Touch scrolling** — swipe to scroll through terminal history (enters tmux copy-mode automatically, tap to exit)
-- **Mobile-optimized** — large touch targets, dark theme, no Ctrl keys needed
+- **Mobile-optimized** — large touch targets, dark theme, no Ctrl keys needed, pinch/zoom disabled
 - **Scroll buttons** — hold-to-repeat up/down buttons as a fallback
+- **Cross-platform** — macOS (launchctl) and Linux (systemd)
 
 ## Architecture
 
@@ -153,8 +156,15 @@ Copy `.env.example` to `.env` and adjust as needed. All values have sensible def
 
 ## Mobile touch controls
 
+### List view
+- **Tap** a session card — opens the terminal
+- **Swipe left** on a card — reveals kill button
+- **+** button — create a new named session (claude or bash)
+
+### Terminal view
 - **Swipe up/down** — scrolls terminal history (auto-enters tmux copy-mode)
 - **Tap** — exits copy-mode and focuses terminal for typing
+- **Hold scroll buttons** — continuous scrolling as fallback
 - **Pinch/double-tap zoom** — disabled
 
 ## License

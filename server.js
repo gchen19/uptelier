@@ -55,6 +55,7 @@ proxy.on('error', (err, req, res) => {
 });
 
 const app = express();
+app.use(express.json());
 app.use(express.static(path.join(__dirname, 'public')));
 
 // Validate session name against configured sessions
@@ -71,6 +72,48 @@ function validateIndex(index) {
 app.get('/api/windows', async (req, res) => {
   const windows = await listWindows(SESSIONS);
   res.json(windows);
+});
+
+// Create a new claude session in a tmux window
+app.post('/api/session/:session', (req, res) => {
+  const { session } = req.params;
+  if (!validateSession(session)) {
+    return res.status(400).json({ error: 'Invalid session' });
+  }
+  const name = (req.body && req.body.name) ? req.body.name.replace(/[^a-zA-Z0-9_.-]/g, '-') : 'new';
+  const shellOnly = req.body && req.body.shell;
+  const cmd = session.includes('yolo') ? 'claude --dangerously-skip-permissions' : 'claude';
+  execFile('tmux', ['has-session', '-t', session], (err) => {
+    const home = process.env.HOME || '/';
+    if (err) {
+      execFile('tmux', ['new-session', '-d', '-s', session, '-n', name, '-c', home], (err2) => {
+        if (err2) return res.status(500).json({ error: err2.message });
+        if (!shellOnly) execFile('tmux', ['send-keys', '-t', session, cmd, 'Enter']);
+        res.json({ ok: true });
+      });
+    } else {
+      execFile('tmux', ['new-window', '-t', session, '-n', name, '-c', home], (err2) => {
+        if (err2) return res.status(500).json({ error: err2.message });
+        if (!shellOnly) execFile('tmux', ['send-keys', '-t', `${session}:${name}`, cmd, 'Enter']);
+        res.json({ ok: true });
+      });
+    }
+  });
+});
+
+// Kill a tmux window
+app.delete('/api/session/:session/:index', (req, res) => {
+  const { session, index } = req.params;
+  if (!validateSession(session)) {
+    return res.status(400).json({ error: 'Invalid session' });
+  }
+  if (!validateIndex(index)) {
+    return res.status(400).json({ error: 'Invalid index' });
+  }
+  execFile('tmux', ['kill-window', '-t', `${session}:${index}`], (err) => {
+    if (err) return res.status(500).json({ error: err.message });
+    res.json({ ok: true });
+  });
 });
 
 app.post('/api/terminal/:session/:index', (req, res) => {
