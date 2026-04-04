@@ -37,12 +37,13 @@ Built for accessing [Claude Code](https://docs.anthropic.com/en/docs/claude-code
 - [Node.js](https://nodejs.org/) 18+
 - [tmux](https://github.com/tmux/tmux)
 - [ttyd](https://github.com/nicedining/ttyd)
+- [Tailscale](https://tailscale.com/) (for remote/phone access)
 
 ### Installing dependencies
 
 **macOS:**
 ```bash
-brew install tmux ttyd node
+brew install tmux ttyd node tailscale
 ```
 
 **Ubuntu/Debian:**
@@ -50,7 +51,33 @@ brew install tmux ttyd node
 sudo apt install tmux ttyd
 curl -fsSL https://deb.nodesource.com/setup_lts.x | sudo -E bash -
 sudo apt install -y nodejs
+curl -fsSL https://tailscale.com/install.sh | sh
 ```
+
+### Setting up Tailscale
+
+Tailscale creates a private network between your devices so you can access the dashboard from your phone without exposing it to the internet.
+
+1. **Create an account** at [tailscale.com](https://tailscale.com/) (free for personal use)
+
+2. **Start and authenticate on your server (macOS or Linux):**
+   ```bash
+   sudo tailscale up
+   ```
+   This opens a browser to log in. Once authenticated, note your Tailscale IP:
+   ```bash
+   tailscale ip -4
+   ```
+
+3. **Install on your phone:**
+   - iOS: [Tailscale on App Store](https://apps.apple.com/app/tailscale/id1470499037)
+   - Android: [Tailscale on Play Store](https://play.google.com/store/apps/details?id=com.tailscale.ipn)
+
+   Log in with the same account.
+
+4. **Access the dashboard** from your phone at `http://<tailscale-ip>:7682`
+
+Both devices must be signed into the same Tailscale account. No port forwarding, firewall rules, or SSL certificates needed — Tailscale handles it all.
 
 ## Setup
 
