@@ -33,10 +33,15 @@ Built for accessing [Claude Code](https://docs.anthropic.com/en/docs/claude-code
 
 ## Requirements
 
-- macOS (uses `launchctl` for service management)
+- macOS or Linux (Ubuntu/Debian)
 - [Node.js](https://nodejs.org/) 18+
 - [tmux](https://github.com/tmux/tmux)
-- [ttyd](https://github.com/nicedining/ttyd) (`brew install ttyd`)
+- [ttyd](https://github.com/nicedining/ttyd)
+
+### Installing ttyd
+
+- **macOS:** `brew install ttyd`
+- **Ubuntu/Debian:** `sudo apt install ttyd` or `sudo snap install ttyd`
 
 ## Setup
 
@@ -46,15 +51,26 @@ cd claude-dash
 npm run setup
 ```
 
-This installs dependencies, builds the custom ttyd page (with touch-scroll support), and installs a LaunchAgent for auto-start on login.
+This installs dependencies, builds the custom ttyd page (with touch-scroll support), and installs a service for auto-start on login (LaunchAgent on macOS, systemd user service on Linux).
 
 Or step by step:
 
 ```bash
 npm install
 npm run build-ttyd
-bash scripts/install-launchagent.sh
+bash scripts/install-service.sh  # auto-detects macOS vs Linux
+```
+
+### Starting the service
+
+**macOS:**
+```bash
 launchctl load ~/Library/LaunchAgents/com.claude-dash.plist
+```
+
+**Linux:**
+```bash
+systemctl --user start claude-dash
 ```
 
 ## Usage
@@ -71,10 +87,19 @@ Then open `http://localhost:7682` (or your Tailscale IP from a phone).
 
 Add to your `.bashrc`:
 
+**macOS:**
 ```bash
 dash-start() { launchctl load ~/Library/LaunchAgents/com.claude-dash.plist 2>/dev/null && echo "claude-dash started on port 7682"; }
 dash-stop() { launchctl unload ~/Library/LaunchAgents/com.claude-dash.plist 2>/dev/null && echo "claude-dash stopped"; }
 dash-restart() { dash-stop; sleep 1; dash-start; }
+```
+
+**Linux:**
+```bash
+dash-start() { systemctl --user start claude-dash && echo "claude-dash started on port 7682"; }
+dash-stop() { systemctl --user stop claude-dash && echo "claude-dash stopped"; }
+dash-restart() { systemctl --user restart claude-dash && echo "claude-dash restarted"; }
+dash-logs() { journalctl --user -u claude-dash -f; }
 ```
 
 ## Configuration

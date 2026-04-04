@@ -7,7 +7,8 @@
     "start": "node server.js",
     "build-ttyd": "bash scripts/build-ttyd-touch.sh",
     "install-launchagent": "bash scripts/install-launchagent.sh",
-    "setup": "npm install && npm run build-ttyd && bash scripts/install-launchagent.sh"
+    "install-systemd": "bash scripts/install-systemd.sh",
+    "setup": "npm install && npm run build-ttyd && bash scripts/install-service.sh"
   },
   "keywords": [],
   "author": "",
