@@ -1,7 +1,43 @@
 // Touch-to-mouse-wheel translator for tmux in ttyd
-// Converts touch swipe gestures into mouse wheel escape sequences
-// that tmux interprets as scroll events (entering copy-mode automatically)
+// Also prevents pull-to-refresh, pinch-zoom, and double-tap-zoom on mobile
 (function() {
+  // Prevent pull-to-refresh: fix the page so it can't overscroll
+  document.documentElement.style.cssText += 'position:fixed;overflow:hidden;width:100%;height:100%;overscroll-behavior:none;';
+  document.body.style.cssText += 'position:fixed;overflow:hidden;width:100%;height:100%;overscroll-behavior:none;';
+
+  // Fix viewport to prevent any zooming
+  var vp = document.querySelector('meta[name="viewport"]');
+  if (vp) {
+    vp.content = 'width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no';
+  } else {
+    vp = document.createElement('meta');
+    vp.name = 'viewport';
+    vp.content = 'width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no';
+    document.head.appendChild(vp);
+  }
+
+  // Block pinch-zoom and double-tap-zoom globally
+  document.addEventListener('gesturestart', function(e) { e.preventDefault(); }, { passive: false });
+  document.addEventListener('gesturechange', function(e) { e.preventDefault(); }, { passive: false });
+  document.addEventListener('gestureend', function(e) { e.preventDefault(); }, { passive: false });
+  document.addEventListener('dblclick', function(e) { e.preventDefault(); }, { passive: false });
+
+  // Prevent all touch-driven scrolling/bouncing on the document
+  document.addEventListener('touchmove', function(e) {
+    // Allow single-finger moves only on the xterm element (handled below)
+    var target = e.target;
+    while (target) {
+      if (target.classList && target.classList.contains('xterm')) return;
+      target = target.parentElement;
+    }
+    e.preventDefault();
+  }, { passive: false });
+
+  // Block multi-touch (pinch) everywhere
+  document.addEventListener('touchstart', function(e) {
+    if (e.touches.length > 1) e.preventDefault();
+  }, { passive: false });
+
   function waitForTerm(cb) {
     if (window.term) return cb(window.term);
     var check = setInterval(function() {
@@ -13,42 +49,32 @@
     var el = term.element || document.querySelector('.xterm');
     if (!el) return;
 
-    var startY = 0;
     var lastY = 0;
     var accum = 0;
-    var THRESHOLD = 20; // pixels per scroll line
+    var THRESHOLD = 20;
 
     el.addEventListener('touchstart', function(e) {
-      if (e.touches.length !== 1) return;
-      startY = e.touches[0].clientY;
-      lastY = startY;
+      if (e.touches.length > 1) { e.preventDefault(); return; }
+      lastY = e.touches[0].clientY;
       accum = 0;
-    }, { passive: true });
+    }, { passive: false });
 
     el.addEventListener('touchmove', function(e) {
-      if (e.touches.length !== 1) return;
+      if (e.touches.length !== 1) { e.preventDefault(); return; }
       var y = e.touches[0].clientY;
       var delta = lastY - y;
       lastY = y;
       accum += delta;
 
-      // Send scroll events for each THRESHOLD crossed
       while (Math.abs(accum) >= THRESHOLD) {
-        var scrollUp = accum < 0; // natural scrolling: swipe up = scroll down
+        var scrollUp = accum < 0; // natural scrolling
         accum += scrollUp ? -THRESHOLD : THRESHOLD;
 
-        // SGR mouse encoding for wheel events
-        // Button 64 = scroll up, 65 = scroll down
-        // Format: ESC [ < Btn ; Col ; Row M
         var btn = scrollUp ? 64 : 65;
-        var cols = term.cols || 80;
-        var rows = term.rows || 24;
-        var col = Math.floor(cols / 2);
-        var row = Math.floor(rows / 2);
+        var col = Math.floor((term.cols || 80) / 2);
+        var row = Math.floor((term.rows || 24) / 2);
         var seq = '\x1b[<' + btn + ';' + col + ';' + row + 'M';
 
-        // Write to the terminal input (sends to tmux via WebSocket)
-        // term._core.coreService.triggerDataEvent works in xterm.js
         if (term._core && term._core.coreService) {
           term._core.coreService.triggerDataEvent(seq, true);
         }

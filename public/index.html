@@ -27,12 +27,15 @@
       <button class="btn-back" onclick="goBack()">&larr;</button>
       <span id="session-title" class="session-title"></span>
       <div class="scroll-controls">
-        <button class="btn-scroll" onclick="sendAction('scroll-up')">&#9650;</button>
-        <button class="btn-scroll" onclick="sendAction('scroll-down')">&#9660;</button>
+        <button class="btn-scroll" ontouchstart="startHold('scroll-up')" ontouchend="stopHold()" onmousedown="startHold('scroll-up')" onmouseup="stopHold()">&#9650;</button>
+        <button class="btn-scroll" ontouchstart="startHold('scroll-down')" ontouchend="stopHold()" onmousedown="startHold('scroll-down')" onmouseup="stopHold()">&#9660;</button>
         <button class="btn-scroll btn-scroll-exit" onclick="sendAction('scroll-exit')">ESC</button>
       </div>
     </div>
-    <iframe id="terminal-frame" class="terminal-frame"></iframe>
+    <div id="terminal-wrapper" class="terminal-wrapper">
+      <iframe id="terminal-frame" class="terminal-frame"></iframe>
+      <div id="touch-overlay" class="touch-overlay"></div>
+    </div>
   </div>
 
   <script>
@@ -115,7 +118,7 @@
       await new Promise(r => setTimeout(r, 500));
 
       const frame = document.getElementById('terminal-frame');
-      frame.src = `http://${location.hostname}:${data.port}`;
+      frame.src = `/term/${data.port}/?_=${Date.now()}`;
 
       document.getElementById('list-view').classList.remove('active');
       document.getElementById('session-view').classList.add('active');
@@ -125,6 +128,96 @@
       if (currentSession === null) return;
       await fetch(`/api/action/${currentSession}/${currentIndex}/${action}`, { method: 'POST' });
     }
+
+    // Hold-to-repeat for scroll buttons
+    let holdTimer = null;
+    let holdInterval = null;
+    function startHold(action) {
+      sendAction(action);
+      holdTimer = setTimeout(() => {
+        holdInterval = setInterval(() => sendAction(action), 150);
+      }, 400);
+    }
+    function stopHold() {
+      clearTimeout(holdTimer);
+      clearInterval(holdInterval);
+      holdTimer = null;
+      holdInterval = null;
+    }
+
+    // Touch overlay: intercepts swipes for scrolling, passes taps to iframe
+    (function() {
+      const overlay = document.getElementById('touch-overlay');
+      if (!overlay) return;
+
+      let startY = 0;
+      let lastY = 0;
+      let accum = 0;
+      let isSwiping = false;
+      let inCopyMode = false;
+      const SWIPE_THRESHOLD = 8;  // px before we decide it's a swipe
+      const SCROLL_STEP = 30;     // px per scroll action
+
+      overlay.addEventListener('touchstart', function(e) {
+        if (e.touches.length > 1) { e.preventDefault(); return; }
+        startY = e.touches[0].clientY;
+        lastY = startY;
+        accum = 0;
+        isSwiping = false;
+      }, { passive: false });
+
+      overlay.addEventListener('touchmove', function(e) {
+        e.preventDefault(); // always prevent pull-to-refresh
+        if (e.touches.length !== 1) return;
+        const y = e.touches[0].clientY;
+        const totalDelta = Math.abs(y - startY);
+
+        if (!isSwiping && totalDelta > SWIPE_THRESHOLD) {
+          isSwiping = true;
+        }
+
+        if (!isSwiping) return;
+
+        const delta = lastY - y;
+        lastY = y;
+        accum += delta;
+
+        while (Math.abs(accum) >= SCROLL_STEP) {
+          if (accum < 0) {
+            // Swiped down (natural scroll = scroll up / back in history)
+            sendAction('line-up');
+            accum += SCROLL_STEP;
+            inCopyMode = true;
+          } else {
+            // Swiped up (natural scroll = scroll down / forward)
+            sendAction('line-down');
+            accum -= SCROLL_STEP;
+          }
+        }
+      }, { passive: false });
+
+      overlay.addEventListener('touchend', function(e) {
+        if (!isSwiping) {
+          // Exit tmux copy mode first, then pass tap to terminal
+          if (inCopyMode) {
+            sendAction('scroll-exit');
+            inCopyMode = false;
+          }
+          // Pass tap through to the iframe for keyboard focus
+          overlay.style.pointerEvents = 'none';
+          const touch = e.changedTouches[0];
+          const el = document.elementFromPoint(touch.clientX, touch.clientY);
+          if (el) el.click();
+          document.getElementById('terminal-frame').focus();
+          setTimeout(() => { overlay.style.pointerEvents = ''; }, 300);
+        }
+      }, { passive: true });
+
+      // Block pinch zoom and double-tap zoom
+      overlay.addEventListener('gesturestart', e => e.preventDefault(), { passive: false });
+      overlay.addEventListener('gesturechange', e => e.preventDefault(), { passive: false });
+      overlay.addEventListener('gestureend', e => e.preventDefault(), { passive: false });
+    })();
 
     async function goBack() {
       const frame = document.getElementById('terminal-frame');

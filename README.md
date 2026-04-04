@@ -1,0 +1,101 @@
+# claude-dash
+
+Mobile-friendly web dashboard for managing Claude Code tmux sessions. Monitor multiple sessions, see bell alerts, and respond from your phone.
+
+Built for accessing [Claude Code](https://docs.anthropic.com/en/docs/claude-code) tmux sessions remotely over [Tailscale](https://tailscale.com/).
+
+## Features
+
+- **Session list** — shows all `claude-hub` and `claude-yolo-hub` tmux windows, auto-refreshes every 3s
+- **Bell alerts** — windows with pending bells are highlighted red (pulsing)
+- **Terminal access** — tap a session to open a full terminal via [ttyd](https://github.com/nicedining/ttyd)
+- **Touch scrolling** — swipe to scroll through terminal history (enters tmux copy-mode automatically, tap to exit)
+- **Mobile-optimized** — large touch targets, dark theme, no Ctrl keys needed
+- **Scroll buttons** — hold-to-repeat up/down buttons as a fallback
+
+## Architecture
+
+```
+┌─────────────────────────────────────────┐
+│  Express server (:7682)                 │
+│  ├── GET  /                   Dashboard │
+│  ├── GET  /api/windows        List tmux │
+│  ├── POST /api/terminal/:s/:i Spawn     │
+│  ├── POST /api/action/:s/:i/… Scroll    │
+│  └── /term/:port/*            Proxy ──────► ttyd (:7690+, localhost only)
+│                                         │     └── tmux attach-session
+└─────────────────────────────────────────┘
+```
+
+- Per-session ttyd instances are spawned on demand (ports 7690+) and proxied through the main server — single port exposure
+- Touch overlay on the dashboard intercepts swipe gestures and sends scroll commands via the tmux API
+- Tap passes through to the terminal iframe for keyboard input
+
+## Requirements
+
+- macOS (uses `launchctl` for service management)
+- [Node.js](https://nodejs.org/) 18+
+- [tmux](https://github.com/tmux/tmux)
+- [ttyd](https://github.com/nicedining/ttyd) (`brew install ttyd`)
+
+## Setup
+
+```bash
+git clone git@github.com:gchen19/claude-dash.git
+cd claude-dash
+npm run setup
+```
+
+This installs dependencies, builds the custom ttyd page (with touch-scroll support), and installs a LaunchAgent for auto-start on login.
+
+Or step by step:
+
+```bash
+npm install
+npm run build-ttyd
+bash scripts/install-launchagent.sh
+launchctl load ~/Library/LaunchAgents/com.claude-dash.plist
+```
+
+## Usage
+
+```bash
+dash-start    # start the dashboard
+dash-stop     # stop it
+dash-restart  # restart
+```
+
+Then open `http://localhost:7682` (or your Tailscale IP from a phone).
+
+### Bash helpers
+
+Add to your `.bashrc`:
+
+```bash
+dash-start() { launchctl load ~/Library/LaunchAgents/com.claude-dash.plist 2>/dev/null && echo "claude-dash started on port 7682"; }
+dash-stop() { launchctl unload ~/Library/LaunchAgents/com.claude-dash.plist 2>/dev/null && echo "claude-dash stopped"; }
+dash-restart() { dash-stop; sleep 1; dash-start; }
+```
+
+## Configuration
+
+Copy `.env.example` to `.env` and adjust as needed. All values have sensible defaults.
+
+| Variable | Default | Description |
+|---|---|---|
+| `CLAUDE_DASH_PORT` | `7682` | Dashboard server port |
+| `TTYD_PATH` | auto-detected | Path to ttyd binary |
+| `TMUX_SESSIONS` | `claude-hub,claude-yolo-hub` | Comma-separated tmux session names to monitor |
+| `TTYD_PORT_RANGE_START` | `7690` | First port for per-session ttyd instances |
+| `TTYD_FONT_SIZE` | `14` | Terminal font size (tune for your phone) |
+| `TTYD_CUSTOM_INDEX` | `./ttyd-touch.html` | Custom ttyd HTML with touch support |
+
+## Mobile touch controls
+
+- **Swipe up/down** — scrolls terminal history (auto-enters tmux copy-mode)
+- **Tap** — exits copy-mode and focuses terminal for typing
+- **Pinch/double-tap zoom** — disabled
+
+## License
+
+ISC

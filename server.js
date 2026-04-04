@@ -1,5 +1,7 @@
 const express = require('express');
 const path = require('path');
+const http = require('http');
+const httpProxy = require('http-proxy');
 const { execFile, execFileSync } = require('child_process');
 const { listWindows } = require('./lib/tmux');
 const TtydManager = require('./lib/ttyd-manager');
@@ -44,6 +46,12 @@ const manager = new TtydManager({
   portRangeStart: TTYD_PORT_START,
   fontSize: TTYD_FONT_SIZE,
   customIndex: TTYD_CUSTOM_INDEX,
+});
+
+const proxy = httpProxy.createProxyServer({ ws: true });
+proxy.on('error', (err, req, res) => {
+  console.error('Proxy error:', err.message);
+  if (res.writeHead) res.writeHead(502).end('ttyd not ready');
 });
 
 const app = express();
@@ -91,7 +99,6 @@ app.delete('/api/terminal/:session/:index', (req, res) => {
 
 const ALLOWED_ACTIONS = {
   'scroll-up': (target) => {
-    // Enter copy mode and page up
     execFile('tmux', ['copy-mode', '-t', target]);
     setTimeout(() => execFile('tmux', ['send-keys', '-t', target, 'PageUp']), 50);
   },
@@ -100,6 +107,13 @@ const ALLOWED_ACTIONS = {
   },
   'scroll-exit': (target) => {
     execFile('tmux', ['send-keys', '-t', target, 'q']);
+  },
+  'line-up': (target) => {
+    execFile('tmux', ['copy-mode', '-t', target]);
+    setTimeout(() => execFile('tmux', ['send-keys', '-t', target, '-N', '3', 'Up']), 50);
+  },
+  'line-down': (target) => {
+    execFile('tmux', ['send-keys', '-t', target, '-N', '3', 'Down']);
   },
 };
 
@@ -119,7 +133,37 @@ app.post('/api/action/:session/:index/:action', (req, res) => {
   res.json({ ok: true });
 });
 
-const server = app.listen(PORT, () => {
+// Proxy HTTP requests to ttyd: /term/:port/* -> localhost:port/term/port/*
+// ttyd is started with -b /term/PORT so it expects the full path
+app.use('/term', (req, res) => {
+  const match = req.url.match(/^\/(\d+)(\/|$)/);
+  if (!match) return res.status(400).end('Invalid');
+  const port = parseInt(match[1], 10);
+  if (isNaN(port) || port < TTYD_PORT_START || port > TTYD_PORT_START + 30) {
+    return res.status(400).end('Invalid port');
+  }
+  res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
+  res.setHeader('Pragma', 'no-cache');
+  // Forward with full path intact — ttyd expects /term/PORT/...
+  req.url = '/term' + req.url;
+  proxy.web(req, res, { target: `http://127.0.0.1:${port}` });
+});
+
+const server = http.createServer(app);
+
+// Proxy WebSocket upgrades to ttyd
+server.on('upgrade', (req, socket, head) => {
+  const match = req.url.match(/^\/term\/(\d+)(\/|$)/);
+  if (!match) return socket.destroy();
+  const port = parseInt(match[1], 10);
+  if (isNaN(port) || port < TTYD_PORT_START || port > TTYD_PORT_START + 30) {
+    return socket.destroy();
+  }
+  // Forward with full path — ttyd expects /term/PORT/ws
+  proxy.ws(req, socket, head, { target: `http://127.0.0.1:${port}` });
+});
+
+server.listen(PORT, () => {
   console.log(`claude-dash running on http://localhost:${PORT}`);
   console.log(`Monitoring sessions: ${SESSIONS.join(', ')}`);
   console.log(`ttyd: ${TTYD_PATH}`);
