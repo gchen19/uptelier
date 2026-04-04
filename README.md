@@ -38,10 +38,19 @@ Built for accessing [Claude Code](https://docs.anthropic.com/en/docs/claude-code
 - [tmux](https://github.com/tmux/tmux)
 - [ttyd](https://github.com/nicedining/ttyd)
 
-### Installing ttyd
+### Installing dependencies
 
-- **macOS:** `brew install ttyd`
-- **Ubuntu/Debian:** `sudo apt install ttyd` or `sudo snap install ttyd`
+**macOS:**
+```bash
+brew install tmux ttyd node
+```
+
+**Ubuntu/Debian:**
+```bash
+sudo apt install tmux ttyd
+curl -fsSL https://deb.nodesource.com/setup_lts.x | sudo -E bash -
+sudo apt install -y nodejs
+```
 
 ## Setup
 
