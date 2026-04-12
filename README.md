@@ -6,7 +6,7 @@ Built for accessing [Claude Code](https://docs.anthropic.com/en/docs/claude-code
 
 ## Features
 
-- **Session list** — shows all `claude-hub` and `claude-yolo-hub` tmux windows, auto-refreshes every 3s
+- **Session list** — shows all `claude-hub`, `claude-yolo-hub`, `gemini-hub`, and `copilot-hub` tmux windows, auto-refreshes every 3s
 - **Bell alerts** — windows with pending bells are highlighted red (pulsing)
 - **Terminal access** — tap a session to open a full terminal via [ttyd](https://github.com/nicedining/ttyd)
 - **Create sessions** — tap + to create a new named session, with the option to start claude immediately or drop into bash first
@@ -124,22 +124,7 @@ Then open `http://localhost:7682` (or your Tailscale IP from a phone).
 
 ### Bash helpers
 
-Add to your `.bashrc`:
-
-**macOS:**
-```bash
-dash-start() { launchctl load ~/Library/LaunchAgents/com.claude-dash.plist 2>/dev/null && echo "claude-dash started on port 7682"; }
-dash-stop() { launchctl unload ~/Library/LaunchAgents/com.claude-dash.plist 2>/dev/null && echo "claude-dash stopped"; }
-dash-restart() { dash-stop; sleep 1; dash-start; }
-```
-
-**Linux:**
-```bash
-dash-start() { systemctl --user start claude-dash && echo "claude-dash started on port 7682"; }
-dash-stop() { systemctl --user stop claude-dash && echo "claude-dash stopped"; }
-dash-restart() { systemctl --user restart claude-dash && echo "claude-dash restarted"; }
-dash-logs() { journalctl --user -u claude-dash -f; }
-```
+See [`bashrc.example`](bashrc.example) for a complete set of shell functions that wrap `claude`, `gemini`, and `copilot` to run inside tmux hub sessions, with `dash-start`/`dash-stop`/`dash-restart` helpers for both macOS and Linux. Copy what you need into your `~/.bashrc`.
 
 ## Bell alerts
 
@@ -169,7 +154,7 @@ Copy `.env.example` to `.env` and adjust as needed. All values have sensible def
 |---|---|---|
 | `CLAUDE_DASH_PORT` | `7682` | Dashboard server port |
 | `TTYD_PATH` | auto-detected | Path to ttyd binary |
-| `TMUX_SESSIONS` | `claude-hub,claude-yolo-hub` | Comma-separated tmux session names to monitor |
+| `TMUX_SESSIONS` | `claude-hub,claude-yolo-hub,gemini-hub,copilot-hub` | Comma-separated tmux session names to monitor |
 | `TTYD_PORT_RANGE_START` | `7690` | First port for per-session ttyd instances |
 | `TTYD_FONT_SIZE` | `14` | Terminal font size (tune for your phone) |
 | `TTYD_CUSTOM_INDEX` | `./ttyd-touch.html` | Custom ttyd HTML with touch support |

@@ -1,0 +1,204 @@
+# --- Claude Code in tmux ---
+# Wraps `claude` to run inside a shared tmux hub session.
+# Each invocation creates a new window; a grouped session ensures
+# independent terminal sizing. The window index is captured so you
+# always attach to the window you just created.
+
+claude() {
+  # If already inside tmux, just run claude directly
+  if [ -n "$TMUX" ]; then
+    command claude "$@"
+    return
+  fi
+
+  # VS Code terminal: skip tmux (VS Code has its own tabs + bell notifications)
+  if [ "$TERM_PROGRAM" = "vscode" ]; then
+    command claude "$@"
+    return
+  fi
+
+  # Start dashboard if not running
+  pgrep -f "claude-dash/server.js" > /dev/null 2>&1 || dash-start
+
+  local dir_name=$(basename "$PWD")
+  local session="claude-hub"
+
+  # If the hub session exists, add a new window; otherwise create it
+  local windex
+  if tmux has-session -t "$session" 2>/dev/null; then
+    windex=$(tmux new-window -t "$session" -n "$dir_name" -c "$PWD" -P -F '#{window_index}')
+  else
+    tmux new-session -d -s "$session" -n "$dir_name" -c "$PWD"
+    windex=$(tmux display-message -t "$session" -p '#{window_index}')
+  fi
+  tmux send-keys -t "$session:$windex" "command claude $*" Enter
+
+  # Grouped session for independent window sizing
+  local gsess="${session}-$$"
+  tmux new-session -d -t "$session" -s "$gsess"
+  tmux select-window -t "$gsess:$windex"
+  tmux attach-session -t "$gsess" \; set-option destroy-unattached on
+}
+
+claude-yolo() {
+  if [ -n "$TMUX" ]; then
+    command claude --dangerously-skip-permissions "$@"
+    return
+  fi
+
+  if [ "$TERM_PROGRAM" = "vscode" ]; then
+    command claude --dangerously-skip-permissions "$@"
+    return
+  fi
+
+  # Start dashboard if not running
+  pgrep -f "claude-dash/server.js" > /dev/null 2>&1 || dash-start
+
+  local dir_name=$(basename "$PWD")
+  local session="claude-yolo-hub"
+
+  local windex
+  if tmux has-session -t "$session" 2>/dev/null; then
+    windex=$(tmux new-window -t "$session" -n "$dir_name" -c "$PWD" -P -F '#{window_index}')
+  else
+    tmux new-session -d -s "$session" -n "$dir_name" -c "$PWD"
+    windex=$(tmux display-message -t "$session" -p '#{window_index}')
+  fi
+  tmux send-keys -t "$session:$windex" "command claude --dangerously-skip-permissions $*" Enter
+
+  local gsess="${session}-$$"
+  tmux new-session -d -t "$session" -s "$gsess"
+  tmux select-window -t "$gsess:$windex"
+  tmux attach-session -t "$gsess" \; set-option destroy-unattached on
+}
+
+# List all running claude tmux sessions/windows
+claude-ls() {
+  echo "Running Claude sessions:"
+  tmux list-windows -t claude-hub 2>/dev/null | sed 's/^/  [hub] /' || true
+  tmux list-windows -t claude-yolo-hub 2>/dev/null | sed 's/^/  [yolo] /' || true
+  echo "(end)"
+}
+
+# Attach to a claude hub window by index
+claude-attach() {
+  if [ -z "$1" ]; then
+    echo "Usage: claude-attach <window-index>"
+    echo ""
+    claude-ls
+    return 1
+  fi
+  local gsess="claude-hub-$$"
+  tmux new-session -d -t "claude-hub" -s "$gsess"
+  tmux select-window -t "$gsess:$1"
+  tmux attach-session -t "$gsess" \; set-option destroy-unattached on
+}
+
+# --- Gemini CLI in tmux ---
+gemini() {
+  if [ -n "$TMUX" ]; then
+    command gemini "$@"
+    return
+  fi
+
+  local dir_name=$(basename "$PWD")
+  local session="gemini-hub"
+
+  local windex
+  if tmux has-session -t "$session" 2>/dev/null; then
+    windex=$(tmux new-window -t "$session" -n "$dir_name" -c "$PWD" -P -F '#{window_index}')
+  else
+    tmux new-session -d -s "$session" -n "$dir_name" -c "$PWD"
+    windex=$(tmux display-message -t "$session" -p '#{window_index}')
+  fi
+  tmux send-keys -t "$session:$windex" "command gemini $*" Enter
+
+  local gsess="${session}-$$"
+  tmux new-session -d -t "$session" -s "$gsess"
+  tmux select-window -t "$gsess:$windex"
+  tmux attach-session -t "$gsess" \; set-option destroy-unattached on
+}
+
+gemini-ls() {
+  echo "Running Gemini sessions:"
+  tmux list-windows -t gemini-hub 2>/dev/null | sed 's/^/  [gemini] /' || echo "  (none)"
+}
+
+gemini-attach() {
+  if [ -z "$1" ]; then
+    echo "Usage: gemini-attach <window-index>"
+    echo ""
+    gemini-ls
+    return 1
+  fi
+  local gsess="gemini-hub-$$"
+  tmux new-session -d -t "gemini-hub" -s "$gsess"
+  tmux select-window -t "$gsess:$1"
+  tmux attach-session -t "$gsess" \; set-option destroy-unattached on
+}
+
+# --- GitHub Copilot CLI in tmux ---
+copilot() {
+  if [ -n "$TMUX" ]; then
+    command copilot "$@"
+    return
+  fi
+
+  local dir_name=$(basename "$PWD")
+  local session="copilot-hub"
+
+  local windex
+  if tmux has-session -t "$session" 2>/dev/null; then
+    windex=$(tmux new-window -t "$session" -n "$dir_name" -c "$PWD" -P -F '#{window_index}')
+  else
+    tmux new-session -d -s "$session" -n "$dir_name" -c "$PWD"
+    windex=$(tmux display-message -t "$session" -p '#{window_index}')
+  fi
+  tmux send-keys -t "$session:$windex" "command copilot $*" Enter
+
+  local gsess="${session}-$$"
+  tmux new-session -d -t "$session" -s "$gsess"
+  tmux select-window -t "$gsess:$windex"
+  tmux attach-session -t "$gsess" \; set-option destroy-unattached on
+}
+
+copilot-ls() {
+  echo "Running Copilot sessions:"
+  tmux list-windows -t copilot-hub 2>/dev/null | sed 's/^/  [copilot] /' || echo "  (none)"
+}
+
+copilot-attach() {
+  if [ -z "$1" ]; then
+    echo "Usage: copilot-attach <window-index>"
+    echo ""
+    copilot-ls
+    return 1
+  fi
+  local gsess="copilot-hub-$$"
+  tmux new-session -d -t "copilot-hub" -s "$gsess"
+  tmux select-window -t "$gsess:$1"
+  tmux attach-session -t "$gsess" \; set-option destroy-unattached on
+}
+
+# --- List all AI code tool tmux sessions ---
+ai-code-ls() {
+  echo "All AI code tool sessions:"
+  echo ""
+  claude-ls
+  echo ""
+  gemini-ls
+  echo ""
+  copilot-ls
+}
+
+# --- Claude Dash controls ---
+# macOS:
+dash-start() { launchctl load ~/Library/LaunchAgents/com.claude-dash.plist 2>/dev/null && echo "claude-dash started on port 7682"; }
+dash-stop() { launchctl unload ~/Library/LaunchAgents/com.claude-dash.plist 2>/dev/null && echo "claude-dash stopped"; }
+dash-restart() { dash-stop; sleep 1; dash-start; }
+
+# Linux (uncomment and remove macOS lines above):
+# dash-start() { systemctl --user start claude-dash && echo "claude-dash started on port 7682"; }
+# dash-stop() { systemctl --user stop claude-dash && echo "claude-dash stopped"; }
+# dash-restart() { systemctl --user restart claude-dash && echo "claude-dash restarted"; }
+# dash-logs() { journalctl --user -u claude-dash -f; }
