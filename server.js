@@ -27,7 +27,7 @@ if (fs.existsSync(envPath)) {
 // Config from env with defaults
 const PORT = parseInt(process.env.CLAUDE_DASH_PORT || '7682', 10);
 const TTYD_PATH = process.env.TTYD_PATH || findBinary('ttyd');
-const SESSIONS = (process.env.TMUX_SESSIONS || 'claude-hub,claude-yolo-hub').split(',').map((s) => s.trim());
+const SESSIONS = (process.env.TMUX_SESSIONS || 'claude-hub,claude-yolo-hub,gemini-hub,copilot-hub').split(',').map((s) => s.trim());
 const TTYD_PORT_START = parseInt(process.env.TTYD_PORT_RANGE_START || '7690', 10);
 const TTYD_FONT_SIZE = parseInt(process.env.TTYD_FONT_SIZE || '14', 10);
 const TTYD_CUSTOM_INDEX = process.env.TTYD_CUSTOM_INDEX
@@ -215,7 +215,7 @@ server.on('upgrade', (req, socket, head) => {
   proxy.ws(req, socket, head, { target: `http://127.0.0.1:${port}` });
 });
 
-server.listen(PORT, () => {
+server.listen(PORT, '0.0.0.0', () => {
   console.log(`claude-dash running on http://localhost:${PORT}`);
   console.log(`Monitoring sessions: ${SESSIONS.join(', ')}`);
   console.log(`ttyd: ${TTYD_PATH}`);

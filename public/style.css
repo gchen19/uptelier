@@ -12,6 +12,8 @@
   --text-dim: #888;
   --accent-hub: #4a9eff;
   --accent-yolo: #ff6b35;
+  --accent-gemini: #8b5cf6;
+  --accent-copilot: #22c55e;
   --bell: #ff3b3b;
   --bell-bg: rgba(255, 59, 59, 0.15);
 }
@@ -156,6 +158,16 @@ html, body {
 .badge-yolo {
   background: rgba(255, 107, 53, 0.2);
   color: var(--accent-yolo);
+}
+
+.badge-gemini {
+  background: rgba(139, 92, 246, 0.2);
+  color: var(--accent-gemini);
+}
+
+.badge-copilot {
+  background: rgba(34, 197, 94, 0.2);
+  color: var(--accent-copilot);
 }
 
 .window-info {

@@ -60,8 +60,14 @@
       }
 
       container.innerHTML = windows.map(w => {
-        const badgeClass = w.session.includes('yolo') ? 'badge-yolo' : 'badge-hub';
-        const badgeLabel = w.session.includes('yolo') ? 'yolo' : 'hub';
+        const badgeClass = w.session.includes('yolo') ? 'badge-yolo'
+          : w.session.includes('gemini') ? 'badge-gemini'
+          : w.session.includes('copilot') ? 'badge-copilot'
+          : 'badge-hub';
+        const badgeLabel = w.session.includes('yolo') ? 'yolo'
+          : w.session.includes('gemini') ? 'gemini'
+          : w.session.includes('copilot') ? 'copilot'
+          : 'hub';
         const bellClass = w.hasBell ? ' has-bell' : '';
         const bellDot = w.hasBell ? '<div class="bell-dot"></div>' : '';
         const shortPath = w.path ? w.path.replace(/^\/Users\/[^/]+/, '~').replace(/^\/home\/[^/]+/, '~') : '';
