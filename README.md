@@ -141,6 +141,26 @@ dash-restart() { systemctl --user restart claude-dash && echo "claude-dash resta
 dash-logs() { journalctl --user -u claude-dash -f; }
 ```
 
+## Bell alerts
+
+For the red pulsing bell alerts to work, Claude Code must be configured to send a terminal bell character when it's waiting for permission:
+
+```bash
+claude config set preferredNotifChannel terminal_bell
+```
+
+Or manually add to `~/.claude.json`:
+
+```json
+{
+  "preferredNotifChannel": "terminal_bell"
+}
+```
+
+No restart needed — running Claude sessions pick this up immediately.
+
+**How it works:** On headless Linux servers, tmux doesn't track bell flags without an attached client. claude-dash automatically creates a hidden sentinel tmux session (grouped with each monitored session) and attaches a background client to it. This ensures `window_bell_flag` is set on all real windows when a bell fires.
+
 ## Configuration
 
 Copy `.env.example` to `.env` and adjust as needed. All values have sensible defaults.

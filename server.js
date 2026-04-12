@@ -5,8 +5,10 @@ const httpProxy = require('http-proxy');
 const { execFile, execFileSync } = require('child_process');
 const { listWindows } = require('./lib/tmux');
 const TtydManager = require('./lib/ttyd-manager');
+const { BellWatcher, SENTINEL_WINDOW } = require('./lib/bell-watcher');
 
 // Load .env file if present (simple key=value parser, no dependency)
+const os = require('os');
 const fs = require('fs');
 const envPath = path.join(__dirname, '.env');
 if (fs.existsSync(envPath)) {
@@ -48,6 +50,9 @@ const manager = new TtydManager({
   customIndex: TTYD_CUSTOM_INDEX,
 });
 
+const bellWatcher = new BellWatcher(SESSIONS);
+bellWatcher.start();
+
 const proxy = httpProxy.createProxyServer({ ws: true });
 proxy.on('error', (err, req, res) => {
   console.error('Proxy error:', err.message);
@@ -69,9 +74,13 @@ function validateIndex(index) {
   return !isNaN(n) && n >= 0 && String(n) === String(index);
 }
 
+app.get('/api/hostname', (req, res) => {
+  res.json({ hostname: os.hostname() });
+});
+
 app.get('/api/windows', async (req, res) => {
   const windows = await listWindows(SESSIONS);
-  res.json(windows);
+  res.json(windows.filter(w => w.name !== SENTINEL_WINDOW));
 });
 
 // Create a new claude session in a tmux window
@@ -214,6 +223,7 @@ server.listen(PORT, () => {
 
 function shutdown() {
   console.log('Shutting down, cleaning up ttyd processes...');
+  bellWatcher.stop();
   manager.killAll();
   server.close();
   process.exit(0);

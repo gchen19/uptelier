@@ -298,6 +298,17 @@
       startPolling();
     }
 
+    // Set page title to hostname
+    fetch('/api/hostname')
+      .then(r => r.json())
+      .then(data => {
+        if (data.hostname) {
+          document.title = data.hostname + ' - Claude Sessions';
+          document.querySelector('#list-view .header h1').textContent = data.hostname;
+        }
+      })
+      .catch(() => {});
+
     // Start
     startPolling();
   </script>
