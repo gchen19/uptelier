@@ -1019,13 +1019,52 @@
       if (window.__kbHandlerDisabled) return;
       if (e.origin && e.origin !== window.location.origin) return;
       const data = e.data;
-      if (!data || data.type !== 'claude-dash:kb') return;
-      // Iframe is the source of truth for the next 2s. Other signals defer.
+      if (!data) return;
+
+      // Phase 4 polish: iframe focusin/focusout from touch-scroll.js.
+      // On iOS Safari, vv.resize doesn't reliably fire on the first soft-
+      // keyboard appearance, so we'd never see open:true. focusin fires
+      // as soon as xterm focuses its helper textarea — apply a provisional
+      // kb-open right away with a conservative height; vv refines later.
+      if (data.type === 'claude-dash:focus') {
+        if (keybar.classList.contains('kb-open')) return; // already open
+        const effective = Math.max(KB_FALLBACK_HEIGHT, manualPinHeight);
+        keybar.style.setProperty('--kb-bottom', effective + 'px');
+        keybar.classList.add('kb-open', 'expanded');
+        keybar.dataset.kbFallback = 'focus';
+        scheduleScrollHint();
+        return;
+      }
+      if (data.type === 'claude-dash:blur') {
+        if (keybar.dataset.kbFallback === 'focus') {
+          delete keybar.dataset.kbFallback;
+          // Let normal kb messages (or their absence) drive state from here.
+          if (manualPinHeight === 0) {
+            keybar.classList.remove('kb-open');
+            keybar.style.setProperty('--kb-bottom', '0px');
+            if (!userPinned) keybar.classList.remove('expanded');
+          }
+        }
+        return;
+      }
+
+      if (data.type !== 'claude-dash:kb') return;
+      // Iframe vv is the source of truth for the next 2s. Other signals defer.
       iframeReporting = true;
       clearTimeout(iframeReportingTimer);
       iframeReportingTimer = setTimeout(() => { iframeReporting = false; }, 2000);
 
       clearTimeout(kbFallbackTimer);
+
+      // If we're in a fallback (parent blur or iframe focus) and the vv
+      // says open:false, *suppress the collapse*. This is the bug we're
+      // fixing: vv reports open:false during the first keyboard slide-in
+      // even though the keyboard is genuinely opening. The fallback's
+      // belief that "user is typing → kb is up" is more reliable.
+      if (keybar.dataset.kbFallback && !data.open) {
+        return;
+      }
+
       delete keybar.dataset.kbFallback;
       const effective = Math.max(Math.max(0, data.height || 0), manualPinHeight);
       keybar.style.setProperty('--kb-bottom', effective + 'px');

@@ -194,6 +194,21 @@ are queued for future passes.
   the parent's own vv listener and the blur fallback. Activated via
   `TTYD_CUSTOM_INDEX=./ttyd-touch.html` in `.env`; the rebuilt
   `ttyd-touch.html` is what spawned ttyd instances now serve.
+- **[shipped] focusin fallback (real-device fix).** Real-device
+  testing surfaced: on iOS Safari, the first soft-keyboard appearance
+  often doesn't fire `visualViewport.resize` in the iframe, so the
+  parent never sees `open: true` and the keybar stays hidden. Worse,
+  the iframe was sending `open: false` messages anyway (vv reports it
+  even while kb is actually opening), so any in-flight fallback got
+  clobbered. Fixed by adding a *focusin* path: `touch-scroll.js` posts
+  `claude-dash:focus` / `claude-dash:blur` when its document gains or
+  loses focus, and the parent treats focus as a strong "kb about to
+  open" signal — applies `kb-open` with the 320px floor and marks
+  `keybar.dataset.kbFallback = 'focus'`. While that flag is set,
+  `open: false` messages from vv are *suppressed*: the user-action
+  signal beats the unreliable vv reading. Cleared on `claude-dash:blur`
+  or when vv finally reports `open: true` with a real height (real
+  signal trumps fallback).
 - **[shipped] Signal layering + scroll-to-bottom hint.** With three
   kb-state signals in play (iframe postMessage, parent vv, blur
   fallback), competing updates were causing transient prompt jitter
