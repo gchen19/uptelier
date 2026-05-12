@@ -194,6 +194,17 @@ are queued for future passes.
   the parent's own vv listener and the blur fallback. Activated via
   `TTYD_CUSTOM_INDEX=./ttyd-touch.html` in `.env`; the rebuilt
   `ttyd-touch.html` is what spawned ttyd instances now serve.
+- **[shipped] Signal layering + scroll-to-bottom hint.** With three
+  kb-state signals in play (iframe postMessage, parent vv, blur
+  fallback), competing updates were causing transient prompt jitter
+  during keyboard transitions. The iframe message handler now sets
+  `iframeReporting = true` for a 2s window; the parent vv `update()`
+  and blur handler both short-circuit when that flag is set, leaving
+  the iframe as the sole authority. Additionally, 120ms after every
+  kb-state change, the parent posts `{ type: 'claude-dash:scroll-to-bottom' }`
+  to the iframe, which calls `window.term.scrollToBottom()`. This snaps
+  the TUI prompt back into view after xterm reflows to the new
+  terminal-wrapper height.
 - **[backlog] Keyboard-tracking Mitigation 3 (manual pin-high toggle).**
   Skipped for now — Mitigation 2 should cover most cases. Revisit if
   user reports false negatives (keybar still hidden when keyboard up).

@@ -27,6 +27,19 @@
   setTimeout(send, 50);
 })();
 
+// Receive scroll-to-bottom hints from the parent. After the parent
+// adjusts terminal-wrapper height (kb state changes), xterm reflows
+// and may leave the TUI prompt off-screen. Snap to bottom on cue.
+(function acceptParentHints() {
+  window.addEventListener('message', function(e) {
+    if (e.origin && e.origin !== window.location.origin) return;
+    if (!e.data || e.data.type !== 'claude-dash:scroll-to-bottom') return;
+    if (window.term && typeof window.term.scrollToBottom === 'function') {
+      try { window.term.scrollToBottom(); } catch (_) {}
+    }
+  });
+})();
+
 (function() {
   // Prevent pull-to-refresh: fix the page so it can't overscroll
   document.documentElement.style.cssText += 'position:fixed;overflow:hidden;width:100%;height:100%;overscroll-behavior:none;';

@@ -469,11 +469,38 @@
       if (btn) btn.dataset.state = open ? 'locked' : 'idle';
     }
 
+    // Phase 4 keyboard-tracking signal layering (declarations must precede
+    // the vv IIFE below, which calls update() during init). When the iframe
+    // is actively reporting via postMessage, the parent's vv listener and
+    // blur fallback both defer to it.
+    let iframeReporting = false;
+    let iframeReportingTimer = null;
+    let scrollHintTimer = null;
+
+    function scheduleScrollHint() {
+      // After kb-state changes, the terminal-wrapper height adjusts and
+      // xterm reflows. Tell the iframe to snap to the bottom of the
+      // scrollback so the TUI prompt is visible again.
+      clearTimeout(scrollHintTimer);
+      scrollHintTimer = setTimeout(() => {
+        const iframe = document.getElementById('terminal-frame');
+        if (iframe && iframe.contentWindow) {
+          try {
+            iframe.contentWindow.postMessage(
+              { type: 'claude-dash:scroll-to-bottom' },
+              window.location.origin,
+            );
+          } catch (_) {}
+        }
+      }, 120);
+    }
+
     // visualViewport: detect soft keyboard, position bar above it.
     (function() {
       const vv = window.visualViewport;
       if (!vv) return;
       function update() {
+        if (iframeReporting) return; // iframe is authoritative
         const gap = window.innerHeight - vv.height - vv.offsetTop;
         const kbOpen = gap > 100;
         keybar.style.setProperty('--kb-bottom', `${Math.max(0, gap)}px`);
@@ -501,6 +528,7 @@
     let kbFallbackTimer = null;
 
     window.addEventListener('blur', () => {
+      if (iframeReporting) return; // iframe will report directly
       const sv = document.getElementById('session-view');
       if (!sv || !sv.classList.contains('active')) return;
       clearTimeout(kbFallbackTimer);
@@ -530,6 +558,11 @@
       if (e.origin && e.origin !== window.location.origin) return;
       const data = e.data;
       if (!data || data.type !== 'claude-dash:kb') return;
+      // Iframe is the source of truth for the next 2s. Other signals defer.
+      iframeReporting = true;
+      clearTimeout(iframeReportingTimer);
+      iframeReportingTimer = setTimeout(() => { iframeReporting = false; }, 2000);
+
       clearTimeout(kbFallbackTimer);
       delete keybar.dataset.kbFallback;
       keybar.style.setProperty('--kb-bottom', `${Math.max(0, data.height || 0)}px`);
@@ -539,6 +572,7 @@
         keybar.classList.remove('kb-open');
         if (!userPinned) keybar.classList.remove('expanded');
       }
+      scheduleScrollHint();
     });
 
     // Phase 4: haptic feedback on key taps. navigator.vibrate is supported
