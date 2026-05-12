@@ -45,7 +45,7 @@
           <h2 id="settings-title">Keybar layout</h2>
           <button type="button" class="settings-close-btn" aria-label="Close settings">&times;</button>
         </div>
-        <p class="settings-hint">Tap to hide or show keys. Long-press <span class="kbd">&times;</span> on the keybar to open this any time.</p>
+        <p class="settings-hint">Tap to hide or show keys. Settings save <strong>per session</strong> — each hub (claude / gemini / copilot) keeps its own layout. Long-press <span class="kbd">&times;</span> on the keybar to open this any time.</p>
         <div class="settings-body"><!-- populated by openSettingsDrawer() --></div>
         <button type="button" class="settings-reset">Reset to defaults</button>
       </div>
@@ -224,6 +224,7 @@
       stopPolling();
       currentSession = session;
       currentIndex = index;
+      reloadPreferences(); // load this session's hidden-keys + macros
 
       document.getElementById('session-title').textContent = `${session}:${index} - ${name}`;
 
@@ -571,9 +572,20 @@
     const MAX_LABEL_LEN = 14;
     const MAX_TEXT_LEN = 200;
 
+    // Per-session storage: key is "claude-dash:macros:<session>" once a
+    // session is active. Reading falls back to the legacy global key so
+    // existing customizations survive the upgrade; writes always go to
+    // the per-session key. Users get fresh defaults per hub session and
+    // customize independently.
+    function macrosStorageKey() {
+      return currentSession ? `${MACROS_LS_KEY}:${currentSession}` : null;
+    }
+
     function loadUserMacros() {
       try {
-        const raw = localStorage.getItem(MACROS_LS_KEY);
+        const sessionKey = macrosStorageKey();
+        let raw = sessionKey ? localStorage.getItem(sessionKey) : null;
+        if (raw == null) raw = localStorage.getItem(MACROS_LS_KEY);
         if (!raw) return [];
         const parsed = JSON.parse(raw);
         if (!Array.isArray(parsed)) return [];
@@ -586,7 +598,8 @@
     }
 
     function saveUserMacros(arr) {
-      try { localStorage.setItem(MACROS_LS_KEY, JSON.stringify(arr)); } catch (_) {}
+      const key = macrosStorageKey() || MACROS_LS_KEY;
+      try { localStorage.setItem(key, JSON.stringify(arr)); } catch (_) {}
     }
 
     let userMacros = loadUserMacros();
@@ -646,6 +659,9 @@
     // Hidden keys are persisted to localStorage and applied via .key-hidden.
     // Arrows collapse to a single toggle ("arrows") that hides all four.
     const HIDDEN_LS_KEY = 'claude-dash:hidden-keys';
+    function hiddenKeysStorageKey() {
+      return currentSession ? `${HIDDEN_LS_KEY}:${currentSession}` : null;
+    }
     const HIDEABLE = [
       { id: 'esc',     label: 'Esc',              section: 'Primary' },
       { id: 'tab',     label: 'Tab',              section: 'Primary' },
@@ -663,7 +679,9 @@
 
     function loadHiddenKeys() {
       try {
-        const raw = localStorage.getItem(HIDDEN_LS_KEY);
+        const sessionKey = hiddenKeysStorageKey();
+        let raw = sessionKey ? localStorage.getItem(sessionKey) : null;
+        if (raw == null) raw = localStorage.getItem(HIDDEN_LS_KEY);
         if (!raw) return new Set();
         const arr = JSON.parse(raw);
         return new Set(Array.isArray(arr) ? arr.filter((s) => typeof s === 'string') : []);
@@ -671,7 +689,8 @@
     }
 
     function saveHiddenKeys(set) {
-      try { localStorage.setItem(HIDDEN_LS_KEY, JSON.stringify([...set])); } catch (_) {}
+      const key = hiddenKeysStorageKey() || HIDDEN_LS_KEY;
+      try { localStorage.setItem(key, JSON.stringify([...set])); } catch (_) {}
     }
 
     let hiddenKeys = loadHiddenKeys();
@@ -684,6 +703,16 @@
           || (hiddenKeys.has('arrows') && ARROW_IDS.has(key));
         el.classList.toggle('key-hidden', hide);
       });
+    }
+
+    // Called from openSession() once currentSession is set. Reloads both
+    // preference stores from the new session's keys (or the global
+    // fallback) and re-renders.
+    function reloadPreferences() {
+      hiddenKeys = loadHiddenKeys();
+      userMacros = loadUserMacros();
+      applyHiddenKeys();
+      renderMacros();
     }
 
     function openSettingsDrawer() {

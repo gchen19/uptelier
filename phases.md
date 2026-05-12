@@ -245,8 +245,17 @@ are queued for future passes.
   14-char labels, 200-char text. Validation matches the server
   endpoint's. Row 4 has `flex-wrap` so adding many customs wraps to
   a second line.
-- **[backlog] Per-session preferences.** Different layouts for
-  `claude-hub` vs `gemini-hub` if their key needs diverge.
+- **[shipped] Per-session preferences.** Hidden-keys and macros are
+  now persisted per session — localStorage keys are
+  `claude-dash:hidden-keys:<session>` and `claude-dash:macros:<session>`.
+  Reads fall back to the legacy global key (so existing customizations
+  survive the upgrade); writes always go to the per-session key.
+  `openSession()` calls a new `reloadPreferences()` that swaps in the
+  new session's hidden-keys + userMacros and re-renders. Drawer hint
+  now mentions "settings save **per session** — each hub (claude /
+  gemini / copilot) keeps its own layout." No "apply to all" toggle
+  in v1 — users re-customize per hub if they want different layouts;
+  most just hide things once for the hub they actually use.
 
 ## Open Questions
 
