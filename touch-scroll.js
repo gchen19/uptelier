@@ -40,12 +40,18 @@
   });
 })();
 
-// Report focus state + keydowns to the parent. The parent uses keydown
-// as the authoritative "soft keyboard is open" signal — it fires only
-// when the user is actually typing, so there are no false positives
-// (unlike tap or focusin, which fire before the keyboard is up on iOS).
-// focusin/focusout are kept as supplementary signals for transient
-// focus-shift handling on the parent side.
+// Report focus state + keystroke activity to the parent. The parent
+// uses any keystroke signal as the authoritative "soft keyboard is
+// open" hint — it fires only when the user is actually typing, so
+// there are no false positives (unlike tap or focusin, which fire
+// before the keyboard is up on iOS Safari).
+//
+// We hook *two* keystroke sources:
+//   1. xterm's term.onData — fires for every key xterm processes,
+//      including the iOS quirky cases where DOM keydown is swallowed.
+//   2. DOM keydown — caught in capture phase as a fallback.
+// Both fire claude-dash:keydown; the parent dedupes via an internal
+// guard. focusin/focusout remain for transient-focus-shift handling.
 (function reportFocusState() {
   if (window.parent === window) return;
   function post(type) {
@@ -54,6 +60,19 @@
   document.addEventListener('focusin',  function() { post('claude-dash:focus'); }, true);
   document.addEventListener('focusout', function() { post('claude-dash:blur'); }, true);
   document.addEventListener('keydown',  function() { post('claude-dash:keydown'); }, true);
+  // Hook xterm.js's data stream too. iOS Safari frequently drops the
+  // DOM keydown for soft-keyboard input, but term.onData/onKey will
+  // still fire because xterm gets the data from the textarea another
+  // way (input events, composition events, etc.).
+  var hookXtermInterval = setInterval(function() {
+    if (!window.term) return;
+    clearInterval(hookXtermInterval);
+    if (typeof window.term.onData === 'function') {
+      try { window.term.onData(function() { post('claude-dash:keydown'); }); } catch (_) {}
+    } else if (typeof window.term.onKey === 'function') {
+      try { window.term.onKey(function() { post('claude-dash:keydown'); }); } catch (_) {}
+    }
+  }, 100);
 })();
 
 (function() {

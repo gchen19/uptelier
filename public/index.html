@@ -1079,12 +1079,14 @@
       // Actual typing — the keyboard is definitely up. This is the only
       // user-initiated signal that *correlates with keyboard appearance*
       // on iOS Safari: tap doesn't (needs double-tap to open kb), focus
-      // doesn't (textarea pre-focused). First keydown after the keyboard
-      // appears triggers the fallback.
+      // doesn't (textarea pre-focused). We call the trigger on EVERY
+      // keystroke (its internal guard makes repeats free) so the system
+      // self-heals if the first signal got dropped — every key fixes it.
+      // Also re-issue the scroll-to-bottom hint so the prompt stays in
+      // view as xterm reflows during the keyboard slide-in animation.
       if (data.type === 'claude-dash:keydown') {
-        if (!keybar.classList.contains('kb-open')) {
-          triggerProvisionalKbOpen('keydown');
-        }
+        triggerProvisionalKbOpen('keydown');
+        scheduleScrollHint();
         return;
       }
 
