@@ -12,8 +12,11 @@ Built for accessing [Claude Code](https://docs.anthropic.com/en/docs/claude-code
 - **Create sessions** — tap + to create a new named session, with the option to start claude immediately or drop into bash first
 - **Kill sessions** — swipe left on a session card to reveal a kill button
 - **Touch scrolling** — swipe to scroll through terminal history (enters tmux copy-mode automatically, tap to exit)
-- **Mobile-optimized** — large touch targets, dark theme, no Ctrl keys needed, pinch/zoom disabled
-- **Scroll buttons** — hold-to-repeat up/down buttons as a fallback
+- **Mobile keybar** — floating bar exposes the keys mobile soft keyboards don't have: Esc, Tab, arrows, Ctrl/Shift modifiers, Esc², Home/End/Del, and the readline chords Claude/Gemini/Copilot TUIs rely on
+- **Keyboard-aware layout** — keybar auto-pins above the soft keyboard via `visualViewport`, with a `blur`/`focus` fallback for browsers where the signal isn't reliable; terminal auto-shrinks so the TUI prompt stays visible above the bar
+- **Haptic feedback** — each keybar tap vibrates briefly on Android (no-op on iOS)
+- **Mobile-optimized** — large touch targets, dark theme, pinch/zoom disabled
+- **Scroll buttons** — hold-to-repeat up/down buttons in the header as a fallback
 - **Cross-platform** — macOS (launchctl) and Linux (systemd)
 
 ## Architecture
@@ -24,7 +27,9 @@ Built for accessing [Claude Code](https://docs.anthropic.com/en/docs/claude-code
 │  ├── GET  /                   Dashboard │
 │  ├── GET  /api/windows        List tmux │
 │  ├── POST /api/terminal/:s/:i Spawn     │
-│  ├── POST /api/action/:s/:i/… Scroll    │
+│  ├── POST /api/action/:s/:i/… Key/Scroll│
+│  ├── POST /api/key/:s/:i      Chord seq │
+│  ├── GET  /api/reload-events  Dev SSE   │
 │  └── /term/:port/*            Proxy ──────► ttyd (:7690+, localhost only)
 │                                         │     └── tmux attach-session
 └─────────────────────────────────────────┘
@@ -32,6 +37,7 @@ Built for accessing [Claude Code](https://docs.anthropic.com/en/docs/claude-code
 
 - Per-session ttyd instances are spawned on demand (ports 7690+) and proxied through the main server — single port exposure
 - Touch overlay on the dashboard intercepts swipe gestures and sends scroll commands via the tmux API
+- The keybar routes taps to either `/api/action/:s/:i/key-*` (single keys via `ALLOWED_ACTIONS`) or `/api/key/:s/:i` (chord sequences like `S-Tab`, `C-r`, `Escape Escape` — token-allowlisted)
 - Tap passes through to the terminal iframe for keyboard input
 
 ## Requirements
@@ -172,6 +178,37 @@ Copy `.env.example` to `.env` and adjust as needed. All values have sensible def
 - **Hold scroll buttons** — continuous scrolling as fallback
 - **Pinch/double-tap zoom** — disabled
 
+### Mobile keybar
+
+A floating bar inside each session view exposes keys the OS soft keyboard doesn't have. A ⌨ FAB sits in the bottom-right by default; tap to expand. It also auto-expands when you tap inside the terminal (keyboard is about to open).
+
+```
+Row 1: Esc | Tab | ↵ | Esc² | Ctrl | Shift
+Row 2: ↑ | ↓ | ← | → | ^C | ⋯ | ×
+Row 3 (⋯ toggles):  Home | End | Del | ⌃W | ⌃U | ⌃K
+```
+
+- **`Esc²`** sends two Escape keys back-to-back — Claude's conversation rewind menu
+- **`^C`** is `Ctrl+C` (orange to flag it)
+- **`Ctrl` / `Shift`** are sticky-key toggles: tap once to **arm** (applies to the next key, then disarms), tap twice to **lock** until tapped again. Combined with another key on the bar, they send the chord (e.g. `Shift` armed + `Tab` → `S-Tab` cycles plan mode in Claude)
+- **Arrows** have hold-to-repeat — useful for paging through pickers
+- **`⋯`** reveals the text-editing row (Home / End / Del / ⌃W del-word / ⌃U clear / ⌃K kill-to-eol)
+- **`×`** dismisses the bar back to the FAB
+- Modifier state, edit-palette state, and keyboard position are all reflected in the terminal's height — the iframe shrinks so the TUI prompt stays visible just above the bar
+
+## Development
+
+```bash
+npm run screenshot     # capture iPhone-emulated PNGs of every keybar state → screenshots/
+npm run e2e            # smoke + key-endpoint assertions (Playwright)
+```
+
+The e2e suite covers the UI (list view, swipe-to-delete, session view), every `key-*` endpoint, the chord-endpoint allowlist (including malicious-input rejection), and round-trips for `Ctrl+C` / `Ctrl+R` / `Ctrl+W` against a throwaway tmux window that's killed on exit.
+
+When the server is running, any save under `public/` is fanned out to connected browsers as an SSE event — they reload automatically. No bundler.
+
+The full design history — the four phases the keybar shipped in, what's currently in the Phase 4 backlog (iframe bootstrap, snippet macros, customizable layout, per-session prefs) — lives in [phases.md](phases.md).
+
 ## License
 
-ISC
+[MIT](LICENSE)
