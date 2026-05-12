@@ -233,6 +233,39 @@ async function runKeyEndpointTests() {
     );
     // Clean up the prompt before tearing down the window.
     await fetch(`${URL}/api/action/${KEY_TEST_SESSION}/${idx}/key-ctrl-u`, { method: 'POST' });
+
+    // --- Phase 4 backlog: macro endpoint ---
+    console.log('\n  macros (Phase 4)');
+    async function postMacro(text) {
+      return fetch(`${URL}/api/macro/${KEY_TEST_SESSION}/${idx}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text }),
+      });
+    }
+    for (const t of ['/plan', '/clear', 'think hard about ', 'a'.repeat(200)]) {
+      const r = await postMacro(t);
+      assert(r.status === 200, `  macro "${t.length > 20 ? t.slice(0,18)+'…' : t}" → 200`);
+    }
+    for (const bad of ['', 'a'.repeat(201), 'has\x01control', 'has\x00null']) {
+      const r = await postMacro(bad);
+      assert(r.status === 400, `  macro "${bad.slice(0,18).replace(/[\x00-\x1F]/g, '?')}…" → 400`);
+    }
+    const macroNoBody = await fetch(`${URL}/api/macro/${KEY_TEST_SESSION}/${idx}`, { method: 'POST' });
+    assert(macroNoBody.status === 400, '  macro empty body → 400');
+
+    // Round-trip: send "/plan-test-xyz" and confirm it appears on the prompt.
+    await fetch(`${URL}/api/action/${KEY_TEST_SESSION}/${idx}/key-ctrl-u`, { method: 'POST' });
+    await new Promise((r) => setTimeout(r, 100));
+    await postMacro('/plan-test-xyz');
+    await new Promise((r) => setTimeout(r, 250));
+    const afterMacro = await tmux('capture-pane', '-t', target, '-p', '-S', '-5');
+    const macroLine = afterMacro.trim().split('\n').pop();
+    assert(
+      macroLine.includes('/plan-test-xyz'),
+      `  macro round-trip — pane shows literal text (got "${macroLine}")`,
+    );
+    await fetch(`${URL}/api/action/${KEY_TEST_SESSION}/${idx}/key-ctrl-u`, { method: 'POST' });
   } catch (err) {
     console.error(`  ✗ key endpoint suite errored: ${err.message}`);
     failures += 1;

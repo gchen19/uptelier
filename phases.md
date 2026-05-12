@@ -217,9 +217,15 @@ are queued for future passes.
   feels slow.
 - **[backlog] Customizable layout.** Let the user reorder / hide keys
   via a settings drawer. Persist to `localStorage`.
-- **[backlog] Saved snippet macros.** "Type /plan", "Type /clear",
-  "Send a YOLO greeting" — same routing as keys, but send a literal
-  string via `tmux send-keys -l`. Useful for repetitive prompts.
+- **[shipped] Saved snippet macros.** `POST /api/macro/:s/:i` body
+  `{ text }` → `tmux send-keys -l text` (literal mode, no key-name
+  interpretation). Length 1..200, rejects most C0 control chars (allows
+  `\t`/`\n`). Client: `/` toggle next to `⋯` on row 2; row 4 renders
+  a static `MACROS` array (`/plan`, `/clear`, `/compact`, `/think`,
+  `think hard about `). Macros don't auto-submit — user reviews and
+  presses ↵. Edit/macros palettes are mutually exclusive (toggling
+  one closes the other). Custom user macros via localStorage left
+  for a future pass.
 - **[backlog] Per-session preferences.** Different layouts for
   `claude-hub` vs `gemini-hub` if their key needs diverge.
 

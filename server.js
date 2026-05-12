@@ -222,6 +222,32 @@ app.post('/api/action/:session/:index/:action', (req, res) => {
   res.json({ ok: true });
 });
 
+// Phase 4 backlog: macro endpoint for sending literal text snippets
+// ("/plan", "/clear", "think hard about ...") to the prompt. Uses
+// tmux send-keys -l so tokens aren't interpreted as named keys.
+const MAX_MACRO_LEN = 200;
+// Reject most C0 control chars; allow \t (\x09) and \n (\x0A) so prefixes
+// with newlines or tabs (rare but possible) work, plus DEL (\x7F).
+const MACRO_BAD = /[\x00-\x08\x0B\x0C\x0E-\x1F\x7F]/;
+app.post('/api/macro/:session/:index', (req, res) => {
+  const { session, index } = req.params;
+  if (!validateSession(session)) {
+    return res.status(400).json({ error: 'Invalid session' });
+  }
+  if (!validateIndex(index)) {
+    return res.status(400).json({ error: 'Invalid index' });
+  }
+  const text = req.body && req.body.text;
+  if (typeof text !== 'string' || text.length === 0 || text.length > MAX_MACRO_LEN) {
+    return res.status(400).json({ error: `text required (1..${MAX_MACRO_LEN} chars)` });
+  }
+  if (MACRO_BAD.test(text)) {
+    return res.status(400).json({ error: 'text contains disallowed control characters' });
+  }
+  execFile('tmux', ['send-keys', '-t', `${session}:${index}`, '-l', text]);
+  res.json({ ok: true });
+});
+
 // Phase 2: chord/sequence endpoint for modifier combos + multi-key sequences
 // (Shift+Tab, Ctrl+R, Escape Escape, etc.). Body: { seq: "..." }.
 // Tokens are space-separated; each token must match (C-|S-|M-)*Alnum so we

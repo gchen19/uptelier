@@ -57,6 +57,7 @@
           <button class="key" data-key="right">→</button>
           <button class="key key-danger" data-key="ctrl-c">^C</button>
           <button class="key keybar-toggle" data-toggle="edit" data-state="idle" title="Text editing keys">⋯</button>
+          <button class="key keybar-toggle" data-toggle="macros" data-state="idle" title="Macros / slash commands">/</button>
           <button class="key keybar-close" aria-label="Hide keys">×</button>
         </div>
         <div class="keybar-row keybar-row-edit">
@@ -66,6 +67,9 @@
           <button class="key" data-key="ctrl-w" title="Delete word back">⌃W</button>
           <button class="key" data-key="ctrl-u" title="Clear line">⌃U</button>
           <button class="key" data-key="ctrl-k" title="Kill to end of line">⌃K</button>
+        </div>
+        <div class="keybar-row keybar-row-macros" id="keybar-macros-row">
+          <!-- populated from MACROS at runtime -->
         </div>
       </div>
     </div>
@@ -444,8 +448,12 @@
           toggleKeybar(false);
           return;
         }
-        if (el.dataset.toggle === 'edit') {
-          toggleEditPalette(el);
+        if (el.dataset.toggle) {
+          togglePalette(el.dataset.toggle, el);
+          return;
+        }
+        if (el.dataset.macroIdx !== undefined) {
+          sendMacro(parseInt(el.dataset.macroIdx, 10));
           return;
         }
         const mod = el.dataset.mod;
@@ -464,9 +472,51 @@
     })();
 
     // Phase 3: text-editing palette toggle (row 3 visibility).
-    function toggleEditPalette(btn) {
-      const open = keybar.classList.toggle('show-edit');
+    // Phase 4 backlog: macro palette toggle (row 4 visibility).
+    // Only one of edit/macros may be open at a time.
+    function togglePalette(name, btn) {
+      const otherName = name === 'edit' ? 'macros' : 'edit';
+      const cls = 'show-' + name;
+      const otherCls = 'show-' + otherName;
+      const open = !keybar.classList.contains(cls);
+      keybar.classList.toggle(cls, open);
+      // Close the other palette + reset its toggle state
+      if (open && keybar.classList.contains(otherCls)) {
+        keybar.classList.remove(otherCls);
+        const other = document.querySelector(`[data-toggle="${otherName}"]`);
+        if (other) other.dataset.state = 'idle';
+      }
       if (btn) btn.dataset.state = open ? 'locked' : 'idle';
+    }
+
+    // Macros: literal text snippets sent via /api/macro using
+    // tmux send-keys -l. Tap a macro to drop its text on the prompt.
+    // User reviews and submits with the ↵ key — macros don't auto-send.
+    const MACROS = [
+      { label: '/plan',    text: '/plan' },
+      { label: '/clear',   text: '/clear' },
+      { label: '/compact', text: '/compact' },
+      { label: '/think',   text: '/think' },
+      { label: 'think',    text: 'think hard about ' },
+    ];
+
+    (function renderMacros() {
+      const row = document.getElementById('keybar-macros-row');
+      if (!row) return;
+      row.innerHTML = MACROS.map((m, i) =>
+        `<button class="key key-macro" data-macro-idx="${i}" title="${escapeHtml(m.text)}">${escapeHtml(m.label)}</button>`,
+      ).join('');
+    })();
+
+    async function sendMacro(idx) {
+      if (currentSession === null) return;
+      const m = MACROS[idx];
+      if (!m) return;
+      await fetch(`/api/macro/${currentSession}/${currentIndex}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text: m.text }),
+      });
     }
 
     // Phase 4 keyboard-tracking signal layering (declarations must precede
@@ -555,6 +605,9 @@
     // parent's vv on iOS Safari when focus lives inside the iframe.
     // Authoritative signal — wins over blur-fallback and parent vv.
     window.addEventListener('message', (e) => {
+      // Test affordance: scripts/screenshot.js disables this handler before
+      // forcing keybar states it couldn't otherwise reach in headless mode.
+      if (window.__kbHandlerDisabled) return;
       if (e.origin && e.origin !== window.location.origin) return;
       const data = e.data;
       if (!data || data.type !== 'claude-dash:kb') return;

@@ -434,8 +434,22 @@ html, body {
   color: white;
 }
 
-.keybar-row-edit { display: none; }
-.keybar.show-edit .keybar-row-edit { display: flex; }
+.keybar-row-edit, .keybar-row-macros { display: none; }
+.keybar.expanded.show-edit .keybar-row-edit { display: flex; }
+.keybar.expanded.show-macros .keybar-row-macros { display: flex; }
+
+.key-macro {
+  font-size: 13px;
+  font-weight: 500;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.key-macro:active {
+  background: var(--accent-copilot);
+  border-color: var(--accent-copilot);
+  color: white;
+}
 
 .keybar-close {
   font-size: 22px;

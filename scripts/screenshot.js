@@ -25,6 +25,10 @@ async function main() {
 
   const browser = await chromium.launch();
   const context = await browser.newContext({ ...devices[DEVICE] });
+  // Disable the iframe→parent kb message handler in the parent. Otherwise
+  // the iframe's own visualViewport (which reports open:false in headless)
+  // would overwrite any keybar state we set up for screenshots.
+  await context.addInitScript(() => { window.__kbHandlerDisabled = true; });
   const page = await context.newPage();
 
   page.on('pageerror', (err) => console.error('[pageerror]', err.message));
@@ -146,6 +150,19 @@ async function main() {
     });
     await page.waitForTimeout(200);
     await shoot(page, 'session-view-keybar-edit-open');
+
+    // Phase 4 backlog: macros palette expanded (row 4 visible).
+    await page.evaluate(() => {
+      const kb = document.getElementById('keybar');
+      kb.classList.add('expanded', 'show-macros');
+      kb.classList.remove('show-edit', 'kb-open');
+      const editToggle = document.querySelector('[data-toggle="edit"]');
+      if (editToggle) editToggle.dataset.state = 'idle';
+      const macroToggle = document.querySelector('[data-toggle="macros"]');
+      if (macroToggle) macroToggle.dataset.state = 'locked';
+    });
+    await page.waitForTimeout(200);
+    await shoot(page, 'session-view-keybar-macros-open');
   } else {
     console.log('No active sessions — skipping session-view capture.');
   }
