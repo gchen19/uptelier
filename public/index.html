@@ -438,7 +438,7 @@
       pressKey(name);
       holdTimer = setTimeout(() => {
         holdInterval = setInterval(() => pressKey(name), 80);
-      }, 350);
+      }, 250);
     }
 
     // Keybar event delegation. All buttons visible (rows 1 & 2 always,
@@ -705,14 +705,63 @@
       });
     }
 
-    // Called from openSession() once currentSession is set. Reloads both
-    // preference stores from the new session's keys (or the global
-    // fallback) and re-renders.
+    // Phase 4 backlog: manual "pin high" toggle — escape hatch when the
+    // automatic kb-state detection misbehaves. A non-zero value acts as a
+    // floor for --kb-bottom: max(measured, manualPinHeight). When the auto
+    // signal reads 0 but the keyboard is actually open (no signals fire),
+    // the floor keeps the bar pinned at a conservative height.
+    const PIN_LS_KEY = 'claude-dash:pin-height';
+    const PIN_DEFAULT_HEIGHT = 320;
+    function pinStorageKey() {
+      return currentSession ? `${PIN_LS_KEY}:${currentSession}` : null;
+    }
+    function loadPinHeight() {
+      try {
+        const sk = pinStorageKey();
+        let raw = sk ? localStorage.getItem(sk) : null;
+        if (raw == null) raw = localStorage.getItem(PIN_LS_KEY);
+        const n = parseInt(raw, 10);
+        return Number.isFinite(n) && n > 0 ? Math.min(n, 600) : 0;
+      } catch (_) { return 0; }
+    }
+    function savePinHeight(n) {
+      const key = pinStorageKey() || PIN_LS_KEY;
+      try { localStorage.setItem(key, String(n || 0)); } catch (_) {}
+    }
+    let manualPinHeight = 0;
+
+    function refreshKbState() {
+      // Recompute --kb-bottom and kb-open with the manual-pin floor.
+      // Used right after user toggles the pin; vv/iframe handlers honor
+      // the floor on their own as events fire.
+      const vv = window.visualViewport;
+      const baseGap = vv ? Math.max(0, window.innerHeight - vv.height - vv.offsetTop) : 0;
+      const effective = Math.max(baseGap, manualPinHeight);
+      keybar.style.setProperty('--kb-bottom', effective + 'px');
+      if (baseGap > 100 || manualPinHeight > 0) {
+        keybar.classList.add('kb-open', 'expanded');
+      } else {
+        keybar.classList.remove('kb-open');
+        if (!userPinned) keybar.classList.remove('expanded');
+      }
+    }
+
+    function setPinHeight(n) {
+      manualPinHeight = n;
+      savePinHeight(n);
+      refreshKbState();
+    }
+
+    // Called from openSession() once currentSession is set. Reloads
+    // preference stores from the new session's keys (or the legacy
+    // global fallback) and re-renders.
     function reloadPreferences() {
       hiddenKeys = loadHiddenKeys();
       userMacros = loadUserMacros();
+      manualPinHeight = loadPinHeight();
       applyHiddenKeys();
       renderMacros();
+      refreshKbState();
     }
 
     function openSettingsDrawer() {
@@ -723,7 +772,7 @@
       for (const item of HIDEABLE) {
         (bySection[item.section] = bySection[item.section] || []).push(item);
       }
-      body.innerHTML = Object.entries(bySection).map(([section, items]) =>
+      const sectionsHtml = Object.entries(bySection).map(([section, items]) =>
         `<div class="settings-section">
           <h3>${escapeHtml(section)}</h3>
           ${items.map((it) => `
@@ -734,6 +783,15 @@
           `).join('')}
         </div>`
       ).join('');
+      const pinHtml =
+        `<div class="settings-section">
+          <h3>Keyboard tracking</h3>
+          <label class="settings-option">
+            <input type="checkbox" data-pin-high${manualPinHeight > 0 ? ' checked' : ''}>
+            <span>Keep keybar pinned above keyboard (escape hatch when auto-tracking misbehaves)</span>
+          </label>
+        </div>`;
+      body.innerHTML = sectionsHtml + pinHtml;
       drawer.classList.add('open');
       drawer.setAttribute('aria-hidden', 'false');
       buzz();
@@ -751,9 +809,15 @@
       const drawer = document.getElementById('settings-drawer');
       if (!drawer) return;
       drawer.addEventListener('change', (e) => {
-        const id = e.target && e.target.dataset && e.target.dataset.hideId;
+        const t = e.target;
+        if (!t) return;
+        if (t.hasAttribute('data-pin-high')) {
+          setPinHeight(t.checked ? PIN_DEFAULT_HEIGHT : 0);
+          return;
+        }
+        const id = t.dataset && t.dataset.hideId;
         if (!id) return;
-        if (e.target.checked) hiddenKeys.delete(id);
+        if (t.checked) hiddenKeys.delete(id);
         else hiddenKeys.add(id);
         saveHiddenKeys(hiddenKeys);
         applyHiddenKeys();
@@ -822,9 +886,10 @@
         if (iframeReporting) return; // iframe is authoritative
         const gap = window.innerHeight - vv.height - vv.offsetTop;
         const kbOpen = gap > 100;
-        keybar.style.setProperty('--kb-bottom', `${Math.max(0, gap)}px`);
+        const effective = Math.max(Math.max(0, gap), manualPinHeight);
+        keybar.style.setProperty('--kb-bottom', effective + 'px');
         delete keybar.dataset.kbFallback; // real signal supersedes fallback
-        if (kbOpen) {
+        if (kbOpen || manualPinHeight > 0) {
           keybar.classList.add('kb-open', 'expanded');
         } else {
           keybar.classList.remove('kb-open');
@@ -848,6 +913,7 @@
 
     window.addEventListener('blur', () => {
       if (iframeReporting) return; // iframe will report directly
+      if (manualPinHeight > 0) return; // already manually pinned
       const sv = document.getElementById('session-view');
       if (!sv || !sv.classList.contains('active')) return;
       clearTimeout(kbFallbackTimer);
@@ -887,8 +953,9 @@
 
       clearTimeout(kbFallbackTimer);
       delete keybar.dataset.kbFallback;
-      keybar.style.setProperty('--kb-bottom', `${Math.max(0, data.height || 0)}px`);
-      if (data.open) {
+      const effective = Math.max(Math.max(0, data.height || 0), manualPinHeight);
+      keybar.style.setProperty('--kb-bottom', effective + 'px');
+      if (data.open || manualPinHeight > 0) {
         keybar.classList.add('kb-open', 'expanded');
       } else {
         keybar.classList.remove('kb-open');

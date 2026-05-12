@@ -205,16 +205,23 @@ are queued for future passes.
   to the iframe, which calls `window.term.scrollToBottom()`. This snaps
   the TUI prompt back into view after xterm reflows to the new
   terminal-wrapper height.
-- **[backlog] Keyboard-tracking Mitigation 3 (manual pin-high toggle).**
-  Skipped for now — Mitigation 2 should cover most cases. Revisit if
-  user reports false negatives (keybar still hidden when keyboard up).
+- **[shipped] Keyboard-tracking Mitigation 3 (manual pin-high toggle).**
+  Settings drawer has a "Keyboard tracking" section with a single
+  checkbox: "Keep keybar pinned above keyboard." Toggling it sets
+  `manualPinHeight` (per-session storage at
+  `claude-dash:pin-height:<session>`). The value acts as a *floor*
+  for `--kb-bottom`: `max(measured, manualPinHeight)`. So if iframe/vv
+  report a real keyboard height, that wins; if they report 0 (auto
+  detection broken), the 320px floor keeps the bar pinned. Blur
+  fallback bails when the pin is active. `refreshKbState()` reapplies
+  immediately on toggle so the user sees the bar move.
 - **[shipped] Haptic feedback.** `buzz()` helper calls
   `navigator.vibrate(10)` — fires on every keybar pointerdown and on
   FAB/close taps. No-op on iOS Safari (Apple gates `vibrate`). Native
   on Android Chrome.
-- **[backlog] Hold-to-repeat tuning.** Already 80ms repeat (faster than
-  the original 150ms for scroll buttons). Revisit if arrow-through-long-picker
-  feels slow.
+- **[shipped] Hold-to-repeat tuning.** Initial delay 350ms → 250ms;
+  repeat interval still 80ms. Arrowing through long pickers ramps up
+  ~30% faster while still avoiding accidental double-tap activation.
 - **[shipped] Customizable layout (hide-only).** Settings bottom-sheet
   drawer with checkbox per hideable key, grouped into Primary /
   Navigation / Editing sections. Long-press `×` (700ms, ≤8px movement)
