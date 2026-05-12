@@ -59,18 +59,32 @@
   }
   document.addEventListener('focusin',  function() { post('claude-dash:focus'); }, true);
   document.addEventListener('focusout', function() { post('claude-dash:blur'); }, true);
-  document.addEventListener('keydown',  function() { post('claude-dash:keydown'); }, true);
-  // Hook xterm.js's data stream too. iOS Safari frequently drops the
-  // DOM keydown for soft-keyboard input, but term.onData/onKey will
-  // still fire because xterm gets the data from the textarea another
-  // way (input events, composition events, etc.).
+
+  // Lightly-debounced keystroke notifier — multiple DOM events fire per
+  // keystroke (keydown + beforeinput + input + compositionend on iOS),
+  // and we only need one signal per actual press.
+  var lastPostAt = 0;
+  function postKeydown() {
+    var now = Date.now();
+    if (now - lastPostAt < 40) return;
+    lastPostAt = now;
+    post('claude-dash:keydown');
+  }
+  // iOS Safari soft keyboards reliably fire `input` and `beforeinput`
+  // even when DOM keydown is swallowed. Capture-phase listeners ensure
+  // we run before xterm's own handlers can stopPropagation.
+  ['keydown', 'beforeinput', 'input', 'compositionend'].forEach(function(evt) {
+    document.addEventListener(evt, postKeydown, true);
+  });
+  // Hook xterm.js's data stream too — fires for every key xterm
+  // processes, regardless of which DOM event delivered it.
   var hookXtermInterval = setInterval(function() {
     if (!window.term) return;
     clearInterval(hookXtermInterval);
     if (typeof window.term.onData === 'function') {
-      try { window.term.onData(function() { post('claude-dash:keydown'); }); } catch (_) {}
+      try { window.term.onData(postKeydown); } catch (_) {}
     } else if (typeof window.term.onKey === 'function') {
-      try { window.term.onKey(function() { post('claude-dash:keydown'); }); } catch (_) {}
+      try { window.term.onKey(postKeydown); } catch (_) {}
     }
   }, 100);
 })();
