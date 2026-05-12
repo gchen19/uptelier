@@ -484,6 +484,122 @@ html, body {
 }
 .keybar-close:active { background: var(--border); }
 
+/* Settings drawer — bottom sheet for customizing keybar layout. */
+.settings-drawer {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.6);
+  z-index: 100;
+  display: none;
+  align-items: flex-end;
+  justify-content: center;
+  -webkit-backdrop-filter: blur(2px);
+  backdrop-filter: blur(2px);
+}
+.settings-drawer.open { display: flex; }
+
+.settings-content {
+  background: var(--surface);
+  width: 100%;
+  max-width: 480px;
+  max-height: 86vh;
+  overflow-y: auto;
+  border-radius: 14px 14px 0 0;
+  padding: 16px 18px;
+  padding-bottom: calc(16px + env(safe-area-inset-bottom));
+  border-top: 1px solid var(--border);
+  box-shadow: 0 -6px 24px rgba(0, 0, 0, 0.6);
+}
+
+.settings-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 4px;
+}
+.settings-header h2 {
+  font-size: 17px;
+  font-weight: 600;
+  color: var(--text);
+}
+.settings-close-btn {
+  background: none;
+  border: none;
+  color: var(--text-dim);
+  font-size: 28px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 4px 10px;
+  min-width: 44px;
+  min-height: 44px;
+}
+.settings-close-btn:active { color: var(--text); }
+
+.settings-hint {
+  font-size: 13px;
+  color: var(--text-dim);
+  margin-bottom: 14px;
+  line-height: 1.4;
+}
+.settings-hint .kbd {
+  display: inline-block;
+  padding: 0 6px;
+  border-radius: 4px;
+  background: var(--border);
+  color: var(--text);
+  font-family: monospace;
+}
+
+.settings-section { margin-bottom: 16px; }
+.settings-section h3 {
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--text-dim);
+  text-transform: uppercase;
+  letter-spacing: 0.6px;
+  margin-bottom: 6px;
+}
+
+.settings-option {
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 10px;
+  border-radius: 8px;
+  cursor: pointer;
+  min-height: 44px;
+  font-size: 15px;
+  color: var(--text);
+  user-select: none;
+  -webkit-user-select: none;
+}
+.settings-option:active { background: var(--border); }
+.settings-option input[type="checkbox"] {
+  width: 20px;
+  height: 20px;
+  accent-color: var(--accent-hub);
+  flex-shrink: 0;
+}
+
+.settings-reset {
+  width: 100%;
+  margin-top: 8px;
+  padding: 12px;
+  background: none;
+  border: 1px solid var(--border);
+  color: var(--text-dim);
+  border-radius: 8px;
+  font-size: 14px;
+  cursor: pointer;
+  min-height: 44px;
+}
+.settings-reset:active {
+  background: var(--border);
+  color: var(--text);
+}
+
+.key-hidden { display: none !important; }
+
 /* View toggling */
 
 .view { display: none; }

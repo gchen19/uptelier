@@ -215,8 +215,18 @@ are queued for future passes.
 - **[backlog] Hold-to-repeat tuning.** Already 80ms repeat (faster than
   the original 150ms for scroll buttons). Revisit if arrow-through-long-picker
   feels slow.
-- **[backlog] Customizable layout.** Let the user reorder / hide keys
-  via a settings drawer. Persist to `localStorage`.
+- **[shipped] Customizable layout (hide-only).** Settings bottom-sheet
+  drawer with checkbox per hideable key, grouped into Primary /
+  Navigation / Editing sections. Long-press `×` (700ms, ≤8px movement)
+  opens it; tap `×` still collapses the bar as before — the existing
+  `pending` dispatch was extended with `kind: 'close'` so the long-press
+  pattern is the same as custom-macro delete. Storage:
+  `localStorage["claude-dash:hidden-keys"]` = array of key IDs. Hidden
+  keys get `.key-hidden { display: none !important; }`. Arrows are a
+  single grouped toggle ("arrows" hides all four). Modifiers, palette
+  toggles (⋯ /), close (×), and the FAB itself are intentionally not
+  hideable — they're access points. Reset button restores defaults.
+  Reorder not implemented; would need drag-and-drop, deferred.
 - **[shipped] Saved snippet macros.** `POST /api/macro/:s/:i` body
   `{ text }` → `tmux send-keys -l text` (literal mode, no key-name
   interpretation). Length 1..200, rejects most C0 control chars (allows

@@ -39,6 +39,17 @@
       <iframe id="terminal-frame" class="terminal-frame"></iframe>
       <div id="touch-overlay" class="touch-overlay"></div>
     </div>
+    <div id="settings-drawer" class="settings-drawer" aria-hidden="true">
+      <div class="settings-content" role="dialog" aria-labelledby="settings-title">
+        <div class="settings-header">
+          <h2 id="settings-title">Keybar layout</h2>
+          <button type="button" class="settings-close-btn" aria-label="Close settings">&times;</button>
+        </div>
+        <p class="settings-hint">Tap to hide or show keys. Long-press <span class="kbd">&times;</span> on the keybar to open this any time.</p>
+        <div class="settings-body"><!-- populated by openSettingsDrawer() --></div>
+        <button type="button" class="settings-reset">Reset to defaults</button>
+      </div>
+    </div>
     <div id="keybar" class="keybar">
       <button class="keybar-fab" aria-label="Show keys" ontouchstart="event.preventDefault(); toggleKeybar(true)" onclick="toggleKeybar(true)">⌨</button>
       <div class="keybar-rows">
@@ -446,7 +457,10 @@
       function clearPending(commit) {
         if (!pending) return;
         clearTimeout(pending.timer);
-        if (commit && !pending.fired) sendMacro(pending.idx);
+        if (commit && !pending.fired) {
+          if (pending.kind === 'macro') sendMacro(pending.idx);
+          else if (pending.kind === 'close') toggleKeybar(false);
+        }
         pending = null;
       }
 
@@ -457,7 +471,13 @@
         e.preventDefault();
         buzz();
         if (el.classList.contains('keybar-close')) {
-          toggleKeybar(false);
+          // Tap = collapse (on pointerup). Long-press = open settings.
+          pending = { kind: 'close', x: e.clientX, y: e.clientY, fired: false };
+          pending.timer = setTimeout(() => {
+            if (!pending) return;
+            pending.fired = true;
+            openSettingsDrawer();
+          }, LONG_PRESS_MS);
           return;
         }
         if (el.dataset.toggle) {
@@ -621,6 +641,113 @@
       saveUserMacros(userMacros);
       renderMacros();
     }
+
+    // Per-key visibility settings (Phase 4 backlog: customizable layout).
+    // Hidden keys are persisted to localStorage and applied via .key-hidden.
+    // Arrows collapse to a single toggle ("arrows") that hides all four.
+    const HIDDEN_LS_KEY = 'claude-dash:hidden-keys';
+    const HIDEABLE = [
+      { id: 'esc',     label: 'Esc',              section: 'Primary' },
+      { id: 'tab',     label: 'Tab',              section: 'Primary' },
+      { id: 'enter',   label: '↵ Enter',          section: 'Primary' },
+      { id: 'esc-esc', label: 'Esc² (rewind)',    section: 'Primary' },
+      { id: 'arrows',  label: '↑ ↓ ← → Arrows',   section: 'Navigation' },
+      { id: 'ctrl-c',  label: '^C (interrupt)',   section: 'Navigation' },
+      { id: 'home',    label: 'Home',             section: 'Editing' },
+      { id: 'end',     label: 'End',              section: 'Editing' },
+      { id: 'del',     label: 'Del (forward)',    section: 'Editing' },
+      { id: 'ctrl-w',  label: '⌃W (del word)',    section: 'Editing' },
+      { id: 'ctrl-u',  label: '⌃U (clear line)',  section: 'Editing' },
+      { id: 'ctrl-k',  label: '⌃K (kill to end)', section: 'Editing' },
+    ];
+
+    function loadHiddenKeys() {
+      try {
+        const raw = localStorage.getItem(HIDDEN_LS_KEY);
+        if (!raw) return new Set();
+        const arr = JSON.parse(raw);
+        return new Set(Array.isArray(arr) ? arr.filter((s) => typeof s === 'string') : []);
+      } catch (_) { return new Set(); }
+    }
+
+    function saveHiddenKeys(set) {
+      try { localStorage.setItem(HIDDEN_LS_KEY, JSON.stringify([...set])); } catch (_) {}
+    }
+
+    let hiddenKeys = loadHiddenKeys();
+    const ARROW_IDS = new Set(['up', 'down', 'left', 'right']);
+
+    function applyHiddenKeys() {
+      document.querySelectorAll('[data-key]').forEach((el) => {
+        const key = el.dataset.key;
+        const hide = hiddenKeys.has(key)
+          || (hiddenKeys.has('arrows') && ARROW_IDS.has(key));
+        el.classList.toggle('key-hidden', hide);
+      });
+    }
+
+    function openSettingsDrawer() {
+      const drawer = document.getElementById('settings-drawer');
+      if (!drawer) return;
+      const body = drawer.querySelector('.settings-body');
+      const bySection = {};
+      for (const item of HIDEABLE) {
+        (bySection[item.section] = bySection[item.section] || []).push(item);
+      }
+      body.innerHTML = Object.entries(bySection).map(([section, items]) =>
+        `<div class="settings-section">
+          <h3>${escapeHtml(section)}</h3>
+          ${items.map((it) => `
+            <label class="settings-option">
+              <input type="checkbox" data-hide-id="${it.id}"${hiddenKeys.has(it.id) ? '' : ' checked'}>
+              <span>${escapeHtml(it.label)}</span>
+            </label>
+          `).join('')}
+        </div>`
+      ).join('');
+      drawer.classList.add('open');
+      drawer.setAttribute('aria-hidden', 'false');
+      buzz();
+    }
+
+    function closeSettingsDrawer() {
+      const drawer = document.getElementById('settings-drawer');
+      if (!drawer) return;
+      drawer.classList.remove('open');
+      drawer.setAttribute('aria-hidden', 'true');
+    }
+
+    // Drawer event delegation: checkbox changes + close + reset + backdrop tap.
+    (function setupSettings() {
+      const drawer = document.getElementById('settings-drawer');
+      if (!drawer) return;
+      drawer.addEventListener('change', (e) => {
+        const id = e.target && e.target.dataset && e.target.dataset.hideId;
+        if (!id) return;
+        if (e.target.checked) hiddenKeys.delete(id);
+        else hiddenKeys.add(id);
+        saveHiddenKeys(hiddenKeys);
+        applyHiddenKeys();
+      });
+      drawer.addEventListener('click', (e) => {
+        if (e.target.classList.contains('settings-close-btn')) {
+          closeSettingsDrawer();
+          return;
+        }
+        if (e.target.classList.contains('settings-reset')) {
+          hiddenKeys.clear();
+          saveHiddenKeys(hiddenKeys);
+          applyHiddenKeys();
+          drawer.querySelectorAll('input[data-hide-id]').forEach((cb) => { cb.checked = true; });
+          return;
+        }
+        // Tap on the backdrop (the drawer element itself) closes.
+        if (e.target === drawer) closeSettingsDrawer();
+      });
+    })();
+
+    // Apply visibility on startup.
+    applyHiddenKeys();
 
     function deleteCustomMacro(idx) {
       const ci = idx - DEFAULT_MACROS.length;

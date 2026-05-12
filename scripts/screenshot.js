@@ -171,6 +171,19 @@ async function main() {
     });
     await page.waitForTimeout(200);
     await shoot(page, 'session-view-keybar-macros-open');
+
+    // Phase 4 backlog: settings drawer opened (long-press × in real use).
+    await page.evaluate(() => {
+      if (typeof window.openSettingsDrawer === 'function') window.openSettingsDrawer();
+      else document.getElementById('settings-drawer').classList.add('open');
+    });
+    await page.waitForTimeout(250);
+    await shoot(page, 'session-view-settings-drawer');
+    // Close drawer before continuing (defensive).
+    await page.evaluate(() => {
+      if (typeof window.closeSettingsDrawer === 'function') window.closeSettingsDrawer();
+      else document.getElementById('settings-drawer').classList.remove('open');
+    });
   } else {
     console.log('No active sessions — skipping session-view capture.');
   }
