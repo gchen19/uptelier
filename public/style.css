@@ -230,6 +230,9 @@ html, body {
   padding-top: calc(8px + env(safe-area-inset-top));
   background: var(--surface);
   border-bottom: 1px solid var(--border);
+  position: sticky;
+  top: env(safe-area-inset-top, 0);
+  z-index: 15;
 }
 
 .btn-back {
@@ -293,7 +296,7 @@ html, body {
 .terminal-wrapper {
   position: relative;
   width: 100%;
-  height: calc(100vh - 52px - env(safe-area-inset-top));
+  height: calc(100vh - 52px - env(safe-area-inset-top) - var(--terminal-bottom-inset, 0px));
 }
 
 .terminal-frame {
@@ -311,6 +314,134 @@ html, body {
   -webkit-touch-callout: none;
   -webkit-user-select: none;
 }
+
+/* Key bar — three-state collapsible UI.
+ *   default (no class)   = collapsed FAB pill, bottom-right corner
+ *   .expanded            = full-width bar at viewport bottom
+ *   .expanded.kb-open    = full-width bar pinned to top of soft keyboard
+ *                          (bottom = --kb-bottom, set from visualViewport)
+ */
+.keybar {
+  position: fixed;
+  z-index: 20;
+  transition: bottom 0.15s ease;
+  pointer-events: none; /* let terminal taps through when collapsed */
+}
+.keybar > * { pointer-events: auto; }
+
+/* Collapsed: only the FAB shows, parked bottom-right */
+.keybar:not(.expanded) {
+  right: 14px;
+  bottom: calc(14px + env(safe-area-inset-bottom));
+}
+.keybar:not(.expanded) .keybar-row { display: none; }
+
+.keybar-fab {
+  width: 48px;
+  height: 48px;
+  border-radius: 50%;
+  background: rgba(22, 33, 62, 0.85);
+  border: 1px solid var(--border);
+  color: var(--text);
+  font-size: 22px;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
+}
+.keybar-fab:active { background: var(--border); }
+
+/* Expanded: full-width bar pinned to bottom (or above keyboard) */
+.keybar.expanded {
+  left: 0;
+  right: 0;
+  bottom: 0;
+}
+.keybar.expanded.kb-open {
+  bottom: var(--kb-bottom, 0);
+}
+.keybar.expanded .keybar-fab { display: none; }
+
+.keybar-rows {
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+  padding: 6px 8px;
+  padding-bottom: calc(6px + env(safe-area-inset-bottom));
+  background: rgba(22, 33, 62, 0.96);
+  border-top: 1px solid var(--border);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+}
+.keybar.expanded.kb-open .keybar-rows {
+  /* keyboard already provides bottom inset visually */
+  padding-bottom: 6px;
+}
+
+.keybar-row {
+  display: flex;
+  gap: 4px;
+}
+
+.key {
+  flex: 1;
+  min-width: 0;
+  height: 40px;
+  padding: 0 6px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  color: var(--text);
+  border-radius: 6px;
+  font-size: 15px;
+  font-weight: 500;
+  cursor: pointer;
+  user-select: none;
+  -webkit-user-select: none;
+}
+.key:active {
+  background: var(--accent-hub);
+  color: white;
+  border-color: var(--accent-hub);
+}
+.key-danger { color: var(--accent-yolo); }
+.key-danger:active { background: var(--accent-yolo); color: white; border-color: var(--accent-yolo); }
+
+/* Modifier state visuals — sticky-keys (idle → armed → locked).
+ * Armed: outlined accent; the modifier applies to one upcoming press.
+ * Locked: filled accent; persists across presses until tapped again. */
+.key-mod[data-state="armed"] {
+  background: rgba(139, 92, 246, 0.18);
+  border-color: var(--accent-gemini);
+  color: var(--accent-gemini);
+}
+.key-mod[data-state="locked"] {
+  background: var(--accent-gemini);
+  border-color: var(--accent-gemini);
+  color: white;
+}
+
+/* Phase 3: edit-palette overflow toggle + third row visibility.
+ * Same state-machine attribute as modifiers ("locked" when open). */
+.keybar-toggle[data-state="locked"] {
+  background: var(--accent-hub);
+  border-color: var(--accent-hub);
+  color: white;
+}
+
+.keybar-row-edit { display: none; }
+.keybar.show-edit .keybar-row-edit { display: flex; }
+
+.keybar-close {
+  font-size: 22px;
+  color: var(--text-dim);
+}
+.keybar-close:active { background: var(--border); }
 
 /* View toggling */
 

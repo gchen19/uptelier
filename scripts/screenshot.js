@@ -1,0 +1,166 @@
+#!/usr/bin/env node
+// Capture mobile-emulated screenshots of claude-dash for visual review.
+//
+// Usage:
+//   node scripts/screenshot.js                 # http://localhost:7682, iPhone 14 Pro
+//   URL=http://host:7682 node scripts/screenshot.js
+//   DEVICE="Pixel 7" node scripts/screenshot.js
+//
+// Output: screenshots/<name>.png (overwritten each run).
+
+const { chromium, devices } = require('playwright');
+const fs = require('fs');
+const path = require('path');
+
+const URL = process.env.URL || 'http://localhost:7682';
+const DEVICE = process.env.DEVICE || 'iPhone 14 Pro';
+const OUT_DIR = path.join(__dirname, '..', 'screenshots');
+
+async function main() {
+  if (!devices[DEVICE]) {
+    console.error(`Unknown device "${DEVICE}". Examples: "iPhone 14 Pro", "Pixel 7", "iPad (gen 7)".`);
+    process.exit(1);
+  }
+  fs.mkdirSync(OUT_DIR, { recursive: true });
+
+  const browser = await chromium.launch();
+  const context = await browser.newContext({ ...devices[DEVICE] });
+  const page = await context.newPage();
+
+  page.on('pageerror', (err) => console.error('[pageerror]', err.message));
+  page.on('console', (msg) => {
+    if (msg.type() === 'error') console.error('[console.error]', msg.text());
+  });
+
+  console.log(`→ ${URL}  (${DEVICE})`);
+  // 'load' (not 'networkidle') because SSE live-reload keeps a long-lived
+  // connection open — the page would never reach networkidle.
+  await page.goto(URL, { waitUntil: 'load' });
+
+  // List view: wait until the loading placeholder is gone.
+  await page.waitForFunction(
+    () => {
+      const el = document.querySelector('#window-list');
+      return el && !el.textContent.includes('Loading');
+    },
+    { timeout: 5000 },
+  ).catch(() => console.warn('list-view did not finish loading within 5s'));
+
+  await shoot(page, 'list-view');
+
+  // Swipe-to-delete preview on the first card, if any.
+  const firstCard = page.locator('.swipe-container').first();
+  if (await firstCard.count()) {
+    const box = await firstCard.boundingBox();
+    if (box) {
+      const y = box.y + box.height / 2;
+      await page.touchscreen.tap(box.x + box.width - 20, y); // ensure focus
+      // Simulated swipe-left
+      await page.evaluate(({ x, y }) => {
+        const el = document.elementFromPoint(x, y);
+        const container = el && el.closest('.swipe-container');
+        if (!container) return;
+        const card = container.querySelector('.window-card');
+        card.style.transition = 'none';
+        card.style.transform = 'translateX(-80px)';
+        container.classList.add('swiped');
+      }, { x: box.x + box.width / 2, y });
+      await page.waitForTimeout(150);
+      await shoot(page, 'list-view-swiped');
+    }
+
+    // Open the first session → session view with terminal iframe.
+    await page.evaluate(() => {
+      document.querySelectorAll('.window-card').forEach((c) => {
+        c.style.transition = 'none';
+        c.style.transform = '';
+      });
+      document.querySelectorAll('.swipe-container').forEach((c) => c.classList.remove('swiped'));
+    });
+    await firstCard.locator('.window-card').click();
+    await page.waitForSelector('#session-view.active', { timeout: 5000 }).catch(() => {});
+    // Give ttyd a moment to render inside the iframe.
+    await page.waitForTimeout(1500);
+
+    // State 1: collapsed FAB (default).
+    await page.evaluate(() => {
+      const kb = document.getElementById('keybar');
+      kb.classList.remove('expanded', 'kb-open');
+    });
+    await shoot(page, 'session-view-keybar-collapsed');
+
+    // State 2: user-expanded standalone bar (no soft keyboard).
+    await page.evaluate(() => {
+      const kb = document.getElementById('keybar');
+      kb.classList.add('expanded');
+      kb.classList.remove('kb-open');
+    });
+    await page.waitForTimeout(200);
+    await shoot(page, 'session-view-keybar-expanded');
+
+    // State 3: simulated soft-keyboard open — bar attached to keyboard top.
+    // We can't trigger a real OS keyboard in headless chromium, so fake the
+    // visualViewport offset by setting --kb-bottom directly and adding kb-open.
+    await page.evaluate(() => {
+      const kb = document.getElementById('keybar');
+      kb.classList.add('expanded', 'kb-open');
+      // Pretend the keyboard takes ~340px of the viewport (typical iPhone).
+      kb.style.setProperty('--kb-bottom', '340px');
+    });
+    await page.waitForTimeout(200);
+    await shoot(page, 'session-view-keybar-kb-open');
+
+    // Phase 2: modifier states (armed / locked).
+    await page.evaluate(() => {
+      const kb = document.getElementById('keybar');
+      kb.classList.add('expanded');
+      kb.classList.remove('kb-open');
+      kb.style.removeProperty('--kb-bottom');
+      // Shift armed (one-shot)
+      const shift = document.querySelector('[data-mod="shift"]');
+      if (shift) shift.dataset.state = 'armed';
+      // Scroll the row so modifiers are visible.
+      const row = document.querySelector('.keybar-row');
+      if (row) row.scrollLeft = row.scrollWidth;
+    });
+    await page.waitForTimeout(200);
+    await shoot(page, 'session-view-keybar-shift-armed');
+
+    await page.evaluate(() => {
+      const ctrl = document.querySelector('[data-mod="ctrl"]');
+      if (ctrl) ctrl.dataset.state = 'locked';
+      const shift = document.querySelector('[data-mod="shift"]');
+      if (shift) shift.dataset.state = 'idle';
+    });
+    await page.waitForTimeout(200);
+    await shoot(page, 'session-view-keybar-ctrl-locked');
+
+    // Phase 3: edit palette expanded (row 3 visible).
+    await page.evaluate(() => {
+      const kb = document.getElementById('keybar');
+      kb.classList.add('show-edit');
+      const ctrl = document.querySelector('[data-mod="ctrl"]');
+      if (ctrl) ctrl.dataset.state = 'idle';
+      const toggle = document.querySelector('[data-toggle="edit"]');
+      if (toggle) toggle.dataset.state = 'locked';
+    });
+    await page.waitForTimeout(200);
+    await shoot(page, 'session-view-keybar-edit-open');
+  } else {
+    console.log('No active sessions — skipping session-view capture.');
+  }
+
+  await browser.close();
+  console.log(`✓ screenshots written to ${path.relative(process.cwd(), OUT_DIR)}/`);
+}
+
+async function shoot(page, name) {
+  const file = path.join(OUT_DIR, `${name}.png`);
+  await page.screenshot({ path: file, fullPage: false });
+  console.log(`  • ${path.relative(process.cwd(), file)}`);
+}
+
+main().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

@@ -1,0 +1,235 @@
+# Mobile Keyboard Support — Phases
+
+Status: draft. Phase 0 is shipped; everything below is design.
+
+## Why
+
+`claude-dash` serves a mobile-first web shell over a tmux-backed terminal
+(`claude-hub`, `claude-yolo-hub`, `gemini-hub`, `copilot-hub`). The OS soft
+keyboard on iOS/Android exposes letters, digits, punctuation, Enter, and
+Backspace. That's not enough to drive Claude Code's TUI (or Gemini/Copilot
+CLIs): they all depend on Esc, Tab, Shift+Tab, arrows, Ctrl-chords, and
+Esc-Esc for rewind. Mobile browsers do not let a web app install custom
+keys into the OS keyboard, so we render our own key strip and route taps
+through `tmux send-keys` via the existing `/api/action/...` pathway.
+
+## Architecture (shared by all phases)
+
+- **Server** — extend `ALLOWED_ACTIONS` in `server.js` with one entry per
+  key/chord. Each entry is a thin wrapper around `tmux send-keys -t <target>
+  <KEY>`. tmux accepts named keys (`Tab`, `Escape`, `Up`, `BSpace`, etc.)
+  and chords (`C-c`, `S-Tab`, `M-Enter`).
+- **Client — three-state collapsible bar.** The key bar is *not* a
+  persistent strip; that fights the soft keyboard for real estate. It
+  has three states:
+  1. **Collapsed pill** — a 44×44 FAB in the bottom-right corner with a
+     ⌨ glyph. Default state when reading output. Costs almost no screen
+     real estate; title header stays untouched.
+  2. **Expanded standalone** — user taps the FAB, key row slides up from
+     the bottom of the viewport. Used when navigating without typing
+     (e.g., arrowing through Claude's plan-mode picker).
+  3. **Expanded keyboard-attached** — soft keyboard opens, key row
+     auto-shows pinned to the top of the keyboard. Driven by
+     `window.visualViewport`. Always-on when typing — zero discovery
+     cost. This is the "iOS keyboard accessory" pattern used by
+     Termius / Blink.
+  State transitions: tap FAB toggles standalone; visualViewport.resize
+  arms keyboard-attached state and sets a `--kb-bottom` CSS variable.
+- **Viewport meta** — `interactive-widget=resizes-content` so the
+  keyboard resizes the layout viewport instead of scrolling the title
+  off-screen. Combined with `position: sticky; top: 0` on
+  `.session-header`, the title stays pinned across keyboard transitions.
+- **Touch focus** — each key button uses `ontouchstart` +
+  `e.preventDefault()` so taps don't steal focus from the terminal
+  iframe and don't toggle the OS keyboard.
+- **Testing** — extend `scripts/e2e.js` per phase. For each key, the
+  smoke test taps the button and asserts the corresponding `tmux send-keys`
+  invocation reached the pane (capture-pane diff, or a fake tmux shim).
+  `scripts/screenshot.js` should snapshot the bar in each of the three
+  states (collapsed, expanded, keyboard-attached).
+
+## Phase 0 — Baseline (shipped)
+
+What exists today:
+- `scroll-up` / `scroll-down` / `line-up` / `line-down` → tmux copy-mode + PageUp/Down/Up/Down
+- `scroll-exit` → sends `q` (only valid inside tmux copy-mode)
+- Touch overlay translates vertical swipes into scroll actions
+- Hold-to-repeat helper (`startHold` / `stopHold` in `index.html`)
+
+Limitations Phase 1+ fixes: ESC button only works in copy-mode; no Tab,
+arrows, or modifiers available to the running CLI.
+
+## Phase 1 — Essentials
+
+**Goal:** Claude is usable for the common loop (accept/reject prompts,
+autocomplete, history navigation, interrupt).
+
+**Keys:** `Esc`, `Tab`, `↑`, `↓`, `←`, `→`, `Ctrl+C`.
+
+**Server (`server.js`, extend `ALLOWED_ACTIONS`):**
+```js
+'key-esc':    (t) => execFile('tmux', ['send-keys', '-t', t, 'Escape']),
+'key-tab':    (t) => execFile('tmux', ['send-keys', '-t', t, 'Tab']),
+'key-up':     (t) => execFile('tmux', ['send-keys', '-t', t, 'Up']),
+'key-down':   (t) => execFile('tmux', ['send-keys', '-t', t, 'Down']),
+'key-left':   (t) => execFile('tmux', ['send-keys', '-t', t, 'Left']),
+'key-right':  (t) => execFile('tmux', ['send-keys', '-t', t, 'Right']),
+'key-ctrl-c': (t) => execFile('tmux', ['send-keys', '-t', t, 'C-c']),
+```
+
+**Client (`public/index.html` + `public/style.css`):**
+- Add `<div id="keybar" class="keybar">` inside `#session-view`,
+  containing two children: a `.keybar-fab` (collapsed-state pill) and a
+  `.keybar-row` (expanded key strip).
+- Three-state CSS:
+  - `.keybar` (no extra class) → only the FAB shows, fixed bottom-right,
+    44×44, semi-transparent over the terminal.
+  - `.keybar.expanded` → full-width strip pinned to viewport bottom; FAB
+    hidden.
+  - `.keybar.expanded.kb-open` → strip pinned to top of soft keyboard
+    via `bottom: var(--kb-bottom)`.
+- JS sets `--kb-bottom` from
+  `window.innerHeight - visualViewport.height - visualViewport.offsetTop`
+  on every `resize` and `scroll` event. When `(innerHeight − vv.height) > 100`,
+  add `.kb-open` and force `.expanded`. When the keyboard closes,
+  remove `.kb-open`; remove `.expanded` unless the user manually pinned it.
+- Update viewport meta to include `interactive-widget=resizes-content`.
+- Apply `position: sticky; top: env(safe-area-inset-top, 0)` to
+  `.session-header` so the title pins to the top of the *resized*
+  viewport when the keyboard slides up.
+- Buttons fire `sendAction('key-…')` from `ontouchstart`, calling
+  `e.preventDefault()` to avoid focus changes.
+- Reuse `startHold` / `stopHold` for the four arrow buttons so users can
+  hold to repeat (essential for scrolling through long history).
+- Replace existing header ESC (`scroll-exit`, which sends `q`) with
+  `key-esc` so it works outside copy-mode too. Keep `scroll-exit`
+  internally — it's still needed by the touch overlay.
+
+**Acceptance:**
+- Can navigate file/command pickers in Claude with arrow buttons.
+- Can dismiss permission prompts with Esc.
+- Can autocomplete `@` references with Tab.
+- Can interrupt a running response with Ctrl+C.
+- Title header stays visible when the soft keyboard opens.
+- Key bar auto-attaches to the keyboard top in `kb-open` state.
+- e2e smoke test passes for each new action; screenshots captured for
+  all three bar states.
+
+## Phase 2 — Modifiers and Mode Cycling
+
+**Goal:** Unlock the keys that need modifier state — most importantly
+Shift+Tab (cycles plan-mode / auto-accept) and the Esc-Esc rewind menu.
+
+**Keys:** `Shift+Tab`, `Shift+Enter`, `Ctrl+R`, `Ctrl+D`, `Ctrl+L`, `Esc Esc`.
+
+**Approach:** sticky-modifier toggles, not chord-press.
+- Add `Ctrl` and `Shift` buttons that toggle an "armed" state in JS.
+- When armed, the next regular key tap sends the chord variant
+  (`'C-' + key` or `'S-' + key`) via a single tmux send-keys call,
+  then disarms.
+- Double-tap a modifier to "lock" until tapped again (StickyKeys model).
+
+**Server:** factor the handler so it accepts a modifier + base key:
+```js
+'key-chord': (t, body) => {
+  const seq = body.seq; // e.g. "S-Tab", "C-r", "Escape Escape"
+  if (!/^[A-Za-z0-9\- ]+$/.test(seq)) return;
+  execFile('tmux', ['send-keys', '-t', t, ...seq.split(' ')]);
+},
+```
+Use a separate `POST /api/key/:session/:index` body endpoint for chords so
+the URL doesn't carry the sequence. Allowlist the *base* keys, not the
+modifier combinations.
+
+**Esc-Esc** is special — it needs two `Escape` keystrokes back-to-back.
+tmux `send-keys Escape Escape` handles this in one invocation, no JS
+timing needed.
+
+**Acceptance:**
+- Shift+Tab cycles modes in Claude.
+- Esc-Esc opens the rewind menu.
+- Ctrl+R initiates reverse history search (bash mode).
+- Visual indicator shows when a modifier is armed/locked.
+
+## Phase 3 — Text Editing Within the Prompt
+
+**Goal:** edit long prompts on mobile without rewriting from scratch.
+
+**Keys:** `Home` (Ctrl+A), `End` (Ctrl+E), `Delete` forward, `Ctrl+W`
+(delete word back), `Ctrl+U` (clear line), `Ctrl+K` (kill to end).
+
+**UI:** a secondary palette accessed via a "…" overflow button on the
+main key strip, or a horizontal scroll on the strip itself. These keys
+are used less often than Phase 1/2 keys — don't crowd the primary bar.
+
+**Server:** straight `ALLOWED_ACTIONS` entries (`C-a`, `C-e`, `C-w`,
+`C-u`, `C-k`, `DC`).
+
+**Acceptance:**
+- Can move cursor to start/end of a long prompt.
+- Can delete a word at a time with one tap.
+
+## Phase 4 — UX Polish
+
+Not a single feature — a list of issues that show up once Phase 1–3 are
+in real use. Items below marked **[shipped]** are done; **[backlog]**
+are queued for future passes.
+
+- **[shipped] `visualViewport` handling.** Parent-side listener wired in
+  `index.html`: tracks `vv.resize`/`vv.scroll`, computes
+  `innerHeight − vv.height − vv.offsetTop`, sets `--kb-bottom` CSS var,
+  toggles `.kb-open` class on the keybar.
+- **[shipped] Keyboard-tracking fallback (Mitigation 2).** When the
+  parent window blurs (iframe took focus → user about to type), schedule
+  a soft `kb-open` after `KB_FALLBACK_DELAY = 250ms` with
+  `KB_FALLBACK_HEIGHT = 320px`. If the real `visualViewport.resize`
+  fires first, it supersedes (and clears `dataset.kbFallback`). Parent
+  `focus` event reverses the fallback. Limited to session-view only.
+- **[backlog] Keyboard-tracking Mitigation 1 (iframe bootstrap).** Needs
+  `TTYD_CUSTOM_INDEX` env var to be set (currently unset in the systemd
+  unit, so `ttyd-touch.html` isn't being used). When activated, the
+  bootstrap would `postMessage` height changes from the iframe's own
+  visualViewport up to the parent — more accurate than Mitigation 2's
+  fixed-height guess. Decision deferred until Mitigation 2 is observed
+  in the wild.
+- **[backlog] Keyboard-tracking Mitigation 3 (manual pin-high toggle).**
+  Skipped for now — Mitigation 2 should cover most cases. Revisit if
+  user reports false negatives (keybar still hidden when keyboard up).
+- **[shipped] Haptic feedback.** `buzz()` helper calls
+  `navigator.vibrate(10)` — fires on every keybar pointerdown and on
+  FAB/close taps. No-op on iOS Safari (Apple gates `vibrate`). Native
+  on Android Chrome.
+- **[backlog] Hold-to-repeat tuning.** Already 80ms repeat (faster than
+  the original 150ms for scroll buttons). Revisit if arrow-through-long-picker
+  feels slow.
+- **[backlog] Customizable layout.** Let the user reorder / hide keys
+  via a settings drawer. Persist to `localStorage`.
+- **[backlog] Saved snippet macros.** "Type /plan", "Type /clear",
+  "Send a YOLO greeting" — same routing as keys, but send a literal
+  string via `tmux send-keys -l`. Useful for repetitive prompts.
+- **[backlog] Per-session preferences.** Different layouts for
+  `claude-hub` vs `gemini-hub` if their key needs diverge.
+
+## Open Questions
+
+- **When `visualViewport` fails us, what's the best UX fallback?**
+  Observed: FAB stays in the bottom-right corner (hidden behind the
+  keyboard) and the TUI stays full-height when the keyboard opens.
+  Options: (a) inject a bootstrap into the iframe and `postMessage` its
+  viewport up, (b) `focusin` heuristic with a fixed assumed keyboard
+  height, (c) manual user toggle. See Phase 4 mitigations.
+- Should the key bar be visible *only* when the soft keyboard is open,
+  or always? (Always — but slimmer when keyboard is closed.)
+- Conflict with the existing touch-overlay swipes for scrolling: do we
+  surface a "scroll mode" toggle, or trust users to swipe on the
+  terminal body and tap the key bar?
+- Do we want a "raw input" mode that bypasses tmux and writes directly
+  to the ttyd WebSocket? Lower latency, but reimplements key encoding
+  for every terminal. Probably not worth it — tmux is the right layer.
+
+## Non-goals
+
+- Replacing the OS soft keyboard. Not possible from a web app.
+- Supporting non-tmux terminals. The whole app assumes tmux.
+- Multi-touch chord input (e.g. two-finger tap = Esc). Cute but
+  discoverability is awful.

@@ -78,6 +78,28 @@ app.get('/api/hostname', (req, res) => {
   res.json({ hostname: os.hostname() });
 });
 
+// Dev live-reload: SSE endpoint + fs.watch on public/.
+// Any save to public/* fans out a "reload" event to every connected client.
+const reloadClients = new Set();
+app.get('/api/reload-events', (req, res) => {
+  res.setHeader('Content-Type', 'text/event-stream');
+  res.setHeader('Cache-Control', 'no-cache');
+  res.setHeader('Connection', 'keep-alive');
+  res.flushHeaders();
+  res.write('retry: 1000\n\n');
+  reloadClients.add(res);
+  req.on('close', () => reloadClients.delete(res));
+});
+
+let reloadTimer = null;
+fs.watch(path.join(__dirname, 'public'), (_eventType, filename) => {
+  if (!filename) return;
+  clearTimeout(reloadTimer);
+  reloadTimer = setTimeout(() => {
+    for (const c of reloadClients) c.write('data: reload\n\n');
+  }, 100);
+});
+
 app.get('/api/windows', async (req, res) => {
   const windows = await listWindows(SESSIONS);
   res.json(windows.filter(w => w.name !== SENTINEL_WINDOW));
@@ -167,6 +189,21 @@ const ALLOWED_ACTIONS = {
   'line-down': (target) => {
     execFile('tmux', ['send-keys', '-t', target, '-N', '3', 'Down']);
   },
+  // Phase 1: keys missing from mobile soft keyboards.
+  'key-esc':    (t) => execFile('tmux', ['send-keys', '-t', t, 'Escape']),
+  'key-tab':    (t) => execFile('tmux', ['send-keys', '-t', t, 'Tab']),
+  'key-up':     (t) => execFile('tmux', ['send-keys', '-t', t, 'Up']),
+  'key-down':   (t) => execFile('tmux', ['send-keys', '-t', t, 'Down']),
+  'key-left':   (t) => execFile('tmux', ['send-keys', '-t', t, 'Left']),
+  'key-right':  (t) => execFile('tmux', ['send-keys', '-t', t, 'Right']),
+  'key-ctrl-c': (t) => execFile('tmux', ['send-keys', '-t', t, 'C-c']),
+  // Phase 3: text-editing operations on the prompt.
+  'key-home':   (t) => execFile('tmux', ['send-keys', '-t', t, 'Home']),
+  'key-end':    (t) => execFile('tmux', ['send-keys', '-t', t, 'End']),
+  'key-del':    (t) => execFile('tmux', ['send-keys', '-t', t, 'DC']),
+  'key-ctrl-w': (t) => execFile('tmux', ['send-keys', '-t', t, 'C-w']),
+  'key-ctrl-u': (t) => execFile('tmux', ['send-keys', '-t', t, 'C-u']),
+  'key-ctrl-k': (t) => execFile('tmux', ['send-keys', '-t', t, 'C-k']),
 };
 
 app.post('/api/action/:session/:index/:action', (req, res) => {
@@ -182,6 +219,37 @@ app.post('/api/action/:session/:index/:action', (req, res) => {
     return res.status(400).json({ error: 'Invalid action' });
   }
   handler(`${session}:${index}`);
+  res.json({ ok: true });
+});
+
+// Phase 2: chord/sequence endpoint for modifier combos + multi-key sequences
+// (Shift+Tab, Ctrl+R, Escape Escape, etc.). Body: { seq: "..." }.
+// Tokens are space-separated; each token must match (C-|S-|M-)*Alnum so we
+// can't be tricked into shelling out arbitrary args to tmux.
+const KEY_TOKEN = /^([CSM]-)*[A-Za-z0-9]+$/;
+const MAX_SEQ_TOKENS = 8;
+app.post('/api/key/:session/:index', (req, res) => {
+  const { session, index } = req.params;
+  if (!validateSession(session)) {
+    return res.status(400).json({ error: 'Invalid session' });
+  }
+  if (!validateIndex(index)) {
+    return res.status(400).json({ error: 'Invalid index' });
+  }
+  const seq = req.body && req.body.seq;
+  if (typeof seq !== 'string' || seq.length === 0 || seq.length > 64) {
+    return res.status(400).json({ error: 'seq required (1..64 chars)' });
+  }
+  const tokens = seq.trim().split(/\s+/);
+  if (tokens.length === 0 || tokens.length > MAX_SEQ_TOKENS) {
+    return res.status(400).json({ error: 'seq token count out of range' });
+  }
+  for (const t of tokens) {
+    if (!KEY_TOKEN.test(t)) {
+      return res.status(400).json({ error: `invalid token: ${t}` });
+    }
+  }
+  execFile('tmux', ['send-keys', '-t', `${session}:${index}`, ...tokens]);
   res.json({ ok: true });
 });
 
