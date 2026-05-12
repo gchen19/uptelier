@@ -1,5 +1,32 @@
 // Touch-to-mouse-wheel translator for tmux in ttyd
 // Also prevents pull-to-refresh, pinch-zoom, and double-tap-zoom on mobile
+
+// Phase 4 Mitigation 1: keyboard-state reporter.
+// The parent dashboard's `visualViewport` doesn't fire reliably on iOS
+// Safari when focus is inside an iframe. The iframe's own visualViewport
+// does fire, so we report changes upstream via postMessage. The parent's
+// 'message' listener uses this as the authoritative kb-state signal.
+(function reportKbState() {
+  if (window.parent === window) return; // standalone, not in an iframe
+  var vv = window.visualViewport;
+  if (!vv || typeof window.parent.postMessage !== 'function') return;
+  function send() {
+    var gap = window.innerHeight - vv.height - vv.offsetTop;
+    var open = gap > 100;
+    try {
+      window.parent.postMessage({
+        type: 'claude-dash:kb',
+        open: open,
+        height: Math.max(0, gap),
+      }, '*');
+    } catch (_) {}
+  }
+  vv.addEventListener('resize', send);
+  vv.addEventListener('scroll', send);
+  // Initial report after layout settles.
+  setTimeout(send, 50);
+})();
+
 (function() {
   // Prevent pull-to-refresh: fix the page so it can't overscroll
   document.documentElement.style.cssText += 'position:fixed;overflow:hidden;width:100%;height:100%;overscroll-behavior:none;';

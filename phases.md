@@ -185,13 +185,15 @@ are queued for future passes.
   `KB_FALLBACK_HEIGHT = 320px`. If the real `visualViewport.resize`
   fires first, it supersedes (and clears `dataset.kbFallback`). Parent
   `focus` event reverses the fallback. Limited to session-view only.
-- **[backlog] Keyboard-tracking Mitigation 1 (iframe bootstrap).** Needs
-  `TTYD_CUSTOM_INDEX` env var to be set (currently unset in the systemd
-  unit, so `ttyd-touch.html` isn't being used). When activated, the
-  bootstrap would `postMessage` height changes from the iframe's own
-  visualViewport up to the parent — more accurate than Mitigation 2's
-  fixed-height guess. Decision deferred until Mitigation 2 is observed
-  in the wild.
+- **[shipped] Keyboard-tracking Mitigation 1 (iframe bootstrap).**
+  `touch-scroll.js` now reports the iframe's own
+  `visualViewport.{resize,scroll}` upstream as a `postMessage`
+  (`{ type: 'claude-dash:kb', open, height }`). The parent listens on
+  `window.message` (same-origin filter), clears any `kbFallback` flag,
+  and writes `--kb-bottom` directly. Authoritative — supersedes both
+  the parent's own vv listener and the blur fallback. Activated via
+  `TTYD_CUSTOM_INDEX=./ttyd-touch.html` in `.env`; the rebuilt
+  `ttyd-touch.html` is what spawned ttyd instances now serve.
 - **[backlog] Keyboard-tracking Mitigation 3 (manual pin-high toggle).**
   Skipped for now — Mitigation 2 should cover most cases. Revisit if
   user reports false negatives (keybar still hidden when keyboard up).

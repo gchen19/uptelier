@@ -522,6 +522,25 @@
       }
     });
 
+    // Phase 4 Mitigation 1: trust the iframe's own visualViewport, reported
+    // up via postMessage from touch-scroll.js. More reliable than the
+    // parent's vv on iOS Safari when focus lives inside the iframe.
+    // Authoritative signal — wins over blur-fallback and parent vv.
+    window.addEventListener('message', (e) => {
+      if (e.origin && e.origin !== window.location.origin) return;
+      const data = e.data;
+      if (!data || data.type !== 'claude-dash:kb') return;
+      clearTimeout(kbFallbackTimer);
+      delete keybar.dataset.kbFallback;
+      keybar.style.setProperty('--kb-bottom', `${Math.max(0, data.height || 0)}px`);
+      if (data.open) {
+        keybar.classList.add('kb-open', 'expanded');
+      } else {
+        keybar.classList.remove('kb-open');
+        if (!userPinned) keybar.classList.remove('expanded');
+      }
+    });
+
     // Phase 4: haptic feedback on key taps. navigator.vibrate is supported
     // on Android Chrome; iOS Safari is a no-op (Apple gates it). Safe to
     // call unconditionally.
