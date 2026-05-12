@@ -457,12 +457,70 @@
 
       function clearPending(commit) {
         if (!pending) return;
-        clearTimeout(pending.timer);
-        if (commit && !pending.fired) {
-          if (pending.kind === 'macro') sendMacro(pending.idx);
-          else if (pending.kind === 'close') toggleKeybar(false);
+        const p = pending;
+        clearTimeout(p.timer);
+        // Drag-state cleanup runs whether or not we commit — we never want
+        // to leave .picked-up or .drop-target-* lingering.
+        if (p.el) {
+          p.el.classList.remove('picked-up');
+          p.el.style.transform = '';
+        }
+        document.querySelectorAll('.drop-target-before, .drop-target-after')
+          .forEach((el) => el.classList.remove('drop-target-before', 'drop-target-after'));
+
+        if (commit) {
+          if (!p.fired) {
+            // Quick tap (long-press timer didn't fire).
+            if (p.kind === 'macro') sendMacro(p.idx);
+            else if (p.kind === 'close') toggleKeybar(false);
+          } else if (p.kind === 'macro') {
+            // Long-pressed a custom macro:
+            //   moved → reorder
+            //   didn't move → delete (the original long-press meaning)
+            if (p.draggedSinceFired) finalizeDrag(p);
+            else deleteCustomMacro(p.idx);
+          }
+          // p.fired && kind === 'close': openSettingsDrawer already ran in timer.
         }
         pending = null;
+      }
+
+      function handleDragMove(p, e) {
+        const dx = e.clientX - p.x;
+        p.el.style.transform = `translate3d(${dx}px, 0, 0) scale(1.05)`;
+        // Pick a drop target: a sibling custom macro under the pointer.
+        const row = document.getElementById('keybar-macros-row');
+        const others = [...row.querySelectorAll('[data-custom="1"]')].filter((el) => el !== p.el);
+        let target = null;
+        let before = null;
+        for (const el of others) {
+          const r = el.getBoundingClientRect();
+          if (e.clientX >= r.left && e.clientX <= r.right) {
+            target = el;
+            before = e.clientX < r.left + r.width / 2;
+            break;
+          }
+        }
+        others.forEach((el) => el.classList.remove('drop-target-before', 'drop-target-after'));
+        if (target) {
+          target.classList.add(before ? 'drop-target-before' : 'drop-target-after');
+        }
+        p.dropTarget = target;
+        p.dropBefore = before;
+      }
+
+      function finalizeDrag(p) {
+        if (!p.dropTarget) return; // released over nothing valid → no-op
+        const fromCustomIdx = p.idx - DEFAULT_MACROS.length;
+        const targetCustomIdx = parseInt(p.dropTarget.dataset.macroIdx, 10) - DEFAULT_MACROS.length;
+        if (fromCustomIdx === targetCustomIdx) return;
+        const moved = userMacros.splice(fromCustomIdx, 1)[0];
+        let insertAt = targetCustomIdx;
+        if (fromCustomIdx < targetCustomIdx) insertAt -= 1;
+        if (!p.dropBefore) insertAt += 1;
+        userMacros.splice(insertAt, 0, moved);
+        saveUserMacros(userMacros);
+        renderMacros();
       }
 
       wrapper.addEventListener('pointerdown', (e) => {
@@ -492,12 +550,20 @@
         if (el.dataset.macroIdx !== undefined) {
           const idx = parseInt(el.dataset.macroIdx, 10);
           if (el.dataset.custom === '1') {
-            // Defer: send on pointerup; if held LONG_PRESS_MS, delete instead.
-            pending = { idx, x: e.clientX, y: e.clientY, fired: false };
+            // Custom macros: tap = send, long-press = pickup. After pickup,
+            // drag to reorder, or release without moving to delete. The
+            // ordered branches all run from clearPending(commit=true).
+            pending = {
+              kind: 'macro', idx, el,
+              x: e.clientX, y: e.clientY,
+              fired: false, draggedSinceFired: false,
+              dropTarget: null, dropBefore: null,
+            };
             pending.timer = setTimeout(() => {
               if (!pending) return;
               pending.fired = true;
-              deleteCustomMacro(idx);
+              pending.el.classList.add('picked-up');
+              buzz(); // second haptic = "you've picked it up"
             }, LONG_PRESS_MS);
           } else {
             sendMacro(idx);
@@ -516,10 +582,18 @@
       });
       wrapper.addEventListener('pointermove', (e) => {
         if (!pending) return;
-        if (Math.abs(e.clientX - pending.x) > LONG_PRESS_MOVE
-            || Math.abs(e.clientY - pending.y) > LONG_PRESS_MOVE) {
-          clearPending(false);
+        if (!pending.fired) {
+          // Pre-long-press: significant movement cancels the gesture.
+          if (Math.abs(e.clientX - pending.x) > LONG_PRESS_MOVE
+              || Math.abs(e.clientY - pending.y) > LONG_PRESS_MOVE) {
+            clearPending(false);
+          }
+        } else if (pending.kind === 'macro') {
+          // Post-pickup: drag mode for custom macros.
+          pending.draggedSinceFired = true;
+          handleDragMove(pending, e);
         }
+        // close kind after fired: openSettingsDrawer already triggered; ignore moves.
       });
       wrapper.addEventListener('pointerup', () => {
         clearPending(true);

@@ -233,7 +233,21 @@ are queued for future passes.
   single grouped toggle ("arrows" hides all four). Modifiers, palette
   toggles (⋯ /), close (×), and the FAB itself are intentionally not
   hideable — they're access points. Reset button restores defaults.
-  Reorder not implemented; would need drag-and-drop, deferred.
+  Reorder of *defaults* not implemented (rare need); reorder of *custom
+  macros* is supported via drag-and-drop — see below.
+- **[shipped] Drag-and-drop reorder (custom macros).** Extends the same
+  long-press gesture used for delete: hold a custom macro for 700ms to
+  enter a "picked up" state (extra haptic + outer shadow + opacity); drag
+  to reorder; release without dragging to delete (original behavior
+  preserved). Reorder is constrained to the custom-macro segment of
+  row 4 — defaults and the `+` button can't be dragged or used as drop
+  targets. Visual feedback: `transform: translate3d()` on the picked-up
+  element follows the finger; an `inset` side-shadow on the sibling
+  under the pointer marks the drop position (left half → insert before,
+  right half → after). Order persists via the existing per-session
+  `claude-dash:macros:<session>` storage. Also fixed a latent bug
+  uncovered along the way: custom-macro pending struct didn't carry
+  `kind: 'macro'`, so tap-to-send silently no-op'd — re-firing now.
 - **[shipped] Saved snippet macros.** `POST /api/macro/:s/:i` body
   `{ text }` → `tmux send-keys -l text` (literal mode, no key-name
   interpretation). Length 1..200, rejects most C0 control chars (allows

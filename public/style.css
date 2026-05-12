@@ -452,10 +452,29 @@ html, body {
 }
 
 /* Custom (user-saved) macros — subtle green tint hints they're personal,
- * and they support long-press-to-delete. */
+ * and they support long-press: tap-on-release = delete, drag = reorder. */
 .key-macro-custom {
   background: rgba(34, 197, 94, 0.10);
   border-color: rgba(34, 197, 94, 0.45);
+}
+
+/* Drag-and-drop visuals. JS sets transform inline (translate3d + scale)
+ * so we can't put the lifted-scale here; opacity / shadow / z-index only. */
+.key-macro.picked-up {
+  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.6);
+  opacity: 0.92;
+  z-index: 10;
+  transition: none;
+}
+
+/* Drop-position indicator on a sibling: a colored vertical bar inside
+ * the target's edge. Uses inset shadow so it doesn't fight with picked-up's
+ * outer shadow. */
+.key-macro.drop-target-before {
+  box-shadow: inset 3px 0 0 var(--accent-hub);
+}
+.key-macro.drop-target-after {
+  box-shadow: inset -3px 0 0 var(--accent-hub);
 }
 
 /* "Add macro" button — green plus, narrower than text macros. */
