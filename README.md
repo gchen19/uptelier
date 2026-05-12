@@ -13,7 +13,9 @@ Built for accessing [Claude Code](https://docs.anthropic.com/en/docs/claude-code
 - **Kill sessions** — swipe left on a session card to reveal a kill button
 - **Touch scrolling** — swipe to scroll through terminal history (enters tmux copy-mode automatically, tap to exit)
 - **Mobile keybar** — floating bar exposes the keys mobile soft keyboards don't have: Esc, Tab, arrows, Ctrl/Shift modifiers, Esc², Home/End/Del, and the readline chords Claude/Gemini/Copilot TUIs rely on
-- **Keyboard-aware layout** — keybar auto-pins above the soft keyboard via `visualViewport`, with a `blur`/`focus` fallback for browsers where the signal isn't reliable; terminal auto-shrinks so the TUI prompt stays visible above the bar
+- **Snippet macros** — one-tap inserts of `/plan`, `/clear`, `/compact`, `/think`, plus custom snippets you save yourself (e.g. `think hard about ` as a prefix)
+- **Customizable layout** — settings drawer hides any keys you don't use; preferences save **per session** so claude/gemini/copilot can each have their own layout
+- **Keyboard-aware layout** — keybar auto-pins above the soft keyboard via the iframe's own `visualViewport` (reported up via `postMessage`), with parent-side `visualViewport` and `blur`/`focus` fallbacks; terminal auto-shrinks so the TUI prompt stays visible above the bar; manual "pin high" toggle as an escape hatch when auto-tracking misbehaves
 - **Haptic feedback** — each keybar tap vibrates briefly on Android (no-op on iOS)
 - **Mobile-optimized** — large touch targets, dark theme, pinch/zoom disabled
 - **Scroll buttons** — hold-to-repeat up/down buttons in the header as a fallback
@@ -29,6 +31,7 @@ Built for accessing [Claude Code](https://docs.anthropic.com/en/docs/claude-code
 │  ├── POST /api/terminal/:s/:i Spawn     │
 │  ├── POST /api/action/:s/:i/… Key/Scroll│
 │  ├── POST /api/key/:s/:i      Chord seq │
+│  ├── POST /api/macro/:s/:i    Literal   │
 │  ├── GET  /api/reload-events  Dev SSE   │
 │  └── /term/:port/*            Proxy ──────► ttyd (:7690+, localhost only)
 │                                         │     └── tmux attach-session
@@ -37,7 +40,8 @@ Built for accessing [Claude Code](https://docs.anthropic.com/en/docs/claude-code
 
 - Per-session ttyd instances are spawned on demand (ports 7690+) and proxied through the main server — single port exposure
 - Touch overlay on the dashboard intercepts swipe gestures and sends scroll commands via the tmux API
-- The keybar routes taps to either `/api/action/:s/:i/key-*` (single keys via `ALLOWED_ACTIONS`) or `/api/key/:s/:i` (chord sequences like `S-Tab`, `C-r`, `Escape Escape` — token-allowlisted)
+- The keybar routes taps to one of three endpoints: `/api/action/:s/:i/key-*` (single keys, allowlisted), `/api/key/:s/:i` (chord sequences like `S-Tab`, `C-r`, `Escape Escape` — token-allowlisted), or `/api/macro/:s/:i` (literal text via `tmux send-keys -l`, length-capped, control chars rejected)
+- The proxy injects `touch-scroll.js` into ttyd's HTML response at runtime — no build step, edits to the script apply on server restart
 - Tap passes through to the terminal iframe for keyboard input
 
 ## Requirements
@@ -182,17 +186,37 @@ A floating bar inside each session view exposes keys the OS soft keyboard doesn'
 
 ```
 Row 1: Esc | Tab | ↵ | Esc² | Ctrl | Shift
-Row 2: ↑ | ↓ | ← | → | ^C | ⋯ | ×
+Row 2: ↑ | ↓ | ← | → | ^C | ⋯ | / | ×
 Row 3 (⋯ toggles):  Home | End | Del | ⌃W | ⌃U | ⌃K
+Row 4 (/ toggles):  /plan | /clear | /compact | /think | think | + | …custom
 ```
 
 - **`Esc²`** sends two Escape keys back-to-back — Claude's conversation rewind menu
 - **`^C`** is `Ctrl+C` (orange to flag it)
 - **`Ctrl` / `Shift`** are sticky-key toggles: tap once to **arm** (applies to the next key, then disarms), tap twice to **lock** until tapped again. Combined with another key on the bar, they send the chord (e.g. `Shift` armed + `Tab` → `S-Tab` cycles plan mode in Claude)
-- **Arrows** have hold-to-repeat — useful for paging through pickers
+- **Arrows** have hold-to-repeat — useful for paging through pickers (initial 250ms, then 80ms per repeat)
 - **`⋯`** reveals the text-editing row (Home / End / Del / ⌃W del-word / ⌃U clear / ⌃K kill-to-eol)
-- **`×`** dismisses the bar back to the FAB
-- Modifier state, edit-palette state, and keyboard position are all reflected in the terminal's height — the iframe shrinks so the TUI prompt stays visible just above the bar
+- **`/`** reveals the macros row (see below); the edit and macros rows are mutually exclusive — opening one closes the other
+- **`×`** dismisses the bar back to the FAB. Long-press it to open the settings drawer.
+- Modifier state, palette state, and keyboard position are all reflected in the terminal's height — the iframe shrinks so the TUI prompt stays visible just above the bar
+
+### Snippet macros
+
+Tap a macro to drop its text on the prompt. **Nothing auto-submits** — you review what landed and then press `↵` yourself.
+
+- Defaults: `/plan`, `/clear`, `/compact`, `/think`, and a `think` prefix (`"think hard about "`) you can finish typing
+- Custom macros: tap the **`+`** at the end of the row → enter a label (≤14 chars) → enter the text (≤200 chars). Stored in `localStorage`; up to 10 per session.
+- Delete: **long-press** a custom macro (the green-tinted ones, 700ms) and confirm. Defaults can't be deleted.
+
+### Settings drawer (long-press `×`)
+
+A bottom-sheet drawer for tailoring the bar to your hub. Hidden keys vanish from the visible layout entirely (the underlying endpoint still works if you re-enable them later).
+
+- **Hideable:** Esc, Tab, ↵ Enter, Esc² (rewind), Arrows (grouped), ^C, Home/End/Del, ⌃W/⌃U/⌃K
+- **Not hideable:** Ctrl, Shift, ⋯, /, ×, FAB — these are access points; hiding them would brick the UI
+- **Keyboard tracking:** a single checkbox to manually pin the keybar above the keyboard (320 px floor on `--kb-bottom`). Use it as an escape hatch when auto-tracking misbehaves on your device.
+- **Per-session storage:** preferences save to `claude-dash:hidden-keys:<session>`, `claude-dash:macros:<session>`, `claude-dash:pin-height:<session>`. Each hub keeps its own layout.
+- **Reset to defaults** clears the current session's hide list back to "everything visible."
 
 ## Development
 
@@ -201,11 +225,13 @@ npm run screenshot     # capture iPhone-emulated PNGs of every keybar state → 
 npm run e2e            # smoke + key-endpoint assertions (Playwright)
 ```
 
-The e2e suite covers the UI (list view, swipe-to-delete, session view), every `key-*` endpoint, the chord-endpoint allowlist (including malicious-input rejection), and round-trips for `Ctrl+C` / `Ctrl+R` / `Ctrl+W` against a throwaway tmux window that's killed on exit.
+The e2e suite (41 assertions) covers the UI (list view, swipe-to-delete, session view), every `key-*` endpoint, the chord-endpoint allowlist (including malicious-input rejection), the macro endpoint (length + control-char rejection), and round-trips for `Ctrl+C` / `Ctrl+R` / `Ctrl+W` / `/plan-test-xyz` against a throwaway tmux window that's killed on exit.
 
 When the server is running, any save under `public/` is fanned out to connected browsers as an SSE event — they reload automatically. No bundler.
 
-The full design history — the four phases the keybar shipped in, what's currently in the Phase 4 backlog (iframe bootstrap, snippet macros, customizable layout, per-session prefs) — lives in [phases.md](phases.md).
+`touch-scroll.js` is injected into ttyd's HTML at runtime by the proxy (no build step). Edits apply on server restart.
+
+The full design history — the four phases the keybar shipped in (essentials → modifiers → editing → polish) and what shipped in the Phase 4 backlog (iframe bootstrap, snippet macros, custom user macros, settings drawer, per-session prefs, manual pin-high, hold-to-repeat tuning) — lives in [phases.md](phases.md).
 
 ## License
 
