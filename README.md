@@ -96,13 +96,12 @@ cd claude-dash
 npm run setup
 ```
 
-This installs dependencies, builds the custom ttyd page (with touch-scroll support), and installs a service for auto-start on login (LaunchAgent on macOS, systemd user service on Linux).
+This installs dependencies and installs a service for auto-start on login (LaunchAgent on macOS, systemd user service on Linux).
 
 Or step by step:
 
 ```bash
 npm install
-npm run build-ttyd
 bash scripts/install-service.sh  # auto-detects macOS vs Linux
 ```
 
@@ -163,7 +162,6 @@ Copy `.env.example` to `.env` and adjust as needed. All values have sensible def
 | `TMUX_SESSIONS` | `claude-hub,claude-yolo-hub,gemini-hub,copilot-hub` | Comma-separated tmux session names to monitor |
 | `TTYD_PORT_RANGE_START` | `7690` | First port for per-session ttyd instances |
 | `TTYD_FONT_SIZE` | `14` | Terminal font size (tune for your phone) |
-| `TTYD_CUSTOM_INDEX` | `./ttyd-touch.html` | Custom ttyd HTML with touch support |
 
 ## Mobile touch controls
 

@@ -30,9 +30,10 @@ const TTYD_PATH = process.env.TTYD_PATH || findBinary('ttyd');
 const SESSIONS = (process.env.TMUX_SESSIONS || 'claude-hub,claude-yolo-hub,gemini-hub,copilot-hub').split(',').map((s) => s.trim());
 const TTYD_PORT_START = parseInt(process.env.TTYD_PORT_RANGE_START || '7690', 10);
 const TTYD_FONT_SIZE = parseInt(process.env.TTYD_FONT_SIZE || '14', 10);
-const TTYD_CUSTOM_INDEX = process.env.TTYD_CUSTOM_INDEX
-  ? path.resolve(__dirname, process.env.TTYD_CUSTOM_INDEX)
-  : '';
+
+// Load touch-scroll.js once at startup; injected into ttyd HTML responses by the proxy.
+const TOUCH_SCROLL_JS = fs.readFileSync(path.join(__dirname, 'touch-scroll.js'), 'utf8');
+const TOUCH_SCROLL_SCRIPT = `<script>${TOUCH_SCROLL_JS}</script>`;
 
 function findBinary(name) {
   try {
@@ -47,16 +48,64 @@ const manager = new TtydManager({
   ttydPath: TTYD_PATH,
   portRangeStart: TTYD_PORT_START,
   fontSize: TTYD_FONT_SIZE,
-  customIndex: TTYD_CUSTOM_INDEX,
 });
 
 const bellWatcher = new BellWatcher(SESSIONS);
 bellWatcher.start();
 
-const proxy = httpProxy.createProxyServer({ ws: true });
+// selfHandleResponse lets us buffer/modify the ttyd HTML response before
+// forwarding it to the client. Non-HTML responses are passed through unchanged.
+const proxy = httpProxy.createProxyServer({ ws: true, selfHandleResponse: true });
 proxy.on('error', (err, req, res) => {
   console.error('Proxy error:', err.message);
   if (res.writeHead) res.writeHead(502).end('ttyd not ready');
+});
+
+// Intercept ttyd responses: inject touch-scroll.js into the root HTML page.
+// Everything else (xterm.js bundles, fonts, websocket upgrades, etc.) is
+// gated out by the Content-Type check and streamed through untouched.
+proxy.on('proxyRes', (proxyRes, req, res) => {
+  const contentType = proxyRes.headers['content-type'] || '';
+  const isHtml = contentType.toLowerCase().includes('text/html');
+
+  // Forward status + headers. We strip content-length on HTML because we're
+  // about to change the body length; node will fall back to chunked encoding.
+  const headers = Object.assign({}, proxyRes.headers);
+  if (isHtml) {
+    delete headers['content-length'];
+    delete headers['Content-Length'];
+  }
+  res.writeHead(proxyRes.statusCode, headers);
+
+  if (!isHtml) {
+    proxyRes.pipe(res);
+    return;
+  }
+
+  // ttyd serves its index uncompressed (verified) — no need to decompress.
+  // If a future ttyd version starts gzipping, we'd see content-encoding here;
+  // bail out and pipe through unchanged in that case to avoid corruption.
+  if (proxyRes.headers['content-encoding']) {
+    proxyRes.pipe(res);
+    return;
+  }
+
+  const chunks = [];
+  proxyRes.on('data', (chunk) => chunks.push(chunk));
+  proxyRes.on('end', () => {
+    let body = Buffer.concat(chunks).toString('utf8');
+    if (body.includes('</body>')) {
+      body = body.replace('</body>', TOUCH_SCROLL_SCRIPT + '</body>');
+    } else {
+      // Fallback: append at the end if no </body> tag is present.
+      body += TOUCH_SCROLL_SCRIPT;
+    }
+    res.end(body);
+  });
+  proxyRes.on('error', (err) => {
+    console.error('Proxy response error:', err.message);
+    res.end();
+  });
 });
 
 const app = express();

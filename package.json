@@ -7,10 +7,9 @@
     "start": "node server.js",
     "screenshot": "node scripts/screenshot.js",
     "e2e": "node scripts/e2e.js",
-    "build-ttyd": "bash scripts/build-ttyd-touch.sh",
     "install-launchagent": "bash scripts/install-launchagent.sh",
     "install-systemd": "bash scripts/install-systemd.sh",
-    "setup": "npm install && npm run build-ttyd && bash scripts/install-service.sh"
+    "setup": "npm install && bash scripts/install-service.sh"
   },
   "keywords": [],
   "author": "",
