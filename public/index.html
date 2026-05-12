@@ -326,6 +326,14 @@
           if (el) el.click();
           document.getElementById('terminal-frame').focus();
           setTimeout(() => { overlay.style.pointerEvents = ''; }, 300);
+          // Provisional kb-open: this tap is the most reliable user-action
+          // signal we get on iOS Safari. The iframe's focusin events are
+          // unreliable (xterm focuses its textarea synchronously during
+          // ttyd's init, before our injected listener attaches), and vv
+          // sometimes lies about open:false during the first keyboard
+          // slide-in. Acting here means the bar is up by the time the
+          // keyboard finishes animating, every time.
+          if (typeof triggerProvisionalKbOpen === 'function') triggerProvisionalKbOpen('tap');
         }
       }, { passive: true });
 
@@ -344,6 +352,13 @@
         currentSession = null;
         currentIndex = null;
       }
+
+      // Reset transient keybar state so next session opens clean.
+      const kb = document.getElementById('keybar');
+      kb.classList.remove('expanded', 'kb-open', 'show-edit', 'show-macros');
+      kb.style.setProperty('--kb-bottom', '0px');
+      delete kb.dataset.kbFallback;
+      userPinned = false;
 
       document.getElementById('session-view').classList.remove('active');
       document.getElementById('list-view').classList.add('active');
@@ -373,6 +388,9 @@
         userPinned = true;
       } else {
         keybar.classList.remove('expanded');
+        keybar.classList.remove('kb-open');
+        keybar.style.setProperty('--kb-bottom', '0px');
+        delete keybar.dataset.kbFallback;
         userPinned = false;
       }
       if (typeof buzz === 'function') buzz();
@@ -981,7 +999,7 @@
     // blur is a hint that the iframe just took focus → keyboard about to
     // open. Wait 250ms for the real signal; if it doesn't come, apply a
     // soft kb-open state with an assumed keyboard height.
-    const KB_FALLBACK_HEIGHT = 320;
+    const KB_FALLBACK_HEIGHT = 360;
     const KB_FALLBACK_DELAY = 250;
     let kbFallbackTimer = null;
 
@@ -1013,6 +1031,33 @@
     // up via postMessage from touch-scroll.js. More reliable than the
     // parent's vv on iOS Safari when focus lives inside the iframe.
     // Authoritative signal — wins over blur-fallback and parent vv.
+    // Provisional kb-open: applied from reliable user-action signals
+    // (touch-overlay tap, iframe focusin) before/while the real vv signal
+    // catches up. The `kind` argument is stored as the kbFallback marker
+    // so the suppression logic in the kb-message handler can recognize
+    // any fallback ('tap', 'focus', '1' from blur).
+    function triggerProvisionalKbOpen(kind) {
+      if (keybar.classList.contains('kb-open')
+          && parseFloat(getComputedStyle(keybar).getPropertyValue('--kb-bottom') || '0') >= KB_FALLBACK_HEIGHT) {
+        return; // already pinned at least as high as the floor
+      }
+      const effective = Math.max(KB_FALLBACK_HEIGHT, manualPinHeight);
+      keybar.style.setProperty('--kb-bottom', effective + 'px');
+      keybar.classList.add('kb-open', 'expanded');
+      keybar.dataset.kbFallback = kind || 'tap';
+      scheduleScrollHint();
+    }
+
+    function clearProvisionalKbOpen() {
+      if (!keybar.dataset.kbFallback) return;
+      delete keybar.dataset.kbFallback;
+      if (manualPinHeight === 0) {
+        keybar.classList.remove('kb-open');
+        keybar.style.setProperty('--kb-bottom', '0px');
+        if (!userPinned) keybar.classList.remove('expanded');
+      }
+    }
+
     window.addEventListener('message', (e) => {
       // Test affordance: scripts/screenshot.js disables this handler before
       // forcing keybar states it couldn't otherwise reach in headless mode.
@@ -1021,30 +1066,18 @@
       const data = e.data;
       if (!data) return;
 
-      // Phase 4 polish: iframe focusin/focusout from touch-scroll.js.
-      // On iOS Safari, vv.resize doesn't reliably fire on the first soft-
-      // keyboard appearance, so we'd never see open:true. focusin fires
-      // as soon as xterm focuses its helper textarea — apply a provisional
-      // kb-open right away with a conservative height; vv refines later.
+      // Iframe focusin/focusout — supplementary signal. On most browsers
+      // this works; on iOS Safari with xterm it's flaky because xterm
+      // auto-focuses its textarea synchronously during init, before our
+      // touch-scroll.js listener attaches. We treat focusin as just one
+      // more way to apply the same provisional fallback the touch-overlay
+      // also triggers, and focusout as a request to clear it.
       if (data.type === 'claude-dash:focus') {
-        if (keybar.classList.contains('kb-open')) return; // already open
-        const effective = Math.max(KB_FALLBACK_HEIGHT, manualPinHeight);
-        keybar.style.setProperty('--kb-bottom', effective + 'px');
-        keybar.classList.add('kb-open', 'expanded');
-        keybar.dataset.kbFallback = 'focus';
-        scheduleScrollHint();
+        triggerProvisionalKbOpen('focus');
         return;
       }
       if (data.type === 'claude-dash:blur') {
-        if (keybar.dataset.kbFallback === 'focus') {
-          delete keybar.dataset.kbFallback;
-          // Let normal kb messages (or their absence) drive state from here.
-          if (manualPinHeight === 0) {
-            keybar.classList.remove('kb-open');
-            keybar.style.setProperty('--kb-bottom', '0px');
-            if (!userPinned) keybar.classList.remove('expanded');
-          }
-        }
+        if (keybar.dataset.kbFallback === 'focus') clearProvisionalKbOpen();
         return;
       }
 
