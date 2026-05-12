@@ -451,6 +451,33 @@ html, body {
   color: white;
 }
 
+/* Custom (user-saved) macros — subtle green tint hints they're personal,
+ * and they support long-press-to-delete. */
+.key-macro-custom {
+  background: rgba(34, 197, 94, 0.10);
+  border-color: rgba(34, 197, 94, 0.45);
+}
+
+/* "Add macro" button — green plus, narrower than text macros. */
+.key-macro-add {
+  flex: 0 0 44px;
+  min-width: 44px;
+  font-size: 20px;
+  font-weight: 600;
+  color: var(--accent-copilot);
+}
+.key-macro-add:active {
+  background: var(--accent-copilot);
+  border-color: var(--accent-copilot);
+  color: white;
+}
+
+/* Wrap the macros row when the user adds enough custom macros to overflow. */
+.keybar-row-macros {
+  flex-wrap: wrap;
+  row-gap: 4px;
+}
+
 .keybar-close {
   font-size: 22px;
   color: var(--text-dim);

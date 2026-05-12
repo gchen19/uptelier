@@ -28,7 +28,15 @@ async function main() {
   // Disable the iframe→parent kb message handler in the parent. Otherwise
   // the iframe's own visualViewport (which reports open:false in headless)
   // would overwrite any keybar state we set up for screenshots.
-  await context.addInitScript(() => { window.__kbHandlerDisabled = true; });
+  // Also seed a couple of custom macros so the macros screenshot shows
+  // both defaults and the green-tinted custom ones.
+  await context.addInitScript(() => {
+    window.__kbHandlerDisabled = true;
+    localStorage.setItem('claude-dash:macros', JSON.stringify([
+      { label: '/whoami', text: '/whoami' },
+      { label: 'help', text: 'help me understand ' },
+    ]));
+  });
   const page = await context.newPage();
 
   page.on('pageerror', (err) => console.error('[pageerror]', err.message));

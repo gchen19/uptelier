@@ -221,11 +221,20 @@ are queued for future passes.
   `{ text }` → `tmux send-keys -l text` (literal mode, no key-name
   interpretation). Length 1..200, rejects most C0 control chars (allows
   `\t`/`\n`). Client: `/` toggle next to `⋯` on row 2; row 4 renders
-  a static `MACROS` array (`/plan`, `/clear`, `/compact`, `/think`,
-  `think hard about `). Macros don't auto-submit — user reviews and
-  presses ↵. Edit/macros palettes are mutually exclusive (toggling
-  one closes the other). Custom user macros via localStorage left
-  for a future pass.
+  `DEFAULT_MACROS` (`/plan`, `/clear`, `/compact`, `/think`, `think hard
+  about `). Macros don't auto-submit — user reviews and presses ↵.
+  Edit/macros palettes are mutually exclusive (toggling one closes the
+  other).
+- **[shipped] Custom user macros.** `localStorage` key
+  `claude-dash:macros` holds an array of `{ label, text }`. Rendered
+  after defaults in row 4, with a subtle green tint hinting they're
+  user-defined. A `+` button at the row end opens two `prompt()`
+  dialogs (label, text) to add. Long-pressing a custom macro for
+  700ms triggers a confirm() delete (pointer-move > 8px cancels, so
+  accidental drags don't trigger). Limits: 10 custom macros,
+  14-char labels, 200-char text. Validation matches the server
+  endpoint's. Row 4 has `flex-wrap` so adding many customs wraps to
+  a second line.
 - **[backlog] Per-session preferences.** Different layouts for
   `claude-hub` vs `gemini-hub` if their key needs diverge.
 

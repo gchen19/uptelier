@@ -430,13 +430,25 @@
     }
 
     // Keybar event delegation. All buttons visible (rows 1 & 2 always,
-    // row 3 toggled via ⋯). Fire on pointerdown for instant feedback;
-    // preventDefault keeps focus on the terminal iframe so the soft
-    // keyboard doesn't dismiss.
+    // row 3 toggled via ⋯, row 4 via /). Default behavior fires on
+    // pointerdown for instant feedback; preventDefault keeps focus on
+    // the terminal iframe so the soft keyboard doesn't dismiss.
+    // Custom macros are the exception: a 700ms hold triggers delete
+    // instead of send, so they need pointer-move + pointerup tracking.
     (function setupKeybarPointer() {
       const wrapper = document.querySelector('.keybar-rows');
       if (!wrapper) return;
       const ARROW_KEYS = new Set(['up', 'down', 'left', 'right']);
+      const LONG_PRESS_MS = 700;
+      const LONG_PRESS_MOVE = 8;
+      let pending = null;
+
+      function clearPending(commit) {
+        if (!pending) return;
+        clearTimeout(pending.timer);
+        if (commit && !pending.fired) sendMacro(pending.idx);
+        pending = null;
+      }
 
       wrapper.addEventListener('pointerdown', (e) => {
         if (e.pointerType === 'mouse' && e.button !== 0) return;
@@ -452,8 +464,23 @@
           togglePalette(el.dataset.toggle, el);
           return;
         }
+        if (el.dataset.macroAction === 'add') {
+          addCustomMacro();
+          return;
+        }
         if (el.dataset.macroIdx !== undefined) {
-          sendMacro(parseInt(el.dataset.macroIdx, 10));
+          const idx = parseInt(el.dataset.macroIdx, 10);
+          if (el.dataset.custom === '1') {
+            // Defer: send on pointerup; if held LONG_PRESS_MS, delete instead.
+            pending = { idx, x: e.clientX, y: e.clientY, fired: false };
+            pending.timer = setTimeout(() => {
+              if (!pending) return;
+              pending.fired = true;
+              deleteCustomMacro(idx);
+            }, LONG_PRESS_MS);
+          } else {
+            sendMacro(idx);
+          }
           return;
         }
         const mod = el.dataset.mod;
@@ -466,9 +493,25 @@
           pressKey(key);
         }
       });
-      wrapper.addEventListener('pointerup', stopHold);
-      wrapper.addEventListener('pointercancel', stopHold);
-      wrapper.addEventListener('pointerleave', stopHold);
+      wrapper.addEventListener('pointermove', (e) => {
+        if (!pending) return;
+        if (Math.abs(e.clientX - pending.x) > LONG_PRESS_MOVE
+            || Math.abs(e.clientY - pending.y) > LONG_PRESS_MOVE) {
+          clearPending(false);
+        }
+      });
+      wrapper.addEventListener('pointerup', () => {
+        clearPending(true);
+        stopHold();
+      });
+      wrapper.addEventListener('pointercancel', () => {
+        clearPending(false);
+        stopHold();
+      });
+      wrapper.addEventListener('pointerleave', () => {
+        clearPending(false);
+        stopHold();
+      });
     })();
 
     // Phase 3: text-editing palette toggle (row 3 visibility).
@@ -492,31 +535,101 @@
     // Macros: literal text snippets sent via /api/macro using
     // tmux send-keys -l. Tap a macro to drop its text on the prompt.
     // User reviews and submits with the ↵ key — macros don't auto-send.
-    const MACROS = [
+    //
+    // Layout = [...DEFAULT_MACROS, ...userMacros, +]. Custom macros come
+    // from localStorage and support long-press to delete. The + button
+    // prompts for label/text and appends to userMacros.
+    const DEFAULT_MACROS = [
       { label: '/plan',    text: '/plan' },
       { label: '/clear',   text: '/clear' },
       { label: '/compact', text: '/compact' },
       { label: '/think',   text: '/think' },
       { label: 'think',    text: 'think hard about ' },
     ];
+    const MACROS_LS_KEY = 'claude-dash:macros';
+    const MAX_USER_MACROS = 10;
+    const MAX_LABEL_LEN = 14;
+    const MAX_TEXT_LEN = 200;
 
-    (function renderMacros() {
+    function loadUserMacros() {
+      try {
+        const raw = localStorage.getItem(MACROS_LS_KEY);
+        if (!raw) return [];
+        const parsed = JSON.parse(raw);
+        if (!Array.isArray(parsed)) return [];
+        return parsed.filter((m) =>
+          m && typeof m.label === 'string' && typeof m.text === 'string'
+          && m.label.length > 0 && m.text.length > 0
+          && m.label.length <= MAX_LABEL_LEN && m.text.length <= MAX_TEXT_LEN,
+        );
+      } catch (_) { return []; }
+    }
+
+    function saveUserMacros(arr) {
+      try { localStorage.setItem(MACROS_LS_KEY, JSON.stringify(arr)); } catch (_) {}
+    }
+
+    let userMacros = loadUserMacros();
+
+    function getAllMacros() { return DEFAULT_MACROS.concat(userMacros); }
+
+    function renderMacros() {
       const row = document.getElementById('keybar-macros-row');
       if (!row) return;
-      row.innerHTML = MACROS.map((m, i) =>
-        `<button class="key key-macro" data-macro-idx="${i}" title="${escapeHtml(m.text)}">${escapeHtml(m.label)}</button>`,
-      ).join('');
-    })();
+      const all = getAllMacros();
+      const buttons = all.map((m, i) => {
+        const isCustom = i >= DEFAULT_MACROS.length;
+        const cls = 'key key-macro' + (isCustom ? ' key-macro-custom' : '');
+        const customAttr = isCustom ? ' data-custom="1"' : '';
+        const t = isCustom ? `${m.text} — long-press to delete` : m.text;
+        return `<button class="${cls}" data-macro-idx="${i}"${customAttr} title="${escapeHtml(t)}">${escapeHtml(m.label)}</button>`;
+      }).join('');
+      const addBtn = `<button class="key key-macro-add" data-macro-action="add" title="Add custom macro">+</button>`;
+      row.innerHTML = buttons + addBtn;
+    }
+    renderMacros();
 
     async function sendMacro(idx) {
       if (currentSession === null) return;
-      const m = MACROS[idx];
+      const m = getAllMacros()[idx];
       if (!m) return;
       await fetch(`/api/macro/${currentSession}/${currentIndex}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ text: m.text }),
       });
+    }
+
+    function addCustomMacro() {
+      if (userMacros.length >= MAX_USER_MACROS) {
+        alert(`Maximum ${MAX_USER_MACROS} custom macros. Delete one first.`);
+        return;
+      }
+      const label = (prompt(`Macro label (1-${MAX_LABEL_LEN} chars):`) || '').trim();
+      if (!label) return;
+      if (label.length > MAX_LABEL_LEN) {
+        alert(`Label too long (max ${MAX_LABEL_LEN} chars).`);
+        return;
+      }
+      const text = prompt(`Macro text (1-${MAX_TEXT_LEN} chars):`);
+      if (text == null || text.length === 0) return;
+      if (text.length > MAX_TEXT_LEN) {
+        alert(`Text too long (max ${MAX_TEXT_LEN} chars).`);
+        return;
+      }
+      userMacros.push({ label, text });
+      saveUserMacros(userMacros);
+      renderMacros();
+    }
+
+    function deleteCustomMacro(idx) {
+      const ci = idx - DEFAULT_MACROS.length;
+      if (ci < 0 || ci >= userMacros.length) return;
+      const m = userMacros[ci];
+      if (!confirm(`Delete macro "${m.label}"?`)) return;
+      userMacros.splice(ci, 1);
+      saveUserMacros(userMacros);
+      renderMacros();
     }
 
     // Phase 4 keyboard-tracking signal layering (declarations must precede
