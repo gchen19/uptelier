@@ -61,6 +61,15 @@ proxy.on('error', (err, req, res) => {
   if (res.writeHead) res.writeHead(502).end('ttyd not ready');
 });
 
+// Strip Accept-Encoding so ttyd serves uncompressed responses. Otherwise
+// real browsers (which always send Accept-Encoding) receive gzipped HTML
+// and the script-injection path below bails to pipe-through, leaving
+// touch-scroll.js absent from the iframe. Localhost link, so the cost
+// is trivial.
+proxy.on('proxyReq', (proxyReq) => {
+  proxyReq.removeHeader('accept-encoding');
+});
+
 // Intercept ttyd responses: inject touch-scroll.js into the root HTML page.
 // Everything else (xterm.js bundles, fonts, websocket upgrades, etc.) is
 // gated out by the Content-Type check and streamed through untouched.
