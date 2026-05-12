@@ -326,14 +326,6 @@
           if (el) el.click();
           document.getElementById('terminal-frame').focus();
           setTimeout(() => { overlay.style.pointerEvents = ''; }, 300);
-          // Provisional kb-open: this tap is the most reliable user-action
-          // signal we get on iOS Safari. The iframe's focusin events are
-          // unreliable (xterm focuses its textarea synchronously during
-          // ttyd's init, before our injected listener attaches), and vv
-          // sometimes lies about open:false during the first keyboard
-          // slide-in. Acting here means the bar is up by the time the
-          // keyboard finishes animating, every time.
-          if (typeof triggerProvisionalKbOpen === 'function') triggerProvisionalKbOpen('tap');
         }
       }, { passive: true });
 
@@ -951,6 +943,7 @@
     let iframeReporting = false;
     let iframeReportingTimer = null;
     let scrollHintTimer = null;
+    let focusoutClearTimer = null;
 
     function scheduleScrollHint() {
       // After kb-state changes, the terminal-wrapper height adjusts and
@@ -1066,18 +1059,32 @@
       const data = e.data;
       if (!data) return;
 
-      // Iframe focusin/focusout — supplementary signal. On most browsers
-      // this works; on iOS Safari with xterm it's flaky because xterm
-      // auto-focuses its textarea synchronously during init, before our
-      // touch-scroll.js listener attaches. We treat focusin as just one
-      // more way to apply the same provisional fallback the touch-overlay
-      // also triggers, and focusout as a request to clear it.
+      // Iframe focus state is unreliable on iOS as a "kb-about-to-open"
+      // signal (xterm focuses synchronously before our listener attaches;
+      // a single tap doesn't always re-focus). We only use these signals
+      // to recognize transient focus shifts inside the iframe — focusin
+      // cancels a pending focusout cleanup, focusout schedules one with
+      // a 100ms grace period.
       if (data.type === 'claude-dash:focus') {
-        triggerProvisionalKbOpen('focus');
+        clearTimeout(focusoutClearTimer);
         return;
       }
       if (data.type === 'claude-dash:blur') {
-        if (keybar.dataset.kbFallback === 'focus') clearProvisionalKbOpen();
+        clearTimeout(focusoutClearTimer);
+        focusoutClearTimer = setTimeout(() => {
+          if (keybar.dataset.kbFallback) clearProvisionalKbOpen();
+        }, 100);
+        return;
+      }
+      // Actual typing — the keyboard is definitely up. This is the only
+      // user-initiated signal that *correlates with keyboard appearance*
+      // on iOS Safari: tap doesn't (needs double-tap to open kb), focus
+      // doesn't (textarea pre-focused). First keydown after the keyboard
+      // appears triggers the fallback.
+      if (data.type === 'claude-dash:keydown') {
+        if (!keybar.classList.contains('kb-open')) {
+          triggerProvisionalKbOpen('keydown');
+        }
         return;
       }
 

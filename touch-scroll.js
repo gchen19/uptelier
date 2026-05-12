@@ -40,20 +40,20 @@
   });
 })();
 
-// Report iframe focus state to the parent. On iOS Safari the first soft-
-// keyboard appearance sometimes doesn't fire visualViewport.resize, so the
-// parent never gets a kb message and the keybar stays hidden. focusin is
-// far more reliable — it fires as soon as xterm focuses its helper
-// textarea, which happens whenever the user taps to type. The parent uses
-// this as a "keyboard about to open" hint and applies a provisional
-// kb-open while waiting for the real height from visualViewport.
+// Report focus state + keydowns to the parent. The parent uses keydown
+// as the authoritative "soft keyboard is open" signal — it fires only
+// when the user is actually typing, so there are no false positives
+// (unlike tap or focusin, which fire before the keyboard is up on iOS).
+// focusin/focusout are kept as supplementary signals for transient
+// focus-shift handling on the parent side.
 (function reportFocusState() {
   if (window.parent === window) return;
   function post(type) {
     try { window.parent.postMessage({ type: type }, '*'); } catch (_) {}
   }
-  document.addEventListener('focusin', function() { post('claude-dash:focus'); }, true);
+  document.addEventListener('focusin',  function() { post('claude-dash:focus'); }, true);
   document.addEventListener('focusout', function() { post('claude-dash:blur'); }, true);
+  document.addEventListener('keydown',  function() { post('claude-dash:keydown'); }, true);
 })();
 
 (function() {
