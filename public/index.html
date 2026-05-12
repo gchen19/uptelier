@@ -987,38 +987,18 @@
     })();
 
     // Phase 4: blur/focus fallback. Some browsers (iOS Safari with focused
-    // iframes; Gboard "voice"/"incognito" modes) don't reliably fire
-    // visualViewport.resize when the soft keyboard opens. Parent window
-    // blur is a hint that the iframe just took focus → keyboard about to
-    // open. Wait 250ms for the real signal; if it doesn't come, apply a
-    // soft kb-open state with an assumed keyboard height.
+    // Fallback height applied when no real signal has refined --kb-bottom yet.
+    // Covers most iPhone keyboards including QuickType strip; vv refines later.
     const KB_FALLBACK_HEIGHT = 400;
-    const KB_FALLBACK_DELAY = 250;
-    let kbFallbackTimer = null;
+    let kbFallbackTimer = null; // kept for compatibility with code that
+                                // clearTimeout()s it; nothing schedules it now.
 
-    window.addEventListener('blur', () => {
-      if (iframeReporting) return; // iframe will report directly
-      if (manualPinHeight > 0) return; // already manually pinned
-      const sv = document.getElementById('session-view');
-      if (!sv || !sv.classList.contains('active')) return;
-      clearTimeout(kbFallbackTimer);
-      kbFallbackTimer = setTimeout(() => {
-        if (keybar.classList.contains('kb-open')) return; // real signal won
-        keybar.classList.add('kb-open', 'expanded');
-        keybar.dataset.kbFallback = '1';
-        keybar.style.setProperty('--kb-bottom', KB_FALLBACK_HEIGHT + 'px');
-      }, KB_FALLBACK_DELAY);
-    });
-
-    window.addEventListener('focus', () => {
-      clearTimeout(kbFallbackTimer);
-      if (keybar.dataset.kbFallback) {
-        keybar.classList.remove('kb-open');
-        keybar.style.removeProperty('--kb-bottom');
-        delete keybar.dataset.kbFallback;
-        if (!userPinned) keybar.classList.remove('expanded');
-      }
-    });
+    // (Removed in commit after 448c86c) An older window.blur fallback used
+    // to schedule kb-open ~250ms after the parent lost focus to the iframe.
+    // That was the cause of the "single-tap erratic" behavior — every tap
+    // blurs the parent, every blur queued a fake kb-open with no actual
+    // keyboard. The iframe-side signals (keydown / term.onData / input /
+    // beforeinput from touch-scroll.js) have completely superseded it.
 
     // Phase 4 Mitigation 1: trust the iframe's own visualViewport, reported
     // up via postMessage from touch-scroll.js. More reliable than the
