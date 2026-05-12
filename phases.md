@@ -194,21 +194,44 @@ are queued for future passes.
   the parent's own vv listener and the blur fallback. Activated via
   `TTYD_CUSTOM_INDEX=./ttyd-touch.html` in `.env`; the rebuilt
   `ttyd-touch.html` is what spawned ttyd instances now serve.
-- **[shipped] focusin fallback (real-device fix).** Real-device
-  testing surfaced: on iOS Safari, the first soft-keyboard appearance
-  often doesn't fire `visualViewport.resize` in the iframe, so the
-  parent never sees `open: true` and the keybar stays hidden. Worse,
-  the iframe was sending `open: false` messages anyway (vv reports it
-  even while kb is actually opening), so any in-flight fallback got
-  clobbered. Fixed by adding a *focusin* path: `touch-scroll.js` posts
-  `claude-dash:focus` / `claude-dash:blur` when its document gains or
-  loses focus, and the parent treats focus as a strong "kb about to
-  open" signal — applies `kb-open` with the 320px floor and marks
-  `keybar.dataset.kbFallback = 'focus'`. While that flag is set,
-  `open: false` messages from vv are *suppressed*: the user-action
-  signal beats the unreliable vv reading. Cleared on `claude-dash:blur`
-  or when vv finally reports `open: true` with a real height (real
-  signal trumps fallback).
+- **[shipped] focusin fallback (real-device fix, later partially
+  superseded).** First real-device pass surfaced: on iOS Safari, the
+  first soft-keyboard appearance often doesn't fire
+  `visualViewport.resize` in the iframe, so the parent never sees
+  `open: true` and the keybar stays hidden. Worse, the iframe sends
+  `open: false` messages anyway (vv reports it even while kb is
+  actually opening), so any in-flight fallback got clobbered. Layered
+  fixes evolved over several iterations:
+  1. Added focusin/focusout postMessages from `touch-scroll.js`.
+     Treated focusin as "kb about to open." False positive: xterm
+     auto-focuses synchronously during init, so this fired before any
+     real keyboard.
+  2. Tried touch-overlay tap as the trigger. False positive: iOS needs
+     a *double* tap to open keyboard; single tap fired the bar too
+     early and disrupted the second tap's hit-test.
+  3. Switched to keystroke signals only — multiple DOM events
+     (`keydown`, `beforeinput`, `input`, `compositionend`) plus xterm's
+     `term.onData`, all feeding a single debounced
+     `claude-dash:keydown` postMessage. Parent applies provisional
+     kb-open + 400px floor + `dataset.kbFallback = 'keydown'`. Every
+     keystroke re-fires the trigger (self-healing if any one event got
+     dropped). The 'open:false' suppression while a fallback is set
+     keeps the bar up even when vv keeps lying.
+  4. Removed the parent-side `window.blur` fallback entirely — every
+     iframe focus blurred the parent, scheduled a fake kb-open with no
+     keyboard, caused the "single-tap erratic" complaint.
+
+  **Known limitation (real device):** On iOS Safari, the first ~1–3
+  characters can still lag before the bar appears and the prompt
+  visibly adjusts. Two reasons it's not fully solvable in JS:
+  (a) iOS may deliver the very first soft-keyboard keystrokes only
+  via opaque IME events that don't surface on `keydown` / `input` /
+  `beforeinput`; (b) once the bar IS applied, the chain iframe-resize
+  → xterm fit → WebSocket RESIZE to ttyd → tmux pane redraw →
+  WebSocket back → xterm display adds a real ~100–200 ms regardless of
+  signal speed. The escape hatch is the "Keep keybar pinned above
+  keyboard" toggle in the settings drawer — pins the bar at 400 px
+  from session entry, no signal needed.
 - **[shipped] Signal layering + scroll-to-bottom hint.** With three
   kb-state signals in play (iframe postMessage, parent vv, blur
   fallback), competing updates were causing transient prompt jitter
