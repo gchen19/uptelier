@@ -15,7 +15,7 @@
     var open = gap > 100;
     try {
       window.parent.postMessage({
-        type: 'claude-dash:kb',
+        type: 'hearthbay:kb',
         open: open,
         height: Math.max(0, gap),
       }, '*');
@@ -33,7 +33,7 @@
 (function acceptParentHints() {
   window.addEventListener('message', function(e) {
     if (e.origin && e.origin !== window.location.origin) return;
-    if (!e.data || e.data.type !== 'claude-dash:scroll-to-bottom') return;
+    if (!e.data || e.data.type !== 'hearthbay:scroll-to-bottom') return;
     if (window.term && typeof window.term.scrollToBottom === 'function') {
       try { window.term.scrollToBottom(); } catch (_) {}
     }
@@ -50,15 +50,15 @@
 //   1. xterm's term.onData — fires for every key xterm processes,
 //      including the iOS quirky cases where DOM keydown is swallowed.
 //   2. DOM keydown — caught in capture phase as a fallback.
-// Both fire claude-dash:keydown; the parent dedupes via an internal
+// Both fire hearthbay:keydown; the parent dedupes via an internal
 // guard. focusin/focusout remain for transient-focus-shift handling.
 (function reportFocusState() {
   if (window.parent === window) return;
   function post(type) {
     try { window.parent.postMessage({ type: type }, '*'); } catch (_) {}
   }
-  document.addEventListener('focusin',  function() { post('claude-dash:focus'); }, true);
-  document.addEventListener('focusout', function() { post('claude-dash:blur'); }, true);
+  document.addEventListener('focusin',  function() { post('hearthbay:focus'); }, true);
+  document.addEventListener('focusout', function() { post('hearthbay:blur'); }, true);
 
   // Lightly-debounced keystroke notifier — multiple DOM events fire per
   // keystroke (keydown + beforeinput + input + compositionend on iOS),
@@ -68,7 +68,7 @@
     var now = Date.now();
     if (now - lastPostAt < 40) return;
     lastPostAt = now;
-    post('claude-dash:keydown');
+    post('hearthbay:keydown');
   }
   // iOS Safari soft keyboards reliably fire `input` and `beforeinput`
   // even when DOM keydown is swallowed. Capture-phase listeners ensure

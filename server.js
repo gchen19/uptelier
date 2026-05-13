@@ -27,7 +27,7 @@ if (fs.existsSync(envPath)) {
 }
 
 // Config from env with defaults
-const PORT = parseInt(process.env.CLAUDE_DASH_PORT || '7682', 10);
+const PORT = parseInt(process.env.HEARTHBAY_PORT || '7682', 10);
 const TTYD_PATH = process.env.TTYD_PATH || findBinary('ttyd');
 const SESSIONS = (process.env.TMUX_SESSIONS || 'claude-hub,claude-yolo-hub,gemini-hub,copilot-hub').split(',').map((s) => s.trim());
 const TTYD_PORT_START = parseInt(process.env.TTYD_PORT_RANGE_START || '7690', 10);
@@ -35,7 +35,7 @@ const TTYD_FONT_SIZE = parseInt(process.env.TTYD_FONT_SIZE || '14', 10);
 
 // Image upload config. Defaults match image-upload.md spec.
 const UPLOAD_DIR = process.env.UPLOAD_DIR
-  || path.join(os.homedir(), '.claude-dash', 'uploads');
+  || path.join(os.homedir(), '.hearthbay', 'uploads');
 const UPLOAD_MAX_BYTES = parseInt(process.env.UPLOAD_MAX_BYTES || '10485760', 10);
 const UPLOAD_RETENTION_DAYS = parseInt(process.env.UPLOAD_RETENTION_DAYS || '7', 10);
 const UPLOAD_ALLOWED_TYPES = (
@@ -54,7 +54,7 @@ const MIME_TO_EXT = {
   'image/heif': 'heif',
 };
 
-// Ensure UPLOAD_DIR exists at startup. Recursive so the parent .claude-dash dir
+// Ensure UPLOAD_DIR exists at startup. Recursive so the parent .hearthbay dir
 // is created too. Failure is logged but non-fatal: the rest of the dashboard
 // (terminals, keybar, bell alerts) keeps working; the upload endpoint returns
 // 503 until the dir is writable.
@@ -67,7 +67,7 @@ try {
 }
 
 // Multer storage points directly at UPLOAD_DIR (not /tmp) to avoid EXDEV when
-// /tmp is tmpfs and ~/.claude-dash is on disk. Keeps the entire write on one
+// /tmp is tmpfs and ~/.hearthbay is on disk. Keeps the entire write on one
 // filesystem — see image-upload.md "Storage path".
 const uploadStorage = multer.diskStorage({
   destination: (req, file, cb) => cb(null, UPLOAD_DIR),
@@ -524,7 +524,7 @@ server.on('upgrade', (req, socket, head) => {
 });
 
 server.listen(PORT, '0.0.0.0', () => {
-  console.log(`claude-dash running on http://localhost:${PORT}`);
+  console.log(`hearthbay running on http://localhost:${PORT}`);
   console.log(`Monitoring sessions: ${SESSIONS.join(', ')}`);
   console.log(`ttyd: ${TTYD_PATH}`);
   if (uploadsEnabled) {

@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Smoke test for claude-dash. Verifies: list renders, hostname is loaded,
+// Smoke test for hearthbay. Verifies: list renders, hostname is loaded,
 // swipe-to-delete reveals the Kill button, session view opens with a
 // terminal iframe whose src points at the proxied ttyd endpoint.
 //

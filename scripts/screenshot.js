@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Capture mobile-emulated screenshots of claude-dash for visual review.
+// Capture mobile-emulated screenshots of hearthbay for visual review.
 //
 // Usage:
 //   node scripts/screenshot.js                 # http://localhost:7682, iPhone 14 Pro
@@ -32,7 +32,7 @@ async function main() {
   // both defaults and the green-tinted custom ones.
   await context.addInitScript(() => {
     window.__kbHandlerDisabled = true;
-    localStorage.setItem('claude-dash:macros', JSON.stringify([
+    localStorage.setItem('hearthbay:macros', JSON.stringify([
       { label: '/whoami', text: '/whoami' },
       { label: 'help', text: 'help me understand ' },
     ]));

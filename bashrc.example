@@ -18,7 +18,7 @@ claude() {
   fi
 
   # Start dashboard if not running
-  pgrep -f "claude-dash/server.js" > /dev/null 2>&1 || dash-start
+  pgrep -f "hearthbay/server.js" > /dev/null 2>&1 || hearth-start
 
   local dir_name=$(basename "$PWD")
   local session="claude-hub"
@@ -52,7 +52,7 @@ claude-yolo() {
   fi
 
   # Start dashboard if not running
-  pgrep -f "claude-dash/server.js" > /dev/null 2>&1 || dash-start
+  pgrep -f "hearthbay/server.js" > /dev/null 2>&1 || hearth-start
 
   local dir_name=$(basename "$PWD")
   local session="claude-yolo-hub"
@@ -191,14 +191,14 @@ ai-code-ls() {
   copilot-ls
 }
 
-# --- Claude Dash controls ---
+# --- Hearthbay controls ---
 # macOS:
-dash-start() { launchctl load ~/Library/LaunchAgents/com.claude-dash.plist 2>/dev/null && echo "claude-dash started on port 7682"; }
-dash-stop() { launchctl unload ~/Library/LaunchAgents/com.claude-dash.plist 2>/dev/null && echo "claude-dash stopped"; }
-dash-restart() { dash-stop; sleep 1; dash-start; }
+hearth-start() { launchctl load ~/Library/LaunchAgents/com.hearthbay.plist 2>/dev/null && echo "hearthbay started on port 7682"; }
+hearth-stop() { launchctl unload ~/Library/LaunchAgents/com.hearthbay.plist 2>/dev/null && echo "hearthbay stopped"; }
+hearth-restart() { hearth-stop; sleep 1; hearth-start; }
 
 # Linux (uncomment and remove macOS lines above):
-# dash-start() { systemctl --user start claude-dash && echo "claude-dash started on port 7682"; }
-# dash-stop() { systemctl --user stop claude-dash && echo "claude-dash stopped"; }
-# dash-restart() { systemctl --user restart claude-dash && echo "claude-dash restarted"; }
-# dash-logs() { journalctl --user -u claude-dash -f; }
+# hearth-start() { systemctl --user start hearthbay && echo "hearthbay started on port 7682"; }
+# hearth-stop() { systemctl --user stop hearthbay && echo "hearthbay stopped"; }
+# hearth-restart() { systemctl --user restart hearthbay && echo "hearthbay restarted"; }
+# hearth-logs() { journalctl --user -u hearthbay -f; }

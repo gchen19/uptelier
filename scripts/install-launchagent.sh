@@ -1,12 +1,12 @@
 #!/bin/bash
-# Generates and installs the claude-dash LaunchAgent plist.
+# Generates and installs the hearthbay LaunchAgent plist.
 # Run this after cloning the repo to set up auto-start on login.
 
 set -e
 
 NODE_PATH=$(which node)
 SCRIPT_DIR=$(cd "$(dirname "$0")/.." && pwd)
-PLIST_DEST="$HOME/Library/LaunchAgents/com.claude-dash.plist"
+PLIST_DEST="$HOME/Library/LaunchAgents/com.hearthbay.plist"
 
 cat > "$PLIST_DEST" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -14,7 +14,7 @@ cat > "$PLIST_DEST" <<EOF
 <plist version="1.0">
 <dict>
     <key>Label</key>
-    <string>com.claude-dash</string>
+    <string>com.hearthbay</string>
     <key>ProgramArguments</key>
     <array>
         <string>${NODE_PATH}</string>
@@ -32,9 +32,9 @@ cat > "$PLIST_DEST" <<EOF
         <string>/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin</string>
     </dict>
     <key>StandardOutPath</key>
-    <string>/tmp/claude-dash.log</string>
+    <string>/tmp/hearthbay.log</string>
     <key>StandardErrorPath</key>
-    <string>/tmp/claude-dash.err</string>
+    <string>/tmp/hearthbay.err</string>
 </dict>
 </plist>
 EOF

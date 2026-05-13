@@ -1,8 +1,14 @@
-# claude-dash
+# Hearthbay
 
-Mobile-friendly web dashboard for managing Claude Code tmux sessions. Monitor multiple sessions, see bell alerts, and respond from your phone.
+*A bay for tending many hearths.*
 
-Built for accessing [Claude Code](https://docs.anthropic.com/en/docs/claude-code) tmux sessions remotely over [Tailscale](https://tailscale.com/).
+Hearthbay is a self-hosted dashboard for observing and reaching into multiple concurrent AI coding sessions running in tmux. One operator, many active fires — [Claude Code](https://docs.anthropic.com/en/docs/claude-code), [Gemini CLI](https://github.com/google-gemini/gemini-cli), [GitHub Copilot CLI](https://github.com/github/gh-copilot), and others working in parallel, all visible from one place, accessible from anywhere over your network (via [Tailscale](https://tailscale.com/)).
+
+## The name
+
+In a smithy, a hearth is a single fire-containing work area — focused, hot, productive. A master smith working a busy shop doesn't stand at one hearth; they walk a *bay*, the operational space from which several hearths can be tended at once. Each session you start is a hearth. Hearthbay is where you stand to watch them.
+
+The name also signals what Hearthbay is not: it's not an AI assistant, not affiliated with any model provider, not trying to be the fire itself. It's the operator's position — observation and intervention, nothing more.
 
 ## Features
 
@@ -97,8 +103,8 @@ Both devices must be signed into the same Tailscale account. No port forwarding,
 ## Setup
 
 ```bash
-git clone git@github.com:gchen19/claude-dash.git
-cd claude-dash
+git clone git@github.com:gchen19/hearthbay.git
+cd hearthbay
 npm run setup
 ```
 
@@ -115,27 +121,27 @@ bash scripts/install-service.sh  # auto-detects macOS vs Linux
 
 **macOS:**
 ```bash
-launchctl load ~/Library/LaunchAgents/com.claude-dash.plist
+launchctl load ~/Library/LaunchAgents/com.hearthbay.plist
 ```
 
 **Linux:**
 ```bash
-systemctl --user start claude-dash
+systemctl --user start hearthbay
 ```
 
 ## Usage
 
 ```bash
-dash-start    # start the dashboard
-dash-stop     # stop it
-dash-restart  # restart
+hearth-start    # start the dashboard
+hearth-stop     # stop it
+hearth-restart  # restart
 ```
 
 Then open `http://localhost:7682` (or your Tailscale IP from a phone).
 
 ### Bash helpers
 
-See [`bashrc.example`](bashrc.example) for a complete set of shell functions that wrap `claude`, `gemini`, and `copilot` to run inside tmux hub sessions, with `dash-start`/`dash-stop`/`dash-restart` helpers for both macOS and Linux. Copy what you need into your `~/.bashrc`.
+See [`bashrc.example`](bashrc.example) for a complete set of shell functions that wrap `claude`, `gemini`, and `copilot` to run inside tmux hub sessions, with `hearth-start`/`hearth-stop`/`hearth-restart` helpers for both macOS and Linux. Copy what you need into your `~/.bashrc`.
 
 ## Bell alerts
 
@@ -155,7 +161,7 @@ Or manually add to `~/.claude.json`:
 
 No restart needed — running Claude sessions pick this up immediately.
 
-**How it works:** On headless Linux servers, tmux doesn't track bell flags without an attached client. claude-dash automatically creates a hidden sentinel tmux session (grouped with each monitored session) and attaches a background client to it. This ensures `window_bell_flag` is set on all real windows when a bell fires.
+**How it works:** On headless Linux servers, tmux doesn't track bell flags without an attached client. Hearthbay automatically creates a hidden sentinel tmux session (grouped with each monitored session) and attaches a background client to it. This ensures `window_bell_flag` is set on all real windows when a bell fires.
 
 ## Configuration
 
@@ -163,12 +169,12 @@ Copy `.env.example` to `.env` and adjust as needed. All values have sensible def
 
 | Variable | Default | Description |
 |---|---|---|
-| `CLAUDE_DASH_PORT` | `7682` | Dashboard server port |
+| `HEARTHBAY_PORT` | `7682` | Dashboard server port |
 | `TTYD_PATH` | auto-detected | Path to ttyd binary |
 | `TMUX_SESSIONS` | `claude-hub,claude-yolo-hub,gemini-hub,copilot-hub` | Comma-separated tmux session names to monitor |
 | `TTYD_PORT_RANGE_START` | `7690` | First port for per-session ttyd instances |
 | `TTYD_FONT_SIZE` | `14` | Terminal font size (tune for your phone) |
-| `UPLOAD_DIR` | `~/.claude-dash/uploads` | Where uploaded images are written |
+| `UPLOAD_DIR` | `~/.hearthbay/uploads` | Where uploaded images are written |
 | `UPLOAD_MAX_BYTES` | `10485760` (10 MB) | Reject larger uploads with `413` |
 | `UPLOAD_RETENTION_DAYS` | `7` | Files older than this are swept on startup and every 6h |
 | `UPLOAD_ALLOWED_TYPES` | `image/png,image/jpeg,image/webp,image/gif,image/heic,image/heif` | MIME allowlist (others get `415`) |
@@ -217,7 +223,7 @@ Tap a macro to drop its text on the prompt. **Nothing auto-submits** — you rev
 
 ### Image upload (📎)
 
-Tap **📎** in the keybar (row 2, next to `/`) to open the native file picker — on iOS and Android this includes a "Take photo" entry alongside the gallery. After selecting/capturing, the dashboard uploads the file to the server (`~/.claude-dash/uploads/<timestamp>-<hex>.<ext>` by default), then drops the **absolute path followed by a space** into the active pane via `tmux send-keys -l` (literal mode — no key interpretation, so a malicious filename can't inject `Enter` or `C-c`). Nothing auto-submits; you finish typing surrounding text and press `↵` yourself.
+Tap **📎** in the keybar (row 2, next to `/`) to open the native file picker — on iOS and Android this includes a "Take photo" entry alongside the gallery. After selecting/capturing, the dashboard uploads the file to the server (`~/.hearthbay/uploads/<timestamp>-<hex>.<ext>` by default), then drops the **absolute path followed by a space** into the active pane via `tmux send-keys -l` (literal mode — no key interpretation, so a malicious filename can't inject `Enter` or `C-c`). Nothing auto-submits; you finish typing surrounding text and press `↵` yourself.
 
 A toast at the top of the screen shows the uploaded path; **tap the toast to copy it** to the clipboard. Failures (size, MIME, disk) surface in the same place.
 
@@ -232,7 +238,7 @@ A bottom-sheet drawer for tailoring the bar to your hub. Hidden keys vanish from
 - **Hideable:** Esc, Tab, ↵ Enter, Esc² (rewind), Arrows (grouped), ^C, Home/End/Del, ⌃W/⌃U/⌃K
 - **Not hideable:** Ctrl, Shift, ⋯, /, ×, FAB — these are access points; hiding them would brick the UI
 - **Keyboard tracking:** a single checkbox to manually pin the keybar above the keyboard (320 px floor on `--kb-bottom`). Use it as an escape hatch when auto-tracking misbehaves on your device.
-- **Per-session storage:** preferences save to `claude-dash:hidden-keys:<session>`, `claude-dash:macros:<session>`, `claude-dash:pin-height:<session>`. Each hub keeps its own layout.
+- **Per-session storage:** preferences save to `hearthbay:hidden-keys:<session>`, `hearthbay:macros:<session>`, `hearthbay:pin-height:<session>`. Each hub keeps its own layout.
 - **Reset to defaults** clears the current session's hide list back to "everything visible."
 
 ## Development

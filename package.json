@@ -1,7 +1,7 @@
 {
-  "name": "claude-dash",
+  "name": "hearthbay",
   "version": "1.0.0",
-  "description": "Mobile-friendly web dashboard for managing Claude Code tmux sessions",
+  "description": "Self-hosted dashboard for tending multiple AI coding sessions in tmux",
   "main": "server.js",
   "scripts": {
     "start": "node server.js",

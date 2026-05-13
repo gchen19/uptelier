@@ -5,7 +5,7 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
-  <title>Claude Sessions</title>
+  <title>Hearthbay</title>
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -13,7 +13,7 @@
   <!-- List View -->
   <div id="list-view" class="view active">
     <div class="header">
-      <h1>Claude Sessions</h1>
+      <h1>Hearthbay</h1>
       <div class="header-actions">
         <button class="btn-header" onclick="createSession('claude-hub')" title="New session">+</button>
         <button class="btn-header" onclick="refresh()" title="Refresh">&#8635;</button>
@@ -90,6 +90,26 @@
   </div>
 
   <script>
+    // One-time localStorage migration: project renamed from claude-dash → hearthbay.
+    // Copy old keys to new prefix the first time the new build loads, so saved
+    // macros / hidden-keys / pin-height carry over.
+    (function migrateLegacyStorage() {
+      try {
+        const old = [];
+        for (let i = 0; i < localStorage.length; i++) {
+          const k = localStorage.key(i);
+          if (k && k.startsWith('claude-dash:')) old.push(k);
+        }
+        for (const k of old) {
+          const newK = 'hearthbay:' + k.slice('claude-dash:'.length);
+          if (localStorage.getItem(newK) == null) {
+            localStorage.setItem(newK, localStorage.getItem(k));
+          }
+          localStorage.removeItem(k);
+        }
+      } catch (_) {}
+    })();
+
     let pollTimer = null;
     let currentSession = null;
     let currentIndex = null;
@@ -103,7 +123,7 @@
       const container = document.getElementById('window-list');
 
       if (windows.length === 0) {
-        container.innerHTML = '<div class="empty-state">No active Claude sessions.<br>Start one with <code>claude</code> in your terminal.</div>';
+        container.innerHTML = '<div class="empty-state">No active sessions.<br>Start one with <code>claude</code>, <code>gemini</code>, or <code>copilot</code> in your terminal.</div>';
         return;
       }
 
@@ -365,7 +385,7 @@
       .then(r => r.json())
       .then(data => {
         if (data.hostname) {
-          document.title = data.hostname + ' - Claude Sessions';
+          document.title = data.hostname + ' — Hearthbay';
           document.querySelector('#list-view .header h1').textContent = data.hostname;
         }
       })
@@ -661,12 +681,12 @@
       { label: '/think',   text: '/think' },
       { label: 'think',    text: 'think hard about ' },
     ];
-    const MACROS_LS_KEY = 'claude-dash:macros';
+    const MACROS_LS_KEY = 'hearthbay:macros';
     const MAX_USER_MACROS = 10;
     const MAX_LABEL_LEN = 14;
     const MAX_TEXT_LEN = 200;
 
-    // Per-session storage: key is "claude-dash:macros:<session>" once a
+    // Per-session storage: key is "hearthbay:macros:<session>" once a
     // session is active. Reading falls back to the legacy global key so
     // existing customizations survive the upgrade; writes always go to
     // the per-session key. Users get fresh defaults per hub session and
@@ -752,7 +772,7 @@
     // Per-key visibility settings (Phase 4 backlog: customizable layout).
     // Hidden keys are persisted to localStorage and applied via .key-hidden.
     // Arrows collapse to a single toggle ("arrows") that hides all four.
-    const HIDDEN_LS_KEY = 'claude-dash:hidden-keys';
+    const HIDDEN_LS_KEY = 'hearthbay:hidden-keys';
     function hiddenKeysStorageKey() {
       return currentSession ? `${HIDDEN_LS_KEY}:${currentSession}` : null;
     }
@@ -804,7 +824,7 @@
     // floor for --kb-bottom: max(measured, manualPinHeight). When the auto
     // signal reads 0 but the keyboard is actually open (no signals fire),
     // the floor keeps the bar pinned at a conservative height.
-    const PIN_LS_KEY = 'claude-dash:pin-height';
+    const PIN_LS_KEY = 'hearthbay:pin-height';
     const PIN_DEFAULT_HEIGHT = 320;
     function pinStorageKey() {
       return currentSession ? `${PIN_LS_KEY}:${currentSession}` : null;
@@ -1085,7 +1105,7 @@
         if (iframe && iframe.contentWindow) {
           try {
             iframe.contentWindow.postMessage(
-              { type: 'claude-dash:scroll-to-bottom' },
+              { type: 'hearthbay:scroll-to-bottom' },
               window.location.origin,
             );
           } catch (_) {}
@@ -1198,11 +1218,11 @@
       // to recognize transient focus shifts inside the iframe — focusin
       // cancels a pending focusout cleanup, focusout schedules one with
       // a 100ms grace period.
-      if (data.type === 'claude-dash:focus') {
+      if (data.type === 'hearthbay:focus') {
         clearTimeout(focusoutClearTimer);
         return;
       }
-      if (data.type === 'claude-dash:blur') {
+      if (data.type === 'hearthbay:blur') {
         clearTimeout(focusoutClearTimer);
         focusoutClearTimer = setTimeout(() => {
           if (keybar.dataset.kbFallback) clearProvisionalKbOpen();
@@ -1217,13 +1237,13 @@
       // self-heals if the first signal got dropped — every key fixes it.
       // Also re-issue the scroll-to-bottom hint so the prompt stays in
       // view as xterm reflows during the keyboard slide-in animation.
-      if (data.type === 'claude-dash:keydown') {
+      if (data.type === 'hearthbay:keydown') {
         triggerProvisionalKbOpen('keydown');
         scheduleScrollHint();
         return;
       }
 
-      if (data.type !== 'claude-dash:kb') return;
+      if (data.type !== 'hearthbay:kb') return;
       // Iframe vv is the source of truth for the next 2s. Other signals defer.
       iframeReporting = true;
       clearTimeout(iframeReportingTimer);
