@@ -32,6 +32,7 @@ Built for accessing [Claude Code](https://docs.anthropic.com/en/docs/claude-code
 │  ├── POST /api/action/:s/:i/… Key/Scroll│
 │  ├── POST /api/key/:s/:i      Chord seq │
 │  ├── POST /api/macro/:s/:i    Literal   │
+│  ├── POST /api/upload/:s/:i   Image up  │
 │  ├── GET  /api/reload-events  Dev SSE   │
 │  └── /term/:port/*            Proxy ──────► ttyd (:7690+, localhost only)
 │                                         │     └── tmux attach-session
@@ -166,6 +167,10 @@ Copy `.env.example` to `.env` and adjust as needed. All values have sensible def
 | `TMUX_SESSIONS` | `claude-hub,claude-yolo-hub,gemini-hub,copilot-hub` | Comma-separated tmux session names to monitor |
 | `TTYD_PORT_RANGE_START` | `7690` | First port for per-session ttyd instances |
 | `TTYD_FONT_SIZE` | `14` | Terminal font size (tune for your phone) |
+| `UPLOAD_DIR` | `~/.claude-dash/uploads` | Where uploaded images are written |
+| `UPLOAD_MAX_BYTES` | `10485760` (10 MB) | Reject larger uploads with `413` |
+| `UPLOAD_RETENTION_DAYS` | `7` | Files older than this are swept on startup and every 6h |
+| `UPLOAD_ALLOWED_TYPES` | `image/png,image/jpeg,image/webp,image/gif,image/heic,image/heif` | MIME allowlist (others get `415`) |
 
 ## Mobile touch controls
 
@@ -186,7 +191,7 @@ A floating bar inside each session view exposes keys the OS soft keyboard doesn'
 
 ```
 Row 1: Esc | Tab | ↵ | Esc² | Ctrl | Shift
-Row 2: ↑ | ↓ | ← | → | ^C | ⋯ | / | ×
+Row 2: ↑ | ↓ | ← | → | ^C | ⋯ | / | 📎 | ×
 Row 3 (⋯ toggles):  Home | End | Del | ⌃W | ⌃U | ⌃K
 Row 4 (/ toggles):  /plan | /clear | /compact | /think | think | + | …custom
 ```
@@ -197,6 +202,7 @@ Row 4 (/ toggles):  /plan | /clear | /compact | /think | think | + | …custom
 - **Arrows** have hold-to-repeat — useful for paging through pickers (initial 250ms, then 80ms per repeat)
 - **`⋯`** reveals the text-editing row (Home / End / Del / ⌃W del-word / ⌃U clear / ⌃K kill-to-eol)
 - **`/`** reveals the macros row (see below); the edit and macros rows are mutually exclusive — opening one closes the other
+- **`📎`** opens the native file picker to upload an image and drop its absolute path on the prompt — see [Image upload](#image-upload-) below
 - **`×`** dismisses the bar back to the FAB. Long-press it to open the settings drawer.
 - Modifier state, palette state, and keyboard position are all reflected in the terminal's height — the iframe shrinks so the TUI prompt stays visible just above the bar
 
@@ -207,6 +213,16 @@ Tap a macro to drop its text on the prompt. **Nothing auto-submits** — you rev
 - Defaults: `/plan`, `/clear`, `/compact`, `/think`, and a `think` prefix (`"think hard about "`) you can finish typing
 - Custom macros: tap the **`+`** at the end of the row → enter a label (≤14 chars) → enter the text (≤200 chars). Stored in `localStorage`; up to 10 per session.
 - Delete: **long-press** a custom macro (the green-tinted ones, 700ms) and confirm. Defaults can't be deleted.
+
+### Image upload (📎)
+
+Tap **📎** in the keybar (row 2, next to `/`) to open the native file picker — on iOS and Android this includes a "Take photo" entry alongside the gallery. After selecting/capturing, the dashboard uploads the file to the server (`~/.claude-dash/uploads/<timestamp>-<hex>.<ext>` by default), then drops the **absolute path followed by a space** into the active pane via `tmux send-keys -l` (literal mode — no key interpretation, so a malicious filename can't inject `Enter` or `C-c`). Nothing auto-submits; you finish typing surrounding text and press `↵` yourself.
+
+A toast at the top of the screen shows the uploaded path; **tap the toast to copy it** to the clipboard. Failures (size, MIME, disk) surface in the same place.
+
+Defaults: 10 MB cap, `image/png|jpeg|webp|gif|heic|heif` allowlist, 7-day retention (sweep at startup and every 6 h). Tunable via the env vars in the [Configuration](#configuration) table.
+
+**Privacy note:** uploads are saved **as-is**, with original EXIF intact (GPS coordinates, device model, timestamps). Rationale: the user explicitly chose to share the image with an agent that will likely forward it to a third party (Anthropic/Google/GitHub); stripping EXIF silently would be paternalistic and might surprise users who want location metadata available. If you want EXIF stripped, strip it before upload.
 
 ### Settings drawer (long-press `×`)
 

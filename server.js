@@ -2,6 +2,8 @@ const express = require('express');
 const path = require('path');
 const http = require('http');
 const httpProxy = require('http-proxy');
+const crypto = require('crypto');
+const multer = require('multer');
 const { execFile, execFileSync } = require('child_process');
 const { listWindows } = require('./lib/tmux');
 const TtydManager = require('./lib/ttyd-manager');
@@ -30,6 +32,92 @@ const TTYD_PATH = process.env.TTYD_PATH || findBinary('ttyd');
 const SESSIONS = (process.env.TMUX_SESSIONS || 'claude-hub,claude-yolo-hub,gemini-hub,copilot-hub').split(',').map((s) => s.trim());
 const TTYD_PORT_START = parseInt(process.env.TTYD_PORT_RANGE_START || '7690', 10);
 const TTYD_FONT_SIZE = parseInt(process.env.TTYD_FONT_SIZE || '14', 10);
+
+// Image upload config. Defaults match image-upload.md spec.
+const UPLOAD_DIR = process.env.UPLOAD_DIR
+  || path.join(os.homedir(), '.claude-dash', 'uploads');
+const UPLOAD_MAX_BYTES = parseInt(process.env.UPLOAD_MAX_BYTES || '10485760', 10);
+const UPLOAD_RETENTION_DAYS = parseInt(process.env.UPLOAD_RETENTION_DAYS || '7', 10);
+const UPLOAD_ALLOWED_TYPES = (
+  process.env.UPLOAD_ALLOWED_TYPES
+  || 'image/png,image/jpeg,image/webp,image/gif,image/heic,image/heif'
+).split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
+
+// Map MIME type to canonical extension. Derived from the validated MIME, not
+// the client filename — see security section in image-upload.md.
+const MIME_TO_EXT = {
+  'image/png':  'png',
+  'image/jpeg': 'jpg',
+  'image/webp': 'webp',
+  'image/gif':  'gif',
+  'image/heic': 'heic',
+  'image/heif': 'heif',
+};
+
+// Ensure UPLOAD_DIR exists at startup. Recursive so the parent .claude-dash dir
+// is created too. Failure is logged but non-fatal: the rest of the dashboard
+// (terminals, keybar, bell alerts) keeps working; the upload endpoint returns
+// 503 until the dir is writable.
+let uploadsEnabled = true;
+try {
+  fs.mkdirSync(UPLOAD_DIR, { recursive: true });
+} catch (err) {
+  uploadsEnabled = false;
+  console.warn(`Uploads disabled — could not create UPLOAD_DIR ${UPLOAD_DIR}: ${err.message}`);
+}
+
+// Multer storage points directly at UPLOAD_DIR (not /tmp) to avoid EXDEV when
+// /tmp is tmpfs and ~/.claude-dash is on disk. Keeps the entire write on one
+// filesystem — see image-upload.md "Storage path".
+const uploadStorage = multer.diskStorage({
+  destination: (req, file, cb) => cb(null, UPLOAD_DIR),
+  filename: (req, file, cb) => {
+    // Temporary name — finalized after the fileFilter has accepted the MIME
+    // and we know the extension. Hex avoids any client-supplied bytes.
+    const tmp = `tmp-${Date.now()}-${crypto.randomBytes(6).toString('hex')}`;
+    cb(null, tmp);
+  },
+});
+
+const upload = multer({
+  storage: uploadStorage,
+  limits: { fileSize: UPLOAD_MAX_BYTES, files: 1 },
+  fileFilter: (req, file, cb) => {
+    const mime = (file.mimetype || '').toLowerCase();
+    if (!UPLOAD_ALLOWED_TYPES.includes(mime)) {
+      // Tag the error so the route handler can return 415 cleanly.
+      const err = new Error(`Unsupported MIME type: ${mime || '(none)'}`);
+      err.code = 'UNSUPPORTED_MIME';
+      err.status = 415;
+      return cb(err);
+    }
+    cb(null, true);
+  },
+});
+
+// Periodic cleanup: delete files older than UPLOAD_RETENTION_DAYS. Runs at
+// boot and every 6h thereafter. Errors are logged but never throw.
+const CLEANUP_INTERVAL_MS = 6 * 60 * 60 * 1000;
+function cleanupOldUploads() {
+  const cutoff = Date.now() - UPLOAD_RETENTION_DAYS * 24 * 60 * 60 * 1000;
+  fs.readdir(UPLOAD_DIR, (err, entries) => {
+    if (err) {
+      console.error(`Upload cleanup: readdir failed: ${err.message}`);
+      return;
+    }
+    for (const name of entries) {
+      const full = path.join(UPLOAD_DIR, name);
+      fs.stat(full, (statErr, st) => {
+        if (statErr || !st.isFile()) return;
+        if (st.mtimeMs < cutoff) {
+          fs.unlink(full, (unlinkErr) => {
+            if (unlinkErr) console.error(`Upload cleanup: unlink ${full}: ${unlinkErr.message}`);
+          });
+        }
+      });
+    }
+  });
+}
 
 // Load touch-scroll.js once at startup; injected into ttyd HTML responses by the proxy.
 const TOUCH_SCROLL_JS = fs.readFileSync(path.join(__dirname, 'touch-scroll.js'), 'utf8');
@@ -337,6 +425,74 @@ app.post('/api/key/:session/:index', (req, res) => {
   res.json({ ok: true });
 });
 
+// Image upload endpoint. Multer writes the file to UPLOAD_DIR with a temp name,
+// then we rename it to <timestamp>-<hex>.<ext> where ext comes from the
+// validated MIME (not the client filename). The absolute path is then sent to
+// the pane via `tmux send-keys -l` (literal mode — tokens like `Enter`/`C-c`
+// in a filename can't break out of the buffer). A trailing space follows the
+// path so the user can type more without a manual space first.
+//
+// Multer error handling note: errors thrown from fileFilter (415) or the
+// LIMIT_FILE_SIZE limit (413) surface through Express's standard 4-arg error
+// middleware below.
+app.post('/api/upload/:session/:index', (req, res) => {
+  if (!uploadsEnabled) {
+    return res.status(503).json({ error: `Uploads disabled — UPLOAD_DIR (${UPLOAD_DIR}) is not writable` });
+  }
+  const { session, index } = req.params;
+  if (!validateSession(session)) {
+    return res.status(400).json({ error: 'Invalid session' });
+  }
+  if (!validateIndex(index)) {
+    return res.status(400).json({ error: 'Invalid index' });
+  }
+  upload.single('file')(req, res, (err) => {
+    if (err) {
+      // MulterError codes → HTTP status. Custom fileFilter errors carry .status.
+      if (err.code === 'LIMIT_FILE_SIZE') {
+        return res.status(413).json({ error: 'File too large' });
+      }
+      if (err.status) {
+        return res.status(err.status).json({ error: err.message });
+      }
+      if (err.code === 'LIMIT_UNEXPECTED_FILE' || err.code === 'LIMIT_FILE_COUNT') {
+        return res.status(400).json({ error: err.message });
+      }
+      return res.status(400).json({ error: err.message || 'Upload failed' });
+    }
+    if (!req.file) {
+      return res.status(400).json({ error: 'No file uploaded (field name must be "file")' });
+    }
+    const mime = (req.file.mimetype || '').toLowerCase();
+    const ext = MIME_TO_EXT[mime];
+    if (!ext) {
+      // Shouldn't happen — fileFilter would've rejected first — but be safe.
+      fs.unlink(req.file.path, () => {});
+      return res.status(415).json({ error: `Unsupported MIME type: ${mime}` });
+    }
+    const finalName = `${Date.now()}-${crypto.randomBytes(3).toString('hex')}.${ext}`;
+    const finalPath = path.join(UPLOAD_DIR, finalName);
+    fs.rename(req.file.path, finalPath, (renameErr) => {
+      if (renameErr) {
+        fs.unlink(req.file.path, () => {});
+        return res.status(500).json({ error: `Failed to save upload: ${renameErr.message}` });
+      }
+      const target = `${session}:${index}`;
+      // Trailing space so the user can type more without a manual space first.
+      execFile('tmux', ['send-keys', '-t', target, '-l', finalPath + ' '], (sendErr) => {
+        if (sendErr) {
+          return res.status(500).json({ error: sendErr.message });
+        }
+        res.json({
+          path: finalPath,
+          name: path.basename(finalPath),
+          originalName: req.file.originalname || null,
+        });
+      });
+    });
+  });
+});
+
 // Proxy HTTP requests to ttyd: /term/:port/* -> localhost:port/term/port/*
 // ttyd is started with -b /term/PORT so it expects the full path
 app.use('/term', (req, res) => {
@@ -371,7 +527,20 @@ server.listen(PORT, '0.0.0.0', () => {
   console.log(`claude-dash running on http://localhost:${PORT}`);
   console.log(`Monitoring sessions: ${SESSIONS.join(', ')}`);
   console.log(`ttyd: ${TTYD_PATH}`);
+  if (uploadsEnabled) {
+    console.log(`Uploads: ${UPLOAD_DIR} (max ${UPLOAD_MAX_BYTES} bytes, retention ${UPLOAD_RETENTION_DAYS}d)`);
+  } else {
+    console.log('Uploads: disabled (UPLOAD_DIR not writable)');
+  }
 });
+
+// Kick off upload cleanup at startup and every 6h. Files older than
+// UPLOAD_RETENTION_DAYS are deleted. Skipped entirely if uploads are disabled.
+if (uploadsEnabled) {
+  cleanupOldUploads();
+  const cleanupTimer = setInterval(cleanupOldUploads, CLEANUP_INTERVAL_MS);
+  if (cleanupTimer.unref) cleanupTimer.unref();
+}
 
 function shutdown() {
   console.log('Shutting down, cleaning up ttyd processes...');

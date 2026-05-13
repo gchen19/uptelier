@@ -9,6 +9,9 @@
 const { chromium, devices } = require('playwright');
 const { execFile } = require('child_process');
 const { promisify } = require('util');
+const fs = require('fs');
+const path = require('path');
+const crypto = require('crypto');
 const pExecFile = promisify(execFile);
 
 const URL = process.env.URL || 'http://localhost:7682';
@@ -108,6 +111,9 @@ async function main() {
 
   // --- key endpoints (throwaway tmux window) ---
   await runKeyEndpointTests();
+
+  // --- image upload (throwaway tmux window) ---
+  await runUploadTests();
 
   if (failures) {
     console.error(`\n${failures} assertion(s) failed.`);
@@ -268,6 +274,194 @@ async function runKeyEndpointTests() {
     await fetch(`${URL}/api/action/${KEY_TEST_SESSION}/${idx}/key-ctrl-u`, { method: 'POST' });
   } catch (err) {
     console.error(`  ✗ key endpoint suite errored: ${err.message}`);
+    failures += 1;
+  } finally {
+    if (idx) {
+      await tmux('kill-window', '-t', `${KEY_TEST_SESSION}:${idx}`).catch(() => {});
+    }
+  }
+}
+
+// Image upload coverage. Hits /api/upload/:session/:index with a real PNG
+// fixture (happy path), an adversarial filename (security: literal-mode
+// send-keys must not interpret Enter/C-c), a text/plain body with .png
+// extension (MIME rejection), and a HEIC fixture (byte-for-byte round-trip).
+// Skipped tests: EXDEV regression (needs a tmpfs mount we don't control in
+// CI), Manual mobile (out of band by nature).
+async function runUploadTests() {
+  console.log('\nimage upload');
+  const winName = `e2e-uploadtest-${process.pid}-${Date.now()}`;
+  let idx = null;
+
+  try {
+    await tmux('new-window', '-t', KEY_TEST_SESSION, '-n', winName, '-d');
+  } catch (err) {
+    console.log(`  • skipping — could not create throwaway window in ${KEY_TEST_SESSION}: ${err.message.split('\n')[0]}`);
+    return;
+  }
+
+  try {
+    const listing = await tmux('list-windows', '-t', KEY_TEST_SESSION, '-F', '#I #W');
+    const match = listing.split('\n').find((l) => l.endsWith(' ' + winName));
+    if (!match) throw new Error('throwaway window not found in list');
+    idx = match.split(' ')[0];
+    const target = `${KEY_TEST_SESSION}:${idx}`;
+    console.log(`  • throwaway window ${target}`);
+    await new Promise((r) => setTimeout(r, 200));
+
+    // Tiny but valid PNG (1x1 transparent). Generated once and reused.
+    const PNG_BYTES = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
+      'base64',
+    );
+    // Minimal HEIC fixture: an arbitrary blob declared as image/heic by the
+    // client. Server only checks the *MIME header* (per spec — no magic-byte
+    // sniffing in v1), so any payload + Content-Type works for round-trip.
+    const HEIC_BYTES = Buffer.concat([
+      Buffer.from([0, 0, 0, 0x18, 0x66, 0x74, 0x79, 0x70, 0x68, 0x65, 0x69, 0x63]),
+      crypto.randomBytes(64),
+    ]);
+
+    async function postUpload(fileBuf, filename, mime) {
+      const fd = new FormData();
+      fd.append('file', new Blob([fileBuf], { type: mime }), filename);
+      return fetch(`${URL}/api/upload/${KEY_TEST_SESSION}/${idx}`, {
+        method: 'POST',
+        body: fd,
+      });
+    }
+
+    function clearPrompt() {
+      return fetch(`${URL}/api/action/${KEY_TEST_SESSION}/${idx}/key-ctrl-u`, { method: 'POST' });
+    }
+
+    // --- Happy path ---
+    await clearPrompt();
+    await new Promise((r) => setTimeout(r, 100));
+    const happyRes = await postUpload(PNG_BYTES, 'photo.png', 'image/png');
+    assert(happyRes.status === 200, '  PNG upload → 200');
+    const happyBody = await happyRes.json();
+    assert(
+      typeof happyBody.path === 'string' && happyBody.path.endsWith('.png'),
+      `  response has .png path (got ${JSON.stringify(happyBody.path)})`,
+    );
+    assert(fs.existsSync(happyBody.path), `  file exists on disk (${happyBody.path})`);
+    // Filename must be timestamp-hex.ext — original "photo.png" must be discarded.
+    assert(
+      /^\d+-[0-9a-f]+\.png$/.test(path.basename(happyBody.path)),
+      `  saved as <timestamp>-<hex>.png (got ${path.basename(happyBody.path)})`,
+    );
+    await new Promise((r) => setTimeout(r, 250));
+    const happyCap = await tmux('capture-pane', '-t', target, '-p', '-S', '-5');
+    const happyLine = happyCap.trim().split('\n').pop();
+    assert(
+      happyLine.includes(happyBody.path),
+      `  prompt contains path (last line: "${happyLine}")`,
+    );
+    // -N preserves trailing whitespace per cell (default capture-pane strips
+    // it). tmux pads the line to pane width with spaces, so the assertion is
+    // "path immediately followed by ≥1 space, not by another printable char".
+    // NOTE: pExecFile's stdout already has any final newline preserved; we
+    // intentionally bypass the trim() helper above (which would eat the very
+    // trailing space we're trying to verify).
+    const { stdout: happyCapN } = await pExecFile(
+      'tmux', ['capture-pane', '-t', target, '-p', '-N', '-S', '-5'],
+    );
+    const pathRe = new RegExp(
+      happyBody.path.replace(/[.*+?^${}()|[\]\\]/g, '\\$&') + ' '
+    );
+    assert(
+      pathRe.test(happyCapN),
+      `  trailing space present after path in pane (capture: ${JSON.stringify(happyCapN.split('\n').filter(Boolean).slice(-2))})`,
+    );
+
+    // --- Adversarial filename ---
+    // Filename contains shell metacharacters, tmux key tokens (Enter, C-c),
+    // and embedded newlines. The literal-mode send-keys defense must:
+    //   (a) save with a sanitized hex name
+    //   (b) NOT interpret Enter (line stays unsubmitted)
+    //   (c) NOT interpret C-c (no ^C in pane)
+    //   (d) leave the session alive
+    await clearPrompt();
+    await new Promise((r) => setTimeout(r, 100));
+    const evil = '"; tmux kill-session #\'\nEnter\nC-c.png';
+    const evilRes = await postUpload(PNG_BYTES, evil, 'image/png');
+    assert(evilRes.status === 200, '  adversarial filename → 200');
+    const evilBody = await evilRes.json();
+    assert(
+      /^\d+-[0-9a-f]+\.png$/.test(path.basename(evilBody.path)),
+      `  adversarial name discarded (saved as ${path.basename(evilBody.path)})`,
+    );
+    await new Promise((r) => setTimeout(r, 250));
+    const evilCap = await tmux('capture-pane', '-t', target, '-p', '-S', '-10');
+    const evilLines = evilCap.trim().split('\n');
+    const evilLastLine = evilLines[evilLines.length - 1];
+    assert(
+      evilLastLine.includes(evilBody.path),
+      `  prompt contains literal path (last line: "${evilLastLine}")`,
+    );
+    assert(!/\^C/.test(evilLastLine), `  no ^C interpretation (last line: "${evilLastLine}")`);
+    // Session must still be alive after the adversarial request.
+    let stillAlive = false;
+    try {
+      await tmux('has-session', '-t', KEY_TEST_SESSION);
+      stillAlive = true;
+    } catch (_) {}
+    assert(stillAlive, '  session still alive after adversarial upload');
+
+    // --- MIME rejection ---
+    await clearPrompt();
+    const uploadDir = path.dirname(happyBody.path);
+    const beforeFiles = fs.existsSync(uploadDir) ? fs.readdirSync(uploadDir).length : 0;
+    const rejectRes = await postUpload(Buffer.from('not an image'), 'fake.png', 'text/plain');
+    assert(rejectRes.status === 415, `  text/plain → 415 (got ${rejectRes.status})`);
+    // Multer's diskStorage cleans up on fileFilter rejection, so the count
+    // must be exactly equal — any extra file indicates a partial-write leak.
+    const afterFiles = fs.existsSync(uploadDir) ? fs.readdirSync(uploadDir).length : 0;
+    assert(
+      afterFiles === beforeFiles,
+      `  no file persisted after rejected upload (before=${beforeFiles}, after=${afterFiles})`,
+    );
+
+    // --- Size limit (413) ---
+    // Send a body larger than the default 10 MiB cap. If the user has
+    // configured UPLOAD_MAX_BYTES higher, this test would falsely pass
+    // (no rejection); 11 MiB is reliably over the default.
+    await clearPrompt();
+    const oversizeBuf = Buffer.alloc(11 * 1024 * 1024, 0);
+    const sizeRes = await postUpload(oversizeBuf, 'big.png', 'image/png');
+    assert(sizeRes.status === 413, `  oversize body → 413 (got ${sizeRes.status})`);
+
+    // --- HEIC round-trip (byte-for-byte) ---
+    await clearPrompt();
+    await new Promise((r) => setTimeout(r, 100));
+    const heicRes = await postUpload(HEIC_BYTES, 'IMG_0001.HEIC', 'image/heic');
+    assert(heicRes.status === 200, '  HEIC upload → 200');
+    const heicBody = await heicRes.json();
+    assert(
+      typeof heicBody.path === 'string' && heicBody.path.endsWith('.heic'),
+      `  response has .heic path (got ${JSON.stringify(heicBody.path)})`,
+    );
+    const heicSaved = fs.readFileSync(heicBody.path);
+    assert(
+      heicSaved.equals(HEIC_BYTES),
+      `  HEIC bytes round-trip unchanged (${heicSaved.length} vs ${HEIC_BYTES.length})`,
+    );
+
+    // --- Skipped tests (documented) ---
+    // EXDEV regression: requires mounting /tmp as tmpfs in a clean container,
+    // which the e2e suite doesn't control. The fix (multer dest = UPLOAD_DIR)
+    // is structural — no cross-filesystem rename is ever attempted. Covered
+    // by code review rather than runtime.
+    // Manual mobile (photo on phone over Tailscale, <5s round-trip): can't
+    // be automated in this harness.
+    console.log('  • skipped: EXDEV regression (structural; no cross-fs rename in v1)');
+    console.log('  • skipped: manual mobile round-trip (out of band)');
+
+    // Clean up the prompt before the window is killed.
+    await clearPrompt();
+  } catch (err) {
+    console.error(`  ✗ upload suite errored: ${err.message}`);
     failures += 1;
   } finally {
     if (idx) {

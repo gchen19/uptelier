@@ -50,6 +50,8 @@
         <button type="button" class="settings-reset">Reset to defaults</button>
       </div>
     </div>
+    <input type="file" id="upload-input" accept="image/*" hidden>
+    <div id="toast-container" class="toast-container" aria-live="polite"></div>
     <div id="keybar" class="keybar">
       <button class="keybar-fab" aria-label="Show keys" ontouchstart="event.preventDefault(); toggleKeybar(true)" onclick="toggleKeybar(true)">⌨</button>
       <div class="keybar-rows">
@@ -69,6 +71,7 @@
           <button class="key key-danger" data-key="ctrl-c">^C</button>
           <button class="key keybar-toggle" data-toggle="edit" data-state="idle" title="Text editing keys">⋯</button>
           <button class="key keybar-toggle" data-toggle="macros" data-state="idle" title="Macros / slash commands">/</button>
+          <button class="key key-upload" data-action="upload" aria-label="Attach image" title="Upload image">📎</button>
           <button class="key keybar-close" aria-label="Hide keys">×</button>
         </div>
         <div class="keybar-row keybar-row-edit">
@@ -553,6 +556,10 @@
           togglePalette(el.dataset.toggle, el);
           return;
         }
+        if (el.dataset.action === 'upload') {
+          triggerImageUpload();
+          return;
+        }
         if (el.dataset.macroAction === 'add') {
           addCustomMacro();
           return;
@@ -935,6 +942,119 @@
       saveUserMacros(userMacros);
       renderMacros();
     }
+
+    // Toast: lightweight notifications for upload feedback. Stacks at the
+    // top of the viewport; auto-dismisses after a few seconds, or on tap.
+    // If `opts.copy` is set, tapping copies that string to the clipboard.
+    function showToast(message, opts) {
+      const container = document.getElementById('toast-container');
+      if (!container) return;
+      const t = document.createElement('div');
+      t.className = 'toast' + (opts && opts.type ? ' toast-' + opts.type : '');
+      t.textContent = message;
+      const copyValue = opts && typeof opts.copy === 'string' ? opts.copy : null;
+      if (copyValue) {
+        t.classList.add('toast-tappable');
+        t.title = 'Tap to copy';
+      }
+      const dismiss = () => {
+        if (!t.parentNode) return;
+        t.classList.add('toast-out');
+        setTimeout(() => { if (t.parentNode) t.parentNode.removeChild(t); }, 200);
+      };
+      t.addEventListener('click', () => {
+        if (copyValue) {
+          // navigator.clipboard requires secure context; fall back to a
+          // hidden textarea + execCommand for the rare http:// over Tailscale
+          // setup. The toast morphs to "Copied" briefly so the user has
+          // feedback even when permission prompts swallow the result.
+          const announceCopied = () => {
+            const orig = t.textContent;
+            t.textContent = 'Copied: ' + copyValue;
+            setTimeout(() => { t.textContent = orig; }, 1200);
+          };
+          if (navigator.clipboard && navigator.clipboard.writeText) {
+            navigator.clipboard.writeText(copyValue).then(announceCopied, () => {
+              fallbackCopy(copyValue, announceCopied);
+            });
+          } else {
+            fallbackCopy(copyValue, announceCopied);
+          }
+        } else {
+          dismiss();
+        }
+      });
+      container.appendChild(t);
+      const ttl = (opts && opts.ttl) || (opts && opts.type === 'error' ? 6000 : 5000);
+      setTimeout(dismiss, ttl);
+    }
+
+    function fallbackCopy(text, onSuccess) {
+      try {
+        const ta = document.createElement('textarea');
+        ta.value = text;
+        ta.style.position = 'fixed';
+        ta.style.opacity = '0';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+        if (onSuccess) onSuccess();
+      } catch (_) {}
+    }
+
+    // 📎 button → trigger the hidden <input type="file">. On mobile this
+    // opens the native picker with a "take photo" entry. The actual upload
+    // happens in the input's change handler below.
+    function triggerImageUpload() {
+      if (currentSession === null) return;
+      const input = document.getElementById('upload-input');
+      if (input) input.click();
+    }
+
+    (function setupUploadInput() {
+      const input = document.getElementById('upload-input');
+      if (!input) return;
+      input.addEventListener('change', async (e) => {
+        const file = e.target.files && e.target.files[0];
+        // Clear value so the same file can be picked again next time.
+        input.value = '';
+        if (!file) return;
+        if (currentSession === null) {
+          showToast('Open a session before uploading', { type: 'error' });
+          return;
+        }
+        const session = currentSession;
+        const index = currentIndex;
+        const fd = new FormData();
+        fd.append('file', file);
+        showToast(`Uploading ${file.name}…`, { ttl: 30000 });
+        try {
+          const res = await fetch(`/api/upload/${session}/${index}`, {
+            method: 'POST',
+            body: fd,
+          });
+          // Strip the "Uploading…" toast (it has the longest TTL — find by text).
+          document.querySelectorAll('.toast').forEach((el) => {
+            if (el.textContent.startsWith('Uploading ')) el.remove();
+          });
+          let body = null;
+          try { body = await res.json(); } catch (_) { body = {}; }
+          if (res.ok && body && body.path) {
+            // Path is the actionable artifact — show it with tap-to-copy.
+            showToast(body.path, { copy: body.path });
+          } else {
+            const msg = (body && body.error) || `HTTP ${res.status}`;
+            showToast(`Upload failed: ${msg}`, { type: 'error' });
+          }
+        } catch (err) {
+          document.querySelectorAll('.toast').forEach((el) => {
+            if (el.textContent.startsWith('Uploading ')) el.remove();
+          });
+          showToast(`Upload failed: ${err.message || err}`, { type: 'error' });
+        }
+      });
+    })();
 
     // Phase 4 keyboard-tracking signal layering (declarations must precede
     // the vv IIFE below, which calls update() during init). When the iframe
