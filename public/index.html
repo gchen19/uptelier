@@ -71,7 +71,7 @@
           <button class="key key-danger" data-key="ctrl-c">^C</button>
           <button class="key keybar-toggle" data-toggle="edit" data-state="idle" title="Text editing keys">⋯</button>
           <button class="key keybar-toggle" data-toggle="macros" data-state="idle" title="Macros / slash commands">/</button>
-          <button class="key key-upload" data-action="upload" aria-label="Attach image" title="Upload image">📎</button>
+          <button type="button" class="key key-upload" data-action="upload" aria-label="Attach image" title="Upload image" onclick="triggerImageUpload()">📎</button>
           <button class="key keybar-close" aria-label="Hide keys">×</button>
         </div>
         <div class="keybar-row keybar-row-edit">
@@ -540,6 +540,13 @@
         if (e.pointerType === 'mouse' && e.button !== 0) return;
         const el = e.target.closest('.key');
         if (!el) return;
+        // Upload button uses a real click handler so the OS file picker
+        // counts as a user-initiated action — let the click propagate
+        // naturally instead of taking the pointerdown fast-path.
+        if (el.dataset.action === 'upload') {
+          buzz();
+          return;
+        }
         e.preventDefault();
         buzz();
         if (el.classList.contains('keybar-close')) {
@@ -554,10 +561,6 @@
         }
         if (el.dataset.toggle) {
           togglePalette(el.dataset.toggle, el);
-          return;
-        }
-        if (el.dataset.action === 'upload') {
-          triggerImageUpload();
           return;
         }
         if (el.dataset.macroAction === 'add') {
@@ -1064,6 +1067,13 @@
     let iframeReportingTimer = null;
     let scrollHintTimer = null;
     let focusoutClearTimer = null;
+    // Sticky flag: once we've observed a real keyboard event (vv-derived gap
+    // ≥ 100px or an iframe-reported kb-open), stop applying the 400px
+    // KB_FALLBACK_HEIGHT floor in triggerProvisionalKbOpen. The floor only
+    // exists to bridge the moment between user-action signals (keydown) and
+    // vv catching up at session start — once vv has spoken, it's authoritative
+    // and the floor only causes the keybar to float above the keyboard.
+    let hasObservedRealKbSignal = false;
 
     function scheduleScrollHint() {
       // After kb-state changes, the terminal-wrapper height adjusts and
@@ -1088,9 +1098,17 @@
       const vv = window.visualViewport;
       if (!vv) return;
       function update() {
-        if (iframeReporting) return; // iframe is authoritative
         const gap = window.innerHeight - vv.height - vv.offsetTop;
         const kbOpen = gap > 100;
+        if (kbOpen) hasObservedRealKbSignal = true;
+        // The iframe is "authoritative" only as a fallback for when the
+        // parent's vv stays quiet on iOS Safari (focus inside iframe).
+        // If the parent's vv sees the keyboard, the parent's number is the
+        // ground truth — the iframe's view can be wrong when the terminal
+        // wrapper has shrunk so far the iframe no longer overlaps the
+        // keyboard region (which then makes it report open:false and pin
+        // the fallback floor forever).
+        if (iframeReporting && !kbOpen) return;
         const effective = Math.max(Math.max(0, gap), manualPinHeight);
         keybar.style.setProperty('--kb-bottom', effective + 'px');
         delete keybar.dataset.kbFallback; // real signal supersedes fallback
@@ -1130,6 +1148,21 @@
     // so the suppression logic in the kb-message handler can recognize
     // any fallback ('tap', 'focus', '1' from blur).
     function triggerProvisionalKbOpen(kind) {
+      // Prefer live measurement: if visualViewport already knows the
+      // keyboard is up (gap > 100), use the actual gap — no point pinning
+      // the keybar at the 400px floor when vv has the real number. The
+      // fallback floor is only useful when vv hasn't caught up yet.
+      const vv = window.visualViewport;
+      const liveGap = vv ? Math.max(0, window.innerHeight - vv.height - vv.offsetTop) : 0;
+      if (liveGap > 100) {
+        const effective = Math.max(liveGap, manualPinHeight);
+        keybar.style.setProperty('--kb-bottom', effective + 'px');
+        keybar.classList.add('kb-open', 'expanded');
+        delete keybar.dataset.kbFallback;
+        hasObservedRealKbSignal = true;
+        scheduleScrollHint();
+        return;
+      }
       if (keybar.classList.contains('kb-open')
           && parseFloat(getComputedStyle(keybar).getPropertyValue('--kb-bottom') || '0') >= KB_FALLBACK_HEIGHT) {
         return; // already pinned at least as high as the floor
@@ -1207,7 +1240,26 @@
         return;
       }
 
+      // Cross-check iframe's "kb closed" against the parent's own vv. The
+      // iframe can report closed when terminal-wrapper has shrunk far
+      // enough that the iframe no longer overlaps the keyboard region —
+      // a feedback loop that flashes the keybar on every keystroke. If the
+      // parent's vv still sees the keyboard, trust the parent.
+      if (!data.open) {
+        const vv = window.visualViewport;
+        const parentGap = vv ? Math.max(0, window.innerHeight - vv.height - vv.offsetTop) : 0;
+        if (parentGap > 100) {
+          delete keybar.dataset.kbFallback;
+          hasObservedRealKbSignal = true;
+          const eff = Math.max(parentGap, manualPinHeight);
+          keybar.style.setProperty('--kb-bottom', eff + 'px');
+          keybar.classList.add('kb-open', 'expanded');
+          return;
+        }
+      }
+
       delete keybar.dataset.kbFallback;
+      if (data.open) hasObservedRealKbSignal = true;
       const effective = Math.max(Math.max(0, data.height || 0), manualPinHeight);
       keybar.style.setProperty('--kb-bottom', effective + 'px');
       if (data.open || manualPinHeight > 0) {
