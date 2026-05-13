@@ -14,8 +14,9 @@ Built for accessing [Claude Code](https://docs.anthropic.com/en/docs/claude-code
 - **Touch scrolling** — swipe to scroll through terminal history (enters tmux copy-mode automatically, tap to exit)
 - **Mobile keybar** — floating bar exposes the keys mobile soft keyboards don't have: Esc, Tab, arrows, Ctrl/Shift modifiers, Esc², Home/End/Del, and the readline chords Claude/Gemini/Copilot TUIs rely on
 - **Snippet macros** — one-tap inserts of `/plan`, `/clear`, `/compact`, `/think`, plus custom snippets you save yourself (e.g. `think hard about ` as a prefix)
+- **Image upload** — 📎 button opens the native picker (camera + gallery on mobile), uploads the file, and drops its absolute path on the prompt for Claude/Gemini/Copilot to read
 - **Customizable layout** — settings drawer hides any keys you don't use; preferences save **per session** so claude/gemini/copilot can each have their own layout
-- **Keyboard-aware layout** — keybar auto-pins above the soft keyboard via the iframe's own `visualViewport` (reported up via `postMessage`), with parent-side `visualViewport` and `blur`/`focus` fallbacks; terminal auto-shrinks so the TUI prompt stays visible above the bar; manual "pin high" toggle as an escape hatch when auto-tracking misbehaves
+- **Keyboard-aware layout** — keybar auto-pins above the soft keyboard via the iframe's own `visualViewport` (reported up via `postMessage`), with parent-side `visualViewport` and `keydown` fallbacks; terminal auto-shrinks so the TUI prompt stays visible above the bar; manual "pin high" toggle as an escape hatch when auto-tracking misbehaves
 - **Haptic feedback** — each keybar tap vibrates briefly on Android (no-op on iOS)
 - **Mobile-optimized** — large touch targets, dark theme, pinch/zoom disabled
 - **Scroll buttons** — hold-to-repeat up/down buttons in the header as a fallback
@@ -241,7 +242,7 @@ npm run screenshot     # capture iPhone-emulated PNGs of every keybar state → 
 npm run e2e            # smoke + key-endpoint assertions (Playwright)
 ```
 
-The e2e suite (41 assertions) covers the UI (list view, swipe-to-delete, session view), every `key-*` endpoint, the chord-endpoint allowlist (including malicious-input rejection), the macro endpoint (length + control-char rejection), and round-trips for `Ctrl+C` / `Ctrl+R` / `Ctrl+W` / `/plan-test-xyz` against a throwaway tmux window that's killed on exit.
+The e2e suite (~60 assertions) covers the UI (list view, swipe-to-delete, session view), every `key-*` endpoint, the chord-endpoint allowlist (including malicious-input rejection), the macro endpoint (length + control-char rejection), the image upload endpoint (happy path, adversarial filename sanitization, MIME rejection, 10 MB cap, HEIC byte-for-byte round-trip), and round-trips for `Ctrl+C` / `Ctrl+R` / `Ctrl+W` / `/plan-test-xyz` against a throwaway tmux window that's killed on exit.
 
 When the server is running, any save under `public/` is fanned out to connected browsers as an SSE event — they reload automatically. No bundler.
 
