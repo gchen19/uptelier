@@ -5,7 +5,11 @@
   <meta name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, user-scalable=no, viewport-fit=cover, interactive-widget=resizes-content">
   <meta name="apple-mobile-web-app-capable" content="yes">
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <meta name="theme-color" content="#1a1a2e">
   <title>Hearthbay</title>
+  <link rel="manifest" href="/manifest.webmanifest">
+  <link rel="apple-touch-icon" href="/icons/icon-180.png">
+  <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png">
   <link rel="stylesheet" href="style.css">
 </head>
 <body>
@@ -1468,6 +1472,15 @@
     try {
       new EventSource('/api/reload-events').onmessage = () => location.reload();
     } catch (_) {}
+
+    // PWA service worker. See public/sw.js — minimal, only handles the
+    // navigate-while-offline fallback. Required for Add-to-Home-Screen on
+    // iOS Safari 16.4+ and for the install prompt on Android Chrome.
+    if ('serviceWorker' in navigator) {
+      window.addEventListener('load', () => {
+        navigator.serviceWorker.register('/sw.js').catch(() => { /* ignore */ });
+      });
+    }
   </script>
 </body>
 </html>

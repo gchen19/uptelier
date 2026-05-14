@@ -26,6 +26,7 @@ The name also signals what Hearthbay is not: it's not an AI assistant, not affil
 - **Haptic feedback** — each keybar tap vibrates briefly on Android (no-op on iOS)
 - **Mobile-optimized** — large touch targets, dark theme, pinch/zoom disabled
 - **Scroll buttons** — hold-to-repeat up/down buttons in the header as a fallback
+- **Install as a PWA** — Safari's *Add to Home Screen* turns Hearthbay into a standalone app (no URL bar, themed status bar, own icon) — see [Install on iPhone as a PWA](#install-on-iphone-as-a-pwa-optional)
 - **Cross-platform** — macOS (launchctl) and Linux (systemd)
 
 ## Architecture
@@ -143,6 +144,43 @@ Then open `http://localhost:7682` (or your Tailscale IP from a phone).
 
 See [`bashrc.example`](bashrc.example) for a complete set of shell functions that wrap `claude`, `gemini`, and `copilot` to run inside tmux hub sessions, with `hearth-start`/`hearth-stop`/`hearth-restart` helpers for both macOS and Linux. Copy what you need into your `~/.bashrc`.
 
+## Install on iPhone as a PWA (optional)
+
+iOS Safari can install Hearthbay to your home screen as a standalone app — no URL bar, themed status bar, its own icon in the app switcher. It uses the manifest + service worker that ship with the dashboard; nothing extra to enable on the server side.
+
+The one prerequisite is **HTTPS**. iOS will not install a PWA served over plain HTTP, even on the LAN. The easiest path is `tailscale serve`, which fronts your local port with a valid Tailscale-issued TLS cert that iOS already trusts. No reverse proxy, no Let's Encrypt, no domain.
+
+1. **Enable HTTPS in your tailnet** (one-time): visit the [DNS page in the Tailscale admin](https://login.tailscale.com/admin/dns) and toggle *HTTPS Certificates* on if it isn't already.
+
+2. **Reverse-proxy Hearthbay over HTTPS:**
+   ```bash
+   sudo tailscale serve --bg http://localhost:7682
+   ```
+   This binds 443 on your device and forwards to the local Hearthbay server. The resulting URL is your device's MagicDNS name on `*.ts.net` — e.g. `https://your-host.tailXXXX.ts.net`. Find it with `tailscale status --json | grep DNSName`. The site is only reachable from devices on your tailnet, not the public internet.
+
+3. **Open in Safari on your iPhone** — **must be Safari**, not Brave or Chrome. Apple only exposes the install affordance through Safari; the others can browse PWAs but can't install them.
+
+4. **Add to Home Screen:**
+   - Tap **Share** (square with up arrow, bottom toolbar)
+   - Scroll past the contacts row → **Add to Home Screen**
+   - Confirm the name (Hearthbay) and tap **Add**
+
+5. **Launch from the home screen.** The icon opens in standalone mode.
+
+To undo the HTTPS serve:
+```bash
+sudo tailscale serve --https=443 off
+```
+
+**Notes:**
+
+- iOS treats the installed PWA as a separate browser context from Safari — cookies and localStorage don't sync. (Hearthbay has no login flow today, so this doesn't affect anything yet.)
+- iOS keyboard handling in standalone mode is subtly different from a Safari tab. If the keybar position regresses in standalone mode, that's the cause and it's solvable.
+- The service worker uses `skipWaiting` + `clients.claim`, so a server-side change triggers the live-reload event → the installed app picks up the new SW on next launch. No app-store updates.
+- Push notifications need iOS 16.4+ *and* require the PWA to be installed; once it is, the rest of the push pipeline is a separate piece of work.
+
+The PWA scaffolding lives in `public/manifest.webmanifest`, `public/sw.js`, `public/offline.html`, and `public/icons/`. Regenerate icons via `node scripts/generate-icons.js`. Design rationale and trade-offs in [pwa.md](pwa.md).
+
 ## Bell alerts
 
 For the red pulsing bell alerts to work, Claude Code must be configured to send a terminal bell character when it's waiting for permission:
@@ -248,7 +286,7 @@ npm run screenshot     # capture iPhone-emulated PNGs of every keybar state → 
 npm run e2e            # smoke + key-endpoint assertions (Playwright)
 ```
 
-The e2e suite (~60 assertions) covers the UI (list view, swipe-to-delete, session view), every `key-*` endpoint, the chord-endpoint allowlist (including malicious-input rejection), the macro endpoint (length + control-char rejection), the image upload endpoint (happy path, adversarial filename sanitization, MIME rejection, 10 MB cap, HEIC byte-for-byte round-trip), and round-trips for `Ctrl+C` / `Ctrl+R` / `Ctrl+W` / `/plan-test-xyz` against a throwaway tmux window that's killed on exit.
+The e2e suite (~80 assertions) covers the UI (list view, swipe-to-delete, session view), the create-session modal (+ button → modal → POST → tmux window exists), the kill flow (swipe → Kill → confirm modal → Cancel preserves / Confirm deletes, plus a synthetic-`TouchEvent` regression that catches iOS WebKit's tap-on-revealed-Kill-button silently dropping the click), PWA install criteria (manifest reachable + correct `application/manifest+json` MIME + required fields, service worker becomes active with scope `/`, offline page reachable), every `key-*` endpoint, the chord-endpoint allowlist (including malicious-input rejection), the macro endpoint (length + control-char rejection), the image upload endpoint (happy path, adversarial filename sanitization, MIME rejection, 10 MB cap, HEIC byte-for-byte round-trip), and round-trips for `Ctrl+C` / `Ctrl+R` / `Ctrl+W` / `/plan-test-xyz` against a throwaway tmux window that's killed on exit.
 
 When the server is running, any save under `public/` is fanned out to connected browsers as an SSE event — they reload automatically. No bundler.
 

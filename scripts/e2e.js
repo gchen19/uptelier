@@ -2,8 +2,10 @@
 // Smoke test for hearthbay. Verifies: list renders, hostname is loaded,
 // the + button opens the new-session modal and POSTs to create a tmux
 // window, the kill flow (swipe → Kill → confirm modal → DELETE) tears
-// it down, swipe-to-delete reveals the Kill button, session view opens
-// with a terminal iframe whose src points at the proxied ttyd endpoint.
+// it down, PWA install criteria are met (manifest parseable, service
+// worker active, offline.html reachable), swipe-to-delete reveals the
+// Kill button, session view opens with a terminal iframe whose src
+// points at the proxied ttyd endpoint.
 //
 // Usage: URL=http://localhost:7682 node scripts/e2e.js
 // Exits 0 on success, 1 on any failed assertion.
@@ -222,6 +224,56 @@ async function main() {
   // Settle in case the in-page refresh() re-rendered with the throwaway card
   // still visible — the next /api/windows poll picks up the kill-window.
   await page.waitForTimeout(300);
+
+  // --- PWA install criteria ---
+  // Manifest reachable + parseable + has the keys the install prompt
+  // checks (name, start_url, display, icons[192], icons[512]); service
+  // worker registered with scope "/"; offline.html present + non-empty.
+  // These are the conditions Chrome's install-prompt heuristic and iOS
+  // Add-to-Home-Screen depend on.
+  console.log('\npwa');
+  try {
+    const manifestResp = await page.evaluate(async () => {
+      const r = await fetch('/manifest.webmanifest');
+      return { ok: r.ok, status: r.status, contentType: r.headers.get('content-type'), body: await r.text() };
+    });
+    assert(manifestResp.ok, `manifest.webmanifest returns 200 (got ${manifestResp.status})`);
+    assert(
+      /application\/manifest\+json/.test(manifestResp.contentType || ''),
+      `manifest content-type is application/manifest+json (got "${manifestResp.contentType}")`,
+    );
+    const manifest = JSON.parse(manifestResp.body);
+    assert(manifest.name === 'Hearthbay', `manifest.name === "Hearthbay" (got "${manifest.name}")`);
+    assert(manifest.start_url === '/', `manifest.start_url === "/"`);
+    assert(manifest.display === 'standalone', `manifest.display === "standalone"`);
+    assert(
+      (manifest.icons || []).some((i) => i.sizes === '192x192'),
+      'manifest has a 192x192 icon',
+    );
+    assert(
+      (manifest.icons || []).some((i) => i.sizes === '512x512' && i.purpose === 'maskable'),
+      'manifest has a 512x512 maskable icon',
+    );
+
+    // Wait for SW registration. window.load → register fires; ready resolves
+    // when an active SW controls the scope.
+    const swReady = await page.evaluate(async () => {
+      if (!('serviceWorker' in navigator)) return null;
+      const reg = await navigator.serviceWorker.ready;
+      return { scope: reg.scope, active: !!reg.active };
+    });
+    assert(swReady && swReady.active, 'service worker becomes active');
+    assert(swReady && /\/$/.test(swReady.scope), `service worker scope is "/" (got "${swReady && swReady.scope}")`);
+
+    const offline = await page.evaluate(async () => {
+      const r = await fetch('/offline.html');
+      return { ok: r.ok, len: (await r.text()).length };
+    });
+    assert(offline.ok && offline.len > 100, `offline.html reachable and non-empty (${offline.len} bytes)`);
+  } catch (err) {
+    console.error(`  ✗ pwa errored: ${err.message}`);
+    failures += 1;
+  }
 
   const cardCount = await page.locator('.swipe-container').count();
   console.log(`  • ${cardCount} session card(s) visible`);
