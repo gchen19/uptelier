@@ -1,7 +1,9 @@
 #!/usr/bin/env node
 // Smoke test for hearthbay. Verifies: list renders, hostname is loaded,
-// swipe-to-delete reveals the Kill button, session view opens with a
-// terminal iframe whose src points at the proxied ttyd endpoint.
+// the + button opens the new-session modal and POSTs to create a tmux
+// window, the kill flow (swipe → Kill → confirm modal → DELETE) tears
+// it down, swipe-to-delete reveals the Kill button, session view opens
+// with a terminal iframe whose src points at the proxied ttyd endpoint.
 //
 // Usage: URL=http://localhost:7682 node scripts/e2e.js
 // Exits 0 on success, 1 on any failed assertion.
@@ -59,6 +61,167 @@ async function main() {
 
   const titleText = await page.locator('#list-view .header h1').textContent();
   assert(titleText && titleText.length > 0, `header populated (got "${titleText}")`);
+
+  // --- create-session via + button ---
+  // Regression guard: the + button must open the in-app modal (not
+  // window.prompt/confirm — Brave on iOS blocks both), name input must
+  // accept text, and "Shell only" must fire POST /api/session and create
+  // a tmux window. Picks shell-only so the new window doesn't actually
+  // launch `claude` and leak a process. Cleans up via the UI kill flow
+  // below, with a raw `tmux kill-window` fallback in finally.
+  console.log('\ncreate-session');
+  const newWinName = `e2e-create-${process.pid}-${Date.now()}`;
+
+  let createdIdx = null;
+  let killedViaUI = false;
+  try {
+    const plusBtn = page.locator('button.btn-header[title="New session"]');
+    assert((await plusBtn.count()) === 1, '+ button is present in list header');
+
+    await plusBtn.click();
+    const modal = page.locator('#new-session-modal');
+    await modal.waitFor({ state: 'visible', timeout: 2000 });
+    assert(await modal.evaluate((el) => el.classList.contains('open')), 'modal opens after + tap');
+
+    await page.locator('#new-session-name-input').fill(newWinName);
+
+    const responsePromise = page.waitForResponse(
+      (r) => r.url().endsWith('/api/session/claude-hub') && r.request().method() === 'POST',
+      { timeout: 5000 },
+    );
+    await page.locator('.new-session-btn[data-mode="shell"]').click();
+    const response = await responsePromise;
+    assert(response.ok(), `POST /api/session/claude-hub returned ${response.status()}`);
+    const body = await response.json().catch(() => ({}));
+    assert(body && body.ok === true, `response body has ok:true (got ${JSON.stringify(body)})`);
+
+    // Confirm the modal closes after submit.
+    await modal.waitFor({ state: 'hidden', timeout: 2000 });
+    assert(true, 'modal closes after submit');
+
+    const listing = await tmux('list-windows', '-t', 'claude-hub', '-F', '#I #W').catch(() => '');
+    const created = listing.split('\n').find((l) => l.endsWith(' ' + newWinName));
+    assert(!!created, `new tmux window "${newWinName}" exists in claude-hub`);
+    if (created) createdIdx = created.split(' ')[0];
+  } catch (err) {
+    console.error(`  ✗ create-session errored: ${err.message}`);
+    failures += 1;
+  }
+
+  // --- kill via UI (exercises confirmDialog + DELETE /api/session) ---
+  // Reuses the throwaway window from create-session so we don't have to set
+  // up a second one. Verifies: swipe reveals Kill button, Kill button opens
+  // the confirm modal, Cancel keeps the window alive, the danger button
+  // fires DELETE and the window is gone.
+  if (createdIdx) {
+    console.log('\nkill-window (via UI)');
+    try {
+      // Wait until the new card has rendered (the in-page refresh() after
+      // submit is async). Match the card by data-index.
+      const cardSel = `.swipe-container[data-session="claude-hub"][data-index="${createdIdx}"]`;
+      await page.waitForSelector(cardSel, { timeout: 5000 });
+      const cardContainer = page.locator(cardSel);
+
+      // Reveal the kill button (use the same programmatic swipe the
+      // existing swipe-to-delete test uses — synthetic touch on the
+      // iPhone-emulated viewport is flaky).
+      await cardContainer.evaluate((container) => {
+        const card = container.querySelector('.window-card');
+        card.style.transition = 'none';
+        card.style.transform = 'translateX(-80px)';
+        container.classList.add('swiped');
+      });
+      await page.waitForTimeout(100);
+      const killBtn = cardContainer.locator('.btn-kill');
+      assert(await killBtn.isVisible(), 'Kill button revealed after swipe (throwaway card)');
+
+      // Regression: dispatch a synthetic touch tap on the kill button. The
+      // container's touchend handler must NOT remove .swiped, otherwise
+      // .btn-kill goes visibility:hidden before iOS WebKit's synthesized
+      // click fires and the click is suppressed.
+      await cardContainer.evaluate((container) => {
+        const target = container.querySelector('.btn-kill');
+        const fire = (type) => {
+          const touch = new Touch({
+            identifier: 0, target,
+            clientX: target.getBoundingClientRect().x + 10,
+            clientY: target.getBoundingClientRect().y + 10,
+          });
+          target.dispatchEvent(new TouchEvent(type, {
+            cancelable: true, bubbles: true,
+            touches: type === 'touchend' ? [] : [touch],
+            targetTouches: type === 'touchend' ? [] : [touch],
+            changedTouches: [touch],
+          }));
+        };
+        fire('touchstart');
+        fire('touchend');
+      });
+      assert(
+        await cardContainer.evaluate((c) => c.classList.contains('swiped')),
+        'tap touch on Kill button keeps .swiped state (regression: iOS Brave kill-after-swipe)',
+      );
+
+      // Click Kill, expect the confirm modal to appear.
+      await killBtn.click();
+      const confirmModal = page.locator('#confirm-modal');
+      await confirmModal.waitFor({ state: 'visible', timeout: 2000 });
+      assert(true, 'confirm modal opens after Kill tap');
+      const msg = await page.locator('#confirm-modal-message').textContent();
+      assert(/^Kill claude-hub:\d+\?$/.test(msg || ''), `confirm message shows target (got "${msg}")`);
+
+      // Cancel first — verify the window survives.
+      await page.locator('#confirm-modal [data-confirm="no"]').click();
+      await confirmModal.waitFor({ state: 'hidden', timeout: 2000 });
+      const afterCancel = await tmux('list-windows', '-t', 'claude-hub', '-F', '#I #W').catch(() => '');
+      assert(
+        afterCancel.split('\n').some((l) => l.endsWith(' ' + newWinName)),
+        'window still alive after Cancel',
+      );
+
+      // Reveal again (the cancel re-rendered the list; pick up the new node).
+      const cardContainer2 = page.locator(cardSel);
+      await cardContainer2.evaluate((container) => {
+        const card = container.querySelector('.window-card');
+        card.style.transition = 'none';
+        card.style.transform = 'translateX(-80px)';
+        container.classList.add('swiped');
+      });
+      await page.waitForTimeout(100);
+      await cardContainer2.locator('.btn-kill').click();
+      await confirmModal.waitFor({ state: 'visible', timeout: 2000 });
+
+      // Confirm — expect DELETE to fire.
+      const delResponse = page.waitForResponse(
+        (r) => r.url().includes(`/api/session/claude-hub/${createdIdx}`) && r.request().method() === 'DELETE',
+        { timeout: 5000 },
+      );
+      await page.locator('#confirm-modal [data-confirm="yes"]').click();
+      const del = await delResponse;
+      assert(del.ok(), `DELETE /api/session/claude-hub/${createdIdx} returned ${del.status()}`);
+      await confirmModal.waitFor({ state: 'hidden', timeout: 2000 });
+
+      // Verify the window is gone via tmux (give send-keys a beat to settle).
+      await page.waitForTimeout(200);
+      const afterKill = await tmux('list-windows', '-t', 'claude-hub', '-F', '#I #W').catch(() => '');
+      assert(
+        !afterKill.split('\n').some((l) => l.endsWith(' ' + newWinName)),
+        'window removed after confirm Kill',
+      );
+      killedViaUI = true;
+    } catch (err) {
+      console.error(`  ✗ kill-window errored: ${err.message}`);
+      failures += 1;
+    } finally {
+      if (!killedViaUI && createdIdx) {
+        await tmux('kill-window', '-t', `claude-hub:${createdIdx}`).catch(() => {});
+      }
+    }
+  }
+
+  // Settle in case the in-page refresh() re-rendered with the throwaway card
+  // still visible — the next /api/windows poll picks up the kill-window.
+  await page.waitForTimeout(300);
 
   const cardCount = await page.locator('.swipe-container').count();
   console.log(`  • ${cardCount} session card(s) visible`);

@@ -681,6 +681,117 @@ html, body {
 
 .key-hidden { display: none !important; }
 
+/* New-session modal — same bottom-sheet shape as .settings-drawer.
+   Used instead of window.prompt()+confirm() because Brave on iOS
+   blocks both by default. */
+.new-session-modal {
+  position: fixed;
+  inset: 0;
+  background: rgba(0, 0, 0, 0.6);
+  z-index: 100;
+  display: none;
+  align-items: flex-end;
+  justify-content: center;
+  -webkit-backdrop-filter: blur(2px);
+  backdrop-filter: blur(2px);
+}
+.new-session-modal.open { display: flex; }
+
+.new-session-content {
+  background: var(--surface);
+  width: 100%;
+  max-width: 480px;
+  border-radius: 14px 14px 0 0;
+  padding: 16px 18px;
+  padding-bottom: calc(16px + env(safe-area-inset-bottom));
+  border-top: 1px solid var(--border);
+  box-shadow: 0 -6px 24px rgba(0, 0, 0, 0.6);
+}
+
+.new-session-header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 12px;
+}
+.new-session-header h2 {
+  font-size: 17px;
+  font-weight: 600;
+  color: var(--text);
+}
+.new-session-close-btn {
+  background: none;
+  border: none;
+  color: var(--text-dim);
+  font-size: 28px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 4px 10px;
+  min-width: 44px;
+  min-height: 44px;
+}
+.new-session-close-btn:active { color: var(--text); }
+
+#new-session-name-input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: 12px;
+  margin-bottom: 14px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  /* 16px floor avoids iOS Safari auto-zoom on focus. */
+  font-size: 16px;
+  font-family: inherit;
+}
+#new-session-name-input:focus {
+  outline: none;
+  border-color: var(--accent-hub);
+}
+
+.new-session-actions {
+  display: flex;
+  gap: 10px;
+  justify-content: flex-end;
+}
+.new-session-btn {
+  padding: 10px 16px;
+  border-radius: 8px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text);
+  font-size: 15px;
+  cursor: pointer;
+  min-height: 44px;
+  min-width: 100px;
+}
+.new-session-btn:active { background: var(--border); }
+.new-session-btn-primary {
+  background: var(--accent-hub);
+  border-color: var(--accent-hub);
+  color: var(--bg);
+  font-weight: 600;
+}
+.new-session-btn-primary:active { opacity: 0.8; }
+
+/* Destructive variant (Kill window, Delete macro). Shares the modal shell. */
+.new-session-btn-danger {
+  background: var(--accent-yolo);
+  border-color: var(--accent-yolo);
+  color: var(--bg);
+  font-weight: 600;
+}
+.new-session-btn-danger:active { opacity: 0.8; }
+
+.confirm-modal-message {
+  font-size: 15px;
+  color: var(--text);
+  margin: 4px 0 16px;
+  line-height: 1.4;
+  word-wrap: break-word;
+}
+
 /* View toggling */
 
 .view { display: none; }

@@ -89,6 +89,36 @@
     </div>
   </div>
 
+  <!-- New-session modal. Lives at body root, not inside a view, so it works
+       from list-view (where the + button lives). Replaces window.prompt()+
+       confirm() which Brave on iOS blocks by default. -->
+  <div id="new-session-modal" class="new-session-modal" aria-hidden="true">
+    <div class="new-session-content" role="dialog" aria-labelledby="new-session-title">
+      <div class="new-session-header">
+        <h2 id="new-session-title">New session</h2>
+        <button type="button" class="new-session-close-btn" aria-label="Cancel">&times;</button>
+      </div>
+      <input id="new-session-name-input" type="text" placeholder="Window name (optional)" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
+      <div class="new-session-actions">
+        <button type="button" class="new-session-btn" data-mode="shell">Shell only</button>
+        <button type="button" class="new-session-btn new-session-btn-primary" data-mode="claude">Start claude</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Generic confirm modal. Drives confirmDialog(message, confirmLabel) — a
+       Promise-returning replacement for window.confirm(), which Brave on iOS
+       blocks. Used for "Kill window?" and "Delete macro?". -->
+  <div id="confirm-modal" class="new-session-modal" aria-hidden="true">
+    <div class="new-session-content" role="alertdialog" aria-labelledby="confirm-modal-message">
+      <p id="confirm-modal-message" class="confirm-modal-message"></p>
+      <div class="new-session-actions">
+        <button type="button" class="new-session-btn" data-confirm="no">Cancel</button>
+        <button type="button" class="new-session-btn new-session-btn-danger" data-confirm="yes">OK</button>
+      </div>
+    </div>
+  </div>
+
   <script>
     // One-time localStorage migration: project renamed from claude-dash → hearthbay.
     // Copy old keys to new prefix the first time the new build loads, so saved
@@ -186,20 +216,115 @@
       }
     }
 
-    async function createSession(session) {
-      const name = prompt('Session name:');
-      if (!name) return;
-      const startClaude = confirm('Start claude immediately?\n\nOK = start claude\nCancel = bash shell (cd first, then run claude)');
+    function createSession(session) {
+      openNewSessionModal(session);
+    }
+
+    function openNewSessionModal(session) {
+      const modal = document.getElementById('new-session-modal');
+      const input = document.getElementById('new-session-name-input');
+      if (!modal || !input) return;
+      modal.dataset.targetSession = session;
+      input.value = '';
+      modal.classList.add('open');
+      modal.setAttribute('aria-hidden', 'false');
+      // Defer focus so iOS lifts the keyboard reliably.
+      setTimeout(() => input.focus(), 0);
+    }
+
+    function closeNewSessionModal() {
+      const modal = document.getElementById('new-session-modal');
+      if (!modal) return;
+      modal.classList.remove('open');
+      modal.setAttribute('aria-hidden', 'true');
+      delete modal.dataset.targetSession;
+    }
+
+    async function submitNewSession(mode) {
+      const modal = document.getElementById('new-session-modal');
+      const input = document.getElementById('new-session-name-input');
+      if (!modal || !input) return;
+      const session = modal.dataset.targetSession;
+      if (!session) return;
+      const name = input.value.trim();
+      const shell = (mode === 'shell');
+      closeNewSessionModal();
       await fetch(`/api/session/${session}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name, shell: !startClaude }),
+        body: JSON.stringify({ name, shell }),
       });
       refresh();
     }
 
+    (function setupNewSessionModal() {
+      const modal = document.getElementById('new-session-modal');
+      if (!modal) return;
+      modal.addEventListener('click', (e) => {
+        if (e.target.classList.contains('new-session-close-btn')) {
+          closeNewSessionModal();
+          return;
+        }
+        if (e.target.classList.contains('new-session-btn')) {
+          submitNewSession(e.target.dataset.mode);
+          return;
+        }
+        // Tap on the backdrop (the modal element itself) cancels.
+        if (e.target === modal) closeNewSessionModal();
+      });
+      const input = document.getElementById('new-session-name-input');
+      if (input) {
+        input.addEventListener('keydown', (e) => {
+          if (e.key === 'Enter') {
+            e.preventDefault();
+            submitNewSession('claude');
+          } else if (e.key === 'Escape') {
+            e.preventDefault();
+            closeNewSessionModal();
+          }
+        });
+      }
+    })();
+
+    // Promise-returning replacement for window.confirm(). Resolves true if
+    // the user taps the danger button, false on Cancel / backdrop / Escape.
+    // Used because Brave on iOS blocks window.confirm() entirely.
+    function confirmDialog(message, confirmLabel = 'OK') {
+      return new Promise((resolve) => {
+        const modal = document.getElementById('confirm-modal');
+        const msgEl = document.getElementById('confirm-modal-message');
+        if (!modal || !msgEl) return resolve(false);
+        const yesBtn = modal.querySelector('[data-confirm="yes"]');
+        const noBtn = modal.querySelector('[data-confirm="no"]');
+        msgEl.textContent = message;
+        yesBtn.textContent = confirmLabel;
+        modal.classList.add('open');
+        modal.setAttribute('aria-hidden', 'false');
+
+        function cleanup(result) {
+          modal.classList.remove('open');
+          modal.setAttribute('aria-hidden', 'true');
+          modal.removeEventListener('click', onClick);
+          document.removeEventListener('keydown', onKey);
+          resolve(result);
+        }
+        function onClick(e) {
+          if (e.target === yesBtn) cleanup(true);
+          else if (e.target === noBtn) cleanup(false);
+          else if (e.target === modal) cleanup(false); // backdrop
+        }
+        function onKey(e) {
+          // Escape cancels. Deliberately no Enter shortcut — the safe default
+          // for destructive confirmations is Cancel, not Confirm.
+          if (e.key === 'Escape') { e.preventDefault(); cleanup(false); }
+        }
+        modal.addEventListener('click', onClick);
+        document.addEventListener('keydown', onKey);
+      });
+    }
+
     async function killWindow(session, index) {
-      if (!confirm(`Kill ${session}:${index}?`)) return;
+      if (!(await confirmDialog(`Kill ${session}:${index}?`, 'Kill'))) return;
       await fetch(`/api/session/${session}/${index}`, { method: 'DELETE' });
       refresh();
     }
@@ -230,7 +355,12 @@
           e.preventDefault();
         }, { passive: false });
 
-        container.addEventListener('touchend', () => {
+        container.addEventListener('touchend', (e) => {
+          // Tap on the revealed Kill button: leave .swiped alone. Otherwise
+          // removing it here makes .btn-kill { visibility: hidden } *before*
+          // iOS WebKit dispatches the synthesized click, and the click is
+          // suppressed on a hidden target — kill never fires.
+          if (!swiping && e.target.closest('.btn-kill')) return;
           card.style.transition = 'transform 0.2s ease';
           if (currentX < -80) {
             card.style.transform = 'translateX(-80px)';
@@ -956,11 +1086,11 @@
     // Apply visibility on startup.
     applyHiddenKeys();
 
-    function deleteCustomMacro(idx) {
+    async function deleteCustomMacro(idx) {
       const ci = idx - DEFAULT_MACROS.length;
       if (ci < 0 || ci >= userMacros.length) return;
       const m = userMacros[ci];
-      if (!confirm(`Delete macro "${m.label}"?`)) return;
+      if (!(await confirmDialog(`Delete macro "${m.label}"?`, 'Delete'))) return;
       userMacros.splice(ci, 1);
       saveUserMacros(userMacros);
       renderMacros();
