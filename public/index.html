@@ -10,7 +10,7 @@
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="apple-touch-icon" href="/icons/icon-180.png">
   <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png">
-  <link rel="stylesheet" href="style.css?v=3">
+  <link rel="stylesheet" href="style.css?v=4">
 </head>
 <body>
 
@@ -22,6 +22,11 @@
         <button class="btn-header" onclick="createSession('claude-hub')" title="New session">+</button>
         <button class="btn-header" onclick="refresh()" title="Refresh">&#8635;</button>
       </div>
+    </div>
+    <div id="push-banner" class="push-banner" hidden>
+      <span class="push-banner-text">Get notified when an agent needs you</span>
+      <button type="button" class="push-banner-enable" onclick="enablePush()">Enable</button>
+      <button type="button" class="push-banner-dismiss" onclick="dismissPushBanner()" aria-label="Dismiss">&times;</button>
     </div>
     <div id="window-list" class="window-list">
       <div class="empty-state">Loading...</div>
@@ -1473,13 +1478,146 @@
       new EventSource('/api/reload-events').onmessage = () => location.reload();
     } catch (_) {}
 
-    // PWA service worker. See public/sw.js — minimal, only handles the
-    // navigate-while-offline fallback. Required for Add-to-Home-Screen on
-    // iOS Safari 16.4+ and for the install prompt on Android Chrome.
+    // PWA service worker. See public/sw.js — handles the navigate-while-
+    // offline fallback and incoming push notifications. Required for
+    // Add-to-Home-Screen on iOS Safari 16.4+ and for the install prompt
+    // on Android Chrome.
     if ('serviceWorker' in navigator) {
       window.addEventListener('load', () => {
         navigator.serviceWorker.register('/sw.js').catch(() => { /* ignore */ });
+        setupPush();
+        handleDeepLink();
       });
+      // Notification taps post a message via the SW asking the dashboard
+      // to navigate into the originating session.
+      navigator.serviceWorker.addEventListener('message', (event) => {
+        const msg = event.data;
+        if (!msg || msg.type !== 'open-session') return;
+        if (msg.session != null && msg.index != null) {
+          openSessionByRef(msg.session, parseInt(msg.index, 10));
+        }
+      });
+    }
+
+    // -- Push notifications -----------------------------------------------
+    const PUSH_DISMISS_KEY = 'hearthbay:push-banner-dismissed';
+
+    function urlBase64ToUint8Array(base64String) {
+      const padding = '='.repeat((4 - base64String.length % 4) % 4);
+      const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+      const raw = atob(base64);
+      const arr = new Uint8Array(raw.length);
+      for (let i = 0; i < raw.length; i++) arr[i] = raw.charCodeAt(i);
+      return arr;
+    }
+
+    // Gate: only meaningful in installed PWA, with SW + PushManager support.
+    function pushSupported() {
+      return 'serviceWorker' in navigator
+        && 'PushManager' in window
+        && window.matchMedia('(display-mode: standalone)').matches;
+    }
+
+    async function setupPush() {
+      if (!pushSupported()) return;
+      let reg;
+      try { reg = await navigator.serviceWorker.ready; } catch (_) { return; }
+      const existing = await reg.pushManager.getSubscription();
+
+      if (existing) {
+        // Re-POST to server. Server dedupes on endpoint so this is idempotent
+        // and recovers from a wiped push-subscriptions.json.
+        try {
+          await fetch('/api/push/subscribe', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify(existing.toJSON()),
+          });
+        } catch (_) {}
+        return;
+      }
+
+      // Permission already granted but no local sub — try to resubscribe
+      // silently. Falls through to the banner if it fails.
+      if (Notification.permission === 'granted') {
+        try { await subscribeToPush(); return; } catch (_) {}
+      }
+
+      if (Notification.permission === 'default'
+          && localStorage.getItem(PUSH_DISMISS_KEY) !== '1') {
+        const banner = document.getElementById('push-banner');
+        if (banner) banner.hidden = false;
+      }
+    }
+
+    async function subscribeToPush() {
+      const keyResp = await fetch('/api/push/key');
+      if (!keyResp.ok) throw new Error('push-key fetch failed');
+      const { key } = await keyResp.json();
+      const reg = await navigator.serviceWorker.ready;
+      const sub = await reg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: urlBase64ToUint8Array(key),
+      });
+      const resp = await fetch('/api/push/subscribe', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(sub.toJSON()),
+      });
+      if (!resp.ok) {
+        await sub.unsubscribe().catch(() => {});
+        throw new Error('server rejected subscription');
+      }
+      return sub;
+    }
+
+    async function enablePush() {
+      const banner = document.getElementById('push-banner');
+      try {
+        const result = await Notification.requestPermission();
+        if (result !== 'granted') {
+          if (banner) banner.hidden = true;
+          return;
+        }
+        await subscribeToPush();
+      } catch (err) {
+        console.error('Push enable failed:', err);
+      } finally {
+        if (banner) banner.hidden = true;
+      }
+    }
+
+    function dismissPushBanner() {
+      try { localStorage.setItem(PUSH_DISMISS_KEY, '1'); } catch (_) {}
+      const banner = document.getElementById('push-banner');
+      if (banner) banner.hidden = true;
+    }
+
+    // -- Deep-link from notification tap ----------------------------------
+    // Looks up the window by session+index in the cached /api/windows list
+    // (which refresh() populates), then calls openSession with its name.
+    async function openSessionByRef(session, index) {
+      try {
+        const res = await fetch('/api/windows');
+        const windows = await res.json();
+        const w = windows.find((x) => x.session === session && x.index === index);
+        if (w) {
+          openSession(session, index, w.name);
+        } else {
+          // Window doesn't exist anymore (killed?) — at least surface the list.
+          document.getElementById('session-view').classList.remove('active');
+          document.getElementById('list-view').classList.add('active');
+        }
+      } catch (_) {}
+    }
+
+    function handleDeepLink() {
+      const params = new URLSearchParams(window.location.search);
+      const s = params.get('s');
+      const i = params.get('i');
+      if (s && i != null) {
+        openSessionByRef(s, parseInt(i, 10));
+      }
     }
   </script>
 </body>

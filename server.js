@@ -8,6 +8,7 @@ const { execFile, execFileSync } = require('child_process');
 const { listWindows } = require('./lib/tmux');
 const TtydManager = require('./lib/ttyd-manager');
 const { BellWatcher, SENTINEL_WINDOW } = require('./lib/bell-watcher');
+const PushManager = require('./lib/push-manager');
 
 // Load .env file if present (simple key=value parser, no dependency)
 const os = require('os');
@@ -42,6 +43,90 @@ const UPLOAD_ALLOWED_TYPES = (
   process.env.UPLOAD_ALLOWED_TYPES
   || 'image/png,image/jpeg,image/webp,image/gif,image/heic,image/heif'
 ).split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
+
+// Push notifications. Disabled by default so a fresh checkout doesn't
+// silently start signing and sending pushes until the operator opts in.
+// Toggle via PUSH_ENABLED=1 in .env once VAPID + subscriptions are tested.
+const PUSH_ENABLED = (process.env.PUSH_ENABLED || '0') !== '0';
+const VAPID_SUBJECT = process.env.VAPID_SUBJECT || 'mailto:hearthbay@localhost';
+const PUSH_POLL_MS = parseInt(process.env.PUSH_POLL_MS || '5000', 10);
+const pushManager = new PushManager({
+  subject: VAPID_SUBJECT,
+  enabled: PUSH_ENABLED,
+});
+try {
+  pushManager.init();
+} catch (err) {
+  console.warn(`Push: init failed (${err.message}); endpoints will return 503`);
+}
+
+// Bell-transition detection. The dashboard's client-side bell display reads
+// from /api/windows when someone is watching; push needs server-side
+// observation so notifications fire whether anyone is looking or not.
+//
+// `lastBellState` is the in-memory baseline. On every tick we diff against
+// the current snapshot and fire a push only on false→true transitions —
+// a bell that stays flagged across ticks doesn't re-fire (the user hasn't
+// cleared it; the agent is still waiting). When the user opens the window
+// in tmux, the flag clears; if the agent rings again, we see another
+// false→true and push again — which is what we want.
+//
+// `pushFirstRun` guard: on startup, every currently-flagged window would
+// look like a fresh false→true transition (prev defaults to false). Skip
+// pushes on tick 1, baseline state, then enable pushes from tick 2.
+const lastBellState = new Map();
+let pushFirstRun = true;
+let pushPollInFlight = false;
+
+// Map session name → notification title. Prefix-matched so `claude-yolo-hub`
+// and `claude-hub` both resolve to "Claude is waiting".
+function titleFor(session) {
+  if (session.startsWith('claude')) return 'Claude is waiting';
+  if (session.startsWith('gemini')) return 'Gemini needs attention';
+  if (session.startsWith('copilot')) return 'Copilot needs attention';
+  return 'Hearthbay';
+}
+
+async function pushPollTick() {
+  if (pushPollInFlight) return;
+  pushPollInFlight = true;
+  try {
+    let windows;
+    try {
+      windows = (await listWindows(SESSIONS)).filter((w) => w.name !== SENTINEL_WINDOW);
+    } catch (err) {
+      console.warn(`Push poll: listWindows failed: ${err.message}`);
+      return;
+    }
+    const hasSubs = pushManager.subscriptionCount() > 0;
+    for (const w of windows) {
+      const key = `${w.session}:${w.index}`;
+      const prev = lastBellState.get(key) || false;
+      if (w.hasBell && !prev && !pushFirstRun && hasSubs) {
+        // Truncate body to 80 chars — long unicode window names can render
+        // weirdly on a lock screen (see push.md security #5).
+        const body = `${w.session}:${w.index} — ${w.name}`.slice(0, 80);
+        console.log(`Push poll: bell transition ${key} (${w.name}); firing fanout`);
+        pushManager.fanout({
+          title: titleFor(w.session),
+          body,
+          tag: `bell-${w.session}-${w.index}`,
+          data: { session: w.session, index: w.index },
+        }).then((r) => console.log(`Push poll: fanout result ${JSON.stringify(r)}`))
+          .catch((err) => console.warn(`Push poll: fanout failed: ${err.message}`));
+      }
+      lastBellState.set(key, w.hasBell);
+    }
+    // Drop entries for windows that have been killed since the last tick.
+    const live = new Set(windows.map((w) => `${w.session}:${w.index}`));
+    for (const k of lastBellState.keys()) {
+      if (!live.has(k)) lastBellState.delete(k);
+    }
+    pushFirstRun = false;
+  } finally {
+    pushPollInFlight = false;
+  }
+}
 
 // Map MIME type to canonical extension. Derived from the validated MIME, not
 // the client filename — see security section in image-upload.md.
@@ -222,6 +307,49 @@ function validateIndex(index) {
 
 app.get('/api/hostname', (req, res) => {
   res.json({ hostname: os.hostname() });
+});
+
+// Push notifications. All four endpoints 503 when PUSH_ENABLED is off so
+// the client can gracefully hide the subscribe banner.
+function pushDisabled(res) {
+  return res.status(503).json({ error: 'Push notifications disabled' });
+}
+app.get('/api/push/key', (req, res) => {
+  if (!PUSH_ENABLED) return pushDisabled(res);
+  const key = pushManager.getPublicKey();
+  if (!key) return res.status(503).json({ error: 'Push not initialized' });
+  res.json({ key });
+});
+app.post('/api/push/subscribe', (req, res) => {
+  if (!PUSH_ENABLED) return pushDisabled(res);
+  try {
+    const result = pushManager.addSubscription(req.body, req.get('user-agent'));
+    res.json(result);
+  } catch (err) {
+    res.status(err.status || 500).json({ error: err.message });
+  }
+});
+app.delete('/api/push/subscribe/:id', (req, res) => {
+  if (!PUSH_ENABLED) return pushDisabled(res);
+  if (!/^[0-9a-f]{8}$/.test(req.params.id)) {
+    return res.status(400).json({ error: 'Invalid subscription id' });
+  }
+  const removed = pushManager.removeSubscription(req.params.id);
+  res.json({ ok: true, removed });
+});
+// Test endpoint — fan out a hand-crafted payload to every subscription.
+// Useful for verifying VAPID + SW + push service delivery end-to-end
+// without waiting for a real bell. Remove or gate this once bell-transition
+// pushes are wired up.
+app.post('/api/push/test', async (req, res) => {
+  if (!PUSH_ENABLED) return pushDisabled(res);
+  const result = await pushManager.fanout({
+    title: (req.body && req.body.title) || 'Hearthbay test',
+    body: (req.body && req.body.body) || 'If you see this, push notifications are working.',
+    tag: 'hearthbay-test',
+    data: { test: true },
+  });
+  res.json(result);
 });
 
 // Dev live-reload: SSE endpoint + fs.watch on public/.
@@ -531,6 +659,15 @@ server.listen(PORT, '0.0.0.0', () => {
     console.log(`Uploads: ${UPLOAD_DIR} (max ${UPLOAD_MAX_BYTES} bytes, retention ${UPLOAD_RETENTION_DAYS}d)`);
   } else {
     console.log('Uploads: disabled (UPLOAD_DIR not writable)');
+  }
+  if (PUSH_ENABLED) {
+    console.log(`Push: enabled (${pushManager.subscriptionCount()} subscription(s) loaded, poll ${PUSH_POLL_MS}ms)`);
+    // First tick baselines lastBellState without firing pushes (pushFirstRun
+    // guard). Subsequent ticks detect false→true transitions and fan out.
+    pushPollTick();
+    setInterval(pushPollTick, PUSH_POLL_MS);
+  } else {
+    console.log('Push: disabled (set PUSH_ENABLED=1 to enable)');
   }
 });
 

@@ -177,7 +177,7 @@ sudo tailscale serve --https=443 off
 - iOS treats the installed PWA as a separate browser context from Safari — cookies and localStorage don't sync. (Hearthbay has no login flow today, so this doesn't affect anything yet.)
 - iOS keyboard handling in standalone mode is subtly different from a Safari tab. If the keybar position regresses in standalone mode, that's the cause and it's solvable.
 - The service worker uses `skipWaiting` + `clients.claim`, so a server-side change triggers the live-reload event → the installed app picks up the new SW on next launch. No app-store updates.
-- Push notifications need iOS 16.4+ *and* require the PWA to be installed; once it is, the rest of the push pipeline is a separate piece of work.
+- Push notifications need iOS 16.4+ *and* require the PWA to be installed; once it is, the rest of the push pipeline is a separate piece of work. Design and architecture in [push.md](push.md).
 
 The PWA scaffolding lives in `public/manifest.webmanifest`, `public/sw.js`, `public/offline.html`, and `public/icons/`. Regenerate icons via `node scripts/generate-icons.js`. Design rationale and trade-offs in [pwa.md](pwa.md).
 

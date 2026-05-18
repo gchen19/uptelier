@@ -84,6 +84,46 @@ html, body {
   min-height: 0;
 }
 
+.push-banner {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 8px;
+  padding: 10px 12px;
+  background: var(--surface);
+  border: 1px solid var(--accent-hub);
+  border-radius: 8px;
+  font-size: 14px;
+}
+.push-banner-text {
+  flex: 1;
+  color: var(--text);
+}
+.push-banner-enable {
+  background: var(--accent-hub);
+  color: var(--bg);
+  border: none;
+  padding: 6px 14px;
+  border-radius: 6px;
+  font-size: 14px;
+  font-weight: 600;
+  cursor: pointer;
+  min-height: 36px;
+}
+.push-banner-enable:active { opacity: 0.8; }
+.push-banner-dismiss {
+  background: none;
+  border: none;
+  color: var(--text-dim);
+  font-size: 22px;
+  line-height: 1;
+  cursor: pointer;
+  padding: 4px 8px;
+  min-width: 32px;
+  min-height: 32px;
+}
+.push-banner-dismiss:active { color: var(--text); }
+
 .swipe-container {
   position: relative;
   overflow: hidden;
