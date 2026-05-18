@@ -16,6 +16,10 @@
   --accent-copilot: #22c55e;
   --bell: #ff3b3b;
   --bell-bg: rgba(255, 59, 59, 0.15);
+
+  /* Minimum touch target floor; iOS HIG is 44, in standalone we relax to
+     40 to reclaim a few pixels per row. */
+  --btn-tap: 44px;
 }
 
 html, body {
@@ -60,8 +64,8 @@ html, body {
   border-radius: 6px;
   font-size: 18px;
   cursor: pointer;
-  min-height: 44px;
-  min-width: 44px;
+  min-height: var(--btn-tap);
+  min-width: var(--btn-tap);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -76,7 +80,8 @@ html, body {
   padding-bottom: env(safe-area-inset-bottom);
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
-  max-height: calc(100vh - 52px);
+  flex: 1;
+  min-height: 0;
 }
 
 .swipe-container {
@@ -243,8 +248,8 @@ html, body {
   border-radius: 6px;
   font-size: 16px;
   cursor: pointer;
-  min-height: 44px;
-  min-width: 44px;
+  min-height: var(--btn-tap);
+  min-width: var(--btn-tap);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -277,8 +282,8 @@ html, body {
   border-radius: 6px;
   font-size: 14px;
   cursor: pointer;
-  min-height: 44px;
-  min-width: 44px;
+  min-height: var(--btn-tap);
+  min-width: var(--btn-tap);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -296,7 +301,9 @@ html, body {
 .terminal-wrapper {
   position: relative;
   width: 100%;
-  height: calc(100vh - 52px - env(safe-area-inset-top) - var(--terminal-bottom-inset, 0px));
+  flex: 1;
+  min-height: 0;
+  margin-bottom: var(--terminal-bottom-inset, 0px);
 }
 
 .terminal-frame {
@@ -479,8 +486,8 @@ html, body {
 
 /* "Add macro" button — green plus, narrower than text macros. */
 .key-macro-add {
-  flex: 0 0 44px;
-  min-width: 44px;
+  flex: 0 0 var(--btn-tap);
+  min-width: var(--btn-tap);
   font-size: 20px;
   font-weight: 600;
   color: var(--accent-copilot);
@@ -611,8 +618,8 @@ html, body {
   line-height: 1;
   cursor: pointer;
   padding: 4px 10px;
-  min-width: 44px;
-  min-height: 44px;
+  min-width: var(--btn-tap);
+  min-height: var(--btn-tap);
 }
 .settings-close-btn:active { color: var(--text); }
 
@@ -648,7 +655,7 @@ html, body {
   padding: 10px;
   border-radius: 8px;
   cursor: pointer;
-  min-height: 44px;
+  min-height: var(--btn-tap);
   font-size: 15px;
   color: var(--text);
   user-select: none;
@@ -672,7 +679,7 @@ html, body {
   border-radius: 8px;
   font-size: 14px;
   cursor: pointer;
-  min-height: 44px;
+  min-height: var(--btn-tap);
 }
 .settings-reset:active {
   background: var(--border);
@@ -727,8 +734,8 @@ html, body {
   line-height: 1;
   cursor: pointer;
   padding: 4px 10px;
-  min-width: 44px;
-  min-height: 44px;
+  min-width: var(--btn-tap);
+  min-height: var(--btn-tap);
 }
 .new-session-close-btn:active { color: var(--text); }
 
@@ -763,7 +770,7 @@ html, body {
   color: var(--text);
   font-size: 15px;
   cursor: pointer;
-  min-height: 44px;
+  min-height: var(--btn-tap);
   min-width: 100px;
 }
 .new-session-btn:active { background: var(--border); }
@@ -792,14 +799,77 @@ html, body {
   word-wrap: break-word;
 }
 
-/* View toggling */
+/* View toggling — active views are flex columns so headers take their
+   natural height and the list/terminal fill the remaining space. No
+   calc() math; no per-device tuning. */
 
 .view { display: none; }
-.view.active { display: block; }
+.view.active {
+  display: flex;
+  flex-direction: column;
+  height: 100%;
+}
 
 #session-view.active {
   position: fixed;
   inset: 0;
   z-index: 10;
   background: var(--bg);
+}
+
+/* PWA standalone mode — no browser chrome, so reclaim vertical pixels.
+   Critical layout decision: on Dynamic Island / notch devices, the centered
+   island/notch occupies the top-center, but the LEFT and RIGHT edges of the
+   safe-area zone are clear. We pull the header up via a smaller padding-top
+   (max(6px, sai - 36px)) so buttons sit *beside* the island instead of below
+   it. For the session view, a 2-row grid puts the title below the buttons so
+   it doesn't fight the island for center space. Layout adapts to safe-area
+   automatically — no JS, no device-specific overrides. */
+@media (display-mode: standalone) {
+  :root {
+    --btn-tap: 40px;
+  }
+  .header,
+  .session-header {
+    background: var(--bg);
+    border-bottom: none;
+  }
+
+  /* List view: h1 on left, actions on right — both clear of the centered
+     island, so the whole row can move up. */
+  .header {
+    padding: max(6px, calc(env(safe-area-inset-top) - 36px)) 14px 6px;
+  }
+  .header h1 {
+    font-size: 16px;
+  }
+
+  /* Session view: 2-row grid. Buttons flank the island; title sits below. */
+  .session-header {
+    display: grid;
+    grid-template-columns: auto 1fr auto;
+    grid-template-rows: auto auto;
+    grid-template-areas:
+      "back .     scroll"
+      "title title title";
+    column-gap: 8px;
+    row-gap: 2px;
+    padding: max(6px, calc(env(safe-area-inset-top) - 36px)) 10px 6px;
+    align-items: center;
+  }
+  .btn-back { grid-area: back; }
+  .scroll-controls { grid-area: scroll; }
+  .session-title {
+    grid-area: title;
+    font-size: 12px;
+    color: var(--text-dim);
+    text-align: center;
+  }
+
+  .btn-header,
+  .btn-back,
+  .btn-scroll {
+    padding: 6px 12px;
+    font-size: 16px;
+  }
 }
