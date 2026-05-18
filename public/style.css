@@ -835,10 +835,13 @@ html, body {
     border-bottom: none;
   }
 
-  /* List view: h1 on left, actions on right — both clear of the centered
-     island, so the whole row can move up. */
+  /* List view: keep buttons below the full safe-area-inset. iOS shows a
+     hostname banner over the safe-area zone for non-HTTPS / .local PWAs
+     and intercepts taps there, so pulling up into that zone makes the +
+     and refresh buttons inaccessible. The session view can pull up
+     because its buttons are at the screen edges (clear of the banner). */
   .header {
-    padding: max(6px, calc(env(safe-area-inset-top) - 36px)) 14px 6px;
+    padding: env(safe-area-inset-top) 14px 6px;
   }
   .header h1 {
     font-size: 16px;
