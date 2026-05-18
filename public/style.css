@@ -95,6 +95,13 @@ html, body {
   border-radius: 8px;
   font-size: 14px;
 }
+/* Required because `.push-banner` declares `display: flex` and author
+   styles outrank the user-agent `[hidden] { display: none }` rule at
+   equal specificity. Without this override, `banner.hidden = true`
+   toggles the attribute but the banner stays visible. */
+.push-banner[hidden] {
+  display: none;
+}
 .push-banner-text {
   flex: 1;
   color: var(--text);
