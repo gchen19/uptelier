@@ -41,7 +41,7 @@
       <div class="scroll-controls">
         <button class="btn-scroll" ontouchstart="startHold('scroll-up')" ontouchend="stopHold()" onmousedown="startHold('scroll-up')" onmouseup="stopHold()">&#9650;</button>
         <button class="btn-scroll" ontouchstart="startHold('scroll-down')" ontouchend="stopHold()" onmousedown="startHold('scroll-down')" onmouseup="stopHold()">&#9660;</button>
-        <button class="btn-scroll btn-scroll-exit" onclick="sendAction('scroll-exit')">ESC</button>
+        <button class="btn-scroll btn-scroll-exit" onclick="sendAction('scroll-exit')" title="Jump to live prompt (exit scrollback)">&#8595;|</button>
       </div>
     </div>
     <div id="terminal-wrapper" class="terminal-wrapper">
@@ -599,7 +599,12 @@
       if (modState.shift !== 'idle') mods.push('S');
       const base = KEY_BASE[name];
       if (mods.length > 0 && base) {
-        sendChord(mods.join('-') + '-' + base);
+        let chord = mods.join('-') + '-' + base;
+        // tmux send-keys treats `S-Tab` as plain Tab (0x09). The token that
+        // sends real back-tab (CSI Z) — what Claude/Gemini bind to for plan
+        // cycling — is `BTab`. Translate before dispatch.
+        if (chord === 'S-Tab') chord = 'BTab';
+        sendChord(chord);
       } else {
         sendAction('key-' + name);
       }

@@ -89,6 +89,29 @@
   }, 100);
 })();
 
+// Re-enable iOS soft-keyboard niceties on xterm's hidden helper textarea.
+// xterm.js hardcodes autocorrect/autocapitalize to "off", which on iOS
+// disables: (1) Backspace hold-to-repeat, (2) the double-tap-space → ". "
+// shortcut. Both are required for usable text entry in TUIs. iOS gates the
+// "." shortcut on BOTH autocorrect=on AND autocapitalize being non-"off",
+// so flip both; the device-level toggles in Settings → General → Keyboard
+// still have the final say on what actually fires. spellcheck stays off
+// (no red squiggles in a terminal). autocapitalize=sentences may capitalize
+// the first letter of input — acceptable for prose-heavy Claude prompts.
+(function fixIosKeyboardAttrs() {
+  var tries = 0;
+  var iv = setInterval(function() {
+    var ta = document.querySelector('.xterm-helper-textarea');
+    if (ta) {
+      clearInterval(iv);
+      ta.setAttribute('autocorrect', 'on');
+      ta.setAttribute('autocapitalize', 'sentences');
+    } else if (++tries > 100) {
+      clearInterval(iv);
+    }
+  }, 100);
+})();
+
 (function() {
   // Prevent pull-to-refresh: fix the page so it can't overscroll
   document.documentElement.style.cssText += 'position:fixed;overflow:hidden;width:100%;height:100%;overscroll-behavior:none;';
