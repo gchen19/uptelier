@@ -10,7 +10,7 @@
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="apple-touch-icon" href="/icons/icon-180.png">
   <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png">
-  <link rel="stylesheet" href="style.css?v=5">
+  <link rel="stylesheet" href="style.css?v=6">
 </head>
 <body>
 
@@ -153,18 +153,48 @@
     let currentSession = null;
     let currentIndex = null;
 
+    // Cache of the last /api/windows result, so toggleMute() can re-render
+    // optimistically without round-tripping the server.
+    let lastWindows = [];
+
+    // Per-device mute state. Populated by loadMutes() after we know our
+    // subscription endpoint; empty Sets when not subscribed.
+    let deviceEndpoint = null;
+    const deviceMutes = { sessions: new Set(), windows: new Set() };
+
+    function isMuted(session, index) {
+      return deviceMutes.sessions.has(session)
+          || deviceMutes.windows.has(`${session}:${index}`);
+    }
+
     async function fetchWindows() {
       const res = await fetch('/api/windows');
       return res.json();
     }
 
     function renderWindows(windows) {
+      lastWindows = windows;
       const container = document.getElementById('window-list');
+
+      // Snapshot any open swipe state (mute-revealed or kill-revealed) so we
+      // can re-apply it after innerHTML is rebuilt. Without this, every poll
+      // tick (3s) or mute-toggle would snap the button back out of view.
+      const swipeState = new Map();
+      for (const c of container.querySelectorAll('.swipe-container')) {
+        const cls = c.classList.contains('swiped-mute') ? 'swiped-mute'
+                  : c.classList.contains('swiped-kill') ? 'swiped-kill'
+                  : null;
+        if (cls) swipeState.set(`${c.dataset.session}:${c.dataset.index}`, cls);
+      }
 
       if (windows.length === 0) {
         container.innerHTML = '<div class="empty-state">No active sessions.<br>Start one with <code>claude</code>, <code>gemini</code>, or <code>copilot</code> in your terminal.</div>';
         return;
       }
+
+      // Mute affordance only renders when we have a subscription to attach
+      // mutes to. Without that, there's no per-device list to update.
+      const muteEnabled = !!deviceEndpoint;
 
       container.innerHTML = windows.map(w => {
         const badgeClass = w.session.includes('yolo') ? 'badge-yolo'
@@ -177,24 +207,59 @@
           : 'hub';
         const bellClass = w.hasBell ? ' has-bell' : '';
         const bellDot = w.hasBell ? '<div class="bell-dot"></div>' : '';
+        const sessionMuted = muteEnabled && deviceMutes.sessions.has(w.session);
+        const windowMuted  = muteEnabled && deviceMutes.windows.has(`${w.session}:${w.index}`);
+        const muted = sessionMuted || windowMuted;
+        const muteClass = muted ? (sessionMuted ? ' is-muted is-session-muted' : ' is-muted') : '';
+        // Show the muted glyph only when not already showing a bell — the
+        // bell is the higher-priority signal ("agent waiting" beats "muted").
+        const muteIndicator = (muted && !w.hasBell)
+          ? `<div class="mute-indicator" aria-label="${sessionMuted ? 'Session muted' : 'Window muted'}">${sessionMuted ? '🔇' : '🔕'}</div>`
+          : '';
+        // Button glyph reflects what a tap will do: unmute (🔔) if window-muted,
+        // mute (🔕) if unmuted. Session-muted shows 🔇 — tap can't unmute it
+        // (would surprise other windows); long-press is the path.
+        const muteBtnGlyph = sessionMuted ? '🔇' : (windowMuted ? '🔔' : '🔕');
+        const muteBtnLabel = sessionMuted ? 'Session muted — long-press to manage'
+          : (windowMuted ? 'Unmute window' : 'Mute window');
+        const muteBtn = muteEnabled
+          ? `<button class="btn-mute" type="button" data-mute-session="${w.session}" data-mute-index="${w.index}" aria-label="${muteBtnLabel}">${muteBtnGlyph}</button>`
+          : '';
         const shortPath = w.path ? w.path.replace(/^\/Users\/[^/]+/, '~').replace(/^\/home\/[^/]+/, '~') : '';
 
         return `
           <div class="swipe-container" data-session="${w.session}" data-index="${w.index}">
-            <div class="window-card${bellClass}" onclick="openSession('${w.session}', ${w.index}, '${escapeHtml(w.name)}')">
+            ${muteBtn}
+            <div class="window-card${bellClass}${muteClass}" onclick="openSession('${w.session}', ${w.index}, '${escapeHtml(w.name)}')">
               <span class="badge ${badgeClass}">${badgeLabel}</span>
               <div class="window-info">
                 <div class="window-name">${escapeHtml(w.name)}</div>
                 <div class="window-path">${escapeHtml(shortPath)}</div>
               </div>
               ${bellDot}
+              ${muteIndicator}
               <span class="window-index">#${w.index}</span>
             </div>
             <button class="btn-kill" onclick="killWindow('${w.session}', ${w.index})">Kill</button>
           </div>
         `;
       }).join('');
-      initSwipeToDelete();
+      initSwipeActions();
+
+      // Restore swipe state on the new DOM nodes that still match by key.
+      if (swipeState.size) {
+        for (const c of container.querySelectorAll('.swipe-container')) {
+          const key = `${c.dataset.session}:${c.dataset.index}`;
+          const cls = swipeState.get(key);
+          if (!cls) continue;
+          c.classList.add(cls);
+          const card = c.querySelector('.window-card');
+          if (card) {
+            card.style.transition = 'none';
+            card.style.transform = cls === 'swiped-mute' ? 'translateX(80px)' : 'translateX(-80px)';
+          }
+        }
+      }
     }
 
     function escapeHtml(str) {
@@ -338,15 +403,22 @@
       refresh();
     }
 
-    function initSwipeToDelete() {
+    function initSwipeActions() {
       document.querySelectorAll('.swipe-container').forEach(container => {
         const card = container.querySelector('.window-card');
+        const muteEnabled = !!container.querySelector('.btn-mute');
         let startX = 0;
         let currentX = 0;
         let swiping = false;
+        let skipGesture = false;
 
         container.addEventListener('touchstart', e => {
           if (e.touches.length !== 1) return;
+          // If the touch starts on a revealed action button, leave the swipe
+          // tracker out of the way — otherwise micro-jitter sets swiping=true,
+          // the card snaps back, and iOS may misroute the click target.
+          skipGesture = !!e.target.closest('.btn-mute, .btn-kill');
+          if (skipGesture) return;
           startX = e.touches[0].clientX;
           currentX = 0;
           swiping = false;
@@ -354,33 +426,187 @@
         }, { passive: true });
 
         container.addEventListener('touchmove', e => {
-          if (e.touches.length !== 1) return;
+          if (skipGesture || e.touches.length !== 1) return;
           const dx = e.touches[0].clientX - startX;
           if (!swiping && Math.abs(dx) > 10) swiping = true;
           if (!swiping) return;
-          // Only allow swipe left
-          currentX = Math.min(0, dx);
+          // Clamp right-swipe to 0 when there's no mute affordance to reveal.
+          currentX = muteEnabled ? dx : Math.min(0, dx);
           card.style.transform = `translateX(${currentX}px)`;
           e.preventDefault();
         }, { passive: false });
 
         container.addEventListener('touchend', (e) => {
-          // Tap on the revealed Kill button: leave .swiped alone. Otherwise
-          // removing it here makes .btn-kill { visibility: hidden } *before*
-          // iOS WebKit dispatches the synthesized click, and the click is
-          // suppressed on a hidden target — kill never fires.
-          if (!swiping && e.target.closest('.btn-kill')) return;
+          if (skipGesture) { skipGesture = false; return; }
+          // Tap on a revealed action button: leave .swiped-* alone. Otherwise
+          // removing it here makes the button invisible *before* iOS WebKit
+          // dispatches the synthesized click and the click is suppressed.
+          if (!swiping && e.target.closest('.btn-kill, .btn-mute')) return;
           card.style.transition = 'transform 0.2s ease';
           if (currentX < -80) {
             card.style.transform = 'translateX(-80px)';
-            container.classList.add('swiped');
+            container.classList.remove('swiped-mute');
+            container.classList.add('swiped-kill');
+          } else if (currentX > 80 && muteEnabled) {
+            card.style.transform = 'translateX(80px)';
+            container.classList.remove('swiped-kill');
+            container.classList.add('swiped-mute');
           } else {
             card.style.transform = 'translateX(0)';
-            container.classList.remove('swiped');
+            container.classList.remove('swiped-kill', 'swiped-mute');
           }
         }, { passive: true });
       });
     }
+
+    // -- Per-device mute toggle -------------------------------------------
+    // Tap the mute button → toggle just this window. Long-press (500ms) →
+    // confirm modal to mute/unmute the entire tmux session. Optimistic UI:
+    // flip local state, re-render, then PATCH; revert + toast on failure.
+    async function loadMutes(endpoint) {
+      try {
+        const res = await fetch(`/api/push/mutes?endpoint=${encodeURIComponent(endpoint)}`);
+        if (!res.ok) {
+          // Most common case: server is running pre-mute-feature code and
+          // doesn't have this route. Restart the node process to pick it up.
+          console.warn(`loadMutes: ${res.status} from /api/push/mutes — mute UI disabled. Restart server?`);
+          return;
+        }
+        const { mutedSessions, mutedWindows } = await res.json();
+        deviceMutes.sessions = new Set(mutedSessions || []);
+        deviceMutes.windows  = new Set(mutedWindows  || []);
+        // Only set deviceEndpoint after the server confirms the sub exists.
+        // Otherwise the mute button renders but every PATCH 404s.
+        deviceEndpoint = endpoint;
+        if (lastWindows.length) renderWindows(lastWindows);
+      } catch (err) {
+        console.warn('loadMutes failed:', err);
+      }
+    }
+
+    // Re-POST the current PushSubscription so the server has it. Used as a
+    // recovery path when PATCH /api/push/mutes returns 404 (the server lost
+    // our sub since loadMutes — e.g., file wipe, failure-cap prune).
+    async function ensureSubscribed() {
+      if (!('serviceWorker' in navigator) || !('PushManager' in window)) return false;
+      try {
+        const reg = await navigator.serviceWorker.ready;
+        const sub = await reg.pushManager.getSubscription();
+        if (!sub) return false;
+        const r = await fetch('/api/push/subscribe', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify(sub.toJSON()),
+        });
+        if (r.ok) deviceEndpoint = sub.endpoint;
+        return r.ok;
+      } catch (_) { return false; }
+    }
+
+    async function pushMutes() {
+      if (!deviceEndpoint) return false;
+      const body = JSON.stringify({
+        endpoint: deviceEndpoint,
+        mutedSessions: [...deviceMutes.sessions],
+        mutedWindows:  [...deviceMutes.windows],
+      });
+      const send = () => fetch('/api/push/mutes', {
+        method: 'PATCH',
+        headers: { 'Content-Type': 'application/json' },
+        body,
+      });
+      try {
+        let res = await send();
+        if (res.status === 404 && await ensureSubscribed()) res = await send();
+        return res.ok;
+      } catch (_) { return false; }
+    }
+
+    async function toggleWindowMute(session, index) {
+      const key = `${session}:${index}`;
+      // If the whole session is muted, a window-level tap can't unmute this
+      // window (session-mute would still apply). Tell the user how to unmute.
+      if (deviceMutes.sessions.has(session)) {
+        showToast(`"${session}" is session-muted — long-press to unmute the session`, { type: 'info' });
+        return;
+      }
+      const had = deviceMutes.windows.has(key);
+      if (had) deviceMutes.windows.delete(key);
+      else deviceMutes.windows.add(key);
+      renderWindows(lastWindows);
+      if (!(await pushMutes())) {
+        if (had) deviceMutes.windows.add(key);
+        else deviceMutes.windows.delete(key);
+        renderWindows(lastWindows);
+        showToast('Could not update mute', { type: 'error' });
+      }
+    }
+
+    async function toggleSessionMute(session) {
+      const had = deviceMutes.sessions.has(session);
+      if (had) deviceMutes.sessions.delete(session);
+      else deviceMutes.sessions.add(session);
+      renderWindows(lastWindows);
+      if (!(await pushMutes())) {
+        if (had) deviceMutes.sessions.add(session);
+        else deviceMutes.sessions.delete(session);
+        renderWindows(lastWindows);
+        showToast('Could not update mute', { type: 'error' });
+      }
+    }
+
+    // Event delegation on #window-list so re-rendering doesn't drop handlers.
+    // Click fires window-toggle; a 500ms press fires session-toggle (and the
+    // pending click is suppressed). Cancel the press if the user moves their
+    // finger — that's a swipe, not a press.
+    (function wireMuteButton() {
+      const list = document.getElementById('window-list');
+      if (!list) return;
+      let pressTimer = null;
+      let pressedBtn = null;
+      let longFired = false;
+
+      function startPress(target) {
+        const btn = target.closest('.btn-mute');
+        if (!btn) return;
+        pressedBtn = btn;
+        longFired = false;
+        clearTimeout(pressTimer);
+        pressTimer = setTimeout(async () => {
+          longFired = true;
+          const session = btn.dataset.muteSession;
+          if (!session) return;
+          const muted = deviceMutes.sessions.has(session);
+          const verb = muted ? 'Unmute' : 'Mute';
+          if (await confirmDialog(`${verb} entire session "${session}"?`, verb)) {
+            toggleSessionMute(session);
+          }
+        }, 500);
+      }
+      function cancelPress() {
+        clearTimeout(pressTimer);
+        pressTimer = null;
+        pressedBtn = null;
+      }
+
+      list.addEventListener('touchstart', (e) => startPress(e.target), { passive: true });
+      list.addEventListener('touchmove',  () => cancelPress(), { passive: true });
+      list.addEventListener('touchend',   () => cancelPress(), { passive: true });
+      list.addEventListener('mousedown',  (e) => startPress(e.target));
+      list.addEventListener('mouseup',    () => cancelPress());
+      list.addEventListener('mouseleave', () => cancelPress(), true);
+
+      list.addEventListener('click', (e) => {
+        const btn = e.target.closest('.btn-mute');
+        if (!btn) return;
+        e.stopPropagation();
+        if (longFired) { longFired = false; return; }
+        const session = btn.dataset.muteSession;
+        const index   = parseInt(btn.dataset.muteIndex, 10);
+        if (!session || Number.isNaN(index)) return;
+        toggleWindowMute(session, index);
+      });
+    })();
 
     async function openSession(session, index, name) {
       stopPolling();
@@ -1531,14 +1757,19 @@
 
       if (existing) {
         // Re-POST to server. Server dedupes on endpoint so this is idempotent
-        // and recovers from a wiped push-subscriptions.json.
+        // and recovers from a wiped push-subscriptions.json. If this fails
+        // (network, 503, etc.), don't call loadMutes — otherwise we'd set a
+        // phantom deviceEndpoint and every PATCH /api/push/mutes would 404.
+        let ok = false;
         try {
-          await fetch('/api/push/subscribe', {
+          const r = await fetch('/api/push/subscribe', {
             method: 'POST',
             headers: { 'Content-Type': 'application/json' },
             body: JSON.stringify(existing.toJSON()),
           });
+          ok = r.ok;
         } catch (_) {}
+        if (ok) await loadMutes(existing.endpoint);
         return;
       }
 
@@ -1573,6 +1804,7 @@
         await sub.unsubscribe().catch(() => {});
         throw new Error('server rejected subscription');
       }
+      await loadMutes(sub.endpoint);
       return sub;
     }
 

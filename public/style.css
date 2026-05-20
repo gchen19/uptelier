@@ -154,12 +154,40 @@ html, body {
   visibility: hidden;
 }
 
-.swipe-container.swiped .btn-kill {
+.swipe-container.swiped-kill .btn-kill {
   visibility: visible;
 }
 
 .btn-kill:active {
   background: #cc2222;
+}
+
+.btn-mute {
+  position: absolute;
+  left: 0;
+  top: 0;
+  bottom: 0;
+  width: 80px;
+  background: #3a4a6a;
+  color: white;
+  border: none;
+  font-size: 22px;
+  cursor: pointer;
+  z-index: 0;
+  visibility: hidden;
+  -webkit-tap-highlight-color: transparent;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
+  touch-action: manipulation;
+}
+
+.swipe-container.swiped-mute .btn-mute {
+  visibility: visible;
+}
+
+.btn-mute:active {
+  background: #2c3a55;
 }
 
 .window-card {
@@ -175,6 +203,9 @@ html, body {
   cursor: pointer;
   min-height: 56px;
   transition: background 0.15s;
+  -webkit-touch-callout: none;
+  -webkit-user-select: none;
+  user-select: none;
 }
 
 .window-card:active {
@@ -256,6 +287,22 @@ html, body {
 @keyframes dot-pulse {
   0%, 100% { opacity: 1; }
   50% { opacity: 0.4; }
+}
+
+.window-card.is-muted {
+  opacity: 0.65;
+}
+
+.window-card.is-muted .window-name {
+  color: var(--text-dim);
+}
+
+.mute-indicator {
+  font-size: 14px;
+  line-height: 1;
+  color: var(--text-dim);
+  flex-shrink: 0;
+  opacity: 0.8;
 }
 
 .window-index {

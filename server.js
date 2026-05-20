@@ -112,7 +112,8 @@ async function pushPollTick() {
           body,
           tag: `bell-${w.session}-${w.index}`,
           data: { session: w.session, index: w.index },
-        }).then((r) => console.log(`Push poll: fanout result ${JSON.stringify(r)}`))
+        }, { session: w.session, index: w.index })
+          .then((r) => console.log(`Push poll: fanout result ${JSON.stringify(r)}`))
           .catch((err) => console.warn(`Push poll: fanout failed: ${err.message}`));
       }
       lastBellState.set(key, w.hasBell);
@@ -337,6 +338,56 @@ app.delete('/api/push/subscribe/:id', (req, res) => {
   const removed = pushManager.removeSubscription(req.params.id);
   res.json({ ok: true, removed });
 });
+// Per-device mute lists. Keyed by the subscription's endpoint URL — the same
+// capability the client uses to identify itself elsewhere. The endpoint is
+// treated as a possession token (matches /api/push/subscribe's model on a
+// tailnet-only deployment).
+const SESSION_NAME_RE = /^[a-zA-Z0-9_-]{1,64}$/;
+const WINDOW_KEY_RE   = /^[a-zA-Z0-9_-]{1,64}:\d{1,4}$/;
+const MUTE_LIST_CAP   = 100;
+
+function validateMuteList(list, re) {
+  if (!Array.isArray(list)) return 'must be an array';
+  if (list.length > MUTE_LIST_CAP) return `too many entries (max ${MUTE_LIST_CAP})`;
+  for (const entry of list) {
+    if (typeof entry !== 'string' || !re.test(entry)) return `invalid entry: ${entry}`;
+  }
+  return null;
+}
+
+app.get('/api/push/mutes', (req, res) => {
+  if (!PUSH_ENABLED) return pushDisabled(res);
+  const endpoint = req.query.endpoint;
+  if (typeof endpoint !== 'string' || !endpoint.startsWith('https://')) {
+    return res.status(400).json({ error: 'endpoint query param required (https URL)' });
+  }
+  const mutes = pushManager.getMutes(endpoint);
+  if (!mutes) return res.status(404).json({ error: 'No subscription for that endpoint' });
+  res.json(mutes);
+});
+
+app.patch('/api/push/mutes', (req, res) => {
+  if (!PUSH_ENABLED) return pushDisabled(res);
+  const body = req.body || {};
+  if (typeof body.endpoint !== 'string' || !body.endpoint.startsWith('https://')) {
+    return res.status(400).json({ error: 'endpoint required in body (https URL)' });
+  }
+  const patch = {};
+  if (body.mutedSessions !== undefined) {
+    const err = validateMuteList(body.mutedSessions, SESSION_NAME_RE);
+    if (err) return res.status(400).json({ error: `mutedSessions: ${err}` });
+    patch.mutedSessions = body.mutedSessions;
+  }
+  if (body.mutedWindows !== undefined) {
+    const err = validateMuteList(body.mutedWindows, WINDOW_KEY_RE);
+    if (err) return res.status(400).json({ error: `mutedWindows: ${err}` });
+    patch.mutedWindows = body.mutedWindows;
+  }
+  const result = pushManager.setMutes(body.endpoint, patch);
+  if (!result) return res.status(404).json({ error: 'No subscription for that endpoint' });
+  res.json(result);
+});
+
 // Test endpoint — fan out a hand-crafted payload to every subscription.
 // Useful for verifying VAPID + SW + push service delivery end-to-end
 // without waiting for a real bell. Remove or gate this once bell-transition
