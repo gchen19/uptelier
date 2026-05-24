@@ -2,6 +2,8 @@
 
 *A bay for tending many hearths.*
 
+[![CI/CD](https://github.com/gchen19/hearthbay/actions/workflows/ci-cd.yml/badge.svg?branch=main)](https://github.com/gchen19/hearthbay/actions/workflows/ci-cd.yml)
+
 Hearthbay is a self-hosted dashboard for observing and reaching into multiple concurrent AI coding sessions running in tmux. One operator, many active fires — [Claude Code](https://docs.anthropic.com/en/docs/claude-code), [Gemini CLI](https://github.com/google-gemini/gemini-cli), [GitHub Copilot CLI](https://github.com/github/gh-copilot), and others working in parallel, all visible from one place, accessible from anywhere over your network (via [Tailscale](https://tailscale.com/)).
 
 ## The name
