@@ -1,0 +1,63 @@
+name: CI/CD
+
+# Runs on the self-hosted runner registered to this repo (label: hearthbay).
+# - test:   every push and PR — isolated e2e smoke test (see scripts/ci-e2e.sh).
+# - deploy: pushes to main only — refresh the live checkout and restart the
+#           hearthbay user service. Gated on `test` passing.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+# Never let two pipelines for the same ref (or two deploys) overlap.
+concurrency:
+  group: cicd-${{ github.ref }}
+  cancel-in-progress: false
+
+jobs:
+  test:
+    runs-on: [self-hosted, hearthbay]
+    steps:
+      - uses: actions/checkout@v4
+
+      - name: Install dependencies
+        run: npm ci
+
+      - name: Ensure Playwright browser
+        run: npx playwright install chromium
+
+      - name: Isolated e2e smoke test
+        run: bash scripts/ci-e2e.sh
+
+  deploy:
+    needs: test
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: [self-hosted, hearthbay]
+    env:
+      DEPLOY_DIR: /home/you/hearthbay-live
+    steps:
+      - name: Update live checkout
+        run: |
+          cd "$DEPLOY_DIR"
+          git fetch --prune origin
+          git reset --hard origin/main
+          # Production deps only (skips the Playwright devDependency).
+          npm ci --omit=dev
+
+      - name: Restart hearthbay service
+        run: |
+          export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+          systemctl --user restart hearthbay
+
+      - name: Verify service is serving
+        run: |
+          port="$(grep -oP 'HEARTHBAY_PORT=\K[0-9]+' "$DEPLOY_DIR/.env" 2>/dev/null || echo 7682)"
+          for _ in $(seq 1 20); do
+            if curl -fs -o /dev/null "http://localhost:${port}/"; then
+              echo "hearthbay is serving on ${port}"; exit 0
+            fi
+            sleep 1
+          done
+          echo "hearthbay did not come back up on ${port}" >&2
+          exit 1
