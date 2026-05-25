@@ -34,9 +34,19 @@ jobs:
     needs: test
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: [self-hosted, hearthbay]
+    # Configure per-deployer via repository variables (Settings → Secrets and
+    # variables → Actions → Variables) — no absolute path is hardcoded here:
+    #   DEPLOY_DIR    live checkout to update      (default: $HOME/hearthbay-live)
+    #   SERVICE_NAME  systemd --user unit to restart (default: hearthbay)
     env:
-      DEPLOY_DIR: /home/you/hearthbay-live
+      DEPLOY_DIR: ${{ vars.DEPLOY_DIR }}
+      SERVICE_NAME: ${{ vars.SERVICE_NAME || 'hearthbay' }}
     steps:
+      - name: Resolve deploy dir
+        # Fall back to a $HOME-relative default, resolved on the runner so the
+        # operator's home path never appears in this committed file or the logs.
+        run: echo "DEPLOY_DIR=${DEPLOY_DIR:-$HOME/hearthbay-live}" >> "$GITHUB_ENV"
+
       - name: Update live checkout
         run: |
           cd "$DEPLOY_DIR"
@@ -45,19 +55,19 @@ jobs:
           # Production deps only (skips the Playwright devDependency).
           npm ci --omit=dev
 
-      - name: Restart hearthbay service
+      - name: Restart service
         run: |
           export XDG_RUNTIME_DIR="/run/user/$(id -u)"
-          systemctl --user restart hearthbay
+          systemctl --user restart "$SERVICE_NAME"
 
       - name: Verify service is serving
         run: |
           port="$(grep -oP 'HEARTHBAY_PORT=\K[0-9]+' "$DEPLOY_DIR/.env" 2>/dev/null || echo 7682)"
           for _ in $(seq 1 20); do
             if curl -fs -o /dev/null "http://localhost:${port}/"; then
-              echo "hearthbay is serving on ${port}"; exit 0
+              echo "service is serving on ${port}"; exit 0
             fi
             sleep 1
           done
-          echo "hearthbay did not come back up on ${port}" >&2
+          echo "service did not come back up on ${port}" >&2
           exit 1
