@@ -1,9 +1,14 @@
 name: CI/CD
 
-# Runs on the self-hosted runner registered to this repo (label: hearthbay).
-# - test:   every push and PR — isolated e2e smoke test (see scripts/ci-e2e.sh).
-# - deploy: pushes to main only — refresh the live checkout and restart the
-#           hearthbay user service. Gated on `test` passing.
+# Runs on self-hosted runners registered to this repo.
+# - test:         every push and PR — isolated e2e smoke test on the Linux
+#                 runner (label: hearthbay); see scripts/ci-e2e.sh.
+# - deploy:       pushes to main only — refresh the Linux live checkout and
+#                 restart its systemd --user service (label: hearthbay).
+# - deploy-macos: pushes to main only — refresh the Mac live checkout
+#                 ($HOME/hearthbay-live) and restart the com.hearthbay
+#                 LaunchAgent (label: hearthbay-mac).
+# Both deploy jobs are gated on `test` passing and run in parallel.
 on:
   push:
     branches: [main]
@@ -63,6 +68,50 @@ jobs:
       - name: Verify service is serving
         run: |
           port="$(grep -oP 'HEARTHBAY_PORT=\K[0-9]+' "$DEPLOY_DIR/.env" 2>/dev/null || echo 7682)"
+          for _ in $(seq 1 20); do
+            if curl -fs -o /dev/null "http://localhost:${port}/"; then
+              echo "service is serving on ${port}"; exit 0
+            fi
+            sleep 1
+          done
+          echo "service did not come back up on ${port}" >&2
+          exit 1
+
+  deploy-macos:
+    needs: test
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: [self-hosted, hearthbay-mac]
+    # Fail fast if the Mac runner is offline rather than hanging the run.
+    timeout-minutes: 15
+    steps:
+      - name: Resolve deploy dir
+        # Deliberately ignores vars.DEPLOY_DIR (that targets the Linux box) and
+        # resolves a $HOME-relative path on the Mac runner, so the operator's
+        # home never appears in this committed file or the logs.
+        run: echo "DEPLOY_DIR=$HOME/hearthbay-live" >> "$GITHUB_ENV"
+
+      - name: Update live checkout
+        run: |
+          # The runner's LaunchAgent PATH may not include Homebrew's node/npm.
+          export PATH="/opt/homebrew/bin:$PATH"
+          cd "$DEPLOY_DIR"
+          git fetch --prune origin
+          git reset --hard origin/main
+          # Production deps only — this is a dedicated live checkout, separate
+          # from the dev tree, matching the Linux deploy.
+          npm ci --omit=dev
+
+      - name: Restart service
+        # macOS has no systemctl; `kickstart -k` kills and relaunches the
+        # com.hearthbay LaunchAgent in the user GUI domain. This is the single
+        # served instance — its plist is repointed at $DEPLOY_DIR at setup time.
+        run: launchctl kickstart -k "gui/$(id -u)/com.hearthbay"
+
+      - name: Verify service is serving
+        run: |
+          # BSD grep on macOS has no -P, so parse the port with sed.
+          port="$(sed -n 's/^HEARTHBAY_PORT=\([0-9][0-9]*\).*/\1/p' "$DEPLOY_DIR/.env" 2>/dev/null)"
+          port="${port:-7682}"
           for _ in $(seq 1 20); do
             if curl -fs -o /dev/null "http://localhost:${port}/"; then
               echo "service is serving on ${port}"; exit 0
