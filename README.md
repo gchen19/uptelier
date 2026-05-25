@@ -275,6 +275,19 @@ Copy `.env.example` to `.env` and adjust as needed. All values have sensible def
 | `UPLOAD_RETENTION_DAYS` | `7` | Files older than this are swept on startup and every 6h |
 | `UPLOAD_ALLOWED_TYPES` | `image/png,image/jpeg,image/webp,image/gif,image/heic,image/heif` | MIME allowlist (others get `415`) |
 
+## Continuous deployment (optional)
+
+`.github/workflows/ci-cd.yml` runs the e2e smoke test on every push and PR, and — on pushes to `main` — deploys to a [self-hosted runner](https://docs.github.com/en/actions/hosting-your-own-runners): it refreshes a live checkout to `origin/main`, installs production dependencies, and restarts the service.
+
+The deploy target is **not hardcoded**. It reads two optional [repository variables](https://docs.github.com/en/actions/learn-github-actions/variables) (Settings → Secrets and variables → Actions → Variables), each with a sensible default so it works out of the box:
+
+| Variable | Default | Description |
+|---|---|---|
+| `DEPLOY_DIR` | `$HOME/hearthbay-live` | Live checkout the runner updates and serves from |
+| `SERVICE_NAME` | `hearthbay` | `systemctl --user` unit the deploy restarts |
+
+To run your own: register a self-hosted runner with the label `hearthbay`, create the deploy checkout (default `$HOME/hearthbay-live`) with its own `.env`, install the service via `scripts/install-service.sh`, and set the variables above if your paths differ.
+
 ## Mobile touch controls
 
 ### List view
