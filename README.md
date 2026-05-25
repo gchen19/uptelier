@@ -277,9 +277,11 @@ Copy `.env.example` to `.env` and adjust as needed. All values have sensible def
 
 ## Continuous deployment (optional)
 
-`.github/workflows/ci-cd.yml` runs the e2e smoke test on every push and PR, and — on pushes to `main` — deploys to a [self-hosted runner](https://docs.github.com/en/actions/hosting-your-own-runners): it refreshes a live checkout to `origin/main`, installs production dependencies, and restarts the service.
+`.github/workflows/ci-cd.yml` runs the e2e smoke test on every push and PR, and — on pushes to `main` — deploys to one or more [self-hosted runners](https://docs.github.com/en/actions/hosting-your-own-runners). Each deploy job refreshes a live checkout to `origin/main`, installs production dependencies, and restarts the service. Both deploy jobs are gated on `test` passing and run in parallel, so a Linux box and a Mac stay in sync from the same merge.
 
-The deploy target is **not hardcoded**. It reads two optional [repository variables](https://docs.github.com/en/actions/learn-github-actions/variables) (Settings → Secrets and variables → Actions → Variables), each with a sensible default so it works out of the box:
+### Linux runner (`deploy`)
+
+Runs on a runner labeled `hearthbay` and restarts a `systemctl --user` unit. The target is **not hardcoded** — it reads two optional [repository variables](https://docs.github.com/en/actions/learn-github-actions/variables) (Settings → Secrets and variables → Actions → Variables), each with a sensible default so it works out of the box:
 
 | Variable | Default | Description |
 |---|---|---|
@@ -287,6 +289,20 @@ The deploy target is **not hardcoded**. It reads two optional [repository variab
 | `SERVICE_NAME` | `hearthbay` | `systemctl --user` unit the deploy restarts |
 
 To run your own: register a self-hosted runner with the label `hearthbay`, create the deploy checkout (default `$HOME/hearthbay-live`) with its own `.env`, install the service via `scripts/install-service.sh`, and set the variables above if your paths differ.
+
+### macOS runner (`deploy-macos`)
+
+macOS has no `systemctl`, so the Mac gets its own job on a runner labeled `hearthbay-mac`. It refreshes `$HOME/hearthbay-live` and restarts the LaunchAgent with `launchctl kickstart -k gui/$(id -u)/com.hearthbay`. The deploy dir is resolved `$HOME`-relative **on the runner**, and the `DEPLOY_DIR` / `SERVICE_NAME` variables above are intentionally ignored — they target the Linux box, and a single repo variable can't send two machines to different paths.
+
+The Mac serves a **single** instance. Rather than running a second copy alongside your dev tree (which would double up ttyd processes and push notifications against the same tmux), point the existing `com.hearthbay` LaunchAgent at the live checkout. Edits then live in your dev clone while the service runs from `~/hearthbay-live`, and each deploy `git reset --hard`s the live checkout without touching dev work. VAPID keys and push subscriptions live in `~/.hearthbay/`, so the cutover doesn't disturb them.
+
+To run your own:
+
+1. Register a self-hosted runner labeled `hearthbay-mac` and install it as a service: `./svc.sh install && ./svc.sh start`.
+2. Create `~/hearthbay-live` — a clone with its own `.env`; copy any untracked assets it references (e.g. a custom ttyd index).
+3. Repoint the LaunchAgent at it: run `scripts/install-launchagent.sh` from inside `~/hearthbay-live`, then `launchctl unload`/`load` `~/Library/LaunchAgents/com.hearthbay.plist`.
+
+> **The macOS runner is a LaunchAgent**, so it only picks up jobs while you're logged into the GUI session — which is also what lets it `kickstart` the GUI-domain `com.hearthbay`. If a merge doesn't deploy to the Mac, confirm you're logged in and the runner is up: `cd ~/actions-runner && ./svc.sh status`.
 
 > **Push changes via a pull request, not straight to `main`.** Server-side branch protection isn't available on a free private repo, so the `test` check gates merges by convention only — a direct push to `main` skips the gate and, if it breaks the e2e, silently blocks deploys (the CI badge goes red). Land work through a PR and let `test` pass first.
 
