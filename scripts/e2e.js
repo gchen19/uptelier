@@ -131,14 +131,14 @@ async function main() {
         const card = container.querySelector('.window-card');
         card.style.transition = 'none';
         card.style.transform = 'translateX(-80px)';
-        container.classList.add('swiped');
+        container.classList.add('swiped-kill');
       });
       await page.waitForTimeout(100);
       const killBtn = cardContainer.locator('.btn-kill');
       assert(await killBtn.isVisible(), 'Kill button revealed after swipe (throwaway card)');
 
       // Regression: dispatch a synthetic touch tap on the kill button. The
-      // container's touchend handler must NOT remove .swiped, otherwise
+      // container's touchend handler must NOT remove .swiped-kill, otherwise
       // .btn-kill goes visibility:hidden before iOS WebKit's synthesized
       // click fires and the click is suppressed.
       await cardContainer.evaluate((container) => {
@@ -160,8 +160,8 @@ async function main() {
         fire('touchend');
       });
       assert(
-        await cardContainer.evaluate((c) => c.classList.contains('swiped')),
-        'tap touch on Kill button keeps .swiped state (regression: iOS Brave kill-after-swipe)',
+        await cardContainer.evaluate((c) => c.classList.contains('swiped-kill')),
+        'tap touch on Kill button keeps .swiped-kill state (regression: iOS Brave kill-after-swipe)',
       );
 
       // Click Kill, expect the confirm modal to appear.
@@ -187,7 +187,7 @@ async function main() {
         const card = container.querySelector('.window-card');
         card.style.transition = 'none';
         card.style.transform = 'translateX(-80px)';
-        container.classList.add('swiped');
+        container.classList.add('swiped-kill');
       });
       await page.waitForTimeout(100);
       await cardContainer2.locator('.btn-kill').click();
@@ -296,7 +296,7 @@ async function main() {
     const card = container.querySelector('.window-card');
     card.style.transition = 'none';
     card.style.transform = 'translateX(-80px)';
-    container.classList.add('swiped');
+    container.classList.add('swiped-kill');
   });
   await page.waitForTimeout(100);
   assert(await killBtn.isVisible(), 'Kill button revealed after swipe');
@@ -305,7 +305,7 @@ async function main() {
   await first.evaluate((container) => {
     const card = container.querySelector('.window-card');
     card.style.transform = '';
-    container.classList.remove('swiped');
+    container.classList.remove('swiped-kill');
   });
 
   // --- session view ---
