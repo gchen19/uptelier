@@ -1,0 +1,155 @@
+# File browser — design
+
+Status: implemented (v1).
+
+## Why
+
+Image upload made hearthbay one-directional: you can push a screenshot *in* to
+an agent, but you can't pull anything *out*. When Claude (or Gemini/Copilot)
+generates a PNG, an STL, a report, or edits source in its working directory,
+there was no way to see or retrieve it from a phone — you had to SSH/SCP back
+to the host. This closes that gap and turns hearthbay from "remote control"
+into "actually work with agents away from your desk."
+
+The enabler already existed: every tmux window reports its working directory as
+`#{pane_current_path}` (surfaced in `/api/windows`). So the browser is rooted at
+the agent's *current working directory* — a streamlined, session-scoped view of
+"what did this agent just make," not a generic whole-filesystem browser.
+
+## UX flow
+
+1. Open a session, tap the 📁 button in the session header.
+2. A full-screen Files view overlays the terminal, listing the agent's working
+   directory (dirs first, then files; size + type icon per row). A tappable
+   breadcrumb shows where you are; there is no way to navigate above the root.
+3. Tap a folder to descend. Tap a file:
+   - **image** (png/jpg/webp/gif/heic/…): opens a full-screen lightbox; a
+     Download button saves it to the phone.
+   - **text/code** (js/py/md/json/scad/…): opens a monospace viewer with
+     Copy-path (tap-to-copy, like the upload toast) and Download.
+   - **anything else** (stl/gcode/zip/pdf/binaries): triggers a download so the
+     phone's native "Save to Files / Open in…" sheet appears — this is how an
+     STL reaches a phone MCAD app.
+4. The back arrow returns to the live terminal (the session stays open
+   underneath the whole time).
+
+## Architecture
+
+### Server (`server.js` + `lib/filebrowser.js`)
+
+`lib/filebrowser.js` holds the pure logic (no Express) so the security gate is
+unit-testable: `resolveJailed`, `isDenied`, `classify`, `listDir`,
+`buildDenyConfig`. `server.js` adds thin handlers that re-derive the jail root
+from tmux per request — the root is **never** trusted from the client.
+
+Two routes, placed after the upload route and before the `/term` proxy mount
+(an `app.use` that would otherwise shadow later routes):
+
+```
+GET /api/files/:session/:index?path=<rel>           → directory listing JSON
+GET /api/files/:session/:index/raw?path=<rel>&download=1  → stream one file
+```
+
+The listing returns `{ root, path, parent, truncated, entries:[{name,type,size,
+mtime,kind}] }`; `parent === null` at the root enforces "confined to subtree."
+
+A shared `withJail(req, res, fn)` preamble does, in order: gate on
+`FILEBROWSER_ENABLED` → `validateSession`/`validateIndex` → `paneCwd` (read the
+window's live cwd via `tmux display-message -p '#{pane_current_path}'`) →
+`resolveJailed(root, ?path)` → `isDenied(abs)` → `fn(abs, root)`. Jail errors
+carry `.status` (400/403/404) and map straight to the response, the same
+convention the upload route's multer errors use.
+
+**Dependencies:** none added. Listing/stat/stream use Node built-ins (`fs`,
+`path`); content-type comes from a local extension map. `package.json` is
+unchanged — consistent with the project's minimal-deps posture. No syntax
+highlighting in v1 (a monospace `<pre>` is readable on a phone and ships
+nothing); if wanted later, vendor a single minified highlighter into `public/`
+rather than a CDN, to keep the offline/no-external-deps posture.
+
+### Client (`public/index.html` + `public/style.css`)
+
+A third top-level view (`#files-view`), toggled with the existing
+`.view.active` mechanism (no router). The image lightbox and code viewer are
+`hidden`-toggled overlays inside it. Reuses `escapeHtml`, `showToast` (with the
+tap-to-copy path affordance from the upload feature), the card/badge visual
+language, and safe-area-aware headers. No polling in this view — it layers over
+the already-open session.
+
+## Security
+
+There is no auth (single-user, Tailscale-only — same posture as upload). The new
+risk is **path traversal / arbitrary file disclosure**, which is more dangerous
+than upload's filename→tmux risk, so it is hardened in depth. The browser is
+strictly **read-only**.
+
+1. **Realpath jail (`resolveJailed`) — the primary defense.** Every client
+   `?path` is rejected if absolute or containing a NUL, then
+   `path.resolve(realRoot, rel)` collapses `..`, and `fs.realpathSync` on the
+   resolved candidate resolves symlinks. The result must equal `realRoot` or
+   start with `realRoot + path.sep` (the `+ sep` guard defeats the
+   `/proj` vs `/proj-evil` prefix trap). A symlink pointing outside the jail
+   resolves outside `realRoot` and is rejected — both on read and in listings.
+2. **Secret deny-list (`isDenied`)** — names blocked regardless of how they're
+   reached, matched per path segment, case-insensitively: `.git`, `.env`,
+   `.env.*`, `.ssh`, `.aws`, `.gnupg`, `.npmrc`, `.netrc`, `.pgpass`,
+   `.git-credentials`, `id_rsa*`/`id_dsa*`/`id_ecdsa*`/`id_ed25519*`, `*.pem`,
+   `*.key`, plus anything under `~/.hearthbay`, `~/.ssh`, `~/.gnupg`, `~/.aws`.
+   Extend via `FILEBROWSER_DENY`. Applied in listings AND re-checked on every
+   raw read.
+3. **No HTML/SVG execution** — text/code (including `.html`/`.svg`) is always
+   served as `text/plain; charset=utf-8`, never `image/svg+xml` or `text/html`,
+   so nothing executes in the dashboard origin. `X-Content-Type-Options:
+   nosniff` is always sent; non-image, non-text files are forced to
+   `Content-Disposition: attachment`.
+4. **Size caps** — text inline is capped at `FILEBROWSER_INLINE_MAX` (1 MiB),
+   images at `FILEBROWSER_IMAGE_MAX` (25 MiB); over the cap the server returns
+   413 and the client falls back to Download. Listings are capped at
+   `FILEBROWSER_LIST_MAX` (2000) entries, flagged via `truncated`.
+5. **No shell** — `paneCwd` uses `execFile('tmux', …)`; there is no `git` or
+   shell invocation. `?path` length is capped at 4096.
+
+## Config knobs (env)
+
+| Variable | Default | Description |
+|---|---|---|
+| `FILEBROWSER_ENABLED` | `1` | Set `0` to disable all `/api/files` routes (503) |
+| `FILEBROWSER_INLINE_MAX` | `1048576` (1 MiB) | Text inline-view cap; larger → 413 / download |
+| `FILEBROWSER_IMAGE_MAX` | `26214400` (25 MiB) | Image lightbox cap; larger → download only |
+| `FILEBROWSER_LIST_MAX` | `2000` | Max directory entries per listing |
+| `FILEBROWSER_DENY` | (empty) | Extra deny-list globs (CSV), merged with built-ins |
+
+## Testing
+
+`scripts/e2e.js` → `runFileBrowserTests()` creates a throwaway tmux window
+rooted at a fixture dir (with `a.txt`, `img.png`, `model.stl`, `icon.svg`,
+`big.txt`, a subdir, `.env`, `.ssh/id_rsa`, and an `evil → /etc` symlink) and
+asserts:
+
+- **Listing:** correct kinds/types; `.env`, `.ssh`, and the escaping symlink are
+  hidden; `parent === null` at root; `root` equals the window cwd.
+- **Path traversal (security-critical):** `?path=../../../../etc/passwd` → 403,
+  `?path=/etc/passwd` (absolute) → 400.
+- **Symlink escape:** `?path=evil/passwd` (link to `/etc`) → 403.
+- **Secret deny-list:** `?path=.env` and `?path=.ssh/id_rsa` → 403.
+- **Raw image:** `image/png` content-type + `nosniff`.
+- **SVG safety:** served as `text/plain`, never `image/svg+xml`.
+- **STL download:** `application/octet-stream` + `attachment`, bytes round-trip.
+- **Size cap:** `big.txt` inline → 413, `&download=1` → 200.
+- **Validation:** bad session / bad index → 400.
+
+**Manual (out of band):** over Tailscale on a phone, confirm the lightbox renders
+and saves, a source file opens in the viewer with working Copy-path, and a
+`.stl` triggers the native Save/Open sheet into a MCAD app.
+
+## Out of scope / future
+
+- **Git changed-files + per-file colored diff** for phone code review
+  (`/api/git/status` + `/api/git/diff`); the jailed-root helpers are designed to
+  accept it without rework.
+- **Inline 3D preview of `.stl`** via a vendored three.js `STLLoader`
+  (download-only for now).
+- **Write operations** (rename/delete/upload-into-tree) — deliberately omitted;
+  the browser is read-only.
+- **Optional Filebrowser.org escape hatch** (off-by-default, proxied like ttyd)
+  only if a true whole-filesystem need materializes.
