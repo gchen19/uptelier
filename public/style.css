@@ -1097,18 +1097,26 @@ html, body {
 }
 .fb-overlay-btn:active { background: var(--border); }
 
+/* touch-action:none hands every touch to our pinch/pan handler (index.html) —
+   without it the browser would try to scroll/zoom and the gestures never reach
+   the image. overflow:hidden clips the image while it's panned past the edges. */
 .fb-lightbox-body {
   flex: 1;
   min-height: 0;
   display: flex;
   align-items: center;
   justify-content: center;
-  overflow: auto;
+  overflow: hidden;
+  touch-action: none;
 }
+/* No object-fit: with auto width/height the <img> shrinks to its fit rectangle,
+   so the element box equals the visible image — keeps the zoom focal-point math
+   exact. transform-origin:0 0 means translate is in plain container pixels. */
 #fb-lightbox-img {
   max-width: 100%;
   max-height: 100%;
-  object-fit: contain;
+  transform-origin: 0 0;
+  will-change: transform;
 }
 
 /* 3D viewer canvas host. touch-action:none hands every touch to OrbitControls —
