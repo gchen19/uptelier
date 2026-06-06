@@ -58,6 +58,24 @@
   --mute-active: #15171c;
 }
 
+[data-theme="monokai"] { /* canonical Monokai */
+  color-scheme: dark;
+  --bg: #272822;
+  --surface: #31322b;
+  --border: #49483e;
+  --text: #f8f8f2;
+  --text-dim: #88846f;
+  --accent-hub: #66d9ef;
+  --accent-yolo: #fd971f;
+  --accent-gemini: #ae81ff;
+  --accent-copilot: #a6e22e;
+  --bell: #f92672;
+  --danger: #f92672;
+  --danger-active: #c71060;
+  --mute: #49483e;
+  --mute-active: #3a392f;
+}
+
 [data-theme="nord"] {
   color-scheme: dark;
   --bg: #2e3440;
