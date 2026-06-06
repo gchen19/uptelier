@@ -10,7 +10,25 @@
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="apple-touch-icon" href="/icons/icon-180.png">
   <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png">
-  <link rel="stylesheet" href="style.css?v=8">
+  <!-- Apply the saved theme + text size BEFORE the stylesheet paints, so there's
+       no flash of the default theme. The full controller lives in the body
+       script; this is the minimal pre-paint half. Keys mirror those constants. -->
+  <script>
+    (function () {
+      try {
+        var pref = localStorage.getItem('hearthbay:theme') || 'midnight';
+        var resolved = pref;
+        if (pref === 'auto') {
+          resolved = (window.matchMedia &&
+            window.matchMedia('(prefers-color-scheme: dark)').matches) ? 'midnight' : 'paper';
+        }
+        document.documentElement.setAttribute('data-theme', resolved);
+        var scale = localStorage.getItem('hearthbay:text-scale');
+        if (scale) document.documentElement.style.setProperty('--ui-scale', scale);
+      } catch (e) {}
+    })();
+  </script>
+  <link rel="stylesheet" href="style.css?v=9">
   <!-- Resolves the bare `three` / `three/addons/` specifiers used by the lazily
        imported STL viewer (public/vendor/stlviewer.js). Importmaps apply to
        dynamic import() too, so three.js itself loads only on first .stl tap. -->
@@ -30,7 +48,8 @@
     <div class="header">
       <h1>Hearthbay</h1>
       <div class="header-actions">
-        <button class="btn-header" onclick="createSession('claude-hub')" title="New session">+</button>
+        <button class="btn-header" onclick="openAppearanceDrawer()" title="Appearance" aria-label="Appearance">&#9681;</button>
+        <button class="btn-header" onclick="createSession()" title="New session">+</button>
         <button class="btn-header" onclick="refresh()" title="Refresh">&#8635;</button>
       </div>
     </div>
@@ -41,6 +60,33 @@
     </div>
     <div id="window-list" class="window-list">
       <div class="empty-state">Loading...</div>
+    </div>
+
+    <!-- Appearance picker — theme + text size. Reuses the .settings-drawer
+         bottom-sheet shell. Body is populated by renderAppearance(). -->
+    <div id="appearance-drawer" class="settings-drawer" aria-hidden="true">
+      <div class="settings-content" role="dialog" aria-labelledby="appearance-title">
+        <div class="settings-header">
+          <h2 id="appearance-title">Appearance</h2>
+          <button type="button" class="settings-close-btn appearance-close" aria-label="Close appearance">&times;</button>
+        </div>
+        <div class="settings-section">
+          <h3>Theme</h3>
+          <div class="theme-grid" id="theme-grid"><!-- populated by renderAppearance() --></div>
+        </div>
+        <div class="settings-section">
+          <h3>Text size</h3>
+          <div class="textsize-row" id="textsize-row"><!-- populated by renderAppearance() --></div>
+        </div>
+        <div class="settings-section">
+          <h3>Terminal theme</h3>
+          <div class="termtheme-list" id="termtheme-list"><!-- populated by renderAppearance() --></div>
+        </div>
+        <div class="settings-section">
+          <h3>Terminal accent</h3>
+          <div class="termmode-row" id="termmode-row"><!-- populated by renderAppearance() --></div>
+        </div>
+      </div>
     </div>
   </div>
 
@@ -63,10 +109,10 @@
     <div id="settings-drawer" class="settings-drawer" aria-hidden="true">
       <div class="settings-content" role="dialog" aria-labelledby="settings-title">
         <div class="settings-header">
-          <h2 id="settings-title">Keybar layout</h2>
+          <h2 id="settings-title">Session settings</h2>
           <button type="button" class="settings-close-btn" aria-label="Close settings">&times;</button>
         </div>
-        <p class="settings-hint">Tap to hide or show keys. Settings save <strong>per session</strong> — each hub (claude / gemini / copilot) keeps its own layout. Long-press <span class="kbd">&times;</span> on the keybar to open this any time.</p>
+        <p class="settings-hint">Hide or show keybar keys — saved <strong>per session</strong>, so each hub (claude / gemini / copilot) keeps its own layout. Long-press <span class="kbd">&times;</span> on the keybar to reopen this any time.</p>
         <div class="settings-body"><!-- populated by openSettingsDrawer() --></div>
         <button type="button" class="settings-reset">Reset to defaults</button>
       </div>
@@ -206,6 +252,389 @@
       } catch (_) {}
     })();
 
+    // ---------------------------------------------------------------------
+    // Appearance controller — theme + accessible text size.
+    //
+    // A "theme" is just a CSS palette (defined in style.css as [data-theme=…]).
+    // We set the attribute on <html>; the picker swatches set it on themselves
+    // to preview live. "auto" follows the OS light/dark setting. Text size sets
+    // --ui-scale, which scales the root font-size every other size derives from.
+    // Both prefs persist in localStorage under the hearthbay: namespace and are
+    // applied pre-paint by the inline <head> script (this re-applies + keeps the
+    // PWA status-bar colour in sync).
+    // ---------------------------------------------------------------------
+    const THEME_KEY = 'hearthbay:theme';
+    const SCALE_KEY = 'hearthbay:text-scale';
+    const TERM_MODE_KEY = 'hearthbay:term-accent-mode';
+    // Each entry's id matches a [data-theme="id"] block in style.css.
+    const THEMES = [
+      { id: 'midnight',  name: 'Midnight' },
+      { id: 'amoled',    name: 'AMOLED' },
+      { id: 'monokai',   name: 'Monokai' },
+      { id: 'nord',      name: 'Nord' },
+      { id: 'solarized', name: 'Solarized' },
+      { id: 'paper',     name: 'Paper' },
+    ];
+    // Discrete, accessible text sizes. `px` is the label glyph size (fixed, so
+    // the buttons themselves don't resize); `v` is the --ui-scale multiplier.
+    const TEXT_SIZES = [
+      { v: '0.9', px: 13 },
+      { v: '1',   px: 16 },
+      { v: '1.2', px: 19 },
+      { v: '1.4', px: 22 },
+    ];
+
+    // xterm.js theme objects, one per dashboard theme — used to recolor the ttyd
+    // terminal surface so it follows the selected theme (Phase 1: global only).
+    // The parent resolves the active theme and posts the matching palette to the
+    // injected terminal-theme.js in the ttyd iframe. Distinct from the CSS --*
+    // chrome vars, but background/foreground are kept aligned with --bg/--text.
+    // See terminal-theming.md.
+    const TERM_PALETTES = {
+      midnight: {
+        background: '#1a1a2e', foreground: '#e0e0e0', cursor: '#4a9eff', cursorAccent: '#1a1a2e', selectionBackground: 'rgba(74,158,255,0.30)',
+        black: '#1a1a2e', red: '#ff6b6b', green: '#22c55e', yellow: '#f5c542', blue: '#4a9eff', magenta: '#8b5cf6', cyan: '#4dd0e1', white: '#e0e0e0',
+        brightBlack: '#565869', brightRed: '#ff8a8a', brightGreen: '#4ade80', brightYellow: '#ffd966', brightBlue: '#74b4ff', brightMagenta: '#a78bfa', brightCyan: '#6fe3f0', brightWhite: '#ffffff',
+      },
+      amoled: {
+        background: '#000000', foreground: '#e6e6e6', cursor: '#4a9eff', cursorAccent: '#000000', selectionBackground: 'rgba(74,158,255,0.30)',
+        black: '#0c0c10', red: '#ff6b6b', green: '#22c55e', yellow: '#f5c542', blue: '#4a9eff', magenta: '#a78bfa', cyan: '#4dd0e1', white: '#e6e6e6',
+        brightBlack: '#5a5a66', brightRed: '#ff8a8a', brightGreen: '#4ade80', brightYellow: '#ffd966', brightBlue: '#74b4ff', brightMagenta: '#c4b5fd', brightCyan: '#6fe3f0', brightWhite: '#ffffff',
+      },
+      monokai: { // canonical Monokai
+        background: '#272822', foreground: '#f8f8f2', cursor: '#f8f8f0', cursorAccent: '#272822', selectionBackground: 'rgba(73,72,62,0.65)',
+        black: '#272822', red: '#f92672', green: '#a6e22e', yellow: '#f4bf75', blue: '#66d9ef', magenta: '#ae81ff', cyan: '#a1efe4', white: '#f8f8f2',
+        brightBlack: '#75715e', brightRed: '#f92672', brightGreen: '#a6e22e', brightYellow: '#f4bf75', brightBlue: '#66d9ef', brightMagenta: '#ae81ff', brightCyan: '#a1efe4', brightWhite: '#f9f8f5',
+      },
+      nord: { // canonical Nord terminal mapping
+        background: '#2e3440', foreground: '#d8dee9', cursor: '#d8dee9', cursorAccent: '#2e3440', selectionBackground: 'rgba(136,192,208,0.30)',
+        black: '#3b4252', red: '#bf616a', green: '#a3be8c', yellow: '#ebcb8b', blue: '#81a1c1', magenta: '#b48ead', cyan: '#88c0d0', white: '#e5e9f0',
+        brightBlack: '#4c566a', brightRed: '#bf616a', brightGreen: '#a3be8c', brightYellow: '#ebcb8b', brightBlue: '#81a1c1', brightMagenta: '#b48ead', brightCyan: '#8fbcbb', brightWhite: '#eceff4',
+      },
+      solarized: { // canonical Solarized Light
+        background: '#fdf6e3', foreground: '#657b83', cursor: '#657b83', cursorAccent: '#fdf6e3', selectionBackground: 'rgba(38,139,210,0.25)',
+        black: '#073642', red: '#dc322f', green: '#859900', yellow: '#b58900', blue: '#268bd2', magenta: '#d33682', cyan: '#2aa198', white: '#eee8d5',
+        brightBlack: '#002b36', brightRed: '#cb4b16', brightGreen: '#586e75', brightYellow: '#657b83', brightBlue: '#839496', brightMagenta: '#6c71c4', brightCyan: '#93a1a1', brightWhite: '#fdf6e3',
+      },
+      paper: { // light, tuned for contrast on a near-white surface
+        background: '#faf7f2', foreground: '#1f2024', cursor: '#2563eb', cursorAccent: '#faf7f2', selectionBackground: 'rgba(37,99,235,0.20)',
+        black: '#1f2024', red: '#d1242f', green: '#16a34a', yellow: '#9a6700', blue: '#2563eb', magenta: '#7c3aed', cyan: '#0e7490', white: '#6b6f76',
+        brightBlack: '#57606a', brightRed: '#ea580c', brightGreen: '#1a7f37', brightYellow: '#b45309', brightBlue: '#1d4ed8', brightMagenta: '#8250df', brightCyan: '#0891b2', brightWhite: '#1f2024',
+      },
+    };
+
+    const darkModeMQ = window.matchMedia('(prefers-color-scheme: dark)');
+
+    function getThemePref() {
+      try { return localStorage.getItem(THEME_KEY) || 'midnight'; } catch (_) { return 'midnight'; }
+    }
+    function getTextScale() {
+      try { return localStorage.getItem(SCALE_KEY) || '1'; } catch (_) { return '1'; }
+    }
+    // "auto" resolves to a concrete theme from the OS preference. Picks could be
+    // made configurable later; midnight/paper are sensible night/day defaults.
+    function resolveTheme(pref) {
+      if (pref === 'auto') return darkModeMQ.matches ? 'midnight' : 'paper';
+      return pref;
+    }
+
+    function applyAppearance() {
+      const resolved = resolveTheme(getThemePref());
+      document.documentElement.setAttribute('data-theme', resolved);
+      document.documentElement.style.setProperty('--ui-scale', getTextScale());
+      // Keep the PWA status bar / Safari address bar in step with the live bg.
+      try {
+        const bg = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim();
+        const meta = document.querySelector('meta[name="theme-color"]');
+        if (bg && meta) meta.setAttribute('content', bg);
+      } catch (_) {}
+      // Re-skin the live terminal surface to match (Phase 1: global theme only).
+      postTermTheme();
+    }
+
+    // Terminal palette selection — independent of the chrome theme, and
+    // selectable per agent type. Resolution for a session's terminal:
+    //   per-agent override > global default > "match" (follow chrome theme).
+    // Stored: hearthbay:term-palette (global) and :<agent> (per agent).
+    const AGENTS = [
+      { id: 'hub',     label: 'Claude' },
+      { id: 'gemini',  label: 'Gemini' },
+      { id: 'copilot', label: 'Copilot' },
+      { id: 'yolo',    label: 'Yolo' },
+    ];
+    function agentTypeForSession(session) {
+      return /yolo/.test(session) ? 'yolo'
+        : /gemini/.test(session) ? 'gemini'
+        : /copilot/.test(session) ? 'copilot'
+        : 'hub';
+    }
+    function getTermPaletteDefault() {
+      try { return localStorage.getItem('hearthbay:term-palette') || 'match'; } catch (_) { return 'match'; }
+    }
+    function setTermPaletteDefault(v) {
+      try { if (!v || v === 'match') localStorage.removeItem('hearthbay:term-palette');
+            else localStorage.setItem('hearthbay:term-palette', v); } catch (_) {}
+    }
+    function getTermPaletteForAgent(agent) {
+      try { return localStorage.getItem('hearthbay:term-palette:' + agent) || 'default'; } catch (_) { return 'default'; }
+    }
+    function setTermPaletteForAgent(agent, v) {
+      try { if (!v || v === 'default') localStorage.removeItem('hearthbay:term-palette:' + agent);
+            else localStorage.setItem('hearthbay:term-palette:' + agent, v); } catch (_) {}
+    }
+    // Per-window palette override (settable from the in-session drawer). Highest
+    // precedence; 'default' (or absent) defers to the per-agent / global rules.
+    function termPaletteWinKey(session, index) { return `hearthbay:term-palette-win:${session}:${index}`; }
+    function getTermPaletteForWindow(session, index) {
+      if (session == null) return null;
+      try { return localStorage.getItem(termPaletteWinKey(session, index)); } catch (_) { return null; }
+    }
+    function setTermPaletteForWindow(session, index, v) {
+      try { if (!v || v === 'default') localStorage.removeItem(termPaletteWinKey(session, index));
+            else localStorage.setItem(termPaletteWinKey(session, index), v); } catch (_) {}
+    }
+    // Resolve a concrete theme id for a terminal's palette.
+    // Precedence: per-window override > per-agent > global default > match (chrome).
+    function resolveTermThemeId(session, index) {
+      const win = getTermPaletteForWindow(session, index); // id|match|default|null
+      if (win && win !== 'default') {
+        return (win === 'match' || !TERM_PALETTES[win]) ? resolveTheme(getThemePref()) : win;
+      }
+      let choice = getTermPaletteForAgent(agentTypeForSession(session)); // default|match|id
+      if (choice === 'default') choice = getTermPaletteDefault();        // match|id
+      if (choice === 'match' || !TERM_PALETTES[choice]) return resolveTheme(getThemePref());
+      return choice;
+    }
+    // The xterm palette for the current terminal (window / agent / default / chrome).
+    function currentTermPalette() {
+      let sess = null, idx = null;
+      try { sess = currentSession; idx = currentIndex; } catch (_) { sess = null; idx = null; } // TDZ-safe at startup
+      const id = sess ? resolveTermThemeId(sess, idx) : resolveTheme(getThemePref());
+      return TERM_PALETTES[id] || TERM_PALETTES.midnight;
+    }
+    // <select> of palette choices for the current window (in-session drawer).
+    function termWindowPaletteHtml(session, index) {
+      const cur = getTermPaletteForWindow(session, index) || 'default';
+      let opts = `<option value="default"${cur === 'default' ? ' selected' : ''}>Default (agent / global)</option>`;
+      opts += `<option value="match"${cur === 'match' ? ' selected' : ''}>Match app theme</option>`;
+      opts += THEMES.map((t) => `<option value="${t.id}"${cur === t.id ? ' selected' : ''}>${escapeHtml(t.name)}</option>`).join('');
+      return `<select class="termtheme-select term-win-select" data-term-palette-win>${opts}</select>`;
+    }
+    // Push the current palette into the ttyd iframe (handled by the injected
+    // terminal-theme.js). No-op when no terminal is mounted (about:blank).
+    function postTermTheme() {
+      try {
+        const frame = document.getElementById('terminal-frame');
+        if (!frame || !frame.contentWindow) return;
+        frame.contentWindow.postMessage(
+          { type: 'hb-term-theme', theme: currentTermPalette() },
+          window.location.origin
+        );
+      } catch (_) {}
+    }
+
+    function setTheme(pref) {
+      try { localStorage.setItem(THEME_KEY, pref); } catch (_) {}
+      applyAppearance();
+      updateSessionAccent(); // agent accent is theme-derived; recompute
+      renderAppearance();
+    }
+    function setTextScale(v) {
+      try { localStorage.setItem(SCALE_KEY, v); } catch (_) {}
+      applyAppearance();
+      renderAppearance();
+    }
+
+    // Re-resolve when the OS flips light/dark — but only while on "auto".
+    darkModeMQ.addEventListener('change', () => {
+      if (getThemePref() === 'auto') { applyAppearance(); updateSessionAccent(); }
+    });
+
+    // --- Phase 2: per-terminal recognition accent -------------------------
+    // "match" (default): terminals just follow the dashboard theme, no accent.
+    // "agent": each terminal also carries its agent-type colour so you can tell
+    // which one you're in. (Phase 3 adds per-window custom overrides.)
+    function getTermMode() {
+      try { return localStorage.getItem(TERM_MODE_KEY) || 'match'; } catch (_) { return 'match'; }
+    }
+    function setTermMode(mode) {
+      try { localStorage.setItem(TERM_MODE_KEY, mode); } catch (_) {}
+      updateSessionAccent();
+      renderAppearance();
+    }
+    // Agent type is derived from the session name, same rule as the list badges.
+    function accentVarForSession(session) {
+      return /yolo/.test(session) ? '--accent-yolo'
+        : /gemini/.test(session) ? '--accent-gemini'
+        : /copilot/.test(session) ? '--accent-copilot'
+        : '--accent-hub';
+    }
+    function accentForSession(session) {
+      try {
+        return getComputedStyle(document.documentElement)
+          .getPropertyValue(accentVarForSession(session)).trim() || null;
+      } catch (_) { return null; }
+    }
+    // Per-window override (Phase 3): 'agent' | a colour hex | null (= Default,
+    // which follows the global mode). Stored per session:index.
+    function termOverrideKey(session, index) {
+      return `hearthbay:term-theme:${session}:${index}`;
+    }
+    function getTermOverride(session, index) {
+      if (session == null) return null;
+      try { return localStorage.getItem(termOverrideKey(session, index)); } catch (_) { return null; }
+    }
+    function setTermOverride(session, index, value) {
+      try {
+        if (!value || value === 'global') localStorage.removeItem(termOverrideKey(session, index));
+        else localStorage.setItem(termOverrideKey(session, index), value);
+      } catch (_) {}
+    }
+    // Resolve the recognition accent for a terminal (null = none / plain theme).
+    // Precedence: per-window override > global agent mode > none.
+    function resolveTermAccent(session, index) {
+      if (!session) return null;
+      const override = getTermOverride(session, index);
+      if (override && override !== 'global') {
+        return override === 'agent' ? accentForSession(session) : override;
+      }
+      if (getTermMode() === 'agent') return accentForSession(session);
+      return null;
+    }
+    // Apply (or clear) the accent on the session view: a strip under the header
+    // plus a local --accent-hub remap so the keybar / back / FAB signal it too.
+    function updateSessionAccent() {
+      const sv = document.getElementById('session-view');
+      if (!sv) return;
+      const accent = resolveTermAccent(currentSession, currentIndex);
+      if (accent) {
+        sv.style.setProperty('--term-accent', accent);
+        sv.classList.add('has-term-accent');
+      } else {
+        sv.style.removeProperty('--term-accent');
+        sv.classList.remove('has-term-accent');
+      }
+    }
+
+    // Preset accent colours offered for a per-window custom override. Fixed
+    // hexes (theme-independent) so a deliberate "this terminal is red" choice
+    // stays put across theme switches.
+    const TERM_PRESETS = ['#4a9eff', '#8b5cf6', '#22c55e', '#ff6b35', '#ff3b3b', '#14b8a6', '#ec4899', '#eab308'];
+    // Builds the per-window override picker (rendered into the session settings
+    // drawer). Reflects the current override so the active choice is highlighted.
+    function termColorOptionsHtml(session, index) {
+      const cur = (getTermOverride(session, index) || 'global').toLowerCase();
+      const pill = (val, label) =>
+        `<button type="button" class="term-pill" data-term-override="${val}" aria-pressed="${cur === val}">${label}</button>`;
+      const swatch = (c) =>
+        `<button type="button" class="term-swatch-pick" data-term-override="${c}" aria-pressed="${cur === c.toLowerCase()}" style="background:${c}" aria-label="Accent ${c}"></button>`;
+      return `<div class="term-pills">${pill('global', 'Default')}${pill('agent', 'By agent')}</div>` +
+             `<div class="term-swatch-picks">${TERM_PRESETS.map(swatch).join('')}</div>`;
+    }
+
+    function renderAppearance() {
+      const pref = getThemePref();
+      const scale = getTextScale();
+      const grid = document.getElementById('theme-grid');
+      if (grid) {
+        const dotVars = ['--bg', '--surface', '--accent-hub', '--bell'];
+        const swatch = (t) => `
+          <button type="button" class="theme-swatch" data-theme="${t.id}" data-theme-pref="${t.id}" aria-pressed="${pref === t.id}">
+            <span class="theme-swatch-name">${escapeHtml(t.name)}<span class="theme-swatch-check">${pref === t.id ? '✓' : ''}</span></span>
+            <span class="theme-swatch-dots">${dotVars.map((d) => `<span class="theme-swatch-dot" style="background:var(${d})"></span>`).join('')}</span>
+          </button>`;
+        const autoSwatch = `
+          <button type="button" class="theme-swatch theme-swatch-auto" data-theme-pref="auto" aria-pressed="${pref === 'auto'}">
+            <span class="theme-swatch-name">Auto<span class="theme-swatch-check">${pref === 'auto' ? '✓' : ''}</span></span>
+            <span class="theme-swatch-sub">Follows day / night</span>
+          </button>`;
+        grid.innerHTML = THEMES.map(swatch).join('') + autoSwatch;
+      }
+      const row = document.getElementById('textsize-row');
+      if (row) {
+        row.innerHTML = TEXT_SIZES.map((s) => `
+          <button type="button" class="textsize-btn" data-scale="${s.v}" style="font-size:${s.px}px" aria-pressed="${scale === s.v}">A</button>
+        `).join('');
+      }
+      const tmRow = document.getElementById('termmode-row');
+      if (tmRow) {
+        const mode = getTermMode();
+        const opt = (v, label, sub) => `
+          <button type="button" class="termmode-btn" data-term-mode="${v}" aria-pressed="${mode === v}">
+            <span class="termmode-label">${label}</span>
+            <span class="termmode-sub">${sub}</span>
+          </button>`;
+        tmRow.innerHTML =
+          opt('match', 'Match theme', 'Terminals follow the theme') +
+          opt('agent', 'By agent', 'Tint each by agent type');
+      }
+      const ttList = document.getElementById('termtheme-list');
+      if (ttList) {
+        // Build a <select> of palette choices; `extra` prepends Default/Match.
+        const opts = (selected, withDefault) => {
+          let s = '';
+          if (withDefault) s += `<option value="default"${selected === 'default' ? ' selected' : ''}>Default</option>`;
+          s += `<option value="match"${selected === 'match' ? ' selected' : ''}>Match app theme</option>`;
+          s += THEMES.map((t) => `<option value="${t.id}"${selected === t.id ? ' selected' : ''}>${escapeHtml(t.name)}</option>`).join('');
+          return s;
+        };
+        const row = (label, attr, selected, withDefault) =>
+          `<label class="termtheme-row"><span class="termtheme-label">${escapeHtml(label)}</span>` +
+          `<select class="termtheme-select" ${attr}>${opts(selected, withDefault)}</select></label>`;
+        ttList.innerHTML =
+          row('Default', 'data-term-palette', getTermPaletteDefault(), false) +
+          AGENTS.map((a) => row(a.label, `data-term-palette-agent="${a.id}"`, getTermPaletteForAgent(a.id), true)).join('');
+      }
+    }
+
+    function openAppearanceDrawer() {
+      const d = document.getElementById('appearance-drawer');
+      if (!d) return;
+      renderAppearance();
+      d.classList.add('open');
+      d.setAttribute('aria-hidden', 'false');
+      buzz();
+    }
+    function closeAppearanceDrawer() {
+      const d = document.getElementById('appearance-drawer');
+      if (!d) return;
+      d.classList.remove('open');
+      d.setAttribute('aria-hidden', 'true');
+    }
+
+    // Event delegation: swatch tap, text-size tap, close button, backdrop tap.
+    (function setupAppearance() {
+      const d = document.getElementById('appearance-drawer');
+      if (!d) return;
+      d.addEventListener('click', (e) => {
+        const sw = e.target.closest('[data-theme-pref]');
+        if (sw) { setTheme(sw.getAttribute('data-theme-pref')); buzz(); return; }
+        const ts = e.target.closest('[data-scale]');
+        if (ts) { setTextScale(ts.getAttribute('data-scale')); buzz(); return; }
+        const tm = e.target.closest('[data-term-mode]');
+        if (tm) { setTermMode(tm.getAttribute('data-term-mode')); buzz(); return; }
+        if (e.target.closest('.appearance-close')) { closeAppearanceDrawer(); return; }
+        if (e.target === d) closeAppearanceDrawer();
+      });
+      // Terminal-palette <select>s fire change, not click. Save + push the new
+      // palette to the live terminal (no-op if the change doesn't affect it).
+      d.addEventListener('change', (e) => {
+        const t = e.target;
+        if (t.matches('[data-term-palette-agent]')) {
+          setTermPaletteForAgent(t.getAttribute('data-term-palette-agent'), t.value);
+          postTermTheme(); buzz(); return;
+        }
+        if (t.matches('[data-term-palette]')) {
+          setTermPaletteDefault(t.value);
+          postTermTheme(); buzz(); return;
+        }
+      });
+    })();
+
+    // Re-apply once at startup so the <meta theme-color> matches the resolved
+    // theme (the pre-paint script set the attribute but not the meta colour).
+    applyAppearance();
+
     let pollTimer = null;
     let currentSession = null;
     let currentIndex = null;
@@ -284,10 +713,19 @@
           : '';
         const shortPath = w.path ? w.path.replace(/^\/Users\/[^/]+/, '~').replace(/^\/home\/[^/]+/, '~') : '';
 
+        // Each tile previews the terminal theme this session resolves to
+        // (per-window > per-agent > default > chrome — see resolveTermThemeId).
+        // Setting data-theme on the card re-scopes the palette vars to that
+        // theme, so the tile is coloured like its terminal. Only set it when it
+        // differs from the chrome theme, so "match" sessions look normal.
+        const tileTheme = resolveTermThemeId(w.session, w.index);
+        const themeAttr = (tileTheme && tileTheme !== resolveTheme(getThemePref()))
+          ? ` data-theme="${tileTheme}"` : '';
+
         return `
           <div class="swipe-container" data-session="${w.session}" data-index="${w.index}">
             ${muteBtn}
-            <div class="window-card${bellClass}${muteClass}" onclick="openSession('${w.session}', ${w.index}, '${escapeHtml(w.name)}')">
+            <div class="window-card${bellClass}${muteClass}"${themeAttr} onclick="openSession('${w.session}', ${w.index}, '${escapeHtml(w.name)}')">
               <span class="badge ${badgeClass}">${badgeLabel}</span>
               <div class="window-info">
                 <div class="window-name">${escapeHtml(w.name)}</div>
@@ -348,7 +786,11 @@
     }
 
     function createSession(session) {
-      openNewSessionModal(session);
+      // Default to the first monitored session that has windows rather than a
+      // hardcoded name. The old hardcoded 'claude-hub' 400s on instances whose
+      // TMUX_SESSIONS doesn't include it (e.g. staging uses 'staging-hub').
+      const target = session || (lastWindows[0] && lastWindows[0].session) || 'claude-hub';
+      openNewSessionModal(target);
     }
 
     function openNewSessionModal(session) {
@@ -380,11 +822,23 @@
       const name = input.value.trim();
       const shell = (mode === 'shell');
       closeNewSessionModal();
-      await fetch(`/api/session/${session}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name, shell }),
-      });
+      let res;
+      try {
+        res = await fetch(`/api/session/${session}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name, shell }),
+        });
+      } catch (err) {
+        showToast(`Couldn't create session: ${err.message || err}`, { type: 'error' });
+        return;
+      }
+      if (!res.ok) {
+        let msg = `HTTP ${res.status}`;
+        try { const b = await res.json(); if (b && b.error) msg = b.error; } catch (_) {}
+        showToast(`Couldn't create session in "${session}": ${msg}`, { type: 'error' });
+        return;
+      }
       refresh();
     }
 
@@ -680,6 +1134,8 @@
 
       const frame = document.getElementById('terminal-frame');
       frame.src = `/term/${data.port}/?_=${Date.now()}`;
+
+      updateSessionAccent(); // colour the session view by agent type (if enabled)
 
       document.getElementById('list-view').classList.remove('active');
       document.getElementById('session-view').classList.add('active');
@@ -1332,7 +1788,21 @@
             <span>Keep keybar pinned above keyboard (escape hatch when auto-tracking misbehaves)</span>
           </label>
         </div>`;
-      body.innerHTML = sectionsHtml + pinHtml;
+      // Per-window terminal palette (Phase 4). Overrides the per-agent / global
+      // palette for just this window; "Default" defers to those.
+      const termPaletteHtml =
+        `<div class="settings-section">
+          <h3>Terminal theme — this window</h3>
+          <div class="termtheme-list" id="term-win-palette">${termWindowPaletteHtml(currentSession, currentIndex)}</div>
+        </div>`;
+      // Per-window terminal accent (Phase 3). "Default" follows the global
+      // Appearance setting; "By agent" or a colour overrides just this window.
+      const termHtml =
+        `<div class="settings-section">
+          <h3>Terminal accent — this window</h3>
+          <div class="term-color-options" id="term-color-options">${termColorOptionsHtml(currentSession, currentIndex)}</div>
+        </div>`;
+      body.innerHTML = sectionsHtml + termPaletteHtml + termHtml + pinHtml;
       drawer.classList.add('open');
       drawer.setAttribute('aria-hidden', 'false');
       buzz();
@@ -1352,6 +1822,11 @@
       drawer.addEventListener('change', (e) => {
         const t = e.target;
         if (!t) return;
+        if (t.hasAttribute('data-term-palette-win')) {
+          setTermPaletteForWindow(currentSession, currentIndex, t.value);
+          postTermTheme();
+          return;
+        }
         if (t.hasAttribute('data-pin-high')) {
           setPinHeight(t.checked ? PIN_DEFAULT_HEIGHT : 0);
           return;
@@ -1366,6 +1841,16 @@
       drawer.addEventListener('click', (e) => {
         if (e.target.classList.contains('settings-close-btn')) {
           closeSettingsDrawer();
+          return;
+        }
+        // Per-window terminal accent override.
+        const ov = e.target.closest('[data-term-override]');
+        if (ov) {
+          setTermOverride(currentSession, currentIndex, ov.getAttribute('data-term-override'));
+          updateSessionAccent();
+          const box = document.getElementById('term-color-options');
+          if (box) box.innerHTML = termColorOptionsHtml(currentSession, currentIndex);
+          buzz();
           return;
         }
         if (e.target.classList.contains('settings-reset')) {
@@ -1979,6 +2464,13 @@
       if (e.origin && e.origin !== window.location.origin) return;
       const data = e.data;
       if (!data) return;
+
+      // The injected terminal-theme.js signals once ttyd's xterm exists; reply
+      // with the current palette so the terminal paints in the active theme.
+      if (data.type === 'hb-term-ready') {
+        postTermTheme();
+        return;
+      }
 
       // Iframe focus state is unreliable on iOS as a "kb-about-to-open"
       // signal (xterm focuses synchronously before our listener attaches;

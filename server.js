@@ -222,6 +222,14 @@ function cleanupOldUploads() {
 const TOUCH_SCROLL_JS = fs.readFileSync(path.join(__dirname, 'touch-scroll.js'), 'utf8');
 const TOUCH_SCROLL_SCRIPT = `<script>${TOUCH_SCROLL_JS}</script>`;
 
+// terminal-theme.js: lets the parent dashboard recolor the xterm surface to
+// match the selected hearthbay theme. Injected the same way. See terminal-theming.md.
+const TERMINAL_THEME_JS = fs.readFileSync(path.join(__dirname, 'terminal-theme.js'), 'utf8');
+const TERMINAL_THEME_SCRIPT = `<script>${TERMINAL_THEME_JS}</script>`;
+
+// Combined blob injected before </body> of the ttyd client page.
+const INJECTED_SCRIPTS = TOUCH_SCROLL_SCRIPT + TERMINAL_THEME_SCRIPT;
+
 function findBinary(name) {
   try {
     return execFileSync('which', [name], { encoding: 'utf8' }).trim();
@@ -257,9 +265,10 @@ proxy.on('proxyReq', (proxyReq) => {
   proxyReq.removeHeader('accept-encoding');
 });
 
-// Intercept ttyd responses: inject touch-scroll.js into the root HTML page.
-// Everything else (xterm.js bundles, fonts, websocket upgrades, etc.) is
-// gated out by the Content-Type check and streamed through untouched.
+// Intercept ttyd responses: inject our client scripts (touch-scroll.js +
+// terminal-theme.js) into the root HTML page. Everything else (xterm.js
+// bundles, fonts, websocket upgrades, etc.) is gated out by the Content-Type
+// check and streamed through untouched.
 proxy.on('proxyRes', (proxyRes, req, res) => {
   const contentType = proxyRes.headers['content-type'] || '';
   const isHtml = contentType.toLowerCase().includes('text/html');
@@ -291,10 +300,10 @@ proxy.on('proxyRes', (proxyRes, req, res) => {
   proxyRes.on('end', () => {
     let body = Buffer.concat(chunks).toString('utf8');
     if (body.includes('</body>')) {
-      body = body.replace('</body>', TOUCH_SCROLL_SCRIPT + '</body>');
+      body = body.replace('</body>', INJECTED_SCRIPTS + '</body>');
     } else {
       // Fallback: append at the end if no </body> tag is present.
-      body += TOUCH_SCROLL_SCRIPT;
+      body += INJECTED_SCRIPTS;
     }
     res.end(body);
   });
