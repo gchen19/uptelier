@@ -90,14 +90,20 @@
 })();
 
 // Re-enable iOS soft-keyboard niceties on xterm's hidden helper textarea.
-// xterm.js hardcodes autocorrect/autocapitalize to "off", which on iOS
-// disables: (1) Backspace hold-to-repeat, (2) the double-tap-space → ". "
-// shortcut. Both are required for usable text entry in TUIs. iOS gates the
-// "." shortcut on BOTH autocorrect=on AND autocapitalize being non-"off",
-// so flip both; the device-level toggles in Settings → General → Keyboard
-// still have the final say on what actually fires. spellcheck stays off
-// (no red squiggles in a terminal). autocapitalize=sentences may capitalize
-// the first letter of input — acceptable for prose-heavy Claude prompts.
+// xterm.js hardcodes autocorrect/autocapitalize to "off"; flipping
+// autocorrect=on restores Backspace hold-to-repeat, which is required for
+// usable text entry in TUIs. spellcheck stays off (no red squiggles in a
+// terminal).
+//
+// We deliberately leave autocapitalize="off". The double-tap-space → ". "
+// shortcut it was meant to enable cannot work here: iOS performs that
+// substitution by replacing the previously-typed space *in the text field*,
+// but xterm forwards each character to the PTY and clears its helper
+// textarea after every keystroke — so there is no prior space left for iOS
+// to replace, and the period never fires (gated on WebKit specifics too).
+// Worse, that same always-empty field makes iOS treat every keystroke as the
+// start of a sentence, so autocapitalize=sentences capitalizes spuriously —
+// caps with no period, which mangles ordinary typing. Off is correct.
 (function fixIosKeyboardAttrs() {
   var tries = 0;
   var iv = setInterval(function() {
@@ -105,7 +111,7 @@
     if (ta) {
       clearInterval(iv);
       ta.setAttribute('autocorrect', 'on');
-      ta.setAttribute('autocapitalize', 'sentences');
+      ta.setAttribute('autocapitalize', 'off');
     } else if (++tries > 100) {
       clearInterval(iv);
     }
