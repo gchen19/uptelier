@@ -1634,8 +1634,21 @@
     })();
 
     function downloadFile(rel) {
-      // Navigate to the attachment URL so the phone shows its Save/Open sheet.
-      window.location.href = fbRawUrl(rel, true);
+      // Trigger the save via a synthetic <a download> click rather than
+      // navigating the top window. In standalone PWA mode iOS has no browser
+      // chrome, so pointing window.location.href at the attachment URL replaces
+      // the SPA with iOS's download preview and strands the user with no way
+      // back to the app. A download-attributed, same-origin anchor lets iOS
+      // show its Save sheet as a dismissable overlay while the app stays
+      // mounted underneath. Same-origin + the download attr streams the bytes
+      // (no in-memory blob), so large files are fine.
+      const a = document.createElement('a');
+      a.href = fbRawUrl(rel, true);
+      a.download = rel.split('/').pop() || 'download';
+      a.rel = 'noopener';
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
     }
 
     function openLightbox(rel, name) {
