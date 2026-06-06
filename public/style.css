@@ -1111,6 +1111,24 @@ html, body {
   object-fit: contain;
 }
 
+/* 3D viewer canvas host. touch-action:none hands every touch to OrbitControls —
+   without it the browser claims pinch/drag for scroll-zoom and rotate/pinch
+   gestures never reach the canvas. overflow:hidden clips the WebGL canvas to the
+   box during resize. */
+.fb-model-body {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  overflow: hidden;
+  background: #0b0b12;
+  touch-action: none;
+}
+.fb-model-body canvas {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+
 .fb-codeview-pre {
   flex: 1;
   min-height: 0;

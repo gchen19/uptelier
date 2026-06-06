@@ -23,7 +23,7 @@ The name also signals what Hearthbay is not: it's not an AI assistant, not affil
 - **Mobile keybar** — floating bar exposes the keys mobile soft keyboards don't have: Esc, Tab, arrows, Ctrl/Shift modifiers, Esc², Home/End/Del, and the readline chords Claude/Gemini/Copilot TUIs rely on
 - **Snippet macros** — one-tap inserts of `/plan`, `/clear`, `/compact`, `/think`, plus custom snippets you save yourself (e.g. `think hard about ` as a prefix)
 - **Image upload** — 📎 button opens the native picker (camera + gallery on mobile), uploads the file, and drops its absolute path on the prompt for Claude/Gemini/Copilot to read
-- **File browser** — 📁 button opens a read-only browser rooted at the agent's working directory: view images in a lightbox, read source/text files, and download anything (e.g. an `.stl`) to your phone — see [File browser](#file-browser-) below
+- **File browser** — 📁 button opens a read-only browser rooted at the agent's working directory: view images in a lightbox, rotate/zoom `.stl` models in an interactive 3D viewer, read source/text files, and download anything to your phone — see [File browser](#file-browser-) below
 - **Customizable layout** — settings drawer hides any keys you don't use; preferences save **per session** so claude/gemini/copilot can each have their own layout
 - **Keyboard-aware layout** — keybar auto-pins above the soft keyboard via the iframe's own `visualViewport` (reported up via `postMessage`), with parent-side `visualViewport` and `keydown` fallbacks; terminal auto-shrinks so the TUI prompt stays visible above the bar; manual "pin high" toggle as an escape hatch when auto-tracking misbehaves
 - **Haptic feedback** — each keybar tap vibrates briefly on Android (no-op on iOS)
@@ -280,6 +280,7 @@ Copy `.env.example` to `.env` and adjust as needed. All values have sensible def
 | `FILEBROWSER_ENABLED` | `1` | Set `0` to disable the file browser (`/api/files` → `503`) |
 | `FILEBROWSER_INLINE_MAX` | `1048576` (1 MiB) | Text inline-view cap; larger files return `413` (download instead) |
 | `FILEBROWSER_IMAGE_MAX` | `26214400` (25 MiB) | Image lightbox cap; larger images download only |
+| `FILEBROWSER_MODEL_MAX` | `52428800` (50 MiB) | 3D model (`.stl`) viewer cap; larger models download only |
 | `FILEBROWSER_LIST_MAX` | `2000` | Max directory entries returned per listing |
 | `FILEBROWSER_DENY` | (empty) | Extra deny-list globs (CSV), merged with built-in secret patterns |
 
@@ -355,8 +356,9 @@ Defaults: 10 MB cap, `image/png|jpeg|webp|gif|heic|heif` allowlist, 7-day retent
 Tap **📁** in the session header to retrieve files the agent generated. The browser is **rooted at that window's working directory** (the path tmux reports as `pane_current_path`) — so it shows *what this agent just made*, not your whole filesystem. Tap a folder to descend (the breadcrumb navigates back up; you can't go above the root). Tap a file:
 
 - **Images** open in a full-screen lightbox with a Download button.
+- **3D models** (`.stl`) open in an interactive WebGL viewer — **1-finger drag to rotate, 2-finger pinch to zoom, 2-finger drag to pan** — with a Download button to still pull the file into a phone MCAD app. Rendered client-side by a lazily loaded, vendored three.js; nothing is sent off-device.
 - **Text/code** (js, py, md, json, `.scad`, …) open in a monospace viewer with **Copy-path** (tap-to-copy) and Download. HTML/SVG are shown as plain text, never rendered.
-- **Everything else** (`.stl`, `.gcode`, archives, PDFs, binaries) downloads via the phone's native *Save to Files / Open in…* sheet — e.g. pull an `.stl` straight into a phone MCAD app.
+- **Everything else** (`.gcode`, archives, PDFs, binaries) downloads via the phone's native *Save to Files / Open in…* sheet.
 
 It is strictly **read-only**. Because hearthbay has no auth (it relies on Tailscale), the browser is hardened against path traversal: every request is resolved with `realpath` and confined to the working-dir subtree (`..` and escaping symlinks are rejected), and a deny-list hard-blocks secrets (`.env`, `.ssh`, `*.pem`/`*.key`, `~/.hearthbay`, …) regardless of how they're reached. See [file-browser.md](file-browser.md) for the full design and security model. Tunable via the `FILEBROWSER_*` env vars in the [Configuration](#configuration) table.
 
@@ -377,7 +379,7 @@ npm run screenshot     # capture iPhone-emulated PNGs of every keybar state → 
 npm run e2e            # smoke + key-endpoint assertions (Playwright)
 ```
 
-The e2e suite (~80 assertions) covers the UI (list view, swipe-to-delete, session view), the create-session modal (+ button → modal → POST → tmux window exists), the kill flow (swipe → Kill → confirm modal → Cancel preserves / Confirm deletes, plus a synthetic-`TouchEvent` regression that catches iOS WebKit's tap-on-revealed-Kill-button silently dropping the click), PWA install criteria (manifest reachable + correct `application/manifest+json` MIME + required fields, service worker becomes active with scope `/`, offline page reachable), every `key-*` endpoint, the chord-endpoint allowlist (including malicious-input rejection), the macro endpoint (length + control-char rejection), the image upload endpoint (happy path, adversarial filename sanitization, MIME rejection, 10 MB cap, HEIC byte-for-byte round-trip), the file browser endpoints (listing with secret/symlink exclusion, path-traversal and symlink-escape rejection, deny-list enforcement, image/SVG content-type safety, STL attachment byte round-trip, inline size cap, session/index validation), and round-trips for `Ctrl+C` / `Ctrl+R` / `Ctrl+W` / `/plan-test-xyz` against a throwaway tmux window that's killed on exit.
+The e2e suite (~80 assertions) covers the UI (list view, swipe-to-delete, session view), the create-session modal (+ button → modal → POST → tmux window exists), the kill flow (swipe → Kill → confirm modal → Cancel preserves / Confirm deletes, plus a synthetic-`TouchEvent` regression that catches iOS WebKit's tap-on-revealed-Kill-button silently dropping the click), PWA install criteria (manifest reachable + correct `application/manifest+json` MIME + required fields, service worker becomes active with scope `/`, offline page reachable), every `key-*` endpoint, the chord-endpoint allowlist (including malicious-input rejection), the macro endpoint (length + control-char rejection), the image upload endpoint (happy path, adversarial filename sanitization, MIME rejection, 10 MB cap, HEIC byte-for-byte round-trip), the file browser endpoints (listing with secret/symlink exclusion, path-traversal and symlink-escape rejection, deny-list enforcement, image/SVG content-type safety, STL inline byte round-trip + download-fallback, the lazily imported three.js STL-viewer module loading in-browser, inline size cap, session/index validation), and round-trips for `Ctrl+C` / `Ctrl+R` / `Ctrl+W` / `/plan-test-xyz` against a throwaway tmux window that's killed on exit.
 
 When the server is running, any save under `public/` is fanned out to connected browsers as an SSE event — they reload automatically. No bundler.
 

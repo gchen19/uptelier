@@ -51,6 +51,7 @@ const UPLOAD_ALLOWED_TYPES = (
 const FILEBROWSER_ENABLED = (process.env.FILEBROWSER_ENABLED || '1') !== '0';
 const FILEBROWSER_INLINE_MAX = parseInt(process.env.FILEBROWSER_INLINE_MAX || '1048576', 10); // 1 MiB text
 const FILEBROWSER_IMAGE_MAX = parseInt(process.env.FILEBROWSER_IMAGE_MAX || '26214400', 10); // 25 MiB image
+const FILEBROWSER_MODEL_MAX = parseInt(process.env.FILEBROWSER_MODEL_MAX || '52428800', 10); // 50 MiB STL
 const FILEBROWSER_LIST_MAX = parseInt(process.env.FILEBROWSER_LIST_MAX || '2000', 10);
 const FILEBROWSER_DENY = (process.env.FILEBROWSER_DENY || '')
   .split(',').map((s) => s.trim()).filter(Boolean);
@@ -759,7 +760,9 @@ app.get('/api/files/:session/:index/raw', (req, res) => {
 
     // Inline size caps — over the cap the client falls back to download.
     if (!wantDownload) {
-      const cap = info.kind === 'image' ? FILEBROWSER_IMAGE_MAX : FILEBROWSER_INLINE_MAX;
+      const cap = info.kind === 'image' ? FILEBROWSER_IMAGE_MAX
+        : info.kind === 'model' ? FILEBROWSER_MODEL_MAX
+        : FILEBROWSER_INLINE_MAX;
       if (st.size > cap) return res.status(413).json({ error: 'Too large to preview' });
     }
 
@@ -819,7 +822,7 @@ server.listen(PORT, '0.0.0.0', () => {
     console.log('Uploads: disabled (UPLOAD_DIR not writable)');
   }
   if (FILEBROWSER_ENABLED) {
-    console.log(`File browser: enabled (inline max ${FILEBROWSER_INLINE_MAX}B, image max ${FILEBROWSER_IMAGE_MAX}B)`);
+    console.log(`File browser: enabled (inline max ${FILEBROWSER_INLINE_MAX}B, image max ${FILEBROWSER_IMAGE_MAX}B, model max ${FILEBROWSER_MODEL_MAX}B)`);
   } else {
     console.log('File browser: disabled (set FILEBROWSER_ENABLED=1 to enable)');
   }

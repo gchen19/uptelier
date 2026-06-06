@@ -345,6 +345,23 @@ async function main() {
   assert(filesRendered, 'files-list rendered rows or an empty/error state');
   const crumbCount = await page.locator('#files-breadcrumb .crumb').count();
   assert(crumbCount >= 1, `breadcrumb shows at least the root segment (got ${crumbCount})`);
+
+  // STL viewer module loads: dynamic import() proves the importmap resolves
+  // `three` + `three/addons/` and the vendored module evaluates. GPU-free —
+  // importing creates no WebGL context (mount() would, and we don't call it), so
+  // this stays stable in headless CI.
+  const stlViewerExport = await page.evaluate(async () => {
+    try {
+      const mod = await import('/vendor/stlviewer.js');
+      return typeof mod.mount;
+    } catch (err) {
+      return 'error: ' + ((err && err.message) || String(err));
+    }
+  });
+  assert(stlViewerExport === 'function', `STL viewer module imports and exports mount() (got "${stlViewerExport}")`);
+  const modelOverlayPresent = await page.evaluate(() => !!document.getElementById('fb-modelview'));
+  assert(modelOverlayPresent, '#fb-modelview overlay present in the DOM');
+
   await page.locator('#files-view .btn-back').click();
   await page.waitForFunction(
     () => !document.querySelector('#files-view').classList.contains('active'),
@@ -775,7 +792,7 @@ async function runFileBrowserTests() {
     const byName = Object.fromEntries((listBody.entries || []).map((e) => [e.name, e]));
     assert(byName['a.txt'] && byName['a.txt'].kind === 'text', '  a.txt listed as text');
     assert(byName['img.png'] && byName['img.png'].kind === 'image', '  img.png listed as image');
-    assert(byName['model.stl'] && byName['model.stl'].kind === 'other', '  model.stl listed as other');
+    assert(byName['model.stl'] && byName['model.stl'].kind === 'model', '  model.stl listed as model');
     assert(byName['sub'] && byName['sub'].type === 'dir', '  sub listed as dir');
     assert(byName[trickyName] && byName[trickyName].kind === 'text', '  filename with a quote is listed cleanly');
     assert(!byName['.env'], '  .env hidden from listing');
@@ -816,13 +833,24 @@ async function runFileBrowserTests() {
     const svgType = svgRes.headers.get('content-type') || '';
     assert(svgType.startsWith('text/plain') && !svgType.includes('svg'), `  icon.svg served as text/plain, not svg (got ${svgType})`);
 
-    // --- STL download (byte-for-byte) ---
+    // --- STL inline (3D viewer fetches the bytes; byte-for-byte) ---
+    // STL is now served inline so the in-browser three.js viewer can fetch it;
+    // the 50 MiB FILEBROWSER_MODEL_MAX cap is not exercised here (would need a
+    // 50 MiB fixture). nosniff still applies — model/stl is never script.
     const stlRes = await fetch(`${base}/raw?path=model.stl`);
     assert(stlRes.status === 200, `  raw model.stl → 200 (got ${stlRes.status})`);
-    assert((stlRes.headers.get('content-type') || '') === 'application/octet-stream', `  model.stl served as octet-stream (got ${stlRes.headers.get('content-type')})`);
-    assert(/attachment/.test(stlRes.headers.get('content-disposition') || ''), `  model.stl forced to attachment (got ${stlRes.headers.get('content-disposition')})`);
+    assert((stlRes.headers.get('content-type') || '') === 'model/stl', `  model.stl served inline as model/stl (got ${stlRes.headers.get('content-type')})`);
+    assert(!/attachment/.test(stlRes.headers.get('content-disposition') || ''), `  model.stl served inline, not attachment (got ${stlRes.headers.get('content-disposition')})`);
+    assert(stlRes.headers.get('x-content-type-options') === 'nosniff', '  model.stl has nosniff header');
     const stlBack = Buffer.from(await stlRes.arrayBuffer());
     assert(stlBack.equals(STL_BYTES), `  model.stl bytes round-trip unchanged (${stlBack.length} vs ${STL_BYTES.length})`);
+
+    // --- STL download fallback (Download button / over-cap path → attachment) ---
+    const stlDl = await fetch(`${base}/raw?path=model.stl&download=1`);
+    assert(stlDl.status === 200, `  model.stl download → 200 (got ${stlDl.status})`);
+    assert((stlDl.headers.get('content-type') || '') === 'application/octet-stream', `  model.stl download served as octet-stream (got ${stlDl.headers.get('content-type')})`);
+    assert(/attachment/.test(stlDl.headers.get('content-disposition') || ''), `  model.stl download forced to attachment (got ${stlDl.headers.get('content-disposition')})`);
+    assert(Buffer.from(await stlDl.arrayBuffer()).equals(STL_BYTES), '  model.stl download bytes round-trip unchanged');
 
     // --- Inline size cap (text over cap → 413, download still works) ---
     const bigInline = await fetch(`${base}/raw?path=big.txt`);

@@ -25,11 +25,14 @@ the agent's *current working directory* — a streamlined, session-scoped view o
 3. Tap a folder to descend. Tap a file:
    - **image** (png/jpg/webp/gif/heic/…): opens a full-screen lightbox; a
      Download button saves it to the phone.
+   - **3D model** (`.stl`): opens an interactive WebGL viewer — 1-finger drag to
+     rotate, 2-finger pinch to zoom, 2-finger drag to pan (three.js
+     `OrbitControls`) — with a Download button to still pull the file into a
+     phone MCAD app. Rendered entirely on-device.
    - **text/code** (js/py/md/json/scad/…): opens a monospace viewer with
      Copy-path (tap-to-copy, like the upload toast) and Download.
-   - **anything else** (stl/gcode/zip/pdf/binaries): triggers a download so the
-     phone's native "Save to Files / Open in…" sheet appears — this is how an
-     STL reaches a phone MCAD app.
+   - **anything else** (gcode/zip/pdf/binaries): triggers a download so the
+     phone's native "Save to Files / Open in…" sheet appears.
 4. The back arrow returns to the live terminal (the session stays open
    underneath the whole time).
 
@@ -60,21 +63,38 @@ window's live cwd via `tmux display-message -p '#{pane_current_path}'`) →
 carry `.status` (400/403/404) and map straight to the response, the same
 convention the upload route's multer errors use.
 
-**Dependencies:** none added. Listing/stat/stream use Node built-ins (`fs`,
-`path`); content-type comes from a local extension map. `package.json` is
+**Server dependencies:** none added. Listing/stat/stream use Node built-ins
+(`fs`, `path`); content-type comes from a local extension map. `package.json` is
 unchanged — consistent with the project's minimal-deps posture. No syntax
 highlighting in v1 (a monospace `<pre>` is readable on a phone and ships
 nothing); if wanted later, vendor a single minified highlighter into `public/`
 rather than a CDN, to keep the offline/no-external-deps posture.
 
+`classify()` returns a `kind` of `image | model | text | other`. `.stl` is the
+sole `model` kind today; it is served **inline** (so the in-browser viewer can
+`fetch()` the bytes) and capped separately at `FILEBROWSER_MODEL_MAX`.
+
 ### Client (`public/index.html` + `public/style.css`)
 
 A third top-level view (`#files-view`), toggled with the existing
-`.view.active` mechanism (no router). The image lightbox and code viewer are
-`hidden`-toggled overlays inside it. Reuses `escapeHtml`, `showToast` (with the
-tap-to-copy path affordance from the upload feature), the card/badge visual
-language, and safe-area-aware headers. No polling in this view — it layers over
-the already-open session.
+`.view.active` mechanism (no router). The image lightbox, **3D model viewer**,
+and code viewer are `hidden`-toggled overlays inside it. Reuses `escapeHtml`,
+`showToast` (with the tap-to-copy path affordance from the upload feature), the
+card/badge visual language, and safe-area-aware headers. No polling in this
+view — it layers over the already-open session.
+
+**3D viewer (`public/vendor/stlviewer.js` + vendored three.js).** three.js core
+(`three.module.min.js`, ~670 KB) plus `STLLoader` and `OrbitControls` addons are
+vendored under `public/vendor/three/` (pinned, not on a CDN — same offline /
+no-external-deps posture as everything else here). An importmap in `index.html`
+resolves the bare `three` / `three/addons/` specifiers. The viewer module is
+**dynamic-`import()`ed on first `.stl` tap**, so the core never weighs down the
+dashboard's initial load. `mount(container, arrayBuffer)` parses the STL,
+recentres it, frames the camera to the bounding sphere, and wires
+`OrbitControls`; it renders on demand (no idle `requestAnimationFrame`) and
+returns a `dispose()` that frees the WebGL context — `closeModelView()` must call
+it, since browsers cap live GL contexts at ~16. Over the cap the `/raw` 413 falls
+back to a native download, mirroring the lightbox.
 
 ## Security
 
@@ -100,12 +120,15 @@ strictly **read-only**.
 3. **No HTML/SVG execution** — text/code (including `.html`/`.svg`) is always
    served as `text/plain; charset=utf-8`, never `image/svg+xml` or `text/html`,
    so nothing executes in the dashboard origin. `X-Content-Type-Options:
-   nosniff` is always sent; non-image, non-text files are forced to
-   `Content-Disposition: attachment`.
+   nosniff` is always sent; non-image, non-text, non-model files are forced to
+   `Content-Disposition: attachment`. STL is inline `model/stl` but is pure
+   binary geometry (vertices + facet normals) parsed in the WebGL sandbox — no
+   scripting surface, and `nosniff` blocks any reinterpretation.
 4. **Size caps** — text inline is capped at `FILEBROWSER_INLINE_MAX` (1 MiB),
-   images at `FILEBROWSER_IMAGE_MAX` (25 MiB); over the cap the server returns
-   413 and the client falls back to Download. Listings are capped at
-   `FILEBROWSER_LIST_MAX` (2000) entries, flagged via `truncated`.
+   images at `FILEBROWSER_IMAGE_MAX` (25 MiB), models at `FILEBROWSER_MODEL_MAX`
+   (50 MiB); over the cap the server returns 413 and the client falls back to
+   Download. Listings are capped at `FILEBROWSER_LIST_MAX` (2000) entries,
+   flagged via `truncated`.
 5. **No shell** — `paneCwd` uses `execFile('tmux', …)`; there is no `git` or
    shell invocation. `?path` length is capped at 4096.
 
@@ -116,6 +139,7 @@ strictly **read-only**.
 | `FILEBROWSER_ENABLED` | `1` | Set `0` to disable all `/api/files` routes (503) |
 | `FILEBROWSER_INLINE_MAX` | `1048576` (1 MiB) | Text inline-view cap; larger → 413 / download |
 | `FILEBROWSER_IMAGE_MAX` | `26214400` (25 MiB) | Image lightbox cap; larger → download only |
+| `FILEBROWSER_MODEL_MAX` | `52428800` (50 MiB) | 3D model (`.stl`) viewer cap; larger → download only |
 | `FILEBROWSER_LIST_MAX` | `2000` | Max directory entries per listing |
 | `FILEBROWSER_DENY` | (empty) | Extra deny-list globs (CSV), merged with built-ins |
 
@@ -134,21 +158,28 @@ asserts:
 - **Secret deny-list:** `?path=.env` and `?path=.ssh/id_rsa` → 403.
 - **Raw image:** `image/png` content-type + `nosniff`.
 - **SVG safety:** served as `text/plain`, never `image/svg+xml`.
-- **STL download:** `application/octet-stream` + `attachment`, bytes round-trip.
+- **STL inline:** `model/stl`, not `attachment`, `nosniff`, bytes round-trip — so
+  the viewer can `fetch()` it; `&download=1` flips to `octet-stream` + attachment.
+- **STL viewer (browser):** the lazily imported `stlviewer.js` module loads and
+  exports `mount()` (proves the importmap resolves `three` + addons), and the
+  `#fb-modelview` overlay is present. GPU-free — no WebGL context is created, so
+  it stays stable in headless CI.
 - **Size cap:** `big.txt` inline → 413, `&download=1` → 200.
 - **Validation:** bad session / bad index → 400.
 
 **Manual (out of band):** over Tailscale on a phone, confirm the lightbox renders
-and saves, a source file opens in the viewer with working Copy-path, and a
-`.stl` triggers the native Save/Open sheet into a MCAD app.
+and saves, an `.stl` opens in the 3D viewer and responds to rotate/pinch/pan, a
+source file opens in the viewer with working Copy-path, and Download pulls the
+`.stl` into a MCAD app.
 
 ## Out of scope / future
 
 - **Git changed-files + per-file colored diff** for phone code review
   (`/api/git/status` + `/api/git/diff`); the jailed-root helpers are designed to
   accept it without rework.
-- **Inline 3D preview of `.stl`** via a vendored three.js `STLLoader`
-  (download-only for now).
+- **More 3D formats** (`.obj`, `.3mf`, `.ply`, glTF) in the model viewer — the
+  `model` kind + `stlviewer.js` are structured to accept more loaders; STL only
+  for now.
 - **Write operations** (rename/delete/upload-into-tree) — deliberately omitted;
   the browser is read-only.
 - **Optional Filebrowser.org escape hatch** (off-by-default, proxied like ttyd)
