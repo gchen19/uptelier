@@ -78,6 +78,10 @@
           <h3>Text size</h3>
           <div class="textsize-row" id="textsize-row"><!-- populated by renderAppearance() --></div>
         </div>
+        <div class="settings-section">
+          <h3>Terminal colour</h3>
+          <div class="termmode-row" id="termmode-row"><!-- populated by renderAppearance() --></div>
+        </div>
       </div>
     </div>
   </div>
@@ -257,6 +261,7 @@
     // ---------------------------------------------------------------------
     const THEME_KEY = 'hearthbay:theme';
     const SCALE_KEY = 'hearthbay:text-scale';
+    const TERM_MODE_KEY = 'hearthbay:term-accent-mode';
     // Each entry's id matches a [data-theme="id"] block in style.css.
     const THEMES = [
       { id: 'midnight',  name: 'Midnight' },
@@ -357,6 +362,7 @@
     function setTheme(pref) {
       try { localStorage.setItem(THEME_KEY, pref); } catch (_) {}
       applyAppearance();
+      updateSessionAccent(); // agent accent is theme-derived; recompute
       renderAppearance();
     }
     function setTextScale(v) {
@@ -367,8 +373,55 @@
 
     // Re-resolve when the OS flips light/dark — but only while on "auto".
     darkModeMQ.addEventListener('change', () => {
-      if (getThemePref() === 'auto') applyAppearance();
+      if (getThemePref() === 'auto') { applyAppearance(); updateSessionAccent(); }
     });
+
+    // --- Phase 2: per-terminal recognition accent -------------------------
+    // "match" (default): terminals just follow the dashboard theme, no accent.
+    // "agent": each terminal also carries its agent-type colour so you can tell
+    // which one you're in. (Phase 3 adds per-window custom overrides.)
+    function getTermMode() {
+      try { return localStorage.getItem(TERM_MODE_KEY) || 'match'; } catch (_) { return 'match'; }
+    }
+    function setTermMode(mode) {
+      try { localStorage.setItem(TERM_MODE_KEY, mode); } catch (_) {}
+      updateSessionAccent();
+      renderAppearance();
+    }
+    // Agent type is derived from the session name, same rule as the list badges.
+    function accentVarForSession(session) {
+      return /yolo/.test(session) ? '--accent-yolo'
+        : /gemini/.test(session) ? '--accent-gemini'
+        : /copilot/.test(session) ? '--accent-copilot'
+        : '--accent-hub';
+    }
+    function accentForSession(session) {
+      try {
+        return getComputedStyle(document.documentElement)
+          .getPropertyValue(accentVarForSession(session)).trim() || null;
+      } catch (_) { return null; }
+    }
+    // Resolve the recognition accent for a terminal (null = none / plain theme).
+    function resolveTermAccent(session) {
+      if (!session) return null;
+      // Phase 3 will check a per-window custom override here first.
+      if (getTermMode() === 'agent') return accentForSession(session);
+      return null;
+    }
+    // Apply (or clear) the accent on the session view: a strip under the header
+    // plus a local --accent-hub remap so the keybar / back / FAB signal it too.
+    function updateSessionAccent() {
+      const sv = document.getElementById('session-view');
+      if (!sv) return;
+      const accent = resolveTermAccent(currentSession);
+      if (accent) {
+        sv.style.setProperty('--term-accent', accent);
+        sv.classList.add('has-term-accent');
+      } else {
+        sv.style.removeProperty('--term-accent');
+        sv.classList.remove('has-term-accent');
+      }
+    }
 
     function renderAppearance() {
       const pref = getThemePref();
@@ -393,6 +446,18 @@
         row.innerHTML = TEXT_SIZES.map((s) => `
           <button type="button" class="textsize-btn" data-scale="${s.v}" style="font-size:${s.px}px" aria-pressed="${scale === s.v}">A</button>
         `).join('');
+      }
+      const tmRow = document.getElementById('termmode-row');
+      if (tmRow) {
+        const mode = getTermMode();
+        const opt = (v, label, sub) => `
+          <button type="button" class="termmode-btn" data-term-mode="${v}" aria-pressed="${mode === v}">
+            <span class="termmode-label">${label}</span>
+            <span class="termmode-sub">${sub}</span>
+          </button>`;
+        tmRow.innerHTML =
+          opt('match', 'Match theme', 'Terminals follow the theme') +
+          opt('agent', 'By agent', 'Tint each by agent type');
       }
     }
 
@@ -420,6 +485,8 @@
         if (sw) { setTheme(sw.getAttribute('data-theme-pref')); buzz(); return; }
         const ts = e.target.closest('[data-scale]');
         if (ts) { setTextScale(ts.getAttribute('data-scale')); buzz(); return; }
+        const tm = e.target.closest('[data-term-mode]');
+        if (tm) { setTermMode(tm.getAttribute('data-term-mode')); buzz(); return; }
         if (e.target.closest('.appearance-close')) { closeAppearanceDrawer(); return; }
         if (e.target === d) closeAppearanceDrawer();
       });
@@ -903,6 +970,8 @@
 
       const frame = document.getElementById('terminal-frame');
       frame.src = `/term/${data.port}/?_=${Date.now()}`;
+
+      updateSessionAccent(); // colour the session view by agent type (if enabled)
 
       document.getElementById('list-view').classList.remove('active');
       document.getElementById('session-view').classList.add('active');

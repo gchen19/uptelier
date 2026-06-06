@@ -1,8 +1,8 @@
 # Terminal theming — design
 
-Status: planned (not yet implemented). Builds on the Appearance theme system
-shipped in `feat/theme-switcher` (see `public/style.css` `[data-theme]` blocks
-and the appearance controller in `public/index.html`).
+Status: Phase 1 + 2 implemented on `feat/theme-switcher`; Phase 3 pending.
+Builds on the Appearance theme system in the same branch (see `public/style.css`
+`[data-theme]` blocks and the appearance controller in `public/index.html`).
 
 ## Why
 
@@ -236,12 +236,14 @@ strip and the chrome uses its normal theme accent.
 
 ## Phasing
 
-1. **Phase 1 (MVP):** global terminal palette follows the dashboard theme
-   (layer ③, `TERM_PALETTES` + injection + handshake). Biggest visual win; no
-   per-terminal UI yet. Mode is effectively `match`.
-2. **Phase 2:** agent-type colour-coding + the accent strip + `match`/`agent`
-   toggle.
-3. **Phase 3:** custom per-window override + its swatch UI in the settings drawer.
+1. **Phase 1 (MVP) — done.** Global terminal palette follows the dashboard theme
+   (layer ③, `TERM_PALETTES` + injection + handshake). Mode is effectively
+   `match`.
+2. **Phase 2 — done.** Agent-type colour-coding + the accent strip (under the
+   session header) + local `--accent-hub` remap + the `match`/`agent` toggle in
+   the Appearance sheet. Accent is theme-derived, so it tracks theme switches.
+3. **Phase 3 — pending.** Custom per-window override + its swatch UI in the
+   session-view settings drawer (`hearthbay:term-theme:<session>:<index>`).
 
 ## Decisions (resolved)
 

@@ -1368,3 +1368,40 @@ html, body {
   border-color: var(--accent-hub);
   color: var(--accent-hub);
 }
+
+/* Terminal-colour mode toggle (Match theme / By agent). */
+.termmode-row { display: flex; gap: 8px; }
+.termmode-btn {
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 8px 10px;
+  min-height: var(--btn-tap);
+  border: 2px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  border-radius: 8px;
+  cursor: pointer;
+  text-align: left;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.termmode-btn:active { background: var(--border); }
+.termmode-btn[aria-pressed="true"] { border-color: var(--accent-hub); }
+.termmode-label { font-size: 0.9375rem; font-weight: 600; }
+.termmode-sub { font-size: 0.75rem; color: var(--text-dim); }
+
+/* ---------------------------------------------------------------------------
+   Per-terminal recognition accent (Phase 2). When colour-by-agent is on (or a
+   per-window override is set in Phase 3), the session view carries --term-accent.
+   We surface it as a strip under the header plus a local --accent-hub remap, so
+   the keybar active-state / back button / FAB also signal the terminal's
+   identity. No accent set => plain theme. See terminal-theming.md.
+   --------------------------------------------------------------------------- */
+#session-view.has-term-accent {
+  --accent-hub: var(--term-accent);
+}
+#session-view.has-term-accent .session-header {
+  border-bottom: 3px solid var(--term-accent);
+}
