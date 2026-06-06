@@ -1410,6 +1410,8 @@ html, body {
   /* 16px floor avoids iOS auto-zoom when the select focuses. */
   font-size: max(16px, 0.9375rem);
 }
+/* In the session drawer the palette select stands alone — let it fill the row. */
+.term-win-select { width: 100%; min-width: 0; }
 
 /* Terminal-accent mode toggle (Match theme / By agent). */
 .termmode-row { display: flex; gap: 8px; }

@@ -382,19 +382,43 @@
       try { if (!v || v === 'default') localStorage.removeItem('hearthbay:term-palette:' + agent);
             else localStorage.setItem('hearthbay:term-palette:' + agent, v); } catch (_) {}
     }
-    // Resolve a concrete theme id for a session's terminal palette.
-    function resolveTermThemeId(session) {
+    // Per-window palette override (settable from the in-session drawer). Highest
+    // precedence; 'default' (or absent) defers to the per-agent / global rules.
+    function termPaletteWinKey(session, index) { return `hearthbay:term-palette-win:${session}:${index}`; }
+    function getTermPaletteForWindow(session, index) {
+      if (session == null) return null;
+      try { return localStorage.getItem(termPaletteWinKey(session, index)); } catch (_) { return null; }
+    }
+    function setTermPaletteForWindow(session, index, v) {
+      try { if (!v || v === 'default') localStorage.removeItem(termPaletteWinKey(session, index));
+            else localStorage.setItem(termPaletteWinKey(session, index), v); } catch (_) {}
+    }
+    // Resolve a concrete theme id for a terminal's palette.
+    // Precedence: per-window override > per-agent > global default > match (chrome).
+    function resolveTermThemeId(session, index) {
+      const win = getTermPaletteForWindow(session, index); // id|match|default|null
+      if (win && win !== 'default') {
+        return (win === 'match' || !TERM_PALETTES[win]) ? resolveTheme(getThemePref()) : win;
+      }
       let choice = getTermPaletteForAgent(agentTypeForSession(session)); // default|match|id
       if (choice === 'default') choice = getTermPaletteDefault();        // match|id
       if (choice === 'match' || !TERM_PALETTES[choice]) return resolveTheme(getThemePref());
       return choice;
     }
-    // The xterm palette for the current terminal (per-agent / default / chrome).
+    // The xterm palette for the current terminal (window / agent / default / chrome).
     function currentTermPalette() {
-      let sess = null;
-      try { sess = currentSession; } catch (_) { sess = null; } // TDZ-safe at startup
-      const id = sess ? resolveTermThemeId(sess) : resolveTheme(getThemePref());
+      let sess = null, idx = null;
+      try { sess = currentSession; idx = currentIndex; } catch (_) { sess = null; idx = null; } // TDZ-safe at startup
+      const id = sess ? resolveTermThemeId(sess, idx) : resolveTheme(getThemePref());
       return TERM_PALETTES[id] || TERM_PALETTES.midnight;
+    }
+    // <select> of palette choices for the current window (in-session drawer).
+    function termWindowPaletteHtml(session, index) {
+      const cur = getTermPaletteForWindow(session, index) || 'default';
+      let opts = `<option value="default"${cur === 'default' ? ' selected' : ''}>Default (agent / global)</option>`;
+      opts += `<option value="match"${cur === 'match' ? ' selected' : ''}>Match app theme</option>`;
+      opts += THEMES.map((t) => `<option value="${t.id}"${cur === t.id ? ' selected' : ''}>${escapeHtml(t.name)}</option>`).join('');
+      return `<select class="termtheme-select term-win-select" data-term-palette-win>${opts}</select>`;
     }
     // Push the current palette into the ttyd iframe (handled by the injected
     // terminal-theme.js). No-op when no terminal is mounted (about:blank).
@@ -1739,14 +1763,21 @@
             <span>Keep keybar pinned above keyboard (escape hatch when auto-tracking misbehaves)</span>
           </label>
         </div>`;
+      // Per-window terminal palette (Phase 4). Overrides the per-agent / global
+      // palette for just this window; "Default" defers to those.
+      const termPaletteHtml =
+        `<div class="settings-section">
+          <h3>Terminal theme — this window</h3>
+          <div class="termtheme-list" id="term-win-palette">${termWindowPaletteHtml(currentSession, currentIndex)}</div>
+        </div>`;
       // Per-window terminal accent (Phase 3). "Default" follows the global
       // Appearance setting; "By agent" or a colour overrides just this window.
       const termHtml =
         `<div class="settings-section">
-          <h3>Terminal colour — this window</h3>
+          <h3>Terminal accent — this window</h3>
           <div class="term-color-options" id="term-color-options">${termColorOptionsHtml(currentSession, currentIndex)}</div>
         </div>`;
-      body.innerHTML = sectionsHtml + termHtml + pinHtml;
+      body.innerHTML = sectionsHtml + termPaletteHtml + termHtml + pinHtml;
       drawer.classList.add('open');
       drawer.setAttribute('aria-hidden', 'false');
       buzz();
@@ -1766,6 +1797,11 @@
       drawer.addEventListener('change', (e) => {
         const t = e.target;
         if (!t) return;
+        if (t.hasAttribute('data-term-palette-win')) {
+          setTermPaletteForWindow(currentSession, currentIndex, t.value);
+          postTermTheme();
+          return;
+        }
         if (t.hasAttribute('data-pin-high')) {
           setPinHeight(t.checked ? PIN_DEFAULT_HEIGHT : 0);
           return;

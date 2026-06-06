@@ -266,12 +266,19 @@ UI — a "Terminal theme" section in the Appearance sheet:
 - **Per-agent** `<select>`s (Claude / Gemini / Copilot / Yolo): `Default`
   (use the global default), `Match app theme`, or a specific theme.
 
-Resolution for a session's terminal palette (`resolveTermThemeId`):
-**per-agent override > global default > match (follow chrome theme)**.
+A **per-window palette** picker also lives in the in-session "Session settings"
+drawer ("Terminal theme — this window"): Default (defer to agent/global) /
+Match app theme / a specific theme. It's reachable mid-session (unlike the
+Appearance sheet, which only opens from the list view), so you can re-skin the
+terminal you're looking at.
 
-Storage: `hearthbay:term-palette` (global) and `hearthbay:term-palette:<agent>`
-(per agent). The palette is pushed to the live terminal on change, on open
-(handshake), and on theme switch — `currentTermPalette()` is now session-aware.
+Resolution for a session's terminal palette (`resolveTermThemeId`):
+**per-window override > per-agent > global default > match (follow chrome)**.
+
+Storage: `hearthbay:term-palette` (global), `hearthbay:term-palette:<agent>`
+(per agent), `hearthbay:term-palette-win:<session>:<index>` (per window). The
+palette is pushed to the live terminal on change, on open (handshake), and on
+theme switch — `currentTermPalette()` is session-aware.
 
 This is orthogonal to the Phase 2/3 recognition accent: a terminal can run the
 Monokai palette *and* carry a gemini-purple accent strip. Agent type is derived
