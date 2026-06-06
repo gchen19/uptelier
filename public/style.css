@@ -358,6 +358,17 @@ html, body {
   50% { background: var(--bell-bg-strong); }
 }
 
+/* Agent / per-window recognition on the list tile: a coloured left edge plus a
+   faint body tint so the whole card reads as that agent's colour (mirrors the
+   session view). --tile-accent is set inline by renderWindows; bell wins. */
+.window-card.has-tile-accent {
+  border-left: 4px solid var(--tile-accent);
+  background: color-mix(in srgb, var(--tile-accent) 18%, var(--surface));
+}
+.window-card.has-tile-accent:active {
+  background: color-mix(in srgb, var(--tile-accent) 28%, var(--surface));
+}
+
 .badge {
   font-size: 0.6875rem;
   font-weight: 700;
