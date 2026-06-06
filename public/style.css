@@ -4,7 +4,25 @@
   box-sizing: border-box;
 }
 
-:root {
+/* ---------------------------------------------------------------------------
+   Theming. The whole palette lives in CSS custom properties, so a "theme" is
+   just an alternate set of these values. `:root` holds the default (Midnight);
+   each `[data-theme="…"]` block below overrides the palette. The theme attribute
+   is set on <html> by the appearance controller in index.html (and a pre-paint
+   inline script, so there's no flash of the default theme on load).
+
+   Because the `[data-theme]` selectors are not pinned to :root, setting the
+   attribute on ANY element re-scopes the variables for that subtree — that's how
+   the theme-picker swatches preview themselves live, with zero duplicated colors.
+
+   Derived tints (badges, glassy bars, bell pulse) use color-mix() off the base
+   colors so they re-skin automatically. color-mix is supported on iOS 16.4+,
+   which is well within this PWA's target. Pure scrims/shadows (rgba(0,0,0,…))
+   and the terminal/3D-viewer backdrops are intentionally theme-neutral.
+   --------------------------------------------------------------------------- */
+:root,
+[data-theme="midnight"] {
+  color-scheme: dark;
   --bg: #1a1a2e;
   --surface: #16213e;
   --border: #0f3460;
@@ -15,18 +33,117 @@
   --accent-gemini: #8b5cf6;
   --accent-copilot: #22c55e;
   --bell: #ff3b3b;
-  --bell-bg: rgba(255, 59, 59, 0.15);
+  /* Swipe-action buttons (kill / mute). */
+  --danger: #e03030;
+  --danger-active: #cc2222;
+  --mute: #3a4a6a;
+  --mute-active: #2c3a55;
+}
+
+[data-theme="amoled"] {
+  color-scheme: dark;
+  --bg: #000000;
+  --surface: #0c0c10;
+  --border: #26262e;
+  --text: #e6e6e6;
+  --text-dim: #7a7a7a;
+  --accent-hub: #4a9eff;
+  --accent-yolo: #ff6b35;
+  --accent-gemini: #a78bfa;
+  --accent-copilot: #22c55e;
+  --bell: #ff3b3b;
+  --danger: #e03030;
+  --danger-active: #b32424;
+  --mute: #23262e;
+  --mute-active: #15171c;
+}
+
+[data-theme="nord"] {
+  color-scheme: dark;
+  --bg: #2e3440;
+  --surface: #3b4252;
+  --border: #4c566a;
+  --text: #eceff4;
+  --text-dim: #8a93a5;
+  --accent-hub: #88c0d0;
+  --accent-yolo: #d08770;
+  --accent-gemini: #b48ead;
+  --accent-copilot: #a3be8c;
+  --bell: #bf616a;
+  --danger: #bf616a;
+  --danger-active: #a5505a;
+  --mute: #434c5e;
+  --mute-active: #3b4252;
+}
+
+[data-theme="solarized"] {
+  color-scheme: light;
+  --bg: #fdf6e3;
+  --surface: #eee8d5;
+  --border: #d8d0bb;
+  --text: #586e75;
+  --text-dim: #93a1a1;
+  --accent-hub: #268bd2;
+  --accent-yolo: #cb4b16;
+  --accent-gemini: #6c71c4;
+  --accent-copilot: #859900;
+  --bell: #dc322f;
+  --danger: #dc322f;
+  --danger-active: #b51f1c;
+  --mute: #d8d0bb;
+  --mute-active: #cfc6ac;
+}
+
+[data-theme="paper"] {
+  color-scheme: light;
+  --bg: #faf7f2;
+  --surface: #ffffff;
+  --border: #e2ddd3;
+  --text: #1f2024;
+  --text-dim: #6b6f76;
+  --accent-hub: #2563eb;
+  --accent-yolo: #ea580c;
+  --accent-gemini: #7c3aed;
+  --accent-copilot: #16a34a;
+  --bell: #dc2626;
+  --danger: #dc2626;
+  --danger-active: #b91c1c;
+  --mute: #e2ddd3;
+  --mute-active: #d4cec1;
+}
+
+/* Derived values shared by every theme — computed off the palette above so
+   they track whichever theme is active. */
+:root {
+  --bell-bg: color-mix(in srgb, var(--bell) 15%, transparent);
+  --bell-bg-strong: color-mix(in srgb, var(--bell) 25%, transparent);
+  /* Glassy translucent surfaces (keybar / toasts) — surface color + blur. */
+  --glass: color-mix(in srgb, var(--surface) 96%, transparent);
+  --glass-light: color-mix(in srgb, var(--surface) 85%, transparent);
+
+  /* Typography. Swappable via variables; --ui-scale drives accessible text
+     resizing (see the `html` rule below). */
+  --font-sans: -apple-system, BlinkMacSystemFont, 'SF Pro', system-ui, sans-serif;
+  --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  --ui-scale: 1;
 
   /* Minimum touch target floor; iOS HIG is 44, in standalone we relax to
      40 to reclaim a few pixels per row. */
   --btn-tap: 44px;
 }
 
+/* Accessible text scaling: the root font-size is the anchor for every rem in
+   this stylesheet (all font-sizes are rem). --ui-scale is set by the appearance
+   controller (default 1 = 16px baseline, identical to the old px values). */
+html {
+  font-size: calc(16px * var(--ui-scale, 1));
+}
+
 html, body {
   height: 100%;
   background: var(--bg);
   color: var(--text);
-  font-family: -apple-system, BlinkMacSystemFont, 'SF Pro', system-ui, sans-serif;
+  font-family: var(--font-sans);
   -webkit-text-size-adjust: 100%;
   overscroll-behavior-y: contain;
   overflow: hidden;
@@ -47,7 +164,7 @@ html, body {
 }
 
 .header h1 {
-  font-size: 18px;
+  font-size: 1.125rem;
   font-weight: 600;
 }
 
@@ -62,7 +179,7 @@ html, body {
   color: var(--text);
   padding: 8px 14px;
   border-radius: 6px;
-  font-size: 18px;
+  font-size: 1.125rem;
   cursor: pointer;
   min-height: var(--btn-tap);
   min-width: var(--btn-tap);
@@ -93,7 +210,7 @@ html, body {
   background: var(--surface);
   border: 1px solid var(--accent-hub);
   border-radius: 8px;
-  font-size: 14px;
+  font-size: 0.875rem;
 }
 /* Required because `.push-banner` declares `display: flex` and author
    styles outrank the user-agent `[hidden] { display: none }` rule at
@@ -112,7 +229,7 @@ html, body {
   border: none;
   padding: 6px 14px;
   border-radius: 6px;
-  font-size: 14px;
+  font-size: 0.875rem;
   font-weight: 600;
   cursor: pointer;
   min-height: 36px;
@@ -122,7 +239,7 @@ html, body {
   background: none;
   border: none;
   color: var(--text-dim);
-  font-size: 22px;
+  font-size: 1.375rem;
   line-height: 1;
   cursor: pointer;
   padding: 4px 8px;
@@ -144,10 +261,10 @@ html, body {
   top: 0;
   bottom: 0;
   width: 80px;
-  background: #e03030;
+  background: var(--danger);
   color: white;
   border: none;
-  font-size: 14px;
+  font-size: 0.875rem;
   font-weight: 600;
   cursor: pointer;
   z-index: 0;
@@ -159,7 +276,7 @@ html, body {
 }
 
 .btn-kill:active {
-  background: #cc2222;
+  background: var(--danger-active);
 }
 
 .btn-mute {
@@ -168,10 +285,10 @@ html, body {
   top: 0;
   bottom: 0;
   width: 80px;
-  background: #3a4a6a;
+  background: var(--mute);
   color: white;
   border: none;
-  font-size: 22px;
+  font-size: 1.375rem;
   cursor: pointer;
   z-index: 0;
   visibility: hidden;
@@ -187,7 +304,7 @@ html, body {
 }
 
 .btn-mute:active {
-  background: #2c3a55;
+  background: var(--mute-active);
 }
 
 .window-card {
@@ -220,11 +337,11 @@ html, body {
 
 @keyframes bell-pulse {
   0%, 100% { background: var(--bell-bg); }
-  50% { background: rgba(255, 59, 59, 0.25); }
+  50% { background: var(--bell-bg-strong); }
 }
 
 .badge {
-  font-size: 11px;
+  font-size: 0.6875rem;
   font-weight: 700;
   text-transform: uppercase;
   padding: 3px 8px;
@@ -234,22 +351,22 @@ html, body {
 }
 
 .badge-hub {
-  background: rgba(74, 158, 255, 0.2);
+  background: color-mix(in srgb, var(--accent-hub) 20%, transparent);
   color: var(--accent-hub);
 }
 
 .badge-yolo {
-  background: rgba(255, 107, 53, 0.2);
+  background: color-mix(in srgb, var(--accent-yolo) 20%, transparent);
   color: var(--accent-yolo);
 }
 
 .badge-gemini {
-  background: rgba(139, 92, 246, 0.2);
+  background: color-mix(in srgb, var(--accent-gemini) 20%, transparent);
   color: var(--accent-gemini);
 }
 
 .badge-copilot {
-  background: rgba(34, 197, 94, 0.2);
+  background: color-mix(in srgb, var(--accent-copilot) 20%, transparent);
   color: var(--accent-copilot);
 }
 
@@ -259,7 +376,7 @@ html, body {
 }
 
 .window-name {
-  font-size: 16px;
+  font-size: 1rem;
   font-weight: 500;
   white-space: nowrap;
   overflow: hidden;
@@ -267,7 +384,7 @@ html, body {
 }
 
 .window-path {
-  font-size: 12px;
+  font-size: 0.75rem;
   color: var(--text-dim);
   white-space: nowrap;
   overflow: hidden;
@@ -298,7 +415,7 @@ html, body {
 }
 
 .mute-indicator {
-  font-size: 14px;
+  font-size: 0.875rem;
   line-height: 1;
   color: var(--text-dim);
   flex-shrink: 0;
@@ -306,7 +423,7 @@ html, body {
 }
 
 .window-index {
-  font-size: 12px;
+  font-size: 0.75rem;
   color: var(--text-dim);
   flex-shrink: 0;
 }
@@ -315,7 +432,7 @@ html, body {
   text-align: center;
   color: var(--text-dim);
   padding: 60px 20px;
-  font-size: 15px;
+  font-size: 0.9375rem;
   line-height: 1.6;
 }
 
@@ -340,7 +457,7 @@ html, body {
   color: var(--text);
   padding: 8px 14px;
   border-radius: 6px;
-  font-size: 16px;
+  font-size: 1rem;
   cursor: pointer;
   min-height: var(--btn-tap);
   min-width: var(--btn-tap);
@@ -354,7 +471,7 @@ html, body {
 }
 
 .session-title {
-  font-size: 15px;
+  font-size: 0.9375rem;
   font-weight: 500;
   white-space: nowrap;
   overflow: hidden;
@@ -374,7 +491,7 @@ html, body {
   color: var(--text);
   padding: 6px 12px;
   border-radius: 6px;
-  font-size: 14px;
+  font-size: 0.875rem;
   cursor: pointer;
   min-height: var(--btn-tap);
   min-width: var(--btn-tap);
@@ -388,7 +505,7 @@ html, body {
 }
 
 .btn-scroll-exit {
-  font-size: 14px;
+  font-size: 0.875rem;
   letter-spacing: -1px;
 }
 
@@ -441,10 +558,10 @@ html, body {
   width: 48px;
   height: 48px;
   border-radius: 50%;
-  background: rgba(22, 33, 62, 0.85);
+  background: var(--glass-light);
   border: 1px solid var(--border);
   color: var(--text);
-  font-size: 22px;
+  font-size: 1.375rem;
   cursor: pointer;
   display: flex;
   align-items: center;
@@ -472,7 +589,7 @@ html, body {
   gap: 4px;
   padding: 6px 8px;
   padding-bottom: calc(6px + env(safe-area-inset-bottom));
-  background: rgba(22, 33, 62, 0.96);
+  background: var(--glass);
   border-top: 1px solid var(--border);
   -webkit-backdrop-filter: blur(12px);
   backdrop-filter: blur(12px);
@@ -499,7 +616,7 @@ html, body {
   border: 1px solid var(--border);
   color: var(--text);
   border-radius: 6px;
-  font-size: 15px;
+  font-size: 0.9375rem;
   font-weight: 500;
   cursor: pointer;
   user-select: none;
@@ -517,7 +634,7 @@ html, body {
  * Armed: outlined accent; the modifier applies to one upcoming press.
  * Locked: filled accent; persists across presses until tapped again. */
 .key-mod[data-state="armed"] {
-  background: rgba(139, 92, 246, 0.18);
+  background: color-mix(in srgb, var(--accent-gemini) 18%, transparent);
   border-color: var(--accent-gemini);
   color: var(--accent-gemini);
 }
@@ -540,7 +657,7 @@ html, body {
 .keybar.expanded.show-macros .keybar-row-macros { display: flex; }
 
 .key-macro {
-  font-size: 13px;
+  font-size: 0.8125rem;
   font-weight: 500;
   white-space: nowrap;
   overflow: hidden;
@@ -555,8 +672,8 @@ html, body {
 /* Custom (user-saved) macros — subtle green tint hints they're personal,
  * and they support long-press: tap-on-release = delete, drag = reorder. */
 .key-macro-custom {
-  background: rgba(34, 197, 94, 0.10);
-  border-color: rgba(34, 197, 94, 0.45);
+  background: color-mix(in srgb, var(--accent-copilot) 10%, transparent);
+  border-color: color-mix(in srgb, var(--accent-copilot) 45%, transparent);
 }
 
 /* Drag-and-drop visuals. JS sets transform inline (translate3d + scale)
@@ -582,7 +699,7 @@ html, body {
 .key-macro-add {
   flex: 0 0 var(--btn-tap);
   min-width: var(--btn-tap);
-  font-size: 20px;
+  font-size: 1.25rem;
   font-weight: 600;
   color: var(--accent-copilot);
 }
@@ -599,7 +716,7 @@ html, body {
 }
 
 .keybar-close {
-  font-size: 22px;
+  font-size: 1.375rem;
   color: var(--text-dim);
 }
 .keybar-close:active { background: var(--border); }
@@ -607,7 +724,7 @@ html, body {
 /* 📎 upload button — same size as other keys; emoji renders large enough
  * on its own that no extra font sizing is needed. */
 .key-upload {
-  font-size: 18px;
+  font-size: 1.125rem;
 }
 .key-upload:active {
   background: var(--accent-gemini);
@@ -632,12 +749,12 @@ html, body {
 }
 .toast {
   pointer-events: auto;
-  background: rgba(22, 33, 62, 0.96);
+  background: var(--glass);
   color: var(--text);
   border: 1px solid var(--border);
   border-radius: 8px;
   padding: 10px 14px;
-  font-size: 13px;
+  font-size: 0.8125rem;
   line-height: 1.4;
   word-break: break-all;
   box-shadow: 0 6px 20px rgba(0, 0, 0, 0.5);
@@ -648,7 +765,7 @@ html, body {
 .toast-tappable {
   border-color: var(--accent-hub);
   cursor: pointer;
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+  font-family: var(--font-mono);
 }
 .toast-error {
   border-color: var(--accent-yolo);
@@ -700,7 +817,7 @@ html, body {
   margin-bottom: 4px;
 }
 .settings-header h2 {
-  font-size: 17px;
+  font-size: 1.0625rem;
   font-weight: 600;
   color: var(--text);
 }
@@ -708,7 +825,7 @@ html, body {
   background: none;
   border: none;
   color: var(--text-dim);
-  font-size: 28px;
+  font-size: 1.75rem;
   line-height: 1;
   cursor: pointer;
   padding: 4px 10px;
@@ -718,7 +835,7 @@ html, body {
 .settings-close-btn:active { color: var(--text); }
 
 .settings-hint {
-  font-size: 13px;
+  font-size: 0.8125rem;
   color: var(--text-dim);
   margin-bottom: 14px;
   line-height: 1.4;
@@ -729,12 +846,12 @@ html, body {
   border-radius: 4px;
   background: var(--border);
   color: var(--text);
-  font-family: monospace;
+  font-family: var(--font-mono);
 }
 
 .settings-section { margin-bottom: 16px; }
 .settings-section h3 {
-  font-size: 11px;
+  font-size: 0.6875rem;
   font-weight: 600;
   color: var(--text-dim);
   text-transform: uppercase;
@@ -750,7 +867,7 @@ html, body {
   border-radius: 8px;
   cursor: pointer;
   min-height: var(--btn-tap);
-  font-size: 15px;
+  font-size: 0.9375rem;
   color: var(--text);
   user-select: none;
   -webkit-user-select: none;
@@ -771,7 +888,7 @@ html, body {
   border: 1px solid var(--border);
   color: var(--text-dim);
   border-radius: 8px;
-  font-size: 14px;
+  font-size: 0.875rem;
   cursor: pointer;
   min-height: var(--btn-tap);
 }
@@ -816,7 +933,7 @@ html, body {
   margin-bottom: 12px;
 }
 .new-session-header h2 {
-  font-size: 17px;
+  font-size: 1.0625rem;
   font-weight: 600;
   color: var(--text);
 }
@@ -824,7 +941,7 @@ html, body {
   background: none;
   border: none;
   color: var(--text-dim);
-  font-size: 28px;
+  font-size: 1.75rem;
   line-height: 1;
   cursor: pointer;
   padding: 4px 10px;
@@ -842,8 +959,9 @@ html, body {
   border: 1px solid var(--border);
   background: var(--bg);
   color: var(--text);
-  /* 16px floor avoids iOS Safari auto-zoom on focus. */
-  font-size: 16px;
+  /* 16px floor avoids iOS Safari auto-zoom on focus — keep a hard 16px floor
+     so a small --ui-scale (text size < 100%) can't drop us under it. */
+  font-size: max(16px, 1rem);
   font-family: inherit;
 }
 #new-session-name-input:focus {
@@ -862,7 +980,7 @@ html, body {
   border: 1px solid var(--border);
   background: transparent;
   color: var(--text);
-  font-size: 15px;
+  font-size: 0.9375rem;
   cursor: pointer;
   min-height: var(--btn-tap);
   min-width: 100px;
@@ -886,7 +1004,7 @@ html, body {
 .new-session-btn-danger:active { opacity: 0.8; }
 
 .confirm-modal-message {
-  font-size: 15px;
+  font-size: 0.9375rem;
   color: var(--text);
   margin: 4px 0 16px;
   line-height: 1.4;
@@ -938,7 +1056,7 @@ html, body {
     padding: env(safe-area-inset-top) 14px 6px;
   }
   .header h1 {
-    font-size: 16px;
+    font-size: 1rem;
   }
 
   /* Session view: 2-row grid. Buttons flank the island; title sits below. */
@@ -958,7 +1076,7 @@ html, body {
   .scroll-controls { grid-area: scroll; }
   .session-title {
     grid-area: title;
-    font-size: 12px;
+    font-size: 0.75rem;
     color: var(--text-dim);
     text-align: center;
   }
@@ -967,7 +1085,7 @@ html, body {
   .btn-back,
   .btn-scroll {
     padding: 6px 12px;
-    font-size: 16px;
+    font-size: 1rem;
   }
 }
 
@@ -998,7 +1116,7 @@ html, body {
   overflow-x: auto;
   -webkit-overflow-scrolling: touch;
   white-space: nowrap;
-  font-size: 14px;
+  font-size: 0.875rem;
   min-width: 0;
 }
 
@@ -1006,7 +1124,7 @@ html, body {
   background: none;
   border: none;
   color: var(--accent-hub);
-  font-size: 14px;
+  font-size: 0.875rem;
   padding: 4px 2px;
   cursor: pointer;
   flex-shrink: 0;
@@ -1035,12 +1153,12 @@ html, body {
   color: var(--text);
   padding: 12px 14px;
   margin-bottom: 6px;
-  font-size: 15px;
+  font-size: 0.9375rem;
   cursor: pointer;
   min-height: var(--btn-tap);
 }
 .file-row:active { background: var(--border); }
-.file-icon { flex-shrink: 0; font-size: 18px; }
+.file-icon { flex-shrink: 0; font-size: 1.125rem; }
 .file-name {
   flex: 1;
   min-width: 0;
@@ -1048,9 +1166,9 @@ html, body {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.file-meta { flex-shrink: 0; color: var(--text-dim); font-size: 13px; }
+.file-meta { flex-shrink: 0; color: var(--text-dim); font-size: 0.8125rem; }
 
-.btn-files { font-size: 16px; }
+.btn-files { font-size: 1rem; }
 
 /* Lightbox / code viewer overlays — full-screen above the file list. */
 .fb-overlay {
@@ -1079,7 +1197,7 @@ html, body {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 14px;
+  font-size: 0.875rem;
   color: var(--text);
 }
 .fb-overlay-btn {
@@ -1087,7 +1205,7 @@ html, body {
   border: 1px solid var(--border);
   color: var(--text);
   border-radius: 6px;
-  font-size: 18px;
+  font-size: 1.125rem;
   cursor: pointer;
   min-height: var(--btn-tap);
   min-width: var(--btn-tap);
@@ -1147,9 +1265,106 @@ html, body {
   -webkit-overflow-scrolling: touch;
   background: var(--bg);
   color: var(--text);
-  font-family: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
-  font-size: 12px;
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
   line-height: 1.5;
   white-space: pre;
   tab-size: 2;
+}
+
+/* ---------------------------------------------------------------------------
+   Appearance picker — theme swatches + text-size control. Lives in a bottom
+   sheet that reuses .settings-drawer / .settings-content shell styles. Opened
+   from the list-view header. See index.html (appearance controller).
+   --------------------------------------------------------------------------- */
+.theme-grid {
+  display: grid;
+  grid-template-columns: repeat(2, 1fr);
+  gap: 10px;
+}
+.theme-swatch {
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+  padding: 12px;
+  border-radius: 10px;
+  border: 2px solid var(--border);
+  /* Each swatch carries its own data-theme, so these vars resolve to THAT
+     theme's palette — the card previews itself live. */
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+  min-height: var(--btn-tap);
+  -webkit-user-select: none;
+  user-select: none;
+}
+.theme-swatch:active { opacity: 0.85; }
+.theme-swatch[aria-pressed="true"] {
+  border-color: var(--accent-hub);
+  box-shadow: 0 0 0 1px var(--accent-hub);
+}
+.theme-swatch-name {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  font-size: 0.9375rem;
+  font-weight: 600;
+}
+.theme-swatch-check {
+  color: var(--accent-hub);
+  font-size: 0.875rem;
+}
+.theme-swatch-sub {
+  font-size: 0.75rem;
+  color: var(--text-dim);
+}
+.theme-swatch-dots {
+  display: flex;
+  gap: 6px;
+}
+.theme-swatch-dot {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 1px solid rgba(127, 127, 127, 0.35);
+  flex-shrink: 0;
+}
+/* Auto (day/night) card: split preview, light over dark. */
+.theme-swatch-auto {
+  background: linear-gradient(135deg, #1a1a2e 0 50%, #faf7f2 50% 100%);
+  color: #e0e0e0;
+  border-color: var(--border);
+}
+.theme-swatch-auto .theme-swatch-sub { color: #c9c9d4; }
+.theme-swatch-auto[aria-pressed="true"] {
+  border-color: var(--accent-hub);
+  box-shadow: 0 0 0 1px var(--accent-hub);
+}
+
+.textsize-row {
+  display: flex;
+  gap: 8px;
+}
+.textsize-btn {
+  flex: 1;
+  min-height: var(--btn-tap);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 2px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  border-radius: 8px;
+  cursor: pointer;
+  font-weight: 600;
+  line-height: 1;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.textsize-btn:active { background: var(--border); }
+.textsize-btn[aria-pressed="true"] {
+  border-color: var(--accent-hub);
+  color: var(--accent-hub);
 }

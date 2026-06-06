@@ -10,7 +10,25 @@
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="apple-touch-icon" href="/icons/icon-180.png">
   <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png">
-  <link rel="stylesheet" href="style.css?v=8">
+  <!-- Apply the saved theme + text size BEFORE the stylesheet paints, so there's
+       no flash of the default theme. The full controller lives in the body
+       script; this is the minimal pre-paint half. Keys mirror those constants. -->
+  <script>
+    (function () {
+      try {
+        var pref = localStorage.getItem('hearthbay:theme') || 'midnight';
+        var resolved = pref;
+        if (pref === 'auto') {
+          resolved = (window.matchMedia &&
+            window.matchMedia('(prefers-color-scheme: dark)').matches) ? 'midnight' : 'paper';
+        }
+        document.documentElement.setAttribute('data-theme', resolved);
+        var scale = localStorage.getItem('hearthbay:text-scale');
+        if (scale) document.documentElement.style.setProperty('--ui-scale', scale);
+      } catch (e) {}
+    })();
+  </script>
+  <link rel="stylesheet" href="style.css?v=9">
   <!-- Resolves the bare `three` / `three/addons/` specifiers used by the lazily
        imported STL viewer (public/vendor/stlviewer.js). Importmaps apply to
        dynamic import() too, so three.js itself loads only on first .stl tap. -->
@@ -30,6 +48,7 @@
     <div class="header">
       <h1>Hearthbay</h1>
       <div class="header-actions">
+        <button class="btn-header" onclick="openAppearanceDrawer()" title="Appearance" aria-label="Appearance">&#9681;</button>
         <button class="btn-header" onclick="createSession('claude-hub')" title="New session">+</button>
         <button class="btn-header" onclick="refresh()" title="Refresh">&#8635;</button>
       </div>
@@ -41,6 +60,25 @@
     </div>
     <div id="window-list" class="window-list">
       <div class="empty-state">Loading...</div>
+    </div>
+
+    <!-- Appearance picker — theme + text size. Reuses the .settings-drawer
+         bottom-sheet shell. Body is populated by renderAppearance(). -->
+    <div id="appearance-drawer" class="settings-drawer" aria-hidden="true">
+      <div class="settings-content" role="dialog" aria-labelledby="appearance-title">
+        <div class="settings-header">
+          <h2 id="appearance-title">Appearance</h2>
+          <button type="button" class="settings-close-btn appearance-close" aria-label="Close appearance">&times;</button>
+        </div>
+        <div class="settings-section">
+          <h3>Theme</h3>
+          <div class="theme-grid" id="theme-grid"><!-- populated by renderAppearance() --></div>
+        </div>
+        <div class="settings-section">
+          <h3>Text size</h3>
+          <div class="textsize-row" id="textsize-row"><!-- populated by renderAppearance() --></div>
+        </div>
+      </div>
     </div>
   </div>
 
@@ -205,6 +243,137 @@
         }
       } catch (_) {}
     })();
+
+    // ---------------------------------------------------------------------
+    // Appearance controller — theme + accessible text size.
+    //
+    // A "theme" is just a CSS palette (defined in style.css as [data-theme=…]).
+    // We set the attribute on <html>; the picker swatches set it on themselves
+    // to preview live. "auto" follows the OS light/dark setting. Text size sets
+    // --ui-scale, which scales the root font-size every other size derives from.
+    // Both prefs persist in localStorage under the hearthbay: namespace and are
+    // applied pre-paint by the inline <head> script (this re-applies + keeps the
+    // PWA status-bar colour in sync).
+    // ---------------------------------------------------------------------
+    const THEME_KEY = 'hearthbay:theme';
+    const SCALE_KEY = 'hearthbay:text-scale';
+    // Each entry's id matches a [data-theme="id"] block in style.css.
+    const THEMES = [
+      { id: 'midnight',  name: 'Midnight' },
+      { id: 'amoled',    name: 'AMOLED' },
+      { id: 'nord',      name: 'Nord' },
+      { id: 'solarized', name: 'Solarized' },
+      { id: 'paper',     name: 'Paper' },
+    ];
+    // Discrete, accessible text sizes. `px` is the label glyph size (fixed, so
+    // the buttons themselves don't resize); `v` is the --ui-scale multiplier.
+    const TEXT_SIZES = [
+      { v: '0.9', px: 13 },
+      { v: '1',   px: 16 },
+      { v: '1.2', px: 19 },
+      { v: '1.4', px: 22 },
+    ];
+    const darkModeMQ = window.matchMedia('(prefers-color-scheme: dark)');
+
+    function getThemePref() {
+      try { return localStorage.getItem(THEME_KEY) || 'midnight'; } catch (_) { return 'midnight'; }
+    }
+    function getTextScale() {
+      try { return localStorage.getItem(SCALE_KEY) || '1'; } catch (_) { return '1'; }
+    }
+    // "auto" resolves to a concrete theme from the OS preference. Picks could be
+    // made configurable later; midnight/paper are sensible night/day defaults.
+    function resolveTheme(pref) {
+      if (pref === 'auto') return darkModeMQ.matches ? 'midnight' : 'paper';
+      return pref;
+    }
+
+    function applyAppearance() {
+      const resolved = resolveTheme(getThemePref());
+      document.documentElement.setAttribute('data-theme', resolved);
+      document.documentElement.style.setProperty('--ui-scale', getTextScale());
+      // Keep the PWA status bar / Safari address bar in step with the live bg.
+      try {
+        const bg = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim();
+        const meta = document.querySelector('meta[name="theme-color"]');
+        if (bg && meta) meta.setAttribute('content', bg);
+      } catch (_) {}
+    }
+
+    function setTheme(pref) {
+      try { localStorage.setItem(THEME_KEY, pref); } catch (_) {}
+      applyAppearance();
+      renderAppearance();
+    }
+    function setTextScale(v) {
+      try { localStorage.setItem(SCALE_KEY, v); } catch (_) {}
+      applyAppearance();
+      renderAppearance();
+    }
+
+    // Re-resolve when the OS flips light/dark — but only while on "auto".
+    darkModeMQ.addEventListener('change', () => {
+      if (getThemePref() === 'auto') applyAppearance();
+    });
+
+    function renderAppearance() {
+      const pref = getThemePref();
+      const scale = getTextScale();
+      const grid = document.getElementById('theme-grid');
+      if (grid) {
+        const dotVars = ['--bg', '--surface', '--accent-hub', '--bell'];
+        const swatch = (t) => `
+          <button type="button" class="theme-swatch" data-theme="${t.id}" data-theme-pref="${t.id}" aria-pressed="${pref === t.id}">
+            <span class="theme-swatch-name">${escapeHtml(t.name)}<span class="theme-swatch-check">${pref === t.id ? '✓' : ''}</span></span>
+            <span class="theme-swatch-dots">${dotVars.map((d) => `<span class="theme-swatch-dot" style="background:var(${d})"></span>`).join('')}</span>
+          </button>`;
+        const autoSwatch = `
+          <button type="button" class="theme-swatch theme-swatch-auto" data-theme-pref="auto" aria-pressed="${pref === 'auto'}">
+            <span class="theme-swatch-name">Auto<span class="theme-swatch-check">${pref === 'auto' ? '✓' : ''}</span></span>
+            <span class="theme-swatch-sub">Follows day / night</span>
+          </button>`;
+        grid.innerHTML = THEMES.map(swatch).join('') + autoSwatch;
+      }
+      const row = document.getElementById('textsize-row');
+      if (row) {
+        row.innerHTML = TEXT_SIZES.map((s) => `
+          <button type="button" class="textsize-btn" data-scale="${s.v}" style="font-size:${s.px}px" aria-pressed="${scale === s.v}">A</button>
+        `).join('');
+      }
+    }
+
+    function openAppearanceDrawer() {
+      const d = document.getElementById('appearance-drawer');
+      if (!d) return;
+      renderAppearance();
+      d.classList.add('open');
+      d.setAttribute('aria-hidden', 'false');
+      buzz();
+    }
+    function closeAppearanceDrawer() {
+      const d = document.getElementById('appearance-drawer');
+      if (!d) return;
+      d.classList.remove('open');
+      d.setAttribute('aria-hidden', 'true');
+    }
+
+    // Event delegation: swatch tap, text-size tap, close button, backdrop tap.
+    (function setupAppearance() {
+      const d = document.getElementById('appearance-drawer');
+      if (!d) return;
+      d.addEventListener('click', (e) => {
+        const sw = e.target.closest('[data-theme-pref]');
+        if (sw) { setTheme(sw.getAttribute('data-theme-pref')); buzz(); return; }
+        const ts = e.target.closest('[data-scale]');
+        if (ts) { setTextScale(ts.getAttribute('data-scale')); buzz(); return; }
+        if (e.target.closest('.appearance-close')) { closeAppearanceDrawer(); return; }
+        if (e.target === d) closeAppearanceDrawer();
+      });
+    })();
+
+    // Re-apply once at startup so the <meta theme-color> matches the resolved
+    // theme (the pre-paint script set the attribute but not the meta colour).
+    applyAppearance();
 
     let pollTimer = null;
     let currentSession = null;
