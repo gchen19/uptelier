@@ -79,7 +79,11 @@
           <div class="textsize-row" id="textsize-row"><!-- populated by renderAppearance() --></div>
         </div>
         <div class="settings-section">
-          <h3>Terminal colour</h3>
+          <h3>Terminal theme</h3>
+          <div class="termtheme-list" id="termtheme-list"><!-- populated by renderAppearance() --></div>
+        </div>
+        <div class="settings-section">
+          <h3>Terminal accent</h3>
           <div class="termmode-row" id="termmode-row"><!-- populated by renderAppearance() --></div>
         </div>
       </div>
@@ -348,9 +352,49 @@
       postTermTheme();
     }
 
-    // The xterm palette for the active dashboard theme.
+    // Terminal palette selection — independent of the chrome theme, and
+    // selectable per agent type. Resolution for a session's terminal:
+    //   per-agent override > global default > "match" (follow chrome theme).
+    // Stored: hearthbay:term-palette (global) and :<agent> (per agent).
+    const AGENTS = [
+      { id: 'hub',     label: 'Claude' },
+      { id: 'gemini',  label: 'Gemini' },
+      { id: 'copilot', label: 'Copilot' },
+      { id: 'yolo',    label: 'Yolo' },
+    ];
+    function agentTypeForSession(session) {
+      return /yolo/.test(session) ? 'yolo'
+        : /gemini/.test(session) ? 'gemini'
+        : /copilot/.test(session) ? 'copilot'
+        : 'hub';
+    }
+    function getTermPaletteDefault() {
+      try { return localStorage.getItem('hearthbay:term-palette') || 'match'; } catch (_) { return 'match'; }
+    }
+    function setTermPaletteDefault(v) {
+      try { if (!v || v === 'match') localStorage.removeItem('hearthbay:term-palette');
+            else localStorage.setItem('hearthbay:term-palette', v); } catch (_) {}
+    }
+    function getTermPaletteForAgent(agent) {
+      try { return localStorage.getItem('hearthbay:term-palette:' + agent) || 'default'; } catch (_) { return 'default'; }
+    }
+    function setTermPaletteForAgent(agent, v) {
+      try { if (!v || v === 'default') localStorage.removeItem('hearthbay:term-palette:' + agent);
+            else localStorage.setItem('hearthbay:term-palette:' + agent, v); } catch (_) {}
+    }
+    // Resolve a concrete theme id for a session's terminal palette.
+    function resolveTermThemeId(session) {
+      let choice = getTermPaletteForAgent(agentTypeForSession(session)); // default|match|id
+      if (choice === 'default') choice = getTermPaletteDefault();        // match|id
+      if (choice === 'match' || !TERM_PALETTES[choice]) return resolveTheme(getThemePref());
+      return choice;
+    }
+    // The xterm palette for the current terminal (per-agent / default / chrome).
     function currentTermPalette() {
-      return TERM_PALETTES[resolveTheme(getThemePref())] || TERM_PALETTES.midnight;
+      let sess = null;
+      try { sess = currentSession; } catch (_) { sess = null; } // TDZ-safe at startup
+      const id = sess ? resolveTermThemeId(sess) : resolveTheme(getThemePref());
+      return TERM_PALETTES[id] || TERM_PALETTES.midnight;
     }
     // Push the current palette into the ttyd iframe (handled by the injected
     // terminal-theme.js). No-op when no terminal is mounted (about:blank).
@@ -500,6 +544,23 @@
           opt('match', 'Match theme', 'Terminals follow the theme') +
           opt('agent', 'By agent', 'Tint each by agent type');
       }
+      const ttList = document.getElementById('termtheme-list');
+      if (ttList) {
+        // Build a <select> of palette choices; `extra` prepends Default/Match.
+        const opts = (selected, withDefault) => {
+          let s = '';
+          if (withDefault) s += `<option value="default"${selected === 'default' ? ' selected' : ''}>Default</option>`;
+          s += `<option value="match"${selected === 'match' ? ' selected' : ''}>Match app theme</option>`;
+          s += THEMES.map((t) => `<option value="${t.id}"${selected === t.id ? ' selected' : ''}>${escapeHtml(t.name)}</option>`).join('');
+          return s;
+        };
+        const row = (label, attr, selected, withDefault) =>
+          `<label class="termtheme-row"><span class="termtheme-label">${escapeHtml(label)}</span>` +
+          `<select class="termtheme-select" ${attr}>${opts(selected, withDefault)}</select></label>`;
+        ttList.innerHTML =
+          row('Default', 'data-term-palette', getTermPaletteDefault(), false) +
+          AGENTS.map((a) => row(a.label, `data-term-palette-agent="${a.id}"`, getTermPaletteForAgent(a.id), true)).join('');
+      }
     }
 
     function openAppearanceDrawer() {
@@ -530,6 +591,19 @@
         if (tm) { setTermMode(tm.getAttribute('data-term-mode')); buzz(); return; }
         if (e.target.closest('.appearance-close')) { closeAppearanceDrawer(); return; }
         if (e.target === d) closeAppearanceDrawer();
+      });
+      // Terminal-palette <select>s fire change, not click. Save + push the new
+      // palette to the live terminal (no-op if the change doesn't affect it).
+      d.addEventListener('change', (e) => {
+        const t = e.target;
+        if (t.matches('[data-term-palette-agent]')) {
+          setTermPaletteForAgent(t.getAttribute('data-term-palette-agent'), t.value);
+          postTermTheme(); buzz(); return;
+        }
+        if (t.matches('[data-term-palette]')) {
+          setTermPaletteDefault(t.value);
+          postTermTheme(); buzz(); return;
+        }
       });
     })();
 

@@ -1,6 +1,6 @@
 # Terminal theming — design
 
-Status: implemented (Phases 1–3) on `feat/theme-switcher`. Builds on the
+Status: implemented (Phases 1–4) on `feat/theme-switcher`. Builds on the
 Appearance theme system in the same branch (see `public/style.css`
 `[data-theme]` blocks and the appearance controller in `public/index.html`).
 
@@ -177,8 +177,9 @@ function resolveTermAccent(session, index, hub) {
 }
 ```
 
-The base xterm palette is always `TERM_PALETTES[activeDashboardTheme]`; the
-resolved accent (if any) drives the **recognition strip**, not the whole surface.
+The resolved accent (if any) drives the **recognition strip**, not the whole
+surface. (Originally the base xterm palette always matched the dashboard theme;
+Phase 4 below decouples it — see "Independent terminal palette".)
 
 ## Agent-type colour-coding (free reuse)
 
@@ -249,6 +250,32 @@ strip and the chrome uses its normal theme accent.
    palette still follows the dashboard theme, per decision #1); "custom" is a
    preset colour rather than a free palette swap, resolving the open question
    below in favour of a tight UI.
+4. **Phase 4 — done.** Independent terminal palette, selectable per agent type
+   (see next section).
+
+## Independent terminal palette (per-agent)
+
+Phases 1–3 kept the terminal's *palette* tied to the dashboard theme (only the
+recognition accent varied). Phase 4 decouples them: the terminal can run a
+different theme's full xterm palette than the chrome, chosen **per agent type**.
+
+UI — a "Terminal theme" section in the Appearance sheet:
+- **Default** `<select>`: `Match app theme` (default) or any theme — the
+  independent global pick (e.g. set Monokai to make every shell Monokai
+  regardless of chrome).
+- **Per-agent** `<select>`s (Claude / Gemini / Copilot / Yolo): `Default`
+  (use the global default), `Match app theme`, or a specific theme.
+
+Resolution for a session's terminal palette (`resolveTermThemeId`):
+**per-agent override > global default > match (follow chrome theme)**.
+
+Storage: `hearthbay:term-palette` (global) and `hearthbay:term-palette:<agent>`
+(per agent). The palette is pushed to the live terminal on change, on open
+(handshake), and on theme switch — `currentTermPalette()` is now session-aware.
+
+This is orthogonal to the Phase 2/3 recognition accent: a terminal can run the
+Monokai palette *and* carry a gemini-purple accent strip. Agent type is derived
+from the session name, same rule as the badges.
 
 ## Decisions (resolved)
 
