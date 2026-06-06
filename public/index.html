@@ -49,7 +49,7 @@
       <h1>Hearthbay</h1>
       <div class="header-actions">
         <button class="btn-header" onclick="openAppearanceDrawer()" title="Appearance" aria-label="Appearance">&#9681;</button>
-        <button class="btn-header" onclick="createSession('claude-hub')" title="New session">+</button>
+        <button class="btn-header" onclick="createSession()" title="New session">+</button>
         <button class="btn-header" onclick="refresh()" title="Refresh">&#8635;</button>
       </div>
     </div>
@@ -713,10 +713,16 @@
           : '';
         const shortPath = w.path ? w.path.replace(/^\/Users\/[^/]+/, '~').replace(/^\/home\/[^/]+/, '~') : '';
 
+        // Mirror the session view's recognition accent onto the list tile, so
+        // the chrome matches the session (agent colour-coding / per-window
+        // override). The bell border takes precedence when an agent is waiting.
+        const tileAccent = w.hasBell ? null : resolveTermAccent(w.session, w.index);
+        const accentStyle = tileAccent ? ` style="border-left:4px solid ${tileAccent}"` : '';
+
         return `
           <div class="swipe-container" data-session="${w.session}" data-index="${w.index}">
             ${muteBtn}
-            <div class="window-card${bellClass}${muteClass}" onclick="openSession('${w.session}', ${w.index}, '${escapeHtml(w.name)}')">
+            <div class="window-card${bellClass}${muteClass}"${accentStyle} onclick="openSession('${w.session}', ${w.index}, '${escapeHtml(w.name)}')">
               <span class="badge ${badgeClass}">${badgeLabel}</span>
               <div class="window-info">
                 <div class="window-name">${escapeHtml(w.name)}</div>
@@ -777,7 +783,11 @@
     }
 
     function createSession(session) {
-      openNewSessionModal(session);
+      // Default to the first monitored session that has windows rather than a
+      // hardcoded name. The old hardcoded 'claude-hub' 400s on instances whose
+      // TMUX_SESSIONS doesn't include it (e.g. staging uses 'staging-hub').
+      const target = session || (lastWindows[0] && lastWindows[0].session) || 'claude-hub';
+      openNewSessionModal(target);
     }
 
     function openNewSessionModal(session) {
@@ -809,11 +819,23 @@
       const name = input.value.trim();
       const shell = (mode === 'shell');
       closeNewSessionModal();
-      await fetch(`/api/session/${session}`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ name, shell }),
-      });
+      let res;
+      try {
+        res = await fetch(`/api/session/${session}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ name, shell }),
+        });
+      } catch (err) {
+        showToast(`Couldn't create session: ${err.message || err}`, { type: 'error' });
+        return;
+      }
+      if (!res.ok) {
+        let msg = `HTTP ${res.status}`;
+        try { const b = await res.json(); if (b && b.error) msg = b.error; } catch (_) {}
+        showToast(`Couldn't create session in "${session}": ${msg}`, { type: 'error' });
+        return;
+      }
       refresh();
     }
 
