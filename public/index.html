@@ -273,6 +273,41 @@
       { v: '1.2', px: 19 },
       { v: '1.4', px: 22 },
     ];
+
+    // xterm.js theme objects, one per dashboard theme — used to recolor the ttyd
+    // terminal surface so it follows the selected theme (Phase 1: global only).
+    // The parent resolves the active theme and posts the matching palette to the
+    // injected terminal-theme.js in the ttyd iframe. Distinct from the CSS --*
+    // chrome vars, but background/foreground are kept aligned with --bg/--text.
+    // See terminal-theming.md.
+    const TERM_PALETTES = {
+      midnight: {
+        background: '#1a1a2e', foreground: '#e0e0e0', cursor: '#4a9eff', cursorAccent: '#1a1a2e', selectionBackground: 'rgba(74,158,255,0.30)',
+        black: '#1a1a2e', red: '#ff6b6b', green: '#22c55e', yellow: '#f5c542', blue: '#4a9eff', magenta: '#8b5cf6', cyan: '#4dd0e1', white: '#e0e0e0',
+        brightBlack: '#565869', brightRed: '#ff8a8a', brightGreen: '#4ade80', brightYellow: '#ffd966', brightBlue: '#74b4ff', brightMagenta: '#a78bfa', brightCyan: '#6fe3f0', brightWhite: '#ffffff',
+      },
+      amoled: {
+        background: '#000000', foreground: '#e6e6e6', cursor: '#4a9eff', cursorAccent: '#000000', selectionBackground: 'rgba(74,158,255,0.30)',
+        black: '#0c0c10', red: '#ff6b6b', green: '#22c55e', yellow: '#f5c542', blue: '#4a9eff', magenta: '#a78bfa', cyan: '#4dd0e1', white: '#e6e6e6',
+        brightBlack: '#5a5a66', brightRed: '#ff8a8a', brightGreen: '#4ade80', brightYellow: '#ffd966', brightBlue: '#74b4ff', brightMagenta: '#c4b5fd', brightCyan: '#6fe3f0', brightWhite: '#ffffff',
+      },
+      nord: { // canonical Nord terminal mapping
+        background: '#2e3440', foreground: '#d8dee9', cursor: '#d8dee9', cursorAccent: '#2e3440', selectionBackground: 'rgba(136,192,208,0.30)',
+        black: '#3b4252', red: '#bf616a', green: '#a3be8c', yellow: '#ebcb8b', blue: '#81a1c1', magenta: '#b48ead', cyan: '#88c0d0', white: '#e5e9f0',
+        brightBlack: '#4c566a', brightRed: '#bf616a', brightGreen: '#a3be8c', brightYellow: '#ebcb8b', brightBlue: '#81a1c1', brightMagenta: '#b48ead', brightCyan: '#8fbcbb', brightWhite: '#eceff4',
+      },
+      solarized: { // canonical Solarized Light
+        background: '#fdf6e3', foreground: '#657b83', cursor: '#657b83', cursorAccent: '#fdf6e3', selectionBackground: 'rgba(38,139,210,0.25)',
+        black: '#073642', red: '#dc322f', green: '#859900', yellow: '#b58900', blue: '#268bd2', magenta: '#d33682', cyan: '#2aa198', white: '#eee8d5',
+        brightBlack: '#002b36', brightRed: '#cb4b16', brightGreen: '#586e75', brightYellow: '#657b83', brightBlue: '#839496', brightMagenta: '#6c71c4', brightCyan: '#93a1a1', brightWhite: '#fdf6e3',
+      },
+      paper: { // light, tuned for contrast on a near-white surface
+        background: '#faf7f2', foreground: '#1f2024', cursor: '#2563eb', cursorAccent: '#faf7f2', selectionBackground: 'rgba(37,99,235,0.20)',
+        black: '#1f2024', red: '#d1242f', green: '#16a34a', yellow: '#9a6700', blue: '#2563eb', magenta: '#7c3aed', cyan: '#0e7490', white: '#6b6f76',
+        brightBlack: '#57606a', brightRed: '#ea580c', brightGreen: '#1a7f37', brightYellow: '#b45309', brightBlue: '#1d4ed8', brightMagenta: '#8250df', brightCyan: '#0891b2', brightWhite: '#1f2024',
+      },
+    };
+
     const darkModeMQ = window.matchMedia('(prefers-color-scheme: dark)');
 
     function getThemePref() {
@@ -297,6 +332,25 @@
         const bg = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim();
         const meta = document.querySelector('meta[name="theme-color"]');
         if (bg && meta) meta.setAttribute('content', bg);
+      } catch (_) {}
+      // Re-skin the live terminal surface to match (Phase 1: global theme only).
+      postTermTheme();
+    }
+
+    // The xterm palette for the active dashboard theme.
+    function currentTermPalette() {
+      return TERM_PALETTES[resolveTheme(getThemePref())] || TERM_PALETTES.midnight;
+    }
+    // Push the current palette into the ttyd iframe (handled by the injected
+    // terminal-theme.js). No-op when no terminal is mounted (about:blank).
+    function postTermTheme() {
+      try {
+        const frame = document.getElementById('terminal-frame');
+        if (!frame || !frame.contentWindow) return;
+        frame.contentWindow.postMessage(
+          { type: 'hb-term-theme', theme: currentTermPalette() },
+          window.location.origin
+        );
       } catch (_) {}
     }
 
@@ -2148,6 +2202,13 @@
       if (e.origin && e.origin !== window.location.origin) return;
       const data = e.data;
       if (!data) return;
+
+      // The injected terminal-theme.js signals once ttyd's xterm exists; reply
+      // with the current palette so the terminal paints in the active theme.
+      if (data.type === 'hb-term-ready') {
+        postTermTheme();
+        return;
+      }
 
       // Iframe focus state is unreliable on iOS as a "kb-about-to-open"
       // signal (xterm focuses synchronously before our listener attaches;
