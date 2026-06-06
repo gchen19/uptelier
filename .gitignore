@@ -3,3 +3,4 @@ node_modules/
 *.plist
 /tmp/
 screenshots/
+.claude/skills/*
