@@ -333,6 +333,10 @@ html, body {
   gap: 12px;
   padding: 14px 16px;
   background: var(--surface);
+  /* Explicit so the card's text re-resolves under its own data-theme (tile
+     theme preview). Without this, color is inherited from <body> as the chrome
+     theme's value — e.g. white name text on a light-theme tile. */
+  color: var(--text);
   border: 1px solid var(--border);
   border-radius: 8px;
   cursor: pointer;
