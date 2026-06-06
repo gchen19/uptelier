@@ -1405,3 +1405,41 @@ html, body {
 #session-view.has-term-accent .session-header {
   border-bottom: 3px solid var(--term-accent);
 }
+
+/* Per-window terminal-accent picker (Phase 3), shown in the session settings
+   drawer. Default / By agent pills + a row of preset colour swatches. */
+.term-color-options { display: flex; flex-direction: column; gap: 10px; }
+.term-pills { display: flex; gap: 8px; }
+.term-pill {
+  flex: 1;
+  min-height: var(--btn-tap);
+  border: 2px solid var(--border);
+  background: var(--surface);
+  color: var(--text);
+  border-radius: 8px;
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.term-pill:active { background: var(--border); }
+.term-pill[aria-pressed="true"] { border-color: var(--accent-hub); color: var(--accent-hub); }
+.term-swatch-picks {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+}
+.term-swatch-pick {
+  width: 36px;
+  height: 36px;
+  border-radius: 50%;
+  border: 2px solid transparent;
+  box-shadow: 0 0 0 1px var(--border);
+  cursor: pointer;
+  padding: 0;
+}
+.term-swatch-pick[aria-pressed="true"] {
+  border-color: var(--text);
+  box-shadow: 0 0 0 2px var(--text);
+}

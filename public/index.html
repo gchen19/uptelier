@@ -401,10 +401,29 @@
           .getPropertyValue(accentVarForSession(session)).trim() || null;
       } catch (_) { return null; }
     }
+    // Per-window override (Phase 3): 'agent' | a colour hex | null (= Default,
+    // which follows the global mode). Stored per session:index.
+    function termOverrideKey(session, index) {
+      return `hearthbay:term-theme:${session}:${index}`;
+    }
+    function getTermOverride(session, index) {
+      if (session == null) return null;
+      try { return localStorage.getItem(termOverrideKey(session, index)); } catch (_) { return null; }
+    }
+    function setTermOverride(session, index, value) {
+      try {
+        if (!value || value === 'global') localStorage.removeItem(termOverrideKey(session, index));
+        else localStorage.setItem(termOverrideKey(session, index), value);
+      } catch (_) {}
+    }
     // Resolve the recognition accent for a terminal (null = none / plain theme).
-    function resolveTermAccent(session) {
+    // Precedence: per-window override > global agent mode > none.
+    function resolveTermAccent(session, index) {
       if (!session) return null;
-      // Phase 3 will check a per-window custom override here first.
+      const override = getTermOverride(session, index);
+      if (override && override !== 'global') {
+        return override === 'agent' ? accentForSession(session) : override;
+      }
       if (getTermMode() === 'agent') return accentForSession(session);
       return null;
     }
@@ -413,7 +432,7 @@
     function updateSessionAccent() {
       const sv = document.getElementById('session-view');
       if (!sv) return;
-      const accent = resolveTermAccent(currentSession);
+      const accent = resolveTermAccent(currentSession, currentIndex);
       if (accent) {
         sv.style.setProperty('--term-accent', accent);
         sv.classList.add('has-term-accent');
@@ -421,6 +440,22 @@
         sv.style.removeProperty('--term-accent');
         sv.classList.remove('has-term-accent');
       }
+    }
+
+    // Preset accent colours offered for a per-window custom override. Fixed
+    // hexes (theme-independent) so a deliberate "this terminal is red" choice
+    // stays put across theme switches.
+    const TERM_PRESETS = ['#4a9eff', '#8b5cf6', '#22c55e', '#ff6b35', '#ff3b3b', '#14b8a6', '#ec4899', '#eab308'];
+    // Builds the per-window override picker (rendered into the session settings
+    // drawer). Reflects the current override so the active choice is highlighted.
+    function termColorOptionsHtml(session, index) {
+      const cur = (getTermOverride(session, index) || 'global').toLowerCase();
+      const pill = (val, label) =>
+        `<button type="button" class="term-pill" data-term-override="${val}" aria-pressed="${cur === val}">${label}</button>`;
+      const swatch = (c) =>
+        `<button type="button" class="term-swatch-pick" data-term-override="${c}" aria-pressed="${cur === c.toLowerCase()}" style="background:${c}" aria-label="Accent ${c}"></button>`;
+      return `<div class="term-pills">${pill('global', 'Default')}${pill('agent', 'By agent')}</div>` +
+             `<div class="term-swatch-picks">${TERM_PRESETS.map(swatch).join('')}</div>`;
     }
 
     function renderAppearance() {
@@ -1624,7 +1659,14 @@
             <span>Keep keybar pinned above keyboard (escape hatch when auto-tracking misbehaves)</span>
           </label>
         </div>`;
-      body.innerHTML = sectionsHtml + pinHtml;
+      // Per-window terminal accent (Phase 3). "Default" follows the global
+      // Appearance setting; "By agent" or a colour overrides just this window.
+      const termHtml =
+        `<div class="settings-section">
+          <h3>Terminal colour — this window</h3>
+          <div class="term-color-options" id="term-color-options">${termColorOptionsHtml(currentSession, currentIndex)}</div>
+        </div>`;
+      body.innerHTML = sectionsHtml + termHtml + pinHtml;
       drawer.classList.add('open');
       drawer.setAttribute('aria-hidden', 'false');
       buzz();
@@ -1658,6 +1700,16 @@
       drawer.addEventListener('click', (e) => {
         if (e.target.classList.contains('settings-close-btn')) {
           closeSettingsDrawer();
+          return;
+        }
+        // Per-window terminal accent override.
+        const ov = e.target.closest('[data-term-override]');
+        if (ov) {
+          setTermOverride(currentSession, currentIndex, ov.getAttribute('data-term-override'));
+          updateSessionAccent();
+          const box = document.getElementById('term-color-options');
+          if (box) box.innerHTML = termColorOptionsHtml(currentSession, currentIndex);
+          buzz();
           return;
         }
         if (e.target.classList.contains('settings-reset')) {

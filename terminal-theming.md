@@ -1,7 +1,7 @@
 # Terminal theming — design
 
-Status: Phase 1 + 2 implemented on `feat/theme-switcher`; Phase 3 pending.
-Builds on the Appearance theme system in the same branch (see `public/style.css`
+Status: implemented (Phases 1–3) on `feat/theme-switcher`. Builds on the
+Appearance theme system in the same branch (see `public/style.css`
 `[data-theme]` blocks and the appearance controller in `public/index.html`).
 
 ## Why
@@ -242,8 +242,13 @@ strip and the chrome uses its normal theme accent.
 2. **Phase 2 — done.** Agent-type colour-coding + the accent strip (under the
    session header) + local `--accent-hub` remap + the `match`/`agent` toggle in
    the Appearance sheet. Accent is theme-derived, so it tracks theme switches.
-3. **Phase 3 — pending.** Custom per-window override + its swatch UI in the
-   session-view settings drawer (`hearthbay:term-theme:<session>:<index>`).
+3. **Phase 3 — done.** Per-window override in the session settings drawer:
+   Default (follow global) / By agent / a preset accent colour, stored at
+   `hearthbay:term-theme:<session>:<index>`. Precedence: override > global agent
+   mode > none. The override drives the recognition accent only (the xterm
+   palette still follows the dashboard theme, per decision #1); "custom" is a
+   preset colour rather than a free palette swap, resolving the open question
+   below in favour of a tight UI.
 
 ## Decisions (resolved)
 
