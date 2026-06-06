@@ -1642,16 +1642,122 @@
       const ov = document.getElementById('fb-lightbox');
       const img = document.getElementById('fb-lightbox-img');
       document.getElementById('fb-lightbox-name').textContent = name;
+      fbZoomReset();
       // Over the inline cap the server 413s and the <img> fires onerror.
       img.onerror = () => { closeLightbox(); showToast('Too large to preview — downloading', { ttl: 4000 }); downloadFile(rel); };
+      // Measure the fit rectangle once laid out, so pinch/pan have a baseline.
+      img.onload = () => requestAnimationFrame(fbZoomMeasure);
       img.src = fbRawUrl(rel, false);
       document.getElementById('fb-lightbox-download').onclick = () => downloadFile(rel);
       ov.hidden = false;
+      fbZoomInit();
     }
 
     function closeLightbox() {
       document.getElementById('fb-lightbox').hidden = true;
       document.getElementById('fb-lightbox-img').src = '';
+      fbZoomReset();
+    }
+
+    // ---- Pinch-zoom / pan / double-tap for the image lightbox ----
+    // The site viewport is locked (user-scalable=no), so the browser won't zoom
+    // anything; we drive a CSS transform on the <img> from Pointer Events, the
+    // same pattern the STL viewer hands to OrbitControls but for a flat image.
+    // transform-origin is 0 0 (see style.css) so translate is in container px and
+    // screen = origin + translate + scale * local.
+    const FB_ZOOM_MAX = 6;
+    const fbZoom = { s: 1, tx: 0, ty: 0, ox: 0, oy: 0, w: 0, h: 0 };
+    const fbPtrs = new Map();   // pointerId -> {x, y}
+    let fbPinch = null;          // {dist, cx, cy} from the previous 2-finger frame
+    let fbLastTap = 0;
+
+    function fbZoomApply() {
+      document.getElementById('fb-lightbox-img').style.transform =
+        `translate(${fbZoom.tx}px, ${fbZoom.ty}px) scale(${fbZoom.s})`;
+    }
+    function fbZoomReset() {
+      fbZoom.s = 1; fbZoom.tx = 0; fbZoom.ty = 0;
+      fbPtrs.clear(); fbPinch = null; fbLastTap = 0;
+      document.getElementById('fb-lightbox-img').style.transform = '';
+    }
+    function fbZoomMeasure() {
+      // At identity transform the bounding box is the centered fit rectangle we
+      // zoom/pan relative to. ox/oy is the constant layout origin (top-left).
+      const r = document.getElementById('fb-lightbox-img').getBoundingClientRect();
+      fbZoom.ox = r.left; fbZoom.oy = r.top; fbZoom.w = r.width; fbZoom.h = r.height;
+    }
+    function fbZoomClamp() {
+      // Keep the scaled image covering its fit rectangle — no panning into the
+      // letterbox void; snap centered once back at base scale.
+      if (fbZoom.s <= 1) { fbZoom.s = 1; fbZoom.tx = 0; fbZoom.ty = 0; return; }
+      fbZoom.tx = Math.min(0, Math.max(-(fbZoom.s - 1) * fbZoom.w, fbZoom.tx));
+      fbZoom.ty = Math.min(0, Math.max(-(fbZoom.s - 1) * fbZoom.h, fbZoom.ty));
+    }
+    function fbZoomAt(cx, cy, ratio) {
+      // Scale about (cx, cy) so the image point under the focus stays put.
+      const s2 = Math.min(FB_ZOOM_MAX, Math.max(1, fbZoom.s * ratio));
+      const lx = (cx - fbZoom.ox - fbZoom.tx) / fbZoom.s;
+      const ly = (cy - fbZoom.oy - fbZoom.ty) / fbZoom.s;
+      fbZoom.tx = cx - fbZoom.ox - s2 * lx;
+      fbZoom.ty = cy - fbZoom.oy - s2 * ly;
+      fbZoom.s = s2;
+    }
+    function fbPinchState() {
+      const p = [...fbPtrs.values()];
+      return { dist: Math.hypot(p[0].x - p[1].x, p[0].y - p[1].y),
+               cx: (p[0].x + p[1].x) / 2, cy: (p[0].y + p[1].y) / 2 };
+    }
+    function fbZoomInit() {
+      const body = document.querySelector('.fb-lightbox-body');
+      if (body.dataset.zoomInit) return;
+      body.dataset.zoomInit = '1';
+      body.addEventListener('pointerdown', (e) => {
+        fbPtrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        body.setPointerCapture?.(e.pointerId);
+        if (fbPtrs.size === 2) { fbPinch = fbPinchState(); return; }
+        if (e.timeStamp - fbLastTap < 300) {  // double-tap toggles zoom
+          fbZoomAt(e.clientX, e.clientY, (fbZoom.s > 1 ? 1 : 2.5) / fbZoom.s);
+          fbZoomClamp(); fbZoomApply(); fbLastTap = 0;
+        } else { fbLastTap = e.timeStamp; }
+      });
+      body.addEventListener('pointermove', (e) => {
+        const prev = fbPtrs.get(e.pointerId);
+        if (!prev) return;
+        fbPtrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
+        if (fbPtrs.size >= 2) {
+          const now = fbPinchState();
+          if (fbPinch) {
+            fbZoomAt(now.cx, now.cy, now.dist / fbPinch.dist);  // pinch zoom
+            fbZoom.tx += now.cx - fbPinch.cx;                   // + two-finger pan
+            fbZoom.ty += now.cy - fbPinch.cy;
+            fbZoomClamp(); fbZoomApply();
+          }
+          fbPinch = now;
+        } else if (fbPtrs.size === 1 && fbZoom.s > 1) {         // one-finger pan
+          fbZoom.tx += e.clientX - prev.x;
+          fbZoom.ty += e.clientY - prev.y;
+          fbZoomClamp(); fbZoomApply();
+        }
+      });
+      const up = (e) => {
+        fbPtrs.delete(e.pointerId);
+        if (fbPtrs.size < 2) fbPinch = null;
+      };
+      body.addEventListener('pointerup', up);
+      body.addEventListener('pointercancel', up);
+      // Wheel / trackpad zoom, handy on desktop.
+      body.addEventListener('wheel', (e) => {
+        e.preventDefault();
+        fbZoomAt(e.clientX, e.clientY, e.deltaY < 0 ? 1.1 : 1 / 1.1);
+        fbZoomClamp(); fbZoomApply();
+      }, { passive: false });
+      // Rotating the phone moves the fit rectangle; reset + re-measure so the
+      // zoom math doesn't drift against a stale baseline.
+      window.addEventListener('resize', () => {
+        if (document.getElementById('fb-lightbox').hidden) return;
+        fbZoomReset();
+        requestAnimationFrame(fbZoomMeasure);
+      });
     }
 
     // 3D model (.stl) viewer. three.js is heavy (~670 KB) and rarely needed, so
