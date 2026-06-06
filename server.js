@@ -6,6 +6,7 @@ const crypto = require('crypto');
 const multer = require('multer');
 const { execFile, execFileSync } = require('child_process');
 const { listWindows } = require('./lib/tmux');
+const filebrowser = require('./lib/filebrowser');
 const TtydManager = require('./lib/ttyd-manager');
 const { BellWatcher, SENTINEL_WINDOW } = require('./lib/bell-watcher');
 const PushManager = require('./lib/push-manager');
@@ -43,6 +44,18 @@ const UPLOAD_ALLOWED_TYPES = (
   process.env.UPLOAD_ALLOWED_TYPES
   || 'image/png,image/jpeg,image/webp,image/gif,image/heic,image/heif'
 ).split(',').map((s) => s.trim().toLowerCase()).filter(Boolean);
+
+// File browser config. Lets you retrieve/view files an agent generates in its
+// working directory (pane_current_path) from your phone. Read-only and jailed
+// to that subtree — see file-browser.md. Set FILEBROWSER_ENABLED=0 to disable.
+const FILEBROWSER_ENABLED = (process.env.FILEBROWSER_ENABLED || '1') !== '0';
+const FILEBROWSER_INLINE_MAX = parseInt(process.env.FILEBROWSER_INLINE_MAX || '1048576', 10); // 1 MiB text
+const FILEBROWSER_IMAGE_MAX = parseInt(process.env.FILEBROWSER_IMAGE_MAX || '26214400', 10); // 25 MiB image
+const FILEBROWSER_MODEL_MAX = parseInt(process.env.FILEBROWSER_MODEL_MAX || '52428800', 10); // 50 MiB STL
+const FILEBROWSER_LIST_MAX = parseInt(process.env.FILEBROWSER_LIST_MAX || '2000', 10);
+const FILEBROWSER_DENY = (process.env.FILEBROWSER_DENY || '')
+  .split(',').map((s) => s.trim()).filter(Boolean);
+const fbDenyConfig = filebrowser.buildDenyConfig(FILEBROWSER_DENY);
 
 // Push notifications. Disabled by default so a fresh checkout doesn't
 // silently start signing and sending pushes until the operator opts in.
@@ -304,6 +317,45 @@ function validateSession(session) {
 function validateIndex(index) {
   const n = parseInt(index, 10);
   return !isNaN(n) && n >= 0 && String(n) === String(index);
+}
+
+// Resolve a window's live working directory (the file-browser jail root). Read
+// from tmux per request so the root is never trusted from the client.
+function paneCwd(session, index, cb) {
+  execFile('tmux', ['display-message', '-p', '-t', `${session}:${index}`, '#{pane_current_path}'], (err, stdout) => {
+    if (err) return cb(err);
+    const dir = (stdout || '').trim();
+    if (!dir) return cb(new Error('No working directory'));
+    cb(null, dir);
+  });
+}
+
+// Shared preamble for the file-browser routes: gate on FILEBROWSER_ENABLED,
+// validate session/index, derive the jail root from tmux, jail the ?path
+// query, then hand the safe absolute path + root to fn. Errors thrown by the
+// jail carry .status (400/403/404) and are mapped straight to the response.
+function withJail(req, res, fn) {
+  if (!FILEBROWSER_ENABLED) {
+    return res.status(503).json({ error: 'File browser disabled' });
+  }
+  const { session, index } = req.params;
+  if (!validateSession(session)) return res.status(400).json({ error: 'Invalid session' });
+  if (!validateIndex(index)) return res.status(400).json({ error: 'Invalid index' });
+  const rel = req.query.path != null ? String(req.query.path) : '';
+  if (rel.length > 4096) return res.status(400).json({ error: 'Path too long' });
+  paneCwd(session, index, (err, root) => {
+    if (err) return res.status(404).json({ error: 'Working directory not found' });
+    let abs;
+    try {
+      abs = filebrowser.resolveJailed(root, rel);
+    } catch (jailErr) {
+      return res.status(jailErr.status || 400).json({ error: jailErr.message });
+    }
+    if (filebrowser.isDenied(abs, fbDenyConfig)) {
+      return res.status(403).json({ error: 'Access denied' });
+    }
+    fn(abs, root);
+  });
 }
 
 app.get('/api/hostname', (req, res) => {
@@ -672,6 +724,64 @@ app.post('/api/upload/:session/:index', (req, res) => {
   });
 });
 
+// File browser: list a directory inside the agent's working dir. The root is
+// the window's live pane_current_path; ?path is a relative subpath, jailed by
+// withJail. Read-only — see file-browser.md.
+app.get('/api/files/:session/:index', (req, res) => {
+  withJail(req, res, (abs, root) => {
+    let result;
+    try {
+      result = filebrowser.listDir(abs, root, { denyConfig: fbDenyConfig, listMax: FILEBROWSER_LIST_MAX });
+    } catch (err) {
+      return res.status(err.status || 500).json({ error: err.message });
+    }
+    let realRoot;
+    try { realRoot = fs.realpathSync(root); } catch (_) { return res.status(404).json({ error: 'Working directory not found' }); }
+    const rel = path.relative(realRoot, abs);
+    // parent === null means we're at the jail root — the UI offers no way up.
+    const parent = rel === '' ? null : (path.dirname(rel) === '.' ? '' : path.dirname(rel));
+    res.set('Cache-Control', 'no-store');
+    res.json({ root: realRoot, path: rel, parent, truncated: result.truncated, entries: result.entries });
+  });
+});
+
+// File browser: stream one file. Inline for images (lightbox) and text (code
+// viewer, always text/plain so html/svg can't execute); everything else, and
+// ?download=1, is sent as an attachment so the phone's Save/Open sheet appears.
+app.get('/api/files/:session/:index/raw', (req, res) => {
+  withJail(req, res, (abs) => {
+    let st;
+    try { st = fs.statSync(abs); } catch (_) { return res.status(404).json({ error: 'Not found' }); }
+    if (!st.isFile()) return res.status(400).json({ error: 'Not a file' });
+
+    const name = path.basename(abs);
+    const info = filebrowser.classify(name);
+    const wantDownload = req.query.download === '1' || !info.inline;
+
+    // Inline size caps — over the cap the client falls back to download.
+    if (!wantDownload) {
+      const cap = info.kind === 'image' ? FILEBROWSER_IMAGE_MAX
+        : info.kind === 'model' ? FILEBROWSER_MODEL_MAX
+        : FILEBROWSER_INLINE_MAX;
+      if (st.size > cap) return res.status(413).json({ error: 'Too large to preview' });
+    }
+
+    res.set('X-Content-Type-Options', 'nosniff');
+    res.set('Cache-Control', 'no-store');
+    if (wantDownload) {
+      const safe = name.replace(/[^A-Za-z0-9._-]/g, '_') || 'download';
+      res.set('Content-Type', 'application/octet-stream');
+      res.set('Content-Disposition', `attachment; filename="${safe}"`);
+    } else {
+      res.set('Content-Type', info.mime);
+    }
+    res.set('Content-Length', String(st.size));
+    const stream = fs.createReadStream(abs);
+    stream.on('error', () => { if (!res.headersSent) res.status(500).end(); else res.destroy(); });
+    stream.pipe(res);
+  });
+});
+
 // Proxy HTTP requests to ttyd: /term/:port/* -> localhost:port/term/port/*
 // ttyd is started with -b /term/PORT so it expects the full path
 app.use('/term', (req, res) => {
@@ -710,6 +820,11 @@ server.listen(PORT, '0.0.0.0', () => {
     console.log(`Uploads: ${UPLOAD_DIR} (max ${UPLOAD_MAX_BYTES} bytes, retention ${UPLOAD_RETENTION_DAYS}d)`);
   } else {
     console.log('Uploads: disabled (UPLOAD_DIR not writable)');
+  }
+  if (FILEBROWSER_ENABLED) {
+    console.log(`File browser: enabled (inline max ${FILEBROWSER_INLINE_MAX}B, image max ${FILEBROWSER_IMAGE_MAX}B, model max ${FILEBROWSER_MODEL_MAX}B)`);
+  } else {
+    console.log('File browser: disabled (set FILEBROWSER_ENABLED=1 to enable)');
   }
   if (PUSH_ENABLED) {
     console.log(`Push: enabled (${pushManager.subscriptionCount()} subscription(s) loaded, poll ${PUSH_POLL_MS}ms)`);

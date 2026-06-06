@@ -14,6 +14,7 @@ const { chromium, devices } = require('playwright');
 const { execFile } = require('child_process');
 const { promisify } = require('util');
 const fs = require('fs');
+const os = require('os');
 const path = require('path');
 const crypto = require('crypto');
 const pExecFile = promisify(execFile);
@@ -322,6 +323,52 @@ async function main() {
   const xtermPresent = await page.frameLocator('#terminal-frame').locator('.xterm, body').count();
   assert(xtermPresent > 0, 'iframe document loaded');
 
+  // --- files view (in-browser DOM wiring smoke test) ---
+  // The open session is the bootstrap shell window (cwd = $HOME); tapping 📁
+  // lists it. Verifies the entry button, view toggle, listing render, and the
+  // back-to-terminal close path are all wired correctly.
+  console.log('\nfiles-view (browser)');
+  await page.locator('.btn-files').click();
+  await page.waitForSelector('#files-view.active', { timeout: 5000 });
+  assert(true, 'files-view became active');
+  await page.waitForFunction(
+    () => {
+      const el = document.querySelector('#files-list');
+      return el && !el.textContent.includes('Loading');
+    },
+    { timeout: 8000 },
+  );
+  const filesRendered = await page.evaluate(() => {
+    const el = document.querySelector('#files-list');
+    return el.querySelector('.file-row') !== null || el.querySelector('.empty-state') !== null;
+  });
+  assert(filesRendered, 'files-list rendered rows or an empty/error state');
+  const crumbCount = await page.locator('#files-breadcrumb .crumb').count();
+  assert(crumbCount >= 1, `breadcrumb shows at least the root segment (got ${crumbCount})`);
+
+  // STL viewer module loads: dynamic import() proves the importmap resolves
+  // `three` + `three/addons/` and the vendored module evaluates. GPU-free —
+  // importing creates no WebGL context (mount() would, and we don't call it), so
+  // this stays stable in headless CI.
+  const stlViewerExport = await page.evaluate(async () => {
+    try {
+      const mod = await import('/vendor/stlviewer.js');
+      return typeof mod.mount;
+    } catch (err) {
+      return 'error: ' + ((err && err.message) || String(err));
+    }
+  });
+  assert(stlViewerExport === 'function', `STL viewer module imports and exports mount() (got "${stlViewerExport}")`);
+  const modelOverlayPresent = await page.evaluate(() => !!document.getElementById('fb-modelview'));
+  assert(modelOverlayPresent, '#fb-modelview overlay present in the DOM');
+
+  await page.locator('#files-view .btn-back').click();
+  await page.waitForFunction(
+    () => !document.querySelector('#files-view').classList.contains('active'),
+    { timeout: 5000 },
+  );
+  assert(true, 'files-view closed back to the session');
+
   await browser.close();
 
   // --- key endpoints (throwaway tmux window) ---
@@ -329,6 +376,9 @@ async function main() {
 
   // --- image upload (throwaway tmux window) ---
   await runUploadTests();
+
+  // --- file browser (throwaway tmux window rooted at a fixture dir) ---
+  await runFileBrowserTests();
 
   if (failures) {
     console.error(`\n${failures} assertion(s) failed.`);
@@ -681,6 +731,149 @@ async function runUploadTests() {
   } finally {
     if (idx) {
       await tmux('kill-window', '-t', `${KEY_TEST_SESSION}:${idx}`).catch(() => {});
+    }
+  }
+}
+
+// Verifies the file-browser endpoints against a throwaway tmux window rooted
+// at a fixture directory. The security cases (traversal, symlink escape, secret
+// deny-list) are the point of this suite — they assert the realpath jail and
+// deny-list actually hold. The window + fixtures are always torn down.
+async function runFileBrowserTests() {
+  console.log('\nfile browser');
+  const winName = `e2e-fbtest-${process.pid}-${Date.now()}`;
+  let idx = null;
+  let fixtureDir = null;
+
+  try {
+    // Fixtures first, so the window's cwd already contains them when listed.
+    fixtureDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hb-fbtest-'));
+    const realFixture = fs.realpathSync(fixtureDir);
+    const PNG_BYTES = Buffer.from(
+      'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
+      'base64',
+    );
+    const STL_BYTES = Buffer.from('solid cube\nfacet normal 0 0 0\nendsolid cube\n');
+    fs.writeFileSync(path.join(fixtureDir, 'a.txt'), 'hello world');
+    fs.writeFileSync(path.join(fixtureDir, 'img.png'), PNG_BYTES);
+    fs.writeFileSync(path.join(fixtureDir, 'model.stl'), STL_BYTES);
+    fs.writeFileSync(path.join(fixtureDir, 'icon.svg'), '<svg xmlns="http://www.w3.org/2000/svg"></svg>');
+    fs.writeFileSync(path.join(fixtureDir, 'big.txt'), Buffer.alloc(2 * 1024 * 1024, 0x61)); // 2 MiB > 1 MiB inline cap
+    // A quote in the name would break an HTML attribute if the client ever put
+    // filenames in attributes — guard that the server lists it cleanly.
+    const trickyName = 'we"ird.txt';
+    fs.writeFileSync(path.join(fixtureDir, trickyName), 'x');
+    fs.mkdirSync(path.join(fixtureDir, 'sub'));
+    fs.writeFileSync(path.join(fixtureDir, '.env'), 'SECRET=should-never-be-served');
+    fs.mkdirSync(path.join(fixtureDir, '.ssh'));
+    fs.writeFileSync(path.join(fixtureDir, '.ssh', 'id_rsa'), 'PRIVATE KEY');
+    try { fs.symlinkSync('/etc', path.join(fixtureDir, 'evil')); } catch (_) { /* symlink test will be skipped */ }
+
+    try {
+      await tmux('new-window', '-t', KEY_TEST_SESSION, '-n', winName, '-c', fixtureDir, '-d');
+    } catch (err) {
+      console.log(`  • skipping — could not create throwaway window in ${KEY_TEST_SESSION}: ${err.message.split('\n')[0]}`);
+      return;
+    }
+
+    const listing = await tmux('list-windows', '-t', KEY_TEST_SESSION, '-F', '#I #W');
+    const match = listing.split('\n').find((l) => l.endsWith(' ' + winName));
+    if (!match) throw new Error('throwaway window not found in list');
+    idx = match.split(' ')[0];
+    const base = `${URL}/api/files/${KEY_TEST_SESSION}/${idx}`;
+    console.log(`  • throwaway window ${KEY_TEST_SESSION}:${idx} rooted at ${realFixture}`);
+    await new Promise((r) => setTimeout(r, 200));
+
+    const listRes = await fetch(base);
+    assert(listRes.status === 200, `  list root → 200 (got ${listRes.status})`);
+    const listBody = await listRes.json();
+    assert(listBody.root === realFixture, `  root is the window cwd (got ${listBody.root})`);
+    assert(listBody.parent === null, '  root listing has parent === null (no path above root)');
+    const byName = Object.fromEntries((listBody.entries || []).map((e) => [e.name, e]));
+    assert(byName['a.txt'] && byName['a.txt'].kind === 'text', '  a.txt listed as text');
+    assert(byName['img.png'] && byName['img.png'].kind === 'image', '  img.png listed as image');
+    assert(byName['model.stl'] && byName['model.stl'].kind === 'model', '  model.stl listed as model');
+    assert(byName['sub'] && byName['sub'].type === 'dir', '  sub listed as dir');
+    assert(byName[trickyName] && byName[trickyName].kind === 'text', '  filename with a quote is listed cleanly');
+    assert(!byName['.env'], '  .env hidden from listing');
+    assert(!byName['.ssh'], '  .ssh hidden from listing');
+    assert(!byName['evil'], '  escaping symlink hidden from listing');
+
+    // --- Path traversal (security-critical) ---
+    const travRel = await fetch(`${base}/raw?path=${encodeURIComponent('../../../../etc/passwd')}`);
+    assert(travRel.status === 403, `  raw ../../etc/passwd → 403 (got ${travRel.status})`);
+    const travAbs = await fetch(`${base}/raw?path=${encodeURIComponent('/etc/passwd')}`);
+    assert(travAbs.status === 400, `  raw /etc/passwd (absolute) → 400 (got ${travAbs.status})`);
+    const travList = await fetch(`${base}?path=${encodeURIComponent('../../..')}`);
+    assert(travList.status === 403, `  list ../../.. → 403 (got ${travList.status})`);
+
+    // --- Symlink escape ---
+    if (fs.existsSync(path.join(fixtureDir, 'evil'))) {
+      const symRes = await fetch(`${base}/raw?path=${encodeURIComponent('evil/passwd')}`);
+      assert(symRes.status === 403, `  raw evil/passwd (symlink to /etc) → 403 (got ${symRes.status})`);
+    } else {
+      console.log('  • skipped: symlink escape (could not create symlink)');
+    }
+
+    // --- Secret deny-list ---
+    const envRes = await fetch(`${base}/raw?path=${encodeURIComponent('.env')}`);
+    assert(envRes.status === 403, `  raw .env → 403 (got ${envRes.status})`);
+    const keyRes = await fetch(`${base}/raw?path=${encodeURIComponent('.ssh/id_rsa')}`);
+    assert(keyRes.status === 403, `  raw .ssh/id_rsa → 403 (got ${keyRes.status})`);
+
+    // --- Raw image (inline) ---
+    const imgRes = await fetch(`${base}/raw?path=img.png`);
+    assert(imgRes.status === 200, `  raw img.png → 200 (got ${imgRes.status})`);
+    assert((imgRes.headers.get('content-type') || '').startsWith('image/png'), `  img.png served as image/png (got ${imgRes.headers.get('content-type')})`);
+    assert(imgRes.headers.get('x-content-type-options') === 'nosniff', '  img.png has nosniff header');
+
+    // --- SVG never served as image/svg+xml (no script execution) ---
+    const svgRes = await fetch(`${base}/raw?path=icon.svg`);
+    assert(svgRes.status === 200, `  raw icon.svg → 200 (got ${svgRes.status})`);
+    const svgType = svgRes.headers.get('content-type') || '';
+    assert(svgType.startsWith('text/plain') && !svgType.includes('svg'), `  icon.svg served as text/plain, not svg (got ${svgType})`);
+
+    // --- STL inline (3D viewer fetches the bytes; byte-for-byte) ---
+    // STL is now served inline so the in-browser three.js viewer can fetch it;
+    // the 50 MiB FILEBROWSER_MODEL_MAX cap is not exercised here (would need a
+    // 50 MiB fixture). nosniff still applies — model/stl is never script.
+    const stlRes = await fetch(`${base}/raw?path=model.stl`);
+    assert(stlRes.status === 200, `  raw model.stl → 200 (got ${stlRes.status})`);
+    assert((stlRes.headers.get('content-type') || '') === 'model/stl', `  model.stl served inline as model/stl (got ${stlRes.headers.get('content-type')})`);
+    assert(!/attachment/.test(stlRes.headers.get('content-disposition') || ''), `  model.stl served inline, not attachment (got ${stlRes.headers.get('content-disposition')})`);
+    assert(stlRes.headers.get('x-content-type-options') === 'nosniff', '  model.stl has nosniff header');
+    const stlBack = Buffer.from(await stlRes.arrayBuffer());
+    assert(stlBack.equals(STL_BYTES), `  model.stl bytes round-trip unchanged (${stlBack.length} vs ${STL_BYTES.length})`);
+
+    // --- STL download fallback (Download button / over-cap path → attachment) ---
+    const stlDl = await fetch(`${base}/raw?path=model.stl&download=1`);
+    assert(stlDl.status === 200, `  model.stl download → 200 (got ${stlDl.status})`);
+    assert((stlDl.headers.get('content-type') || '') === 'application/octet-stream', `  model.stl download served as octet-stream (got ${stlDl.headers.get('content-type')})`);
+    assert(/attachment/.test(stlDl.headers.get('content-disposition') || ''), `  model.stl download forced to attachment (got ${stlDl.headers.get('content-disposition')})`);
+    assert(Buffer.from(await stlDl.arrayBuffer()).equals(STL_BYTES), '  model.stl download bytes round-trip unchanged');
+
+    // --- Inline size cap (text over cap → 413, download still works) ---
+    const bigInline = await fetch(`${base}/raw?path=big.txt`);
+    assert(bigInline.status === 413, `  big.txt inline → 413 (got ${bigInline.status}; note: relies on default FILEBROWSER_INLINE_MAX=1MiB)`);
+    const bigDownload = await fetch(`${base}/raw?path=big.txt&download=1`);
+    assert(bigDownload.status === 200, `  big.txt download → 200 (got ${bigDownload.status})`);
+
+    // --- Validation ---
+    const badSession = await fetch(`${URL}/api/files/totally-not-a-session/0`);
+    assert(badSession.status === 400, `  bad session → 400 (got ${badSession.status})`);
+    const badIndex = await fetch(`${URL}/api/files/${KEY_TEST_SESSION}/abc`);
+    assert(badIndex.status === 400, `  bad index → 400 (got ${badIndex.status})`);
+
+    console.log('  • skipped: manual mobile round-trip (lightbox pinch-zoom, save-to-Files) — out of band');
+  } catch (err) {
+    console.error(`  ✗ file-browser suite errored: ${err.message}`);
+    failures += 1;
+  } finally {
+    if (idx) {
+      await tmux('kill-window', '-t', `${KEY_TEST_SESSION}:${idx}`).catch(() => {});
+    }
+    if (fixtureDir) {
+      try { fs.rmSync(fixtureDir, { recursive: true, force: true }); } catch (_) {}
     }
   }
 }

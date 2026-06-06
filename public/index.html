@@ -10,7 +10,18 @@
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="apple-touch-icon" href="/icons/icon-180.png">
   <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png">
-  <link rel="stylesheet" href="style.css?v=6">
+  <link rel="stylesheet" href="style.css?v=8">
+  <!-- Resolves the bare `three` / `three/addons/` specifiers used by the lazily
+       imported STL viewer (public/vendor/stlviewer.js). Importmaps apply to
+       dynamic import() too, so three.js itself loads only on first .stl tap. -->
+  <script type="importmap">
+  {
+    "imports": {
+      "three": "/vendor/three/three.module.min.js",
+      "three/addons/": "/vendor/three/addons/"
+    }
+  }
+  </script>
 </head>
 <body>
 
@@ -39,6 +50,7 @@
       <button class="btn-back" onclick="goBack()">&larr;</button>
       <span id="session-title" class="session-title"></span>
       <div class="scroll-controls">
+        <button class="btn-scroll btn-files" onclick="openFiles()" title="Browse files" aria-label="Browse files">&#128193;</button>
         <button class="btn-scroll" ontouchstart="startHold('scroll-up')" ontouchend="stopHold()" onmousedown="startHold('scroll-up')" onmouseup="stopHold()">&#9650;</button>
         <button class="btn-scroll" ontouchstart="startHold('scroll-down')" ontouchend="stopHold()" onmousedown="startHold('scroll-down')" onmouseup="stopHold()">&#9660;</button>
         <button class="btn-scroll btn-scroll-exit" onclick="sendAction('scroll-exit')" title="Jump to live prompt (exit scrollback)">&#8595;|</button>
@@ -95,6 +107,51 @@
           <!-- populated from MACROS at runtime -->
         </div>
       </div>
+    </div>
+  </div>
+
+  <!-- Files View — browse/retrieve files the agent generated in its working
+       directory. Overlays the session view; read-only and jailed server-side
+       to the window's pane_current_path subtree. See file-browser.md. -->
+  <div id="files-view" class="view">
+    <div class="files-header">
+      <button class="btn-back" onclick="closeFiles()" aria-label="Back to terminal">&larr;</button>
+      <div id="files-breadcrumb" class="files-breadcrumb"></div>
+    </div>
+    <div id="files-list" class="files-list">
+      <div class="empty-state">Loading…</div>
+    </div>
+
+    <!-- Image lightbox -->
+    <div id="fb-lightbox" class="fb-overlay" hidden>
+      <div class="fb-overlay-bar">
+        <span id="fb-lightbox-name" class="fb-overlay-name"></span>
+        <button type="button" class="fb-overlay-btn" id="fb-lightbox-download" title="Download" aria-label="Download">&#11015;</button>
+        <button type="button" class="fb-overlay-btn" onclick="closeLightbox()" title="Close" aria-label="Close">&times;</button>
+      </div>
+      <div class="fb-lightbox-body"><img id="fb-lightbox-img" alt=""></div>
+    </div>
+
+    <!-- 3D model viewer (.stl). three.js + OrbitControls: 1-finger rotate,
+         2-finger pinch-zoom + pan. The canvas is created by stlviewer.js. -->
+    <div id="fb-modelview" class="fb-overlay" hidden>
+      <div class="fb-overlay-bar">
+        <span id="fb-modelview-name" class="fb-overlay-name"></span>
+        <button type="button" class="fb-overlay-btn" id="fb-modelview-download" title="Download" aria-label="Download">&#11015;</button>
+        <button type="button" class="fb-overlay-btn" onclick="closeModelView()" title="Close" aria-label="Close">&times;</button>
+      </div>
+      <div id="fb-modelview-body" class="fb-model-body"></div>
+    </div>
+
+    <!-- Text / code viewer -->
+    <div id="fb-codeview" class="fb-overlay" hidden>
+      <div class="fb-overlay-bar">
+        <span id="fb-codeview-name" class="fb-overlay-name"></span>
+        <button type="button" class="fb-overlay-btn" id="fb-codeview-copy" title="Copy path" aria-label="Copy path">&#9112;</button>
+        <button type="button" class="fb-overlay-btn" id="fb-codeview-download" title="Download" aria-label="Download">&#11015;</button>
+        <button type="button" class="fb-overlay-btn" onclick="closeCodeView()" title="Close" aria-label="Close">&times;</button>
+      </div>
+      <pre id="fb-codeview-pre" class="fb-codeview-pre"></pre>
     </div>
   </div>
 
@@ -1448,6 +1505,228 @@
         }
       });
     })();
+
+    // ---- File browser ---------------------------------------------------
+    // Retrieve/view files the agent generated in its working directory. Scoped
+    // to the currently-open session; read-only; jailed server-side to that
+    // subtree. Overlays the session view. See file-browser.md.
+    let fbPath = '';      // current dir, relative to the jail root
+    let fbRoot = '';      // absolute jail root (for display / copy-path)
+    let fbSession = null;
+    let fbIndex = null;
+    let fbEntries = [];   // current listing — rows reference entries by index
+    let fbCrumbs = [];    // breadcrumb target paths, by index (0 = root)
+
+    function openFiles() {
+      if (currentSession === null) return;
+      fbSession = currentSession;
+      fbIndex = currentIndex;
+      document.getElementById('files-view').classList.add('active');
+      loadFiles('');
+    }
+
+    function closeFiles() {
+      // Hiding files-view reveals the still-active session view underneath.
+      document.getElementById('files-view').classList.remove('active');
+    }
+
+    async function loadFiles(rel) {
+      const list = document.getElementById('files-list');
+      list.innerHTML = '<div class="empty-state">Loading…</div>';
+      try {
+        const res = await fetch(`/api/files/${fbSession}/${fbIndex}?path=${encodeURIComponent(rel)}`);
+        let data = {};
+        try { data = await res.json(); } catch (_) {}
+        if (!res.ok) {
+          list.innerHTML = `<div class="empty-state">${escapeHtml(data.error || ('HTTP ' + res.status))}</div>`;
+          return;
+        }
+        fbPath = data.path;
+        fbRoot = data.root;
+        renderFiles(data);
+      } catch (err) {
+        list.innerHTML = `<div class="empty-state">${escapeHtml(err.message || String(err))}</div>`;
+      }
+    }
+
+    function fbIcon(kind) {
+      if (kind === 'dir') return '📁';
+      if (kind === 'image') return '🖼️';
+      if (kind === 'model') return '🧊';
+      if (kind === 'text') return '📄';
+      return '⬇️';
+    }
+
+    function fbFmtSize(n) {
+      if (!n) return '';
+      if (n < 1024) return n + ' B';
+      if (n < 1048576) return (n / 1024).toFixed(1) + ' KB';
+      if (n < 1073741824) return (n / 1048576).toFixed(1) + ' MB';
+      return (n / 1073741824).toFixed(1) + ' GB';
+    }
+
+    function fbAbs(rel) {
+      return fbRoot.replace(/\/+$/, '') + '/' + rel;
+    }
+
+    function fbRawUrl(rel, download) {
+      return `/api/files/${fbSession}/${fbIndex}/raw?path=${encodeURIComponent(rel)}${download ? '&download=1' : ''}`;
+    }
+
+    function renderBreadcrumb(rel) {
+      const bc = document.getElementById('files-breadcrumb');
+      const rootName = (fbRoot.split('/').filter(Boolean).pop()) || '/';
+      fbCrumbs = ['']; // index 0 = root
+      const segs = [`<button type="button" class="crumb" data-idx="0">${escapeHtml(rootName)}</button>`];
+      let acc = '';
+      for (const p of (rel ? rel.split('/') : [])) {
+        acc = acc ? acc + '/' + p : p;
+        fbCrumbs.push(acc);
+        segs.push('<span class="crumb-sep">/</span>');
+        segs.push(`<button type="button" class="crumb" data-idx="${fbCrumbs.length - 1}">${escapeHtml(p)}</button>`);
+      }
+      bc.innerHTML = segs.join('');
+    }
+
+    function renderFiles(data) {
+      renderBreadcrumb(data.path);
+      fbEntries = data.entries;
+      const list = document.getElementById('files-list');
+      if (!data.entries.length) {
+        list.innerHTML = '<div class="empty-state">Empty folder</div>';
+        return;
+      }
+      // Rows reference entries by index, never by filename — filenames are
+      // attacker-influenced (an agent names the file) and escapeHtml does not
+      // escape quotes, so they must never land in an HTML attribute.
+      const rows = data.entries.map((e, i) => {
+        const meta = e.type === 'dir' ? '' : fbFmtSize(e.size);
+        return `<button type="button" class="file-row" data-idx="${i}">`
+          + `<span class="file-icon">${fbIcon(e.kind)}</span>`
+          + `<span class="file-name">${escapeHtml(e.name)}</span>`
+          + `<span class="file-meta">${escapeHtml(meta)}</span>`
+          + `</button>`;
+      });
+      if (data.truncated) rows.push('<div class="empty-state">Listing truncated — showing first results</div>');
+      list.innerHTML = rows.join('');
+    }
+
+    // Delegated taps for rows + breadcrumb (index-based lookup).
+    (function setupFilesView() {
+      const list = document.getElementById('files-list');
+      if (list) list.addEventListener('click', (e) => {
+        const row = e.target.closest('.file-row');
+        if (!row) return;
+        const entry = fbEntries[parseInt(row.dataset.idx, 10)];
+        if (!entry) return;
+        const rel = fbPath ? fbPath + '/' + entry.name : entry.name;
+        if (entry.type === 'dir') { loadFiles(rel); return; }
+        if (entry.kind === 'image') openLightbox(rel, entry.name);
+        else if (entry.kind === 'model') openModelView(rel, entry.name);
+        else if (entry.kind === 'text') openCodeView(rel, entry.name);
+        else downloadFile(rel);
+      });
+      const bc = document.getElementById('files-breadcrumb');
+      if (bc) bc.addEventListener('click', (e) => {
+        const crumb = e.target.closest('.crumb');
+        if (crumb) loadFiles(fbCrumbs[parseInt(crumb.dataset.idx, 10)] || '');
+      });
+    })();
+
+    function downloadFile(rel) {
+      // Navigate to the attachment URL so the phone shows its Save/Open sheet.
+      window.location.href = fbRawUrl(rel, true);
+    }
+
+    function openLightbox(rel, name) {
+      const ov = document.getElementById('fb-lightbox');
+      const img = document.getElementById('fb-lightbox-img');
+      document.getElementById('fb-lightbox-name').textContent = name;
+      // Over the inline cap the server 413s and the <img> fires onerror.
+      img.onerror = () => { closeLightbox(); showToast('Too large to preview — downloading', { ttl: 4000 }); downloadFile(rel); };
+      img.src = fbRawUrl(rel, false);
+      document.getElementById('fb-lightbox-download').onclick = () => downloadFile(rel);
+      ov.hidden = false;
+    }
+
+    function closeLightbox() {
+      document.getElementById('fb-lightbox').hidden = true;
+      document.getElementById('fb-lightbox-img').src = '';
+    }
+
+    // 3D model (.stl) viewer. three.js is heavy (~670 KB) and rarely needed, so
+    // the ES-module viewer is dynamic-import()ed on first use and the promise
+    // cached. fbModelHandle holds the live viewer so closeModelView can free its
+    // WebGL context — leaking contexts eventually wedges all future viewers.
+    let fbModelViewerPromise = null;
+    let fbModelHandle = null;
+    function loadModelViewer() {
+      if (!fbModelViewerPromise) fbModelViewerPromise = import('/vendor/stlviewer.js?v=1');
+      return fbModelViewerPromise;
+    }
+
+    async function openModelView(rel, name) {
+      const ov = document.getElementById('fb-modelview');
+      const body = document.getElementById('fb-modelview-body');
+      document.getElementById('fb-modelview-name').textContent = name;
+      document.getElementById('fb-modelview-download').onclick = () => downloadFile(rel);
+      ov.hidden = false;
+      try {
+        // Fetch bytes + viewer module in parallel. fetch() ignores the inline
+        // Content-Type/Disposition, so the same /raw bytes feed the parser.
+        const [res, mod] = await Promise.all([fetch(fbRawUrl(rel, false)), loadModelViewer()]);
+        if (!res.ok) {
+          // Over the model cap the server 413s, mirroring the lightbox: bail to
+          // a native download rather than trying to render.
+          closeModelView();
+          showToast(res.status === 413 ? 'Too large to preview — downloading' : ('HTTP ' + res.status), { ttl: 4000 });
+          if (res.status === 413) downloadFile(rel);
+          return;
+        }
+        const buf = await res.arrayBuffer();
+        if (ov.hidden) return; // user closed it mid-load
+        fbModelHandle = mod.mount(body, buf);
+      } catch (err) {
+        closeModelView();
+        showToast('Could not render 3D model — downloading', { ttl: 4000 });
+        downloadFile(rel);
+      }
+    }
+
+    function closeModelView() {
+      if (fbModelHandle) { try { fbModelHandle.dispose(); } catch (_) {} fbModelHandle = null; }
+      const body = document.getElementById('fb-modelview-body');
+      if (body) body.innerHTML = '';
+      document.getElementById('fb-modelview').hidden = true;
+    }
+
+    async function openCodeView(rel, name) {
+      const ov = document.getElementById('fb-codeview');
+      const pre = document.getElementById('fb-codeview-pre');
+      const abs = fbAbs(rel);
+      document.getElementById('fb-codeview-name').textContent = name;
+      document.getElementById('fb-codeview-copy').onclick = () => showToast(abs, { copy: abs });
+      document.getElementById('fb-codeview-download').onclick = () => downloadFile(rel);
+      pre.textContent = 'Loading…';
+      ov.hidden = false;
+      try {
+        const res = await fetch(fbRawUrl(rel, false));
+        if (!res.ok) {
+          let msg = 'HTTP ' + res.status;
+          try { const j = await res.json(); if (j && j.error) msg = j.error; } catch (_) {}
+          pre.textContent = msg + (res.status === 413 ? ' — use Download instead.' : '');
+          return;
+        }
+        pre.textContent = await res.text();
+      } catch (err) {
+        pre.textContent = err.message || String(err);
+      }
+    }
+
+    function closeCodeView() {
+      document.getElementById('fb-codeview').hidden = true;
+      document.getElementById('fb-codeview-pre').textContent = '';
+    }
 
     // Phase 4 keyboard-tracking signal layering (declarations must precede
     // the vv IIFE below, which calls update() during init). When the iframe
