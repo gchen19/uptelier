@@ -713,18 +713,19 @@
           : '';
         const shortPath = w.path ? w.path.replace(/^\/Users\/[^/]+/, '~').replace(/^\/home\/[^/]+/, '~') : '';
 
-        // Mirror the session view's recognition accent onto the list tile, so
-        // the chrome matches the session (agent colour-coding / per-window
-        // override): a coloured left edge + a faint body tint, like the bell
-        // treatment. The bell takes precedence when an agent is waiting.
-        const tileAccent = w.hasBell ? null : resolveTermAccent(w.session, w.index);
-        const accentClass = tileAccent ? ' has-tile-accent' : '';
-        const accentStyle = tileAccent ? ` style="--tile-accent:${tileAccent}"` : '';
+        // Each tile previews the terminal theme this session resolves to
+        // (per-window > per-agent > default > chrome — see resolveTermThemeId).
+        // Setting data-theme on the card re-scopes the palette vars to that
+        // theme, so the tile is coloured like its terminal. Only set it when it
+        // differs from the chrome theme, so "match" sessions look normal.
+        const tileTheme = resolveTermThemeId(w.session, w.index);
+        const themeAttr = (tileTheme && tileTheme !== resolveTheme(getThemePref()))
+          ? ` data-theme="${tileTheme}"` : '';
 
         return `
           <div class="swipe-container" data-session="${w.session}" data-index="${w.index}">
             ${muteBtn}
-            <div class="window-card${bellClass}${muteClass}${accentClass}"${accentStyle} onclick="openSession('${w.session}', ${w.index}, '${escapeHtml(w.name)}')">
+            <div class="window-card${bellClass}${muteClass}"${themeAttr} onclick="openSession('${w.session}', ${w.index}, '${escapeHtml(w.name)}')">
               <span class="badge ${badgeClass}">${badgeLabel}</span>
               <div class="window-info">
                 <div class="window-name">${escapeHtml(w.name)}</div>
