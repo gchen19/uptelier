@@ -1312,6 +1312,17 @@ html, body {
   tab-size: 2;
 }
 
+/* PDF preview iframe fills the overlay below the bar. The browser's built-in
+   PDF viewer renders inside it; the overlay bar keeps our own close/download
+   controls so iOS PWA users always have a way back to the app. */
+.fb-pdf-body {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  border: 0;
+  background: var(--bg);
+}
+
 /* ---------------------------------------------------------------------------
    Appearance picker — theme swatches + text-size control. Lives in a bottom
    sheet that reuses .settings-drawer / .settings-content shell styles. Opened

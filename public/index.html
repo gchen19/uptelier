@@ -200,6 +200,18 @@
       </div>
       <pre id="fb-codeview-pre" class="fb-codeview-pre"></pre>
     </div>
+
+    <!-- PDF viewer. Rendered inline in a sandboxed <iframe> overlay so iOS PWA
+         users keep our close button instead of getting stranded in Quick Look.
+         The iframe src points at the same /raw bytes the other viewers use. -->
+    <div id="fb-pdfview" class="fb-overlay" hidden>
+      <div class="fb-overlay-bar">
+        <span id="fb-pdfview-name" class="fb-overlay-name"></span>
+        <button type="button" class="fb-overlay-btn" id="fb-pdfview-download" title="Download" aria-label="Download">&#11015;</button>
+        <button type="button" class="fb-overlay-btn" onclick="closePdfView()" title="Close" aria-label="Close">&times;</button>
+      </div>
+      <iframe id="fb-pdfview-frame" class="fb-pdf-body" title="PDF preview"></iframe>
+    </div>
   </div>
 
   <!-- New-session modal. Lives at body root, not inside a view, so it works
@@ -2179,7 +2191,14 @@
         if (entry.kind === 'image') openLightbox(rel, entry.name);
         else if (entry.kind === 'model') openModelView(rel, entry.name);
         else if (entry.kind === 'text') openCodeView(rel, entry.name);
-        else downloadFile(rel);
+        else if (entry.kind === 'pdf') openPdfView(rel, entry.name);
+        else {
+          // Non-previewable binary (xlsx/docx/zip/…). The save happens via a
+          // silent <a download> click, so without feedback it reads as "nothing
+          // happened" — show a toast to confirm the download started.
+          showToast('Downloading ' + entry.name + '…', { ttl: 4000 });
+          downloadFile(rel);
+        }
       });
       const bc = document.getElementById('files-breadcrumb');
       if (bc) bc.addEventListener('click', (e) => {
@@ -2453,6 +2472,49 @@
       if (ov) ov.hidden = true;
       const pre = document.getElementById('fb-codeview-pre');
       if (pre) pre.textContent = '';
+    }
+
+    // PDF viewer. Renders inline in a sandboxed <iframe> using the browser's
+    // built-in PDF viewer, keeping our own close/download chrome on top — so
+    // iOS standalone-PWA users aren't stranded in Quick Look with no way back.
+    // We HEAD the bytes first to catch the inline-size cap (413): over the cap
+    // we bail to a native download instead of handing the iframe an error page,
+    // mirroring the model/code viewers. Defensive against issue #20: the async
+    // probe no-ops if the user closed mid-load, and close() clears the iframe
+    // src so a half-loaded PDF stops fetching.
+    async function openPdfView(rel, name) {
+      const ov = document.getElementById('fb-pdfview');
+      const frame = document.getElementById('fb-pdfview-frame');
+      document.getElementById('fb-pdfview-name').textContent = name;
+      document.getElementById('fb-pdfview-download').onclick = () => downloadFile(rel);
+      frame.src = 'about:blank';
+      ov.hidden = false;
+      try {
+        // HEAD is cheap and lets us detect the 413 cap without streaming the
+        // whole PDF twice (the iframe re-fetches the bytes itself on success).
+        const res = await fetch(fbRawUrl(rel, false), { method: 'HEAD' });
+        if (ov.hidden) return; // user closed it mid-probe
+        if (!res.ok) {
+          closePdfView();
+          showToast(res.status === 413 ? 'Too large to preview — downloading' : ('HTTP ' + res.status), { ttl: 4000 });
+          if (res.status === 413) downloadFile(rel);
+          return;
+        }
+        if (ov.hidden) return; // re-check before committing the load
+        frame.src = fbRawUrl(rel, false);
+      } catch (err) {
+        if (ov.hidden) return;
+        closePdfView();
+        showToast('Could not preview PDF — downloading', { ttl: 4000 });
+        downloadFile(rel);
+      }
+    }
+
+    function closePdfView() {
+      document.getElementById('fb-pdfview').hidden = true;
+      // Clear the src so a still-loading PDF stops fetching and the next open
+      // doesn't briefly flash the previous document.
+      document.getElementById('fb-pdfview-frame').src = 'about:blank';
     }
 
     // Phase 4 keyboard-tracking signal layering (declarations must precede
