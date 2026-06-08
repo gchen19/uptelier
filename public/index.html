@@ -162,6 +162,7 @@
   <div id="files-view" class="view">
     <div class="files-header">
       <button class="btn-back" onclick="closeFiles()" aria-label="Back to terminal">&larr;</button>
+      <select id="files-rootswitch" class="files-rootswitch" aria-label="Root directory" onchange="onRootChange(this.value)" hidden></select>
       <div id="files-breadcrumb" class="files-breadcrumb"></div>
     </div>
     <div id="files-list" class="files-list">
@@ -2001,13 +2002,19 @@
     let fbIndex = null;
     let fbEntries = [];   // current listing — rows reference entries by index
     let fbCrumbs = [];    // breadcrumb target paths, by index (0 = root)
+    let fbRootPath = '';  // selected root abs path; '' = default (terminal cwd)
+    let fbRoots = [];     // selectable roots from /api/roots (terminal + worktrees)
 
     function openFiles() {
       if (currentSession === null) return;
       fbSession = currentSession;
       fbIndex = currentIndex;
+      fbRootPath = '';     // always start in the terminal's directory
+      fbRoots = [];
+      renderRootSwitcher(); // hide any stale switcher from a previous window
       document.getElementById('files-view').classList.add('active');
-      loadFiles('');
+      loadFiles('');       // show the default root immediately…
+      loadRoots();         // …and populate the switcher in the background
     }
 
     function closeFiles() {
@@ -2019,7 +2026,8 @@
       const list = document.getElementById('files-list');
       list.innerHTML = '<div class="empty-state">Loading…</div>';
       try {
-        const res = await fetch(`/api/files/${fbSession}/${fbIndex}?path=${encodeURIComponent(rel)}`);
+        const rootParam = fbRootPath ? `&root=${encodeURIComponent(fbRootPath)}` : '';
+        const res = await fetch(`/api/files/${fbSession}/${fbIndex}?path=${encodeURIComponent(rel)}${rootParam}`);
         let data = {};
         try { data = await res.json(); } catch (_) {}
         if (!res.ok) {
@@ -2055,7 +2063,56 @@
     }
 
     function fbRawUrl(rel, download) {
-      return `/api/files/${fbSession}/${fbIndex}/raw?path=${encodeURIComponent(rel)}${download ? '&download=1' : ''}`;
+      const rootParam = fbRootPath ? `&root=${encodeURIComponent(fbRootPath)}` : '';
+      return `/api/files/${fbSession}/${fbIndex}/raw?path=${encodeURIComponent(rel)}${download ? '&download=1' : ''}${rootParam}`;
+    }
+
+    // Root switcher: lists the terminal cwd plus the repo's git worktrees, so a
+    // window can browse the worktree its agent is building in. Hidden unless
+    // there's more than one root — the common case stays exactly as before.
+    async function loadRoots() {
+      try {
+        const res = await fetch(`/api/roots/${fbSession}/${fbIndex}`);
+        const data = await res.json().catch(() => ({}));
+        fbRoots = (res.ok && Array.isArray(data.roots)) ? data.roots : [];
+      } catch (_) {
+        fbRoots = [];
+      }
+      renderRootSwitcher();
+    }
+
+    function fbOwnerSuffix(r) {
+      if (r.kind === 'terminal') return '';
+      if (r.owner === 'self') return ' · this agent';
+      if (r.owner && r.owner.name) return ` · ${r.owner.name}`;
+      if (r.owner && r.owner.session != null) return ` · ${r.owner.session}:${r.owner.index}`;
+      return '';
+    }
+
+    function renderRootSwitcher() {
+      const sel = document.getElementById('files-rootswitch');
+      if (!sel) return;
+      if (!fbRoots || fbRoots.length <= 1) {
+        sel.hidden = true;
+        sel.replaceChildren();
+        return;
+      }
+      // Build options via the DOM (not innerHTML) so attacker-influenced paths
+      // never land in markup. isDefault maps to value '' → no ?root= sent.
+      const opts = fbRoots.map((r) => {
+        const o = document.createElement('option');
+        o.value = r.isDefault ? '' : r.path;
+        o.textContent = (r.kind === 'worktree' ? '🌿 ' : '📁 ') + r.label + fbOwnerSuffix(r);
+        if (o.value === fbRootPath) o.selected = true;
+        return o;
+      });
+      sel.replaceChildren(...opts);
+      sel.hidden = false;
+    }
+
+    function onRootChange(val) {
+      fbRootPath = val || '';
+      loadFiles(''); // jump to the top of the newly selected tree
     }
 
     function renderBreadcrumb(rel) {

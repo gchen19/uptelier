@@ -7,6 +7,7 @@ const multer = require('multer');
 const { execFile, execFileSync } = require('child_process');
 const { listWindows } = require('./lib/tmux');
 const filebrowser = require('./lib/filebrowser');
+const worktrees = require('./lib/worktrees');
 const TtydManager = require('./lib/ttyd-manager');
 const { BellWatcher, SENTINEL_WINDOW } = require('./lib/bell-watcher');
 const PushManager = require('./lib/push-manager');
@@ -56,6 +57,10 @@ const FILEBROWSER_LIST_MAX = parseInt(process.env.FILEBROWSER_LIST_MAX || '2000'
 const FILEBROWSER_DENY = (process.env.FILEBROWSER_DENY || '')
   .split(',').map((s) => s.trim()).filter(Boolean);
 const fbDenyConfig = filebrowser.buildDenyConfig(FILEBROWSER_DENY);
+// Offer the repo's git worktrees as extra browsable roots (e.g. an agent's
+// throwaway worktree). Set FILEBROWSER_WORKTREES=0 to confine the browser to
+// the terminal's directory only.
+const FILEBROWSER_WORKTREES = (process.env.FILEBROWSER_WORKTREES || '1') !== '0';
 
 // Push notifications. Disabled by default so a fresh checkout doesn't
 // silently start signing and sending pushes until the operator opts in.
@@ -352,8 +357,22 @@ function withJail(req, res, fn) {
   if (!validateIndex(index)) return res.status(400).json({ error: 'Invalid index' });
   const rel = req.query.path != null ? String(req.query.path) : '';
   if (rel.length > 4096) return res.status(400).json({ error: 'Path too long' });
-  paneCwd(session, index, (err, root) => {
+  const requestedRoot = req.query.root != null ? String(req.query.root) : '';
+  if (requestedRoot.length > 4096) return res.status(400).json({ error: 'Root too long' });
+  paneCwd(session, index, (err, paneRoot) => {
     if (err) return res.status(404).json({ error: 'Working directory not found' });
+    let root = paneRoot;
+    // A non-default root must be one this window is allowed to browse — its
+    // live pane cwd or one of the repo's git worktrees. The allowlist is
+    // recomputed here from the live paneRoot so a client can never widen the
+    // jail by supplying an arbitrary path.
+    if (requestedRoot && requestedRoot !== paneRoot) {
+      if (!worktrees.isAllowedRoot(requestedRoot, paneRoot,
+        { gitEnabled: FILEBROWSER_WORKTREES, denyConfig: fbDenyConfig })) {
+        return res.status(403).json({ error: 'Invalid root' });
+      }
+      root = requestedRoot;
+    }
     let abs;
     try {
       abs = filebrowser.resolveJailed(root, rel);
@@ -736,6 +755,33 @@ app.post('/api/upload/:session/:index', (req, res) => {
 // File browser: list a directory inside the agent's working dir. The root is
 // the window's live pane_current_path; ?path is a relative subpath, jailed by
 // withJail. Read-only — see file-browser.md.
+// File browser: list the roots this window may browse — its terminal cwd plus
+// the repo's git worktrees, each tagged with which window's agent owns it. The
+// client picks one and passes it back as ?root=; withJail re-validates it.
+app.get('/api/roots/:session/:index', (req, res) => {
+  if (!FILEBROWSER_ENABLED) return res.status(503).json({ error: 'File browser disabled' });
+  const { session, index } = req.params;
+  if (!validateSession(session)) return res.status(400).json({ error: 'Invalid session' });
+  if (!validateIndex(index)) return res.status(400).json({ error: 'Invalid index' });
+  paneCwd(session, index, (err, cwd) => {
+    if (err) return res.status(404).json({ error: 'Working directory not found' });
+    let roots;
+    try {
+      roots = worktrees.buildRoots({
+        cwd, session, index,
+        sessions: SESSIONS,
+        gitEnabled: FILEBROWSER_WORKTREES,
+        denyConfig: fbDenyConfig,
+      });
+    } catch (_) {
+      // Discovery is best-effort; fall back to the terminal root alone.
+      roots = [{ path: cwd, kind: 'terminal', label: path.basename(cwd) || cwd, branch: null, owner: 'self', isDefault: true }];
+    }
+    res.set('Cache-Control', 'no-store');
+    res.json({ roots });
+  });
+});
+
 app.get('/api/files/:session/:index', (req, res) => {
   withJail(req, res, (abs, root) => {
     let result;
