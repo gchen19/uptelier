@@ -23,7 +23,7 @@ The name also signals what Hearthbay is not: it's not an AI assistant, not affil
 - **Mobile keybar** — floating bar exposes the keys mobile soft keyboards don't have: Esc, Tab, arrows, Ctrl/Shift modifiers, Esc², Home/End/Del, and the readline chords Claude/Gemini/Copilot TUIs rely on
 - **Snippet macros** — one-tap inserts of `/plan`, `/clear`, `/compact`, `/think`, plus custom snippets you save yourself (e.g. `think hard about ` as a prefix)
 - **Image upload** — 📎 button opens the native picker (camera + gallery on mobile), uploads the file, and drops its absolute path on the prompt for Claude/Gemini/Copilot to read
-- **File browser** — 📁 button opens a read-only browser rooted at the agent's working directory: view images in a lightbox, rotate/zoom `.stl` models in an interactive 3D viewer, read source/text files, and download anything to your phone. When the agent is working in a **git worktree**, a root switcher lets you browse it too, labelled with which window's agent owns it — see [File browser](#file-browser-) below
+- **File browser** — 📁 button opens a read-only browser rooted at the agent's working directory: view images in a lightbox, rotate/zoom `.stl` models in an interactive 3D viewer, read source/text files, preview PDFs inline, and download anything to your phone. When the agent is working in a **git worktree**, a root switcher lets you browse it too, labelled with which window's agent owns it — see [File browser](#file-browser-) below
 - **3D model viewer** — tap an `.stl` in the file browser to spin it in a WebGL viewer (1-finger rotate, 2-finger pinch-zoom + pan), rendered on-device by a vendored three.js — eyeball a part an agent just generated before pulling it into a phone MCAD app
 - **Customizable layout** — settings drawer hides any keys you don't use; preferences save **per session** so claude/gemini/copilot can each have their own layout
 - **Keyboard-aware layout** — keybar auto-pins above the soft keyboard via the iframe's own `visualViewport` (reported up via `postMessage`), with parent-side `visualViewport` and `keydown` fallbacks; terminal auto-shrinks so the TUI prompt stays visible above the bar; manual "pin high" toggle as an escape hatch when auto-tracking misbehaves
@@ -263,6 +263,19 @@ A line like `2026-05-17 22:48 stop pane=%37 pty=/dev/ttys000` means the bell rea
 
 On headless Linux servers, tmux doesn't track bell flags without an attached client. Hearthbay automatically creates a hidden sentinel tmux session (grouped with each monitored session) and attaches a background client to it. This ensures `window_bell_flag` is set on all real windows when a bell fires. macOS skips this — the assumption is you already have an interactive client attached somewhere.
 
+## Default workspace
+
+Sessions and windows you create from the web app (the **+** button, or `POST /api/session/:session`) open in a configurable working directory instead of dropping you at the root of your home folder. `$HOME` is a cluttered, somewhat unsafe place to land an agent — a dedicated workspace is a friendlier, safer starting point.
+
+Set `HEARTHBAY_SESSION_CWD` to the directory new sessions should start in:
+
+```bash
+# .env
+HEARTHBAY_SESSION_CWD=/home/you/workspace
+```
+
+Both `tmux new-session` and `tmux new-window` are launched with `-c "$HEARTHBAY_SESSION_CWD"`, so every fresh hub window begins there. It falls back to `$HOME`, then `/`, when unset — existing setups behave exactly as before until you opt in. This affects only **new** sessions started through hearthbay; attaching to an already-running tmux window leaves its directory untouched.
+
 ## Configuration
 
 Copy `.env.example` to `.env` and adjust as needed. All values have sensible defaults.
@@ -274,6 +287,7 @@ Copy `.env.example` to `.env` and adjust as needed. All values have sensible def
 | `TMUX_SESSIONS` | `claude-hub,claude-yolo-hub,gemini-hub,copilot-hub` | Comma-separated tmux session names to monitor |
 | `TTYD_PORT_RANGE_START` | `7690` | First port for per-session ttyd instances |
 | `TTYD_FONT_SIZE` | `14` | Terminal font size (tune for your phone) |
+| `HEARTHBAY_SESSION_CWD` | `$HOME` | Working directory new sessions/windows start in — see [Default workspace](#default-workspace) |
 | `UPLOAD_DIR` | `~/.hearthbay/uploads` | Where uploaded images are written |
 | `UPLOAD_MAX_BYTES` | `10485760` (10 MB) | Reject larger uploads with `413` |
 | `UPLOAD_RETENTION_DAYS` | `7` | Files older than this are swept on startup and every 6h |
@@ -371,12 +385,13 @@ Defaults: 10 MB cap, `image/png|jpeg|webp|gif|heic|heif` allowlist, 7-day retent
 
 ### File browser (📁)
 
-Tap **📁** in the session header to retrieve files the agent generated. The browser is **rooted at that window's working directory** (the path tmux reports as `pane_current_path`) — so it shows *what this agent just made*, not your whole filesystem. Tap a folder to descend (the breadcrumb navigates back up; you can't go above the root). Tap a file:
+Tap **📁** in the session header to retrieve files the agent generated. The browser is **rooted at that window's working directory** (the path tmux reports as `pane_current_path`) — so it shows *what this agent just made*, not your whole filesystem. Tap a folder to descend; the breadcrumb jumps to any ancestor, and the **back arrow (←) walks up one folder at a time** — only once you're at the root does another tap return you to the terminal (you can't navigate above the root). Tap a file:
 
 - **Images** open in a full-screen lightbox with a Download button.
 - **3D models** (`.stl`, binary or ASCII) open in an interactive WebGL viewer — **1-finger drag to rotate, 2-finger pinch to zoom, 2-finger drag to pan** (three.js `OrbitControls`). A Download button still pulls the file into a phone MCAD app. The viewer is a **vendored** three.js (no CDN), lazy-loaded only on the first `.stl` tap so it never weighs down the dashboard; the mesh is parsed and rendered **entirely on-device** — nothing is uploaded. Models larger than `FILEBROWSER_MODEL_MAX` (50 MiB) fall back to a download.
 - **Text/code** (js, py, md, json, `.scad`, …) open in a monospace viewer with **Copy-path** (tap-to-copy) and Download. HTML/SVG are shown as plain text, never rendered.
-- **Everything else** (`.gcode`, archives, PDFs, binaries) downloads via the phone's native *Save to Files / Open in…* sheet.
+- **PDFs** open in an in-app overlay (an `<iframe>` with its own × and Download), so they stay inside the dashboard chrome instead of being hijacked into iOS's Quick Look with no way back. PDFs over `FILEBROWSER_INLINE_MAX` fall back to a download.
+- **Everything else** (`.gcode`, archives, office docs, other binaries) downloads via the phone's native *Save to Files / Open in…* sheet, with a "Downloading…" toast so the action isn't silent.
 
 **Worktree roots.** If the agent's directory is a git repo with worktrees (e.g. the throwaway worktree an agent builds in), a **root switcher** appears in the header. The terminal's directory is the default; each worktree is listed by branch and tagged with which window owns it — *this agent*, another window, or unclaimed. Ownership is figured out server-side by matching each window's process-tree working directories (via `/proc`) against the worktree paths; the optional Tier 3 hook (`scripts/hooks/worktree-notify.js`, wired to `PostToolUse` on `EnterWorktree`/`ExitWorktree` in `~/.claude/settings.json`) makes it exact and instant. Picking a worktree only ever selects from a server-computed allowlist — the client can never point the browser at an arbitrary path. Disable the whole feature with `FILEBROWSER_WORKTREES=0`.
 
