@@ -91,12 +91,47 @@ self-owned first.
   another window's by `{session,index,name}`, none by `null`. Agents only hold a
   worktree cwd during a tool run, so a 5-minute last-seen cache keeps the label
   stable while idle. Linux-only and best-effort: any failure → `owner:null`.
+- **Ownership (Tier 3, optional hook)** — a Claude Code hook
+  (`scripts/hooks/worktree-notify.js`) POSTs the agent's `$TMUX_PANE` + worktree
+  cwd to `POST /api/agent-cwd` on `EnterWorktree`/`ExitWorktree`. The server maps
+  that pane id to a window and uses it as a higher-priority, instantly-fresh
+  owner than the /proc poll (and clears it on exit). Strictly a *labelling*
+  signal — `recordAgentCwd` never touches the browse allowlist, so a bogus post
+  can only mislabel ownership, never widen a jail. Optional: without the hook,
+  Tier 2 still attributes worktrees, just best-effort. See "Tier 3 hook" below.
 - **Selection is not trust** — the client passes the chosen root back as
   `?root=`; `withJail` recomputes the allowlist (`computeAllowlist` = live pane
   cwd + its worktrees, realpath'd, deny-filtered) and 403s anything not in it,
-  so the picker can never widen the jail. *(Tier 3 — a Claude hook that POSTs
-  `$TMUX_PANE`+cwd on `EnterWorktree`/`ExitWorktree` for an exact, instantly
-  fresh owner map — is a planned follow-up; see issue #16.)*
+  so the picker can never widen the jail.
+
+### Tier 3 hook (optional)
+
+`scripts/hooks/worktree-notify.js` is a dependency-free Node hook. It reads the
+PostToolUse JSON on stdin, takes the worktree path from `tool_response`
+(falling back to `tool_input.path`), reads `$TMUX_PANE` from its inherited env,
+and POSTs `{ pane, cwd, event }` to hearthbay — silently, never blocking or
+failing the tool call. `ExitWorktree` sends an empty cwd to clear the override.
+Point `HEARTHBAY_URL` at the server if it isn't on the default
+`http://127.0.0.1:7682`.
+
+Install it in the **user-level** `~/.claude/settings.json` (so it fires across
+all repos/sessions, not just this one):
+
+```json
+{
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "EnterWorktree|ExitWorktree",
+        "hooks": [
+          { "type": "command", "async": true, "timeout": 5,
+            "command": "node /home/you/hearthbay/scripts/hooks/worktree-notify.js" }
+        ]
+      }
+    ]
+  }
+}
+```
 
 **Server dependencies:** none added. Listing/stat/stream use Node built-ins
 (`fs`, `path`); content-type comes from a local extension map. `package.json` is
@@ -223,10 +258,9 @@ source file opens in the viewer with working Copy-path, and Download pulls the
 - **Git changed-files + per-file colored diff** for phone code review
   (`/api/git/status` + `/api/git/diff`); the jailed-root helpers are designed to
   accept it without rework.
-- **Worktree ownership Tier 3** — a Claude Code hook (`PostToolUse` on
-  `EnterWorktree`/`ExitWorktree`) POSTing `$TMUX_PANE`+cwd so the owner map is
-  exact and updates the instant an agent switches worktrees, instead of the
-  best-effort `/proc` polling + last-seen cache used today (issue #16).
+- **Auto-install the Tier 3 hook** — today `scripts/hooks/worktree-notify.js`
+  is wired up by hand in `~/.claude/settings.json` (see "Tier 3 hook"); a setup
+  step in `scripts/install-*.sh` could add it automatically.
 - **More 3D formats** (`.obj`, `.3mf`, `.ply`, glTF) in the model viewer — the
   `model` kind + `stlviewer.js` are structured to accept more loaders; STL only
   for now.

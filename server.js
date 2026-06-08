@@ -782,6 +782,23 @@ app.get('/api/roots/:session/:index', (req, res) => {
   });
 });
 
+// Tier 3 worktree ownership: a Claude Code hook (PostToolUse on Enter/Exit
+// Worktree) POSTs the agent's tmux pane id + worktree cwd so /api/roots can tag
+// that worktree exactly, the instant the agent switches. Body: { pane, cwd,
+// event }. An empty/absent cwd (e.g. ExitWorktree) clears the pane's override.
+// Note: this only feeds ownership *labels*; the browse allowlist is still
+// derived from git, never from this signal, so a bogus post can't widen a jail.
+app.post('/api/agent-cwd', (req, res) => {
+  if (!FILEBROWSER_ENABLED) return res.status(503).json({ error: 'File browser disabled' });
+  const body = req.body || {};
+  const pane = typeof body.pane === 'string' ? body.pane : '';
+  if (!/^%\d+$/.test(pane)) return res.status(400).json({ error: 'Invalid pane' });
+  const cwd = typeof body.cwd === 'string' ? body.cwd : '';
+  if (cwd.length > 4096) return res.status(400).json({ error: 'cwd too long' });
+  worktrees.recordAgentCwd(pane, cwd || null);
+  res.status(204).end();
+});
+
 app.get('/api/files/:session/:index', (req, res) => {
   withJail(req, res, (abs, root) => {
     let result;
