@@ -161,7 +161,7 @@
        to the window's pane_current_path subtree. See file-browser.md. -->
   <div id="files-view" class="view">
     <div class="files-header">
-      <button class="btn-back" onclick="closeFiles()" aria-label="Back to terminal">&larr;</button>
+      <button class="btn-back" onclick="goBackInFiles()" aria-label="Back">&larr;</button>
       <select id="files-rootswitch" class="files-rootswitch" aria-label="Root directory" onchange="onRootChange(this.value)" hidden></select>
       <div id="files-breadcrumb" class="files-breadcrumb"></div>
     </div>
@@ -1997,6 +1997,7 @@
     // to the currently-open session; read-only; jailed server-side to that
     // subtree. Overlays the session view. See file-browser.md.
     let fbPath = '';      // current dir, relative to the jail root
+    let fbParent = null;  // parent of current dir; null at root, '' for a direct child
     let fbRoot = '';      // absolute jail root (for display / copy-path)
     let fbSession = null;
     let fbIndex = null;
@@ -2022,6 +2023,17 @@
       document.getElementById('files-view').classList.remove('active');
     }
 
+    // Back button: walk up one folder, and only exit to the terminal once
+    // we're already at the jail root. The server marks the root with
+    // parent === null; '' is a direct child of root, anything else a deeper path.
+    function goBackInFiles() {
+      if (fbParent === null || fbParent === undefined) {
+        closeFiles();
+        return;
+      }
+      loadFiles(fbParent);
+    }
+
     async function loadFiles(rel) {
       const list = document.getElementById('files-list');
       list.innerHTML = '<div class="empty-state">Loading…</div>';
@@ -2035,6 +2047,7 @@
           return;
         }
         fbPath = data.path;
+        fbParent = data.parent;
         fbRoot = data.root;
         renderFiles(data);
       } catch (err) {
