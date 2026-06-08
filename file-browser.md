@@ -36,10 +36,17 @@ the agent's *current working directory* — a streamlined, session-scoped view o
      phone MCAD app. Rendered entirely on-device.
    - **text/code** (js/py/md/json/scad/…): opens a monospace viewer with
      Copy-path (tap-to-copy, like the upload toast) and Download.
-   - **anything else** (gcode/zip/pdf/binaries): triggers a download so the
-     phone's native "Save to Files / Open in…" sheet appears.
-4. The back arrow returns to the live terminal (the session stays open
-   underneath the whole time).
+   - **pdf**: opens in an in-app overlay (an `<iframe>` with its own × and
+     Download), so a PDF stays inside the dashboard chrome instead of being
+     hijacked into iOS's inline viewer / Quick Look with no way back. Over
+     `FILEBROWSER_INLINE_MAX` it falls back to a download.
+   - **anything else** (gcode/zip/office-docs/binaries): triggers a download so
+     the phone's native "Save to Files / Open in…" sheet appears, with a
+     "Downloading…" toast so the action isn't silent.
+4. The back arrow (←) walks **up one folder at a time**, mirroring the
+   breadcrumb; from the root it returns to the live terminal (the session stays
+   open underneath the whole time). The client drives this off the `parent`
+   field the listing returns — `parent === null` means "at root → exit."
 
 ## Architecture
 
@@ -140,18 +147,31 @@ highlighting in v1 (a monospace `<pre>` is readable on a phone and ships
 nothing); if wanted later, vendor a single minified highlighter into `public/`
 rather than a CDN, to keep the offline/no-external-deps posture.
 
-`classify()` returns a `kind` of `image | model | text | other`. `.stl` is the
-sole `model` kind today; it is served **inline** (so the in-browser viewer can
-`fetch()` the bytes) and capped separately at `FILEBROWSER_MODEL_MAX`.
+`classify()` returns a `kind` of `image | model | text | pdf | other`. `.stl` is
+the sole `model` kind today; it is served **inline** (so the in-browser viewer
+can `fetch()` the bytes) and capped separately at `FILEBROWSER_MODEL_MAX`. `.pdf`
+is `kind:'pdf'` and also served inline (`application/pdf`, under
+`FILEBROWSER_INLINE_MAX`) so the iframe overlay can render it; everything not
+image/model/text/pdf stays `other` and is forced to download.
 
 ### Client (`public/index.html` + `public/style.css`)
 
 A third top-level view (`#files-view`), toggled with the existing
 `.view.active` mechanism (no router). The image lightbox, **3D model viewer**,
-and code viewer are `hidden`-toggled overlays inside it. Reuses `escapeHtml`,
+code viewer, and **PDF viewer** are `hidden`-toggled overlays inside it, all
+sharing one open/close + Download + Escape pattern. Reuses `escapeHtml`,
 `showToast` (with the tap-to-copy path affordance from the upload feature), the
 card/badge visual language, and safe-area-aware headers. No polling in this
 view — it layers over the already-open session.
+
+**Viewer teardown.** Closing a viewer must fully unwind it or the dashboard can
+crash: the lightbox's pointer/wheel/`resize` listeners are bound through an
+`AbortController` that `closeLightbox()` aborts (no leaked `resize` firing
+against a hidden image), `img.onload`/`onerror` are cleared before `src` so a
+late load can't measure a torn-down element, and `fbZoomMeasure` bails when the
+overlay is hidden. The async `openModelView`/`openCodeView`/`openPdfView` fetches
+carry a generation counter (bumped on close) and no-op if the viewer was closed
+mid-load; `closePdfView` clears the iframe `src` to stop a half-loaded fetch.
 
 **3D viewer (`public/vendor/stlviewer.js` + vendored three.js).** three.js core
 (`three.module.min.js`, ~670 KB) plus `STLLoader` and `OrbitControls` addons are
