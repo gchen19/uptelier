@@ -1039,6 +1039,23 @@ html, body {
   word-wrap: break-word;
 }
 
+/* Path-actions sheet — the abs path display reuses the modal shell. Monospace
+   + break-all so a long absolute path wraps instead of overflowing; user-select
+   lets a desktop user grab it manually too. */
+.path-actions-path {
+  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
+  font-size: 0.8125rem;
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 10px 12px;
+  margin-bottom: 14px;
+  word-break: break-all;
+  -webkit-user-select: all;
+  user-select: all;
+}
+
 /* View toggling — active views are flex columns so headers take their
    natural height and the list/terminal fill the remaining space. No
    calc() math; no per-device tuning. */
@@ -1196,6 +1213,11 @@ html, body {
   font-size: 0.9375rem;
   cursor: pointer;
   min-height: var(--btn-tap);
+  /* A long-press opens the path chooser — don't let the hold start a text
+     selection or pop iOS's text callout over the row. */
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
 }
 .file-row:active { background: var(--border); }
 .file-icon { flex-shrink: 0; font-size: 1.125rem; }
