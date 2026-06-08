@@ -1160,6 +1160,18 @@ html, body {
 .crumb:last-child { color: var(--text); }
 .crumb-sep { color: var(--text-dim); padding: 0 2px; flex-shrink: 0; }
 
+.files-rootswitch {
+  flex-shrink: 0;
+  max-width: 50%;
+  background: var(--bg);
+  color: var(--text);
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  font-size: 0.8125rem;
+  padding: 4px 6px;
+}
+.files-rootswitch[hidden] { display: none; }
+
 .files-list {
   padding: 8px;
   padding-bottom: calc(8px + env(safe-area-inset-bottom));
@@ -1298,6 +1310,17 @@ html, body {
   line-height: 1.5;
   white-space: pre;
   tab-size: 2;
+}
+
+/* PDF preview iframe fills the overlay below the bar. The browser's built-in
+   PDF viewer renders inside it; the overlay bar keeps our own close/download
+   controls so iOS PWA users always have a way back to the app. */
+.fb-pdf-body {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  border: 0;
+  background: var(--bg);
 }
 
 /* ---------------------------------------------------------------------------

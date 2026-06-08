@@ -5,6 +5,7 @@
   "main": "server.js",
   "scripts": {
     "start": "node server.js",
+    "test": "node --test",
     "screenshot": "node scripts/screenshot.js",
     "e2e": "node scripts/e2e.js",
     "install-launchagent": "bash scripts/install-launchagent.sh",

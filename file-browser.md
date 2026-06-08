@@ -22,6 +22,11 @@ the agent's *current working directory* — a streamlined, session-scoped view o
 2. A full-screen Files view overlays the terminal, listing the agent's working
    directory (dirs first, then files; size + type icon per row). A tappable
    breadcrumb shows where you are; there is no way to navigate above the root.
+   If the terminal's directory is in a git repo with worktrees, a **root
+   switcher** appears in the header: the terminal cwd is selected by default,
+   and each worktree is listed by branch, tagged with which window's agent owns
+   it (*this agent* / another window / unclaimed). Pick one to browse it
+   instead. With no worktrees the switcher is hidden and nothing changes.
 3. Tap a folder to descend. Tap a file:
    - **image** (png/jpg/webp/gif/heic/…): opens a full-screen lightbox; a
      Download button saves it to the phone.
@@ -45,12 +50,13 @@ unit-testable: `resolveJailed`, `isDenied`, `classify`, `listDir`,
 `buildDenyConfig`. `server.js` adds thin handlers that re-derive the jail root
 from tmux per request — the root is **never** trusted from the client.
 
-Two routes, placed after the upload route and before the `/term` proxy mount
+Routes, placed after the upload route and before the `/term` proxy mount
 (an `app.use` that would otherwise shadow later routes):
 
 ```
-GET /api/files/:session/:index?path=<rel>           → directory listing JSON
-GET /api/files/:session/:index/raw?path=<rel>&download=1  → stream one file
+GET /api/roots/:session/:index                      → selectable roots JSON
+GET /api/files/:session/:index?path=<rel>&root=<abs>          → directory listing JSON
+GET /api/files/:session/:index/raw?path=<rel>&root=<abs>&download=1  → stream one file
 ```
 
 The listing returns `{ root, path, parent, truncated, entries:[{name,type,size,
@@ -58,10 +64,74 @@ mtime,kind}] }`; `parent === null` at the root enforces "confined to subtree."
 
 A shared `withJail(req, res, fn)` preamble does, in order: gate on
 `FILEBROWSER_ENABLED` → `validateSession`/`validateIndex` → `paneCwd` (read the
-window's live cwd via `tmux display-message -p '#{pane_current_path}'`) →
-`resolveJailed(root, ?path)` → `isDenied(abs)` → `fn(abs, root)`. Jail errors
-carry `.status` (400/403/404) and map straight to the response, the same
-convention the upload route's multer errors use.
+window's live cwd via `tmux display-message -p '#{pane_current_path}'`) → if a
+non-default `?root` was supplied, verify it against the freshly recomputed
+allowlist (`worktrees.isAllowedRoot`) → `resolveJailed(root, ?path)` →
+`isDenied(abs)` → `fn(abs, root)`. Jail errors carry `.status` (400/403/404) and
+map straight to the response, the same convention the upload route's multer
+errors use.
+
+### Worktree roots (`lib/worktrees.js`)
+
+By default the only root is the window's live `pane_current_path`. When the
+terminal sits in a git repo, `GET /api/roots` also offers the repo's git
+worktrees so a window can browse the throwaway worktree its agent is building
+in. `buildRoots()` returns `[{ path, kind:'terminal'|'worktree', label, branch,
+owner, isDefault }]`: root 0 is always the terminal cwd; worktrees follow,
+self-owned first.
+
+- **Discovery** — `git -C <pane-cwd> worktree list --porcelain`, parsed by the
+  pure `parseWorktreePorcelain()`; `bare`/`prunable` entries and any dir equal
+  to the terminal cwd are dropped. Any failure (not a repo, git missing) → just
+  the terminal root.
+- **Ownership (Tier 2)** — for each of our tmux windows, `tmux list-panes -a`
+  gives `pane_pid`; we walk the process subtree via `/proc/<pid>/stat` and read
+  each `/proc/<pid>/cwd`, then match those cwds against the worktree paths. A
+  worktree whose owner is the requesting window is tagged `owner:'self'`,
+  another window's by `{session,index,name}`, none by `null`. Agents only hold a
+  worktree cwd during a tool run, so a 5-minute last-seen cache keeps the label
+  stable while idle. Linux-only and best-effort: any failure → `owner:null`.
+- **Ownership (Tier 3, optional hook)** — a Claude Code hook
+  (`scripts/hooks/worktree-notify.js`) POSTs the agent's `$TMUX_PANE` + worktree
+  cwd to `POST /api/agent-cwd` on `EnterWorktree`/`ExitWorktree`. The server maps
+  that pane id to a window and uses it as a higher-priority, instantly-fresh
+  owner than the /proc poll (and clears it on exit). Strictly a *labelling*
+  signal — `recordAgentCwd` never touches the browse allowlist, so a bogus post
+  can only mislabel ownership, never widen a jail. Optional: without the hook,
+  Tier 2 still attributes worktrees, just best-effort. See "Tier 3 hook" below.
+- **Selection is not trust** — the client passes the chosen root back as
+  `?root=`; `withJail` recomputes the allowlist (`computeAllowlist` = live pane
+  cwd + its worktrees, realpath'd, deny-filtered) and 403s anything not in it,
+  so the picker can never widen the jail.
+
+### Tier 3 hook (optional)
+
+`scripts/hooks/worktree-notify.js` is a dependency-free Node hook. It reads the
+PostToolUse JSON on stdin, takes the worktree path from `tool_response`
+(falling back to `tool_input.path`), reads `$TMUX_PANE` from its inherited env,
+and POSTs `{ pane, cwd, event }` to hearthbay — silently, never blocking or
+failing the tool call. `ExitWorktree` sends an empty cwd to clear the override.
+Point `HEARTHBAY_URL` at the server if it isn't on the default
+`http://127.0.0.1:7682`.
+
+Install it in the **user-level** `~/.claude/settings.json` (so it fires across
+all repos/sessions, not just this one):
+
+```json
+{
+  "hooks": {
+    "PostToolUse": [
+      {
+        "matcher": "EnterWorktree|ExitWorktree",
+        "hooks": [
+          { "type": "command", "async": true, "timeout": 5,
+            "command": "node /home/you/hearthbay/scripts/hooks/worktree-notify.js" }
+        ]
+      }
+    ]
+  }
+}
+```
 
 **Server dependencies:** none added. Listing/stat/stream use Node built-ins
 (`fs`, `path`); content-type comes from a local extension map. `package.json` is
@@ -129,8 +199,12 @@ strictly **read-only**.
    (50 MiB); over the cap the server returns 413 and the client falls back to
    Download. Listings are capped at `FILEBROWSER_LIST_MAX` (2000) entries,
    flagged via `truncated`.
-5. **No shell** — `paneCwd` uses `execFile('tmux', …)`; there is no `git` or
-   shell invocation. `?path` length is capped at 4096.
+5. **No shell** — every subprocess (`tmux`, and `git worktree list` for root
+   discovery) is spawned via `execFile`/`execFileSync` with an argument array,
+   never a shell string, so file/branch names can't inject. `git` only ever runs
+   read-only `worktree list`. `?path` and `?root` lengths are each capped at
+   4096; `?root` is additionally constrained to the server-computed allowlist
+   (see Worktree roots) — it is never used as a jail root on the client's word.
 
 ## Config knobs (env)
 
@@ -142,6 +216,7 @@ strictly **read-only**.
 | `FILEBROWSER_MODEL_MAX` | `52428800` (50 MiB) | 3D model (`.stl`) viewer cap; larger → download only |
 | `FILEBROWSER_LIST_MAX` | `2000` | Max directory entries per listing |
 | `FILEBROWSER_DENY` | (empty) | Extra deny-list globs (CSV), merged with built-ins |
+| `FILEBROWSER_WORKTREES` | `1` | Offer the repo's git worktrees as extra roots; `0` confines to the terminal cwd |
 
 ## Testing
 
@@ -167,6 +242,12 @@ asserts:
 - **Size cap:** `big.txt` inline → 413, `&download=1` → 200.
 - **Validation:** bad session / bad index → 400.
 
+**Unit (`npm test`, `lib/worktrees.test.js`):** `parseWorktreePorcelain` across
+main/linked/detached/bare/prunable records, and `isAllowed` — the realpath
+membership gate — confirming `..` that resolves *into* an allowed root passes
+while a name-prefix sibling (`/proj` vs `/proj-evil`) and non-existent paths are
+rejected.
+
 **Manual (out of band):** over Tailscale on a phone, confirm the lightbox renders
 and saves, an `.stl` opens in the 3D viewer and responds to rotate/pinch/pan, a
 source file opens in the viewer with working Copy-path, and Download pulls the
@@ -177,6 +258,9 @@ source file opens in the viewer with working Copy-path, and Download pulls the
 - **Git changed-files + per-file colored diff** for phone code review
   (`/api/git/status` + `/api/git/diff`); the jailed-root helpers are designed to
   accept it without rework.
+- **Auto-install the Tier 3 hook** — today `scripts/hooks/worktree-notify.js`
+  is wired up by hand in `~/.claude/settings.json` (see "Tier 3 hook"); a setup
+  step in `scripts/install-*.sh` could add it automatically.
 - **More 3D formats** (`.obj`, `.3mf`, `.ply`, glTF) in the model viewer — the
   `model` kind + `stlviewer.js` are structured to accept more loaders; STL only
   for now.
