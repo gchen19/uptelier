@@ -173,6 +173,7 @@
     <div id="fb-lightbox" class="fb-overlay" hidden>
       <div class="fb-overlay-bar">
         <span id="fb-lightbox-name" class="fb-overlay-name"></span>
+        <button type="button" class="fb-overlay-btn" id="fb-lightbox-path" title="Path options" aria-label="Path options">&#9112;</button>
         <button type="button" class="fb-overlay-btn" id="fb-lightbox-download" title="Download" aria-label="Download">&#11015;</button>
         <button type="button" class="fb-overlay-btn" onclick="closeLightbox()" title="Close" aria-label="Close">&times;</button>
       </div>
@@ -184,6 +185,7 @@
     <div id="fb-modelview" class="fb-overlay" hidden>
       <div class="fb-overlay-bar">
         <span id="fb-modelview-name" class="fb-overlay-name"></span>
+        <button type="button" class="fb-overlay-btn" id="fb-modelview-path" title="Path options" aria-label="Path options">&#9112;</button>
         <button type="button" class="fb-overlay-btn" id="fb-modelview-download" title="Download" aria-label="Download">&#11015;</button>
         <button type="button" class="fb-overlay-btn" onclick="closeModelView()" title="Close" aria-label="Close">&times;</button>
       </div>
@@ -194,7 +196,7 @@
     <div id="fb-codeview" class="fb-overlay" hidden>
       <div class="fb-overlay-bar">
         <span id="fb-codeview-name" class="fb-overlay-name"></span>
-        <button type="button" class="fb-overlay-btn" id="fb-codeview-copy" title="Copy path" aria-label="Copy path">&#9112;</button>
+        <button type="button" class="fb-overlay-btn" id="fb-codeview-copy" title="Path options" aria-label="Path options">&#9112;</button>
         <button type="button" class="fb-overlay-btn" id="fb-codeview-download" title="Download" aria-label="Download">&#11015;</button>
         <button type="button" class="fb-overlay-btn" onclick="closeCodeView()" title="Close" aria-label="Close">&times;</button>
       </div>
@@ -207,6 +209,7 @@
     <div id="fb-pdfview" class="fb-overlay" hidden>
       <div class="fb-overlay-bar">
         <span id="fb-pdfview-name" class="fb-overlay-name"></span>
+        <button type="button" class="fb-overlay-btn" id="fb-pdfview-path" title="Path options" aria-label="Path options">&#9112;</button>
         <button type="button" class="fb-overlay-btn" id="fb-pdfview-download" title="Download" aria-label="Download">&#11015;</button>
         <button type="button" class="fb-overlay-btn" onclick="closePdfView()" title="Close" aria-label="Close">&times;</button>
       </div>
@@ -240,6 +243,25 @@
       <div class="new-session-actions">
         <button type="button" class="new-session-btn" data-confirm="no">Cancel</button>
         <button type="button" class="new-session-btn new-session-btn-danger" data-confirm="yes">OK</button>
+      </div>
+    </div>
+  </div>
+
+  <!-- Path-actions sheet. Driven by openPathActions(rel, name) from the file
+       browser (long-press a row, or a viewer header button): shows a file/folder's
+       absolute path and either sends it straight into the terminal (tmux send-keys,
+       no paste needed) or copies it to the clipboard. The path is set via
+       textContent — filenames are agent-controlled. -->
+  <div id="path-actions-modal" class="new-session-modal" aria-hidden="true">
+    <div class="new-session-content" role="dialog" aria-labelledby="path-actions-title">
+      <div class="new-session-header">
+        <h2 id="path-actions-title">File path</h2>
+        <button type="button" class="new-session-close-btn" data-path-act="cancel" aria-label="Cancel">&times;</button>
+      </div>
+      <div id="path-actions-path" class="path-actions-path"></div>
+      <div class="new-session-actions">
+        <button type="button" class="new-session-btn new-session-btn-primary" data-path-act="send">Send to terminal</button>
+        <button type="button" class="new-session-btn" data-path-act="copy">Copy path</button>
       </div>
     </div>
   </div>
@@ -1912,22 +1934,14 @@
       };
       t.addEventListener('click', () => {
         if (copyValue) {
-          // navigator.clipboard requires secure context; fall back to a
-          // hidden textarea + execCommand for the rare http:// over Tailscale
-          // setup. The toast morphs to "Copied" briefly so the user has
-          // feedback even when permission prompts swallow the result.
+          // The toast morphs to "Copied" briefly so the user has feedback even
+          // when a permission prompt swallows the result.
           const announceCopied = () => {
             const orig = t.textContent;
             t.textContent = 'Copied: ' + copyValue;
             setTimeout(() => { t.textContent = orig; }, 1200);
           };
-          if (navigator.clipboard && navigator.clipboard.writeText) {
-            navigator.clipboard.writeText(copyValue).then(announceCopied, () => {
-              fallbackCopy(copyValue, announceCopied);
-            });
-          } else {
-            fallbackCopy(copyValue, announceCopied);
-          }
+          copyText(copyValue, announceCopied);
         } else {
           dismiss();
         }
@@ -1949,6 +1963,19 @@
         document.body.removeChild(ta);
         if (onSuccess) onSuccess();
       } catch (_) {}
+    }
+
+    // Clipboard write with the http://-over-Tailscale fallback. navigator.clipboard
+    // needs a secure context; when it's missing or rejects we drop to a hidden
+    // textarea + execCommand. Shared by the copy toast and the path-actions sheet.
+    function copyText(text, onSuccess) {
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(onSuccess || (() => {}), () => {
+          fallbackCopy(text, onSuccess);
+        });
+      } else {
+        fallbackCopy(text, onSuccess);
+      }
     }
 
     // 📎 button → trigger the hidden <input type="file">. On mobile this
@@ -2092,6 +2119,73 @@
       return `/api/files/${fbSession}/${fbIndex}/raw?path=${encodeURIComponent(rel)}${download ? '&download=1' : ''}${rootParam}`;
     }
 
+    // Drop a literal string into the file browser's terminal via the macro
+    // endpoint (tmux send-keys -l). Lets an absolute path be typed at the agent's
+    // prompt without a clipboard round-trip. The macro endpoint caps text at 200
+    // chars and rejects control characters; both surface here as an error toast
+    // (Copy path, which has no such limits, is the fallback).
+    async function fbDropPath(text) {
+      if (fbSession === null) return false;
+      const res = await fetch(`/api/macro/${fbSession}/${fbIndex}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text }),
+      }).catch(() => null);
+      if (!res || !res.ok) {
+        let msg = res ? ('HTTP ' + res.status) : 'network error';
+        if (res) { try { const j = await res.json(); if (j && j.error) msg = j.error; } catch (_) {} }
+        showToast('Could not insert path: ' + msg + ' — try Copy path', { type: 'error' });
+        return false;
+      }
+      return true;
+    }
+
+    // Path-actions sheet: shows a file/folder's absolute path and offers Copy
+    // (clipboard) or Drop (into the terminal). Shared by the file rows and every
+    // inline viewer. `abs` is set via textContent — filenames are agent-controlled
+    // and must never reach markup (mirrors the index-based row rendering).
+    function openPathActions(rel, name) {
+      const modal = document.getElementById('path-actions-modal');
+      const pathEl = document.getElementById('path-actions-path');
+      const titleEl = document.getElementById('path-actions-title');
+      if (!modal || !pathEl) return;
+      const abs = fbAbs(rel);
+      pathEl.textContent = abs;
+      if (titleEl) titleEl.textContent = name || 'File path';
+      modal.classList.add('open');
+      modal.setAttribute('aria-hidden', 'false');
+
+      function cleanup() {
+        modal.classList.remove('open');
+        modal.setAttribute('aria-hidden', 'true');
+        modal.removeEventListener('click', onClick);
+        document.removeEventListener('keydown', onKey);
+      }
+      function onClick(e) {
+        if (e.target === modal) { cleanup(); return; } // backdrop
+        const act = e.target.closest('[data-path-act]');
+        if (!act) return;
+        const which = act.dataset.pathAct;
+        if (which === 'copy') {
+          copyText(abs, () => showToast('Copied: ' + abs, { ttl: 2000 }));
+          cleanup();
+        } else if (which === 'send') {
+          cleanup();
+          // Trailing space mirrors the upload flow so the user can keep typing.
+          fbDropPath(abs + ' ').then((ok) => {
+            if (ok) { closeFiles(); showToast('Path sent to terminal', { ttl: 2500 }); }
+          });
+        } else {
+          cleanup(); // cancel / close button
+        }
+      }
+      function onKey(e) {
+        if (e.key === 'Escape') { e.preventDefault(); cleanup(); }
+      }
+      modal.addEventListener('click', onClick);
+      document.addEventListener('keydown', onKey);
+    }
+
     // Root switcher: lists the terminal cwd plus the repo's git worktrees, so a
     // window can browse the worktree its agent is building in. Hidden unless
     // there's more than one root — the common case stays exactly as before.
@@ -2178,28 +2272,62 @@
       list.innerHTML = rows.join('');
     }
 
-    // Delegated taps for rows + breadcrumb (index-based lookup).
+    // Delegated taps for rows + breadcrumb (index-based lookup). A short tap
+    // opens/previews the row; a long-press opens the path chooser (Send / Copy).
     (function setupFilesView() {
       const list = document.getElementById('files-list');
-      if (list) list.addEventListener('click', (e) => {
-        const row = e.target.closest('.file-row');
-        if (!row) return;
-        const entry = fbEntries[parseInt(row.dataset.idx, 10)];
-        if (!entry) return;
-        const rel = fbPath ? fbPath + '/' + entry.name : entry.name;
-        if (entry.type === 'dir') { loadFiles(rel); return; }
-        if (entry.kind === 'image') openLightbox(rel, entry.name);
-        else if (entry.kind === 'model') openModelView(rel, entry.name);
-        else if (entry.kind === 'text') openCodeView(rel, entry.name);
-        else if (entry.kind === 'pdf') openPdfView(rel, entry.name);
-        else {
-          // Non-previewable binary (xlsx/docx/zip/…). The save happens via a
-          // silent <a download> click, so without feedback it reads as "nothing
-          // happened" — show a toast to confirm the download started.
-          showToast('Downloading ' + entry.name + '…', { ttl: 4000 });
-          downloadFile(rel);
-        }
-      });
+      // Set true when a long-press fires so the click it leaves behind is
+      // swallowed (a press emits pointerup → click on most browsers).
+      let fbLongFired = false;
+      if (list) {
+        list.addEventListener('click', (e) => {
+          if (fbLongFired) { fbLongFired = false; e.preventDefault(); return; }
+          const row = e.target.closest('.file-row');
+          if (!row) return;
+          const entry = fbEntries[parseInt(row.dataset.idx, 10)];
+          if (!entry) return;
+          const rel = fbPath ? fbPath + '/' + entry.name : entry.name;
+          if (entry.type === 'dir') { loadFiles(rel); return; }
+          if (entry.kind === 'image') openLightbox(rel, entry.name);
+          else if (entry.kind === 'model') openModelView(rel, entry.name);
+          else if (entry.kind === 'text') openCodeView(rel, entry.name);
+          else if (entry.kind === 'pdf') openPdfView(rel, entry.name);
+          else {
+            // Non-previewable binary (xlsx/docx/zip/…). The save happens via a
+            // silent <a download> click, so without feedback it reads as "nothing
+            // happened" — show a toast to confirm the download started.
+            showToast('Downloading ' + entry.name + '…', { ttl: 4000 });
+            downloadFile(rel);
+          }
+        });
+
+        // Long-press (touch hold or mouse hold) on a row opens the path chooser —
+        // files and folders alike. A move past a small tolerance, or release
+        // before the timer, cancels it so scrolling never triggers a chooser.
+        let pressTimer = null, pressX = 0, pressY = 0;
+        const cancelPress = () => { if (pressTimer) { clearTimeout(pressTimer); pressTimer = null; } };
+        list.addEventListener('pointerdown', (e) => {
+          const row = e.target.closest('.file-row');
+          if (!row) return;
+          pressX = e.clientX; pressY = e.clientY;
+          cancelPress();
+          pressTimer = setTimeout(() => {
+            pressTimer = null;
+            const entry = fbEntries[parseInt(row.dataset.idx, 10)];
+            if (!entry) return;
+            fbLongFired = true;
+            const rel = fbPath ? fbPath + '/' + entry.name : entry.name;
+            openPathActions(rel, entry.name);
+          }, 500);
+        });
+        list.addEventListener('pointermove', (e) => {
+          if (pressTimer && (Math.abs(e.clientX - pressX) > 10 || Math.abs(e.clientY - pressY) > 10)) cancelPress();
+        });
+        list.addEventListener('pointerup', cancelPress);
+        list.addEventListener('pointercancel', cancelPress);
+        // Suppress the OS context menu / iOS text-callout on a hold over a row.
+        list.addEventListener('contextmenu', (e) => { if (e.target.closest('.file-row')) e.preventDefault(); });
+      }
       const bc = document.getElementById('files-breadcrumb');
       if (bc) bc.addEventListener('click', (e) => {
         const crumb = e.target.closest('.crumb');
@@ -2235,6 +2363,7 @@
       // Measure the fit rectangle once laid out, so pinch/pan have a baseline.
       img.onload = () => requestAnimationFrame(fbZoomMeasure);
       img.src = fbRawUrl(rel, false);
+      document.getElementById('fb-lightbox-path').onclick = () => openPathActions(rel, name);
       document.getElementById('fb-lightbox-download').onclick = () => downloadFile(rel);
       ov.hidden = false;
       fbZoomInit();
@@ -2401,6 +2530,7 @@
       if (!ov || !body) return;
       const gen = ++fbModelGen;
       document.getElementById('fb-modelview-name').textContent = name;
+      document.getElementById('fb-modelview-path').onclick = () => openPathActions(rel, name);
       document.getElementById('fb-modelview-download').onclick = () => downloadFile(rel);
       ov.hidden = false;
       try {
@@ -2441,9 +2571,8 @@
       const pre = document.getElementById('fb-codeview-pre');
       if (!ov || !pre) return;
       const gen = ++fbCodeGen;
-      const abs = fbAbs(rel);
       document.getElementById('fb-codeview-name').textContent = name;
-      document.getElementById('fb-codeview-copy').onclick = () => showToast(abs, { copy: abs });
+      document.getElementById('fb-codeview-copy').onclick = () => openPathActions(rel, name);
       document.getElementById('fb-codeview-download').onclick = () => downloadFile(rel);
       pre.textContent = 'Loading…';
       ov.hidden = false;
@@ -2486,6 +2615,7 @@
       const ov = document.getElementById('fb-pdfview');
       const frame = document.getElementById('fb-pdfview-frame');
       document.getElementById('fb-pdfview-name').textContent = name;
+      document.getElementById('fb-pdfview-path').onclick = () => openPathActions(rel, name);
       document.getElementById('fb-pdfview-download').onclick = () => downloadFile(rel);
       frame.src = 'about:blank';
       ov.hidden = false;

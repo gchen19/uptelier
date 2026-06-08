@@ -587,7 +587,12 @@ const ALLOWED_ACTIONS = {
     execFile('tmux', ['send-keys', '-t', target, 'PageDown']);
   },
   'scroll-exit': (target) => {
-    execFile('tmux', ['send-keys', '-t', target, 'q']);
+    // Escape first to dismiss a copy-mode search/command prompt — there a bare
+    // `q` is just typed into the search term and never exits. Then `-X cancel`,
+    // tmux's canonical "leave copy-mode", which can't be swallowed as a literal
+    // key. If not in a mode the cancel is a harmless no-op.
+    execFile('tmux', ['send-keys', '-t', target, 'Escape']);
+    setTimeout(() => execFile('tmux', ['send-keys', '-t', target, '-X', 'cancel']), 20);
   },
   'line-up': (target) => {
     execFile('tmux', ['copy-mode', '-t', target]);
