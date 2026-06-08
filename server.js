@@ -35,6 +35,9 @@ const TTYD_PATH = process.env.TTYD_PATH || findBinary('ttyd');
 const SESSIONS = (process.env.TMUX_SESSIONS || 'claude-hub,claude-yolo-hub,gemini-hub,copilot-hub').split(',').map((s) => s.trim());
 const TTYD_PORT_START = parseInt(process.env.TTYD_PORT_RANGE_START || '7690', 10);
 const TTYD_FONT_SIZE = parseInt(process.env.TTYD_FONT_SIZE || '14', 10);
+// Working directory for sessions/windows started from the web app. Defaults to
+// $HOME so behavior is unchanged unless an operator opts into a workspace dir.
+const SESSION_CWD = process.env.HEARTHBAY_SESSION_CWD || process.env.HOME || '/';
 
 // Image upload config. Defaults match image-upload.md spec.
 const UPLOAD_DIR = process.env.UPLOAD_DIR
@@ -520,15 +523,14 @@ app.post('/api/session/:session', (req, res) => {
   const shellOnly = req.body && req.body.shell;
   const cmd = session.includes('yolo') ? 'claude --dangerously-skip-permissions' : 'claude';
   execFile('tmux', ['has-session', '-t', session], (err) => {
-    const home = process.env.HOME || '/';
     if (err) {
-      execFile('tmux', ['new-session', '-d', '-s', session, '-n', name, '-c', home], (err2) => {
+      execFile('tmux', ['new-session', '-d', '-s', session, '-n', name, '-c', SESSION_CWD], (err2) => {
         if (err2) return res.status(500).json({ error: err2.message });
         if (!shellOnly) execFile('tmux', ['send-keys', '-t', session, cmd, 'Enter']);
         res.json({ ok: true });
       });
     } else {
-      execFile('tmux', ['new-window', '-t', session, '-n', name, '-c', home], (err2) => {
+      execFile('tmux', ['new-window', '-t', session, '-n', name, '-c', SESSION_CWD], (err2) => {
         if (err2) return res.status(500).json({ error: err2.message });
         if (!shellOnly) execFile('tmux', ['send-keys', '-t', `${session}:${name}`, cmd, 'Enter']);
         res.json({ ok: true });
