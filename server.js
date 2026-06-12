@@ -11,6 +11,7 @@ const worktrees = require('./lib/worktrees');
 const TtydManager = require('./lib/ttyd-manager');
 const { BellWatcher, SENTINEL_WINDOW } = require('./lib/bell-watcher');
 const PushManager = require('./lib/push-manager');
+const netguard = require('./lib/netguard');
 
 // Load .env file if present (simple key=value parser, no dependency)
 const os = require('os');
@@ -31,6 +32,17 @@ if (fs.existsSync(envPath)) {
 
 // Config from env with defaults
 const PORT = parseInt(process.env.HEARTHBAY_PORT || '7682', 10);
+// Network guard (see security.md). HEARTHBAY_HOST picks the bind interface
+// ("tailscale" resolves the machine's Tailscale IPv4; throwing here is
+// deliberate — systemd retries until tailscaled is up). The allowlist
+// rejects requests whose Host/Origin doesn't name this machine, which is
+// the DNS-rebinding defense; HEARTHBAY_ALLOWED_HOSTS adds extras (e.g. a
+// reverse-proxy name) or "*" to disable. HEARTHBAY_REQUIRE_TS_USER gates
+// every request on the identity header injected by `tailscale serve` —
+// only meaningful with HEARTHBAY_HOST=127.0.0.1 behind that proxy.
+const BIND_HOST = netguard.resolveBindHost(process.env.HEARTHBAY_HOST);
+const ALLOWED_HOSTS = netguard.buildAllowedHosts(process.env.HEARTHBAY_ALLOWED_HOSTS);
+const REQUIRED_TS_USER = (process.env.HEARTHBAY_REQUIRE_TS_USER || '').trim();
 const TTYD_PATH = process.env.TTYD_PATH || findBinary('ttyd');
 const SESSIONS = (process.env.TMUX_SESSIONS || 'claude-hub,claude-yolo-hub,gemini-hub,copilot-hub').split(',').map((s) => s.trim());
 const TTYD_PORT_START = parseInt(process.env.TTYD_PORT_RANGE_START || '7690', 10);
@@ -322,6 +334,9 @@ proxy.on('proxyRes', (proxyRes, req, res) => {
 });
 
 const app = express();
+// Host/Origin validation first so everything — static assets, /api, the
+// /term ttyd proxy — sits behind it.
+app.use(netguard.expressGuard(ALLOWED_HOSTS, REQUIRED_TS_USER));
 app.use(express.json());
 app.use(express.static(path.join(__dirname, 'public')));
 
@@ -879,8 +894,10 @@ app.use('/term', (req, res) => {
 
 const server = http.createServer(app);
 
-// Proxy WebSocket upgrades to ttyd
+// Proxy WebSocket upgrades to ttyd. Upgrades bypass Express, so the
+// Host/Origin guard must run here too — this socket is a live terminal.
 server.on('upgrade', (req, socket, head) => {
+  if (!netguard.upgradeAllowed(req, socket, ALLOWED_HOSTS, REQUIRED_TS_USER)) return;
   const match = req.url.match(/^\/term\/(\d+)(\/|$)/);
   if (!match) return socket.destroy();
   const port = parseInt(match[1], 10);
@@ -891,8 +908,21 @@ server.on('upgrade', (req, socket, head) => {
   proxy.ws(req, socket, head, { target: `http://127.0.0.1:${port}` });
 });
 
-server.listen(PORT, '0.0.0.0', () => {
+server.listen(PORT, BIND_HOST, () => {
   console.log(`hearthbay running on http://localhost:${PORT}`);
+  console.log(`Bind: ${BIND_HOST}${BIND_HOST === '0.0.0.0'
+    ? ' — ALL interfaces, including your LAN; set HEARTHBAY_HOST=tailscale to restrict (see security.md)'
+    : ''}`);
+  if (ALLOWED_HOSTS.wildcard) {
+    console.log('Host/Origin validation: DISABLED (HEARTHBAY_ALLOWED_HOSTS=*)');
+  } else {
+    console.log(`Host/Origin allowlist: ${[...ALLOWED_HOSTS.hosts].sort().join(', ')}`);
+  }
+  if (REQUIRED_TS_USER) {
+    console.log(`Requiring Tailscale identity: ${REQUIRED_TS_USER}${BIND_HOST !== '127.0.0.1'
+      ? ' — WARNING: only trustworthy when bound to 127.0.0.1 behind tailscale serve'
+      : ''}`);
+  }
   console.log(`Monitoring sessions: ${SESSIONS.join(', ')}`);
   console.log(`ttyd: ${TTYD_PATH}`);
   if (uploadsEnabled) {
