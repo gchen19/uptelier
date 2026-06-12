@@ -111,6 +111,14 @@ tailnet name, `localhost` for development), and reject WebSocket upgrades on
 rebinding hole and blocks cross-origin `fetch()` from malicious pages even
 where the browser would otherwise send the request.
 
+The allowlist is auto-built at startup from names that can only mean this
+machine. Because the service can start before `tailscaled` (or even the
+network) has come up — freezing the list without the MagicDNS FQDN and 403'ing
+every request until a restart — it **self-heals**: a miss on a plausibly-legit
+host (a `*.ts.net` name or a CGNAT IP, never an attacker's arbitrary `Host`)
+triggers a rate-limited re-detection until the Tailscale identity resolves once,
+then stops. `HEARTHBAY_ALLOWED_HOSTS` pins extra names belt-and-suspenders.
+
 ### 3. Serve over `tailscale serve` (TLS + identity for free)
 
 `tailscale serve --bg https / http://127.0.0.1:7682` gives you:
