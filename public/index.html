@@ -1154,6 +1154,20 @@
       });
     })();
 
+    // Poll ttyd's proxied root until it serves (200) instead of a blind wait.
+    // The proxy 502s until ttyd binds its port; ttyd is usually ready in ~50ms,
+    // so this replaces the old hardcoded 500ms with a tight adaptive poll. The
+    // fetch resolves on response headers, so we don't download the page twice.
+    async function waitForTtyd(base, tries = 40, interval = 60) {
+      for (let i = 0; i < tries; i++) {
+        try {
+          const r = await fetch(base, { cache: 'no-store' });
+          if (r.ok) return;
+        } catch (_) {}
+        await new Promise(r => setTimeout(r, interval));
+      }
+    }
+
     async function openSession(session, index, name) {
       stopPolling();
       currentSession = session;
@@ -1165,7 +1179,8 @@
       const res = await fetch(`/api/terminal/${session}/${index}`, { method: 'POST' });
       const data = await res.json();
 
-      await new Promise(r => setTimeout(r, 500));
+      // Wait for ttyd to actually be serveable rather than a blind 500ms.
+      await waitForTtyd(`/term/${data.port}/`);
 
       const frame = document.getElementById('terminal-frame');
       frame.src = `/term/${data.port}/?_=${Date.now()}`;
@@ -1532,7 +1547,8 @@
         const key = el.dataset.key;
         if (mod) {
           cycleMod(mod);
-        } else if (key && ARROW_KEYS.has(key)) {
+        } else if (key && (ARROW_KEYS.has(key) || key === 'del')) {
+          // Arrows and forward-delete repeat while held (cursor nav / deleting).
           startHoldKey(key);
         } else if (key) {
           pressKey(key);
