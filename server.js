@@ -665,6 +665,7 @@ const ALLOWED_ACTIONS = {
   'key-home':   (t) => execFile('tmux', ['send-keys', '-t', t, 'Home']),
   'key-end':    (t) => execFile('tmux', ['send-keys', '-t', t, 'End']),
   'key-del':    (t) => execFile('tmux', ['send-keys', '-t', t, 'DC']),
+  'key-backspace': (t) => execFile('tmux', ['send-keys', '-t', t, 'BSpace']),
   'key-ctrl-w': (t) => execFile('tmux', ['send-keys', '-t', t, 'C-w']),
   'key-ctrl-u': (t) => execFile('tmux', ['send-keys', '-t', t, 'C-u']),
   'key-ctrl-k': (t) => execFile('tmux', ['send-keys', '-t', t, 'C-k']),
