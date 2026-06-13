@@ -68,9 +68,13 @@ jobs:
       - name: Verify service is serving
         run: |
           port="$(grep -oP 'HEARTHBAY_PORT=\K[0-9]+' "$DEPLOY_DIR/.env" 2>/dev/null || echo 7682)"
+          # A 403 is the identity gate (HEARTHBAY_REQUIRE_TS_USER) rejecting an
+          # unauthenticated loopback probe — which still proves the server is up.
+          # Accept 200 (gate off) or 403 (gate on); only a dead port keeps retrying.
           for _ in $(seq 1 20); do
-            if curl -fs -o /dev/null "http://localhost:${port}/"; then
-              echo "service is serving on ${port}"; exit 0
+            code="$(curl -s -o /dev/null -w '%{http_code}' "http://localhost:${port}/" || true)"
+            if [ "$code" = "200" ] || [ "$code" = "403" ]; then
+              echo "service is serving on ${port} (HTTP $code)"; exit 0
             fi
             sleep 1
           done
@@ -112,9 +116,12 @@ jobs:
           # BSD grep on macOS has no -P, so parse the port with sed.
           port="$(sed -n 's/^HEARTHBAY_PORT=\([0-9][0-9]*\).*/\1/p' "$DEPLOY_DIR/.env" 2>/dev/null)"
           port="${port:-7682}"
+          # A 403 is the identity gate rejecting an unauthenticated loopback probe
+          # — the server is still up. Accept 200 (gate off) or 403 (gate on).
           for _ in $(seq 1 20); do
-            if curl -fs -o /dev/null "http://localhost:${port}/"; then
-              echo "service is serving on ${port}"; exit 0
+            code="$(curl -s -o /dev/null -w '%{http_code}' "http://localhost:${port}/" || true)"
+            if [ "$code" = "200" ] || [ "$code" = "403" ]; then
+              echo "service is serving on ${port} (HTTP $code)"; exit 0
             fi
             sleep 1
           done
