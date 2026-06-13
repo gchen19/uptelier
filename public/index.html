@@ -144,6 +144,7 @@
         <div class="keybar-row keybar-row-edit">
           <button class="key" data-key="home" title="Beginning of line (Ctrl+A)">Home</button>
           <button class="key" data-key="end" title="End of line (Ctrl+E)">End</button>
+          <button class="key" data-key="backspace" title="Backspace — hold to repeat">⌫</button>
           <button class="key" data-key="del" title="Delete forward">Del</button>
           <button class="key" data-key="ctrl-w" title="Delete word back">⌃W</button>
           <button class="key" data-key="ctrl-u" title="Clear line">⌃U</button>
@@ -1547,8 +1548,9 @@
         const key = el.dataset.key;
         if (mod) {
           cycleMod(mod);
-        } else if (key && (ARROW_KEYS.has(key) || key === 'del')) {
-          // Arrows and forward-delete repeat while held (cursor nav / deleting).
+        } else if (key && (ARROW_KEYS.has(key) || key === 'del' || key === 'backspace')) {
+          // Arrows, backspace and forward-delete repeat while held — the
+          // reliable hold-to-delete the iOS soft keyboard won't give us in xterm.
           startHoldKey(key);
         } else if (key) {
           pressKey(key);
@@ -1719,6 +1721,7 @@
       { id: 'ctrl-c',  label: '^C (interrupt)',   section: 'Navigation' },
       { id: 'home',    label: 'Home',             section: 'Editing' },
       { id: 'end',     label: 'End',              section: 'Editing' },
+      { id: 'backspace', label: 'Backspace (⌫)',     section: 'Editing' },
       { id: 'del',     label: 'Del (forward)',    section: 'Editing' },
       { id: 'ctrl-w',  label: '⌃W (del word)',    section: 'Editing' },
       { id: 'ctrl-u',  label: '⌃U (clear line)',  section: 'Editing' },
