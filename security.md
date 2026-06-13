@@ -35,14 +35,22 @@ reach the port."
 
 | Layer | State |
 |---|---|
-| Transport | Plain HTTP, no TLS |
-| Bind address | `0.0.0.0` — **all interfaces**, not just Tailscale (`server.js`, `server.listen`) |
-| Authentication | None, on any route or WebSocket upgrade |
-| Origin / Host validation | None (WebSocket upgrades check only the port range) |
-| CSRF protection | None (no cookies exist, which limits classic CSRF, but no origin checks either) |
+| Transport | App speaks plain HTTP; **TLS terminated at the edge by `tailscale serve`** (Let's Encrypt cert for the `*.ts.net` name) |
+| Bind address | `HEARTHBAY_HOST` picks the interface (default `0.0.0.0`). **Live + staging bind `127.0.0.1`** — loopback only, `tailscale serve` is the sole ingress |
+| Authentication | **`HEARTHBAY_REQUIRE_TS_USER` enabled (live + staging)** — every route and the WS upgrade must carry the `Tailscale-User-Login` header `tailscale serve` injects for the owner's tailnet login |
+| Origin / Host validation | **Host + Origin allowlist on every request and WS upgrade** — auto-built from this machine's names, self-healing; extend via `HEARTHBAY_ALLOWED_HOSTS` |
+| CSRF protection | Limited exposure (no cookies exist) and `Origin` is now validated |
 | Rate limiting | None |
 | Privilege | Unprivileged user via systemd user service; ttyd instances bind `127.0.0.1` only |
 | Input validation | Strong (allowlists, jails, caps — see per-feature docs) |
+
+**Deployed config (live + staging), as of 2026-06:** the network guard shipped —
+`HEARTHBAY_HOST=127.0.0.1` (loopback bind; `tailscale serve` the only door), and
+the Host/Origin allowlist is on by default (self-healing; staging also pins
+`HEARTHBAY_ALLOWED_HOSTS` against the boot race documented in §2). **Also enabled:**
+`HEARTHBAY_REQUIRE_TS_USER`, the identity gate (Tier 1 of the roadmap below) — so
+both instances now require the owner's tailnet identity on every route and the
+terminal WebSocket.
 
 ## Is Tailscale enough?
 
@@ -89,21 +97,24 @@ What Tailscale does **not** protect against:
 
 ## Hardening on a tailnet (ordered by value)
 
-### 1. Stop listening on non-Tailscale interfaces
+### 1. Stop listening on non-Tailscale interfaces — ✅ done (2026-06)
 
 The one change that should be considered required. Options, best first:
 
-- **Bind to the Tailscale IP.** Make the bind address configurable
-  (`HEARTHBAY_HOST`, default `0.0.0.0` for compatibility) and set it to the
-  machine's `100.x.y.z` address — or implement a `HEARTHBAY_HOST=tailscale`
-  mode that resolves the IP from `tailscale ip -4` at startup, so the service
-  survives IP reassignment.
-- **Bind to `127.0.0.1` and front it with `tailscale serve`** (see below) —
-  then nothing is reachable except through Tailscale itself.
+- **Bind to `127.0.0.1` and front it with `tailscale serve`** — then nothing is
+  reachable except through Tailscale itself. **This is what live + staging now
+  do** (`HEARTHBAY_HOST=127.0.0.1` in each `.env`, which is gitignored so it
+  survives CI deploys). `tailscale serve` already proxies to `localhost`, so the
+  loopback bind needs no other change; the LAN/Wi-Fi address now refuses the port.
+- **Bind to the Tailscale IP** (`HEARTHBAY_HOST=tailscale`, resolved from
+  `tailscale ip -4` at startup, surviving IP reassignment). Use this only when
+  *not* fronting with `tailscale serve` — it would break a `serve → localhost`
+  proxy and leaves the port directly reachable on the tailnet, bypassing serve's
+  TLS and identity header. That's why we chose `127.0.0.1` here.
 - Stopgap, no code change: a firewall rule —
   `sudo ufw deny 7682 && sudo ufw allow in on tailscale0 to any port 7682`.
 
-### 2. Validate Host and WebSocket Origin (DNS-rebinding defense)
+### 2. Validate Host and WebSocket Origin (DNS-rebinding defense) — ✅ shipped (2026-06)
 
 Reject requests whose `Host` header isn't an expected value (the machine's
 tailnet name, `localhost` for development), and reject WebSocket upgrades on
@@ -128,9 +139,12 @@ then stops. `HEARTHBAY_ALLOWED_HOSTS` pins extra names belt-and-suspenders.
   (service worker, push) without `localhost` exceptions, and it encrypts the
   hop even on the LAN if you keep a LAN bind.
 - **Identity headers**: Tailscale injects `Tailscale-User-Login` on each
-  proxied request. Hearthbay could (cheaply) check this against an allowed
-  user — an application-level auth check that costs no UX, because Tailscale
-  already did the authentication.
+  proxied request. Hearthbay checks it against an allowed user when
+  `HEARTHBAY_REQUIRE_TS_USER` is set — an application-level auth factor that
+  costs no UX, because Tailscale already did the authentication. **Enabled on
+  live + staging.** It is only sound behind a `127.0.0.1` bind (so the proxy is
+  the sole path and a direct client can't forge the header) — that prerequisite
+  is satisfied (§1). See Tier 1 of the roadmap below.
 
 ### 4. Tailscale ACLs — least privilege on the tailnet
 
@@ -173,6 +187,59 @@ Worth doing, lower urgency:
 - **Rate limiting** on push (`/api/push/test`) and session-creation routes —
   irrelevant to a real attacker (they'd use the terminal), but cheap
   protection against buggy clients and accidental loops.
+
+## Roadmap: application-layer authentication
+
+The network is the gate today. That is sound for a single-user tailnet (above),
+but the dashboard grants a **remote shell**, so a second, app-layer factor is
+worth adding as defense-in-depth — most of all because the tailnet authenticates
+*devices*, not *human presence*.
+
+Note the **file browser does not raise this bar**: it is read-only,
+realpath-jailed to a pane's subtree, and secrets-denylisted — strictly weaker
+than typing `cat` into the terminal, which the dashboard already exposes. The
+bar has been "remote code execution" since day one; that is what any second
+factor is protecting, not the files.
+
+Two tiers, cheapest first.
+
+### Tier 1 — Tailscale identity gate — ✅ done (2026-06, live + staging)
+
+Pins access to *you*, not "any device or process on the tailnet". Done with the
+mechanism already built into the network guard:
+
+1. Bind `127.0.0.1` so `tailscale serve` is the only ingress. ✅ done (§1).
+2. `HEARTHBAY_REQUIRE_TS_USER=<owner's tailnet login>` in each `.env`. The guard
+   rejects any request whose `Tailscale-User-Login` header (set by serve) doesn't
+   match — on every route **and** the WebSocket upgrade.
+3. Verified on both: a request through serve carries the header and 200s; a
+   direct `127.0.0.1` request without it 403s (HTTP and the WS upgrade).
+
+Caveat: this trusts the proxy to set the header, which is exactly why step 1 is
+a hard prerequisite. It gates *who* may connect; it does not prove human
+presence on a device that is itself logged in.
+
+### Tier 2 — Passkeys / WebAuthn (Phase 2)
+
+The one factor neither the tailnet nor the identity header provides:
+**per-session human presence** (Face ID / Touch ID) and **fail-closed behavior
+independent of tailnet/proxy config**. Build it when (a) an enrolled device
+could be lost or shared while unlocked, or (b) you ever expose beyond the tailnet
+(Funnel) — at which point app auth covering the WebSocket becomes mandatory, not
+optional (see below).
+
+Sketch:
+
+- Platform authenticator, resident key; register on first visit and store the
+  credential id + public key under `~/.hearthbay/` (shared by live + staging).
+- On assertion, verify it, then set a `SameSite=Strict`, `HttpOnly`, `Secure`
+  session cookie. Gate **every route and the `server.on('upgrade')` handler** on
+  that cookie — the WS upgrade is the crown jewel and the easiest to forget.
+- HTTPS is already provided by `tailscale serve`. Add a recovery path (a second
+  registered authenticator, or a one-time recovery code) before relying on it.
+- Honest limits: a passkey on an unlocked, malware-driven device is still
+  usable, and it adds registration/recovery friction. It is defense-in-depth,
+  not a silver bullet — which is why Tier 1 (free) comes first.
 
 ## Exposing beyond Tailscale
 
@@ -233,12 +300,14 @@ staying Tailscale-only) is worth more than any amount of in-app hardening.
 
 Tailnet deployment (current model):
 
-- [ ] Bind to the Tailscale IP or `127.0.0.1` — not `0.0.0.0`
-- [ ] Validate `Host` header; validate `Origin` on WebSocket upgrades
-- [ ] Front with `tailscale serve` for HTTPS (+ optionally check `Tailscale-User-Login`)
+- [x] Bind to `127.0.0.1` — not `0.0.0.0` (live + staging, `HEARTHBAY_HOST`)
+- [x] Validate `Host` header; validate `Origin` on WebSocket upgrades (network guard, self-healing)
+- [x] Front with `tailscale serve` for HTTPS
+- [x] **`HEARTHBAY_REQUIRE_TS_USER` enabled** (live + staging) — Tailscale identity gate (Tier 1)
 - [ ] Tailnet ACL restricting the hearthbay ports to your devices
 - [ ] MFA on the Tailscale identity provider; device approval on
 - [ ] systemd sandboxing on the service units
+- [ ] Passkeys / WebAuthn second factor (Tier 2 / Phase 2)
 
 Any-network deployment (only if unavoidable):
 
