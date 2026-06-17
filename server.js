@@ -4,7 +4,7 @@ const http = require('http');
 const httpProxy = require('http-proxy');
 const crypto = require('crypto');
 const multer = require('multer');
-const { execFile, execFileSync } = require('child_process');
+const { execFile, execFileSync, spawn } = require('child_process');
 const { listWindows } = require('./lib/tmux');
 const filebrowser = require('./lib/filebrowser');
 const worktrees = require('./lib/worktrees');
@@ -322,7 +322,11 @@ proxy.on('proxyRes', (proxyRes, req, res) => {
 });
 
 const app = express();
-app.use(express.json());
+// 256kb (vs the 100kb default) leaves headroom above the /api/paste text cap
+// (MAX_PASTE_LEN, 100KB) so a full grabbed prompt isn't rejected by the body
+// parser before our own length check returns a clean 400. Other routes keep
+// their own stricter length validation, so the larger ceiling doesn't loosen them.
+app.use(express.json({ limit: '256kb' }));
 app.use(express.static(path.join(__dirname, 'public')));
 
 // Validate session name against configured sessions
@@ -390,7 +394,10 @@ function withJail(req, res, fn) {
 }
 
 app.get('/api/hostname', (req, res) => {
-  res.json({ hostname: os.hostname() });
+  // defaultSession is the first monitored session. The client falls back to it
+  // for the "+" button when no window exists yet to infer a target from —
+  // otherwise a cold-start instance (e.g. staging) has nothing to seed from.
+  res.json({ hostname: os.hostname(), defaultSession: SESSIONS[0] });
 });
 
 // Push notifications. All four endpoints 503 when PUSH_ENABLED is off so
@@ -658,6 +665,76 @@ app.post('/api/macro/:session/:index', (req, res) => {
   }
   execFile('tmux', ['send-keys', '-t', `${session}:${index}`, '-l', text]);
   res.json({ ok: true });
+});
+
+// Capture a pane's text so the mobile UI can lift it out of the ttyd canvas into
+// a native (selectable) DOM element. -p prints to stdout, -J joins wrapped lines
+// so a long prompt comes back as one logical line. ?scrollback=<n> opts into n
+// lines of history (default is the visible viewport only). Read-only; session is
+// allowlist-validated and index is an int, both passed as a single argv element
+// to execFile (no shell), so this can't be turned into a command-injection.
+const CAPTURE_MAX_SCROLLBACK = 5000;
+app.get('/api/capture/:session/:index', (req, res) => {
+  const { session, index } = req.params;
+  if (!validateSession(session)) {
+    return res.status(400).json({ error: 'Invalid session' });
+  }
+  if (!validateIndex(index)) {
+    return res.status(400).json({ error: 'Invalid index' });
+  }
+  let lines = parseInt(req.query.scrollback, 10);
+  if (isNaN(lines) || lines < 0) lines = 0;
+  if (lines > CAPTURE_MAX_SCROLLBACK) lines = CAPTURE_MAX_SCROLLBACK;
+  const args = ['capture-pane', '-p', '-J', '-t', `${session}:${index}`];
+  if (lines > 0) args.push('-S', `-${lines}`);
+  execFile('tmux', args, { maxBuffer: 8 * 1024 * 1024 }, (err, stdout) => {
+    if (err) return res.status(500).json({ error: 'capture failed' });
+    res.type('text/plain; charset=utf-8').send(stdout);
+  });
+});
+
+// Send arbitrary-length text into a pane via a tmux paste-buffer. The macro
+// endpoint above (send-keys -l) is capped at 200 chars and rejects control
+// chars, so it can't carry a multi-line generated prompt. We feed the bytes via
+// `load-buffer -b <buf> -` reading from stdin — set-buffer takes the text as a
+// command argument and rejects anything large with "command too long", whereas
+// load-buffer has no such limit and the text never touches argv at all. Then
+// paste-buffer -p uses bracketed paste so the target app treats it as pasted
+// content (not per-newline submits); -d deletes the temp buffer afterwards.
+// With { submit: true } we follow up with Enter.
+const MAX_PASTE_LEN = 100 * 1024;
+app.post('/api/paste/:session/:index', (req, res) => {
+  const { session, index } = req.params;
+  if (!validateSession(session)) {
+    return res.status(400).json({ error: 'Invalid session' });
+  }
+  if (!validateIndex(index)) {
+    return res.status(400).json({ error: 'Invalid index' });
+  }
+  const text = req.body && req.body.text;
+  if (typeof text !== 'string' || text.length === 0 || text.length > MAX_PASTE_LEN) {
+    return res.status(400).json({ error: `text required (1..${MAX_PASTE_LEN} chars)` });
+  }
+  const submit = req.body && req.body.submit === true;
+  const target = `${session}:${index}`;
+  const buf = `hb-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
+  const child = spawn('tmux', ['load-buffer', '-b', buf, '-']);
+  let done = false;
+  const fail = (msg) => { if (!done) { done = true; res.status(500).json({ error: msg }); } };
+  child.on('error', () => fail('load-buffer failed'));
+  child.stdin.on('error', () => {}); // swallow EPIPE if tmux exits before we finish writing
+  child.on('close', (code) => {
+    if (done) return;
+    if (code !== 0) return fail('load-buffer failed');
+    execFile('tmux', ['paste-buffer', '-d', '-p', '-b', buf, '-t', target], (e2) => {
+      if (done) return;
+      done = true;
+      if (e2) return res.status(500).json({ error: 'paste-buffer failed' });
+      if (submit) execFile('tmux', ['send-keys', '-t', target, 'Enter']);
+      res.json({ ok: true });
+    });
+  });
+  child.stdin.end(text, 'utf8');
 });
 
 // Phase 2: chord/sequence endpoint for modifier combos + multi-key sequences

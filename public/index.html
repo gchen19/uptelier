@@ -118,6 +118,25 @@
       </div>
     </div>
     <input type="file" id="upload-input" accept="image/*" hidden>
+
+    <!-- Grab-text overlay. Lifts the pane's text (via GET /api/capture) out of
+         the ttyd canvas into a readonly <textarea>, where mobile long-press +
+         drag-handle selection actually works. Buttons: load scrollback, select
+         all, copy all, send to another session, close. Double-tap a paragraph
+         to select one blank-line-delimited block (one generated prompt). The
+         text is agent-controlled, so it only ever reaches .value (never HTML). -->
+    <div id="grab-overlay" class="fb-overlay" hidden>
+      <div class="fb-overlay-bar">
+        <span class="fb-overlay-name">Grab text</span>
+        <button type="button" class="fb-overlay-btn" id="grab-more" title="Load scrollback" aria-label="Load scrollback">&#10515;</button>
+        <button type="button" class="fb-overlay-btn" id="grab-selectall" title="Select all" aria-label="Select all">&#9636;</button>
+        <button type="button" class="fb-overlay-btn" id="grab-copyall" title="Copy all" aria-label="Copy all">&#10697;</button>
+        <button type="button" class="fb-overlay-btn" id="grab-send" title="Send to session" aria-label="Send to session">&#10148;</button>
+        <button type="button" class="fb-overlay-btn" id="grab-close" title="Close" aria-label="Close">&times;</button>
+      </div>
+      <textarea id="grab-text" class="grab-text" readonly wrap="off" inputmode="none" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"></textarea>
+    </div>
+
     <div id="toast-container" class="toast-container" aria-live="polite"></div>
     <div id="keybar" class="keybar">
       <button class="keybar-fab" aria-label="Show keys" ontouchstart="event.preventDefault(); toggleKeybar(true)" onclick="toggleKeybar(true)">⌨</button>
@@ -139,6 +158,7 @@
           <button class="key keybar-toggle" data-toggle="edit" data-state="idle" title="Text editing keys">⋯</button>
           <button class="key keybar-toggle" data-toggle="macros" data-state="idle" title="Macros / slash commands">/</button>
           <button type="button" class="key key-upload" data-action="upload" aria-label="Attach image" title="Upload image" onclick="triggerImageUpload()">📎</button>
+          <button type="button" class="key key-grab" data-action="grab" aria-label="Grab terminal text" title="Grab terminal text" onclick="openGrab()">⧉</button>
           <button class="key keybar-close" aria-label="Hide keys">×</button>
         </div>
         <div class="keybar-row keybar-row-edit">
@@ -263,6 +283,21 @@
         <button type="button" class="new-session-btn new-session-btn-primary" data-path-act="send">Send to terminal</button>
         <button type="button" class="new-session-btn" data-path-act="copy">Copy path</button>
       </div>
+    </div>
+  </div>
+
+  <!-- Send-to-session sheet. Driven by openGrabSend(text) from the grab-text
+       overlay: lists every window (GET /api/windows) so the user can paste the
+       grabbed prompt into another pane via POST /api/paste, optionally pressing
+       Enter to submit. Window names are agent-controlled → set via textContent. -->
+  <div id="grab-send-modal" class="new-session-modal" aria-hidden="true">
+    <div class="new-session-content" role="dialog" aria-labelledby="grab-send-title">
+      <div class="new-session-header">
+        <h2 id="grab-send-title">Send to session</h2>
+        <button type="button" class="new-session-close-btn" data-grab-send="cancel" aria-label="Cancel">&times;</button>
+      </div>
+      <label class="grab-send-submit"><input type="checkbox" id="grab-send-submit"> Press Enter to submit</label>
+      <div id="grab-send-list" class="grab-send-list"></div>
     </div>
   </div>
 
@@ -678,6 +713,10 @@
     // optimistically without round-tripping the server.
     let lastWindows = [];
 
+    // First monitored session, from /api/hostname. Seeds the "+" button on a
+    // cold-start instance that has no windows yet to infer a target from.
+    let serverDefaultSession = null;
+
     // Per-device mute state. Populated by loadMutes() after we know our
     // subscription endpoint; empty Sets when not subscribed.
     let deviceEndpoint = null;
@@ -821,10 +860,14 @@
     }
 
     function createSession(session) {
-      // Default to the first monitored session that has windows rather than a
-      // hardcoded name. The old hardcoded 'claude-hub' 400s on instances whose
-      // TMUX_SESSIONS doesn't include it (e.g. staging uses 'staging-hub').
-      const target = session || (lastWindows[0] && lastWindows[0].session) || 'claude-hub';
+      // Prefer an explicit arg, then a session inferred from an existing window,
+      // then the server's first monitored session (serverDefaultSession). The
+      // hardcoded 'claude-hub' is a last resort if /api/hostname hasn't landed —
+      // it 400s on instances whose TMUX_SESSIONS omits it (e.g. staging).
+      const target = session
+        || (lastWindows[0] && lastWindows[0].session)
+        || serverDefaultSession
+        || 'claude-hub';
       openNewSessionModal(target);
     }
 
@@ -1301,6 +1344,7 @@
           document.title = data.hostname + ' — Hearthbay';
           document.querySelector('#list-view .header h1').textContent = data.hostname;
         }
+        if (data.defaultSession) serverDefaultSession = data.defaultSession;
       })
       .catch(() => {});
 
@@ -1482,6 +1526,12 @@
         // counts as a user-initiated action — let the click propagate
         // naturally instead of taking the pointerdown fast-path.
         if (el.dataset.action === 'upload') {
+          buzz();
+          return;
+        }
+        // Grab-text button opens an overlay via its own click handler — let the
+        // click propagate instead of taking the pointerdown fast-path.
+        if (el.dataset.action === 'grab') {
           buzz();
           return;
         }
@@ -2602,6 +2652,180 @@
       const pre = document.getElementById('fb-codeview-pre');
       if (pre) pre.textContent = '';
     }
+
+    // ── Grab text ────────────────────────────────────────────────────────────
+    // The terminal is a ttyd canvas inside an iframe, where touch selection has
+    // no drag handles. openGrab() fetches the pane text (GET /api/capture) and
+    // drops it into a readonly <textarea> where native long-press selection just
+    // works, then offers Copy all / Select all / load-scrollback / Send-to-
+    // session. The text is agent-controlled, so it only ever reaches .value.
+    const GRAB_SCROLLBACK = 2000; // lines pulled by the "load scrollback" button
+    let grabGen = 0;              // invalidates in-flight fetches on close/reload
+
+    async function openGrab(scrollback = 0) {
+      if (currentSession === null) return;
+      const ov = document.getElementById('grab-overlay');
+      const ta = document.getElementById('grab-text');
+      if (!ov || !ta) return;
+      const gen = ++grabGen;
+      ta.value = 'Loading…';
+      ov.hidden = false;
+      const url = `/api/capture/${currentSession}/${currentIndex}`
+        + (scrollback ? `?scrollback=${scrollback}` : '');
+      try {
+        const res = await fetch(url);
+        if (gen !== grabGen) return; // closed or superseded mid-load
+        if (!res.ok) {
+          let msg = 'HTTP ' + res.status;
+          try { const j = await res.json(); if (j && j.error) msg = j.error; } catch (_) {}
+          ta.value = msg;
+          return;
+        }
+        const text = await res.text();
+        if (gen !== grabGen) return;
+        ta.value = text;
+        // Newest output is at the bottom — scroll there so the latest prompt shows.
+        ta.scrollTop = ta.scrollHeight;
+      } catch (err) {
+        if (gen !== grabGen) return;
+        ta.value = err.message || String(err);
+      }
+    }
+
+    function closeGrab() {
+      grabGen++; // invalidate any in-flight openGrab
+      const ov = document.getElementById('grab-overlay');
+      if (ov) ov.hidden = true;
+      const ta = document.getElementById('grab-text');
+      if (ta) ta.value = '';
+    }
+
+    // The current selection, or the whole buffer when nothing is selected.
+    function grabSelectedOrAll() {
+      const ta = document.getElementById('grab-text');
+      if (!ta) return '';
+      const sel = ta.value.substring(ta.selectionStart, ta.selectionEnd);
+      return sel || ta.value;
+    }
+
+    // Double-tap / double-click selects the blank-line-delimited block under the
+    // caret — grabs exactly one generated prompt in a single gesture.
+    function grabSelectBlock(ta) {
+      const v = ta.value;
+      const pos = ta.selectionStart;
+      let start = v.lastIndexOf('\n\n', pos > 0 ? pos - 1 : 0);
+      start = start === -1 ? 0 : start + 2;
+      let end = v.indexOf('\n\n', pos);
+      end = end === -1 ? v.length : end;
+      ta.setSelectionRange(start, end);
+    }
+
+    // Send-to-session sheet: pick a destination window and paste the grabbed
+    // text into it via POST /api/paste (arbitrary length, unlike /api/macro).
+    async function openGrabSend(text) {
+      if (!text) {
+        showToast('Nothing to send — load the pane or select text', { type: 'error' });
+        return;
+      }
+      const modal = document.getElementById('grab-send-modal');
+      const list = document.getElementById('grab-send-list');
+      const submitEl = document.getElementById('grab-send-submit');
+      if (!modal || !list) return;
+      const loading = document.createElement('div');
+      loading.className = 'grab-send-empty';
+      loading.textContent = 'Loading windows…';
+      list.replaceChildren(loading);
+      modal.classList.add('open');
+      modal.setAttribute('aria-hidden', 'false');
+
+      let windows = [];
+      try {
+        const res = await fetch('/api/windows');
+        const data = await res.json();
+        windows = Array.isArray(data) ? data : [];
+      } catch (_) { windows = []; }
+
+      if (!windows.length) {
+        const empty = document.createElement('div');
+        empty.className = 'grab-send-empty';
+        empty.textContent = 'No windows available';
+        list.replaceChildren(empty);
+      } else {
+        // Window names are agent-controlled → build via the DOM, never innerHTML.
+        const items = windows.map((w) => {
+          const btn = document.createElement('button');
+          btn.type = 'button';
+          btn.className = 'grab-send-item';
+          if (w.session === currentSession && String(w.index) === String(currentIndex)) {
+            btn.classList.add('grab-send-current');
+          }
+          const tag = document.createElement('span');
+          tag.className = 'grab-send-tag';
+          tag.textContent = `${w.session}:${w.index}`;
+          const nm = document.createElement('span');
+          nm.className = 'grab-send-name';
+          nm.textContent = w.name || '';
+          btn.append(tag, nm);
+          btn.addEventListener('click', () => {
+            cleanup();
+            grabSendTo(w.session, w.index, text, submitEl && submitEl.checked);
+          });
+          return btn;
+        });
+        list.replaceChildren(...items);
+      }
+
+      function cleanup() {
+        modal.classList.remove('open');
+        modal.setAttribute('aria-hidden', 'true');
+        modal.removeEventListener('click', onClick);
+        document.removeEventListener('keydown', onKey);
+      }
+      function onClick(e) {
+        if (e.target === modal) { cleanup(); return; } // backdrop
+        if (e.target.closest('[data-grab-send="cancel"]')) cleanup();
+      }
+      function onKey(e) {
+        if (e.key === 'Escape') { e.preventDefault(); cleanup(); }
+      }
+      modal.addEventListener('click', onClick);
+      document.addEventListener('keydown', onKey);
+    }
+
+    async function grabSendTo(session, index, text, submit) {
+      const res = await fetch(`/api/paste/${session}/${index}`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ text, submit: !!submit }),
+      }).catch(() => null);
+      if (!res || !res.ok) {
+        let msg = res ? ('HTTP ' + res.status) : 'network error';
+        if (res) { try { const j = await res.json(); if (j && j.error) msg = j.error; } catch (_) {} }
+        showToast('Could not send: ' + msg + ' — try Copy all', { type: 'error' });
+        return;
+      }
+      showToast(`Sent to ${session}:${index}`, { ttl: 2500 });
+      closeGrab();
+    }
+
+    // Wire the grab overlay's static buttons + double-tap block selection once.
+    // The elements precede this inline script, so they already exist.
+    (function wireGrabOverlay() {
+      const ta = document.getElementById('grab-text');
+      const on = (id, fn) => {
+        const el = document.getElementById(id);
+        if (el) el.addEventListener('click', fn);
+      };
+      on('grab-more', () => openGrab(GRAB_SCROLLBACK));
+      on('grab-selectall', () => { if (ta) { ta.focus(); ta.select(); } });
+      on('grab-copyall', () => {
+        if (!ta) return;
+        copyText(ta.value, () => showToast('Copied terminal text', { ttl: 2000 }));
+      });
+      on('grab-send', () => openGrabSend(grabSelectedOrAll()));
+      on('grab-close', closeGrab);
+      if (ta) ta.addEventListener('dblclick', () => grabSelectBlock(ta));
+    })();
 
     // PDF viewer. Renders inline in a sandboxed <iframe> using the browser's
     // built-in PDF viewer, keeping our own close/download chrome on top — so

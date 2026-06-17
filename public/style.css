@@ -1334,6 +1334,84 @@ html, body {
   tab-size: 2;
 }
 
+/* Grab-text surface: a readonly <textarea> (not <pre>) so mobile long-press +
+   drag-handle selection works. user-select:text overrides any global selection
+   suppression; readonly keeps the soft keyboard from auto-opening. */
+.grab-text {
+  flex: 1;
+  min-height: 0;
+  width: 100%;
+  margin: 0;
+  padding: 12px;
+  padding-bottom: calc(12px + env(safe-area-inset-bottom));
+  box-sizing: border-box;
+  border: none;
+  resize: none;
+  overflow: auto;
+  -webkit-overflow-scrolling: touch;
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 0.8125rem;
+  line-height: 1.5;
+  tab-size: 2;
+  user-select: text;
+  -webkit-user-select: text;
+}
+
+/* Send-to-session picker list (inside the .new-session-modal sheet). */
+.grab-send-list {
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  max-height: 50vh;
+  overflow: auto;
+  -webkit-overflow-scrolling: touch;
+}
+.grab-send-item {
+  display: flex;
+  align-items: baseline;
+  gap: 10px;
+  width: 100%;
+  text-align: left;
+  padding: 10px 12px;
+  min-height: var(--btn-tap);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  color: var(--text);
+  cursor: pointer;
+}
+.grab-send-item:active { background: var(--border); }
+.grab-send-current { border-color: var(--accent-hub); }
+.grab-send-tag {
+  flex-shrink: 0;
+  font-family: var(--font-mono);
+  font-size: 0.8125rem;
+  color: var(--accent-hub);
+}
+.grab-send-name {
+  flex: 1;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  font-size: 0.875rem;
+}
+.grab-send-empty {
+  padding: 12px;
+  color: var(--text-dim);
+  font-size: 0.875rem;
+}
+.grab-send-submit {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin-bottom: 10px;
+  font-size: 0.875rem;
+  color: var(--text);
+}
+
 /* PDF preview iframe fills the overlay below the bar. The browser's built-in
    PDF viewer renders inside it; the overlay bar keeps our own close/download
    controls so iOS PWA users always have a way back to the app. */
