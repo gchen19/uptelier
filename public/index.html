@@ -304,6 +304,13 @@
         <h2 id="grab-send-title">Send to session</h2>
         <button type="button" class="new-session-close-btn" data-grab-send="cancel" aria-label="Cancel">&times;</button>
       </div>
+      <!-- Don't be tempted to drop this as "superfluous": the destination is a
+           DIFFERENT window than the one you're viewing, and the paste uses
+           bracketed-paste mode (a newline inside the text is just a newline). So
+           a trailing Enter is the only way to submit a multi-line prompt, and it
+           can't be typed into the pasted block — without this you'd have to
+           navigate into the target window to submit. Default off so pasting into
+           a shell doesn't auto-run as a command. -->
       <label class="grab-send-submit"><input type="checkbox" id="grab-send-submit"> Send Enter after paste</label>
       <div id="grab-send-list" class="grab-send-list"></div>
     </div>
