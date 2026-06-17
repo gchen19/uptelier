@@ -725,6 +725,17 @@
     let currentSession = null;
     let currentIndex = null;
 
+    // Debug mode drives debug-only UI (e.g. the terminal-open profiler overlay).
+    // Resolved synchronously from ?debug=1 or localStorage so it's available
+    // before the first openSession; the server default (HEARTHBAY_DEBUG, used by
+    // staging) is OR'd in once /api/hostname resolves.
+    let debugEnabled = (() => {
+      try {
+        return /[?&]debug=1\b/.test(location.search)
+          || localStorage.getItem('hearthbay:debug') === '1';
+      } catch (_) { return false; }
+    })();
+
     // Cache of the last /api/windows result, so toggleMute() can re-render
     // optimistically without round-tripping the server.
     let lastWindows = [];
@@ -1227,7 +1238,33 @@
       }
     }
 
+    // ── Terminal-open profiler (debug only) ──────────────────────────────────
+    // Breaks the open path into phases (POST → ttyd-ready → iframe-load →
+    // xterm-ready) and shows the per-phase ms in a fixed overlay, so we can see
+    // where the time goes on a real phone over the tunnel. All no-ops unless
+    // debugEnabled (HEARTHBAY_DEBUG=1 on staging, or ?debug=1 / localStorage
+    // 'hearthbay:debug'=1 on any instance), so there's zero cost in production.
+    let openT = {};
+    function otStart() { if (!debugEnabled) return; openT = { t0: performance.now() }; otRender(); }
+    function otMark(phase) { if (!debugEnabled) return; openT[phase] = performance.now(); otRender(); }
+    function otRender() {
+      if (!debugEnabled) return;
+      let el = document.getElementById('open-timer');
+      if (!el) {
+        el = document.createElement('div');
+        el.id = 'open-timer';
+        document.body.appendChild(el);
+      }
+      const d = (a, b) => (openT[a] != null && openT[b] != null) ? Math.round(openT[b] - openT[a]) : '·';
+      const tot = (openT.t0 != null && openT.xterm != null) ? Math.round(openT.xterm - openT.t0) : '…';
+      el.textContent =
+        `open  POST ${d('t0','post')}  ttyd ${d('post','ttyd')}  `
+        + `iframe ${d('src','iframe')}  xterm ${d('iframe','xterm')}  (ms)\n`
+        + `total ${tot} ms`;
+    }
+
     async function openSession(session, index, name) {
+      otStart();
       stopPolling();
       currentSession = session;
       currentIndex = index;
@@ -1237,11 +1274,15 @@
 
       const res = await fetch(`/api/terminal/${session}/${index}`, { method: 'POST' });
       const data = await res.json();
+      otMark('post');
 
       // Wait for ttyd to actually be serveable rather than a blind 500ms.
       await waitForTtyd(`/term/${data.port}/`);
+      otMark('ttyd');
 
       const frame = document.getElementById('terminal-frame');
+      frame.onload = () => otMark('iframe');
+      otMark('src');
       frame.src = `/term/${data.port}/?_=${Date.now()}`;
 
       updateSessionAccent(); // colour the session view by agent type (if enabled)
@@ -1400,6 +1441,7 @@
           document.querySelector('#list-view .header h1').textContent = data.hostname;
         }
         if (data.defaultSession) serverDefaultSession = data.defaultSession;
+        if (data.debug) debugEnabled = true; // server default (staging .env)
       })
       .catch(() => {});
 
@@ -3091,6 +3133,7 @@
       // The injected terminal-theme.js signals once ttyd's xterm exists; reply
       // with the current palette so the terminal paints in the active theme.
       if (data.type === 'hb-term-ready') {
+        otMark('xterm'); // debug profiler: xterm is now live (no-op unless debug)
         postTermTheme();
         return;
       }
