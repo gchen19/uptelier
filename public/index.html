@@ -172,6 +172,7 @@
         <div class="keybar-row keybar-row-edit">
           <button class="key" data-key="home" title="Beginning of line (Ctrl+A)">Home</button>
           <button class="key" data-key="end" title="End of line (Ctrl+E)">End</button>
+          <button class="key" data-key="backspace" title="Backspace — hold to repeat">⌫</button>
           <button class="key" data-key="del" title="Delete forward">Del</button>
           <button class="key" data-key="ctrl-w" title="Delete word back">⌃W</button>
           <button class="key" data-key="ctrl-u" title="Clear line">⌃U</button>
@@ -1212,6 +1213,20 @@
       });
     })();
 
+    // Poll ttyd's proxied root until it serves (200) instead of a blind wait.
+    // The proxy 502s until ttyd binds its port; ttyd is usually ready in ~50ms,
+    // so this replaces the old hardcoded 500ms with a tight adaptive poll. The
+    // fetch resolves on response headers, so we don't download the page twice.
+    async function waitForTtyd(base, tries = 40, interval = 60) {
+      for (let i = 0; i < tries; i++) {
+        try {
+          const r = await fetch(base, { cache: 'no-store' });
+          if (r.ok) return;
+        } catch (_) {}
+        await new Promise(r => setTimeout(r, interval));
+      }
+    }
+
     async function openSession(session, index, name) {
       stopPolling();
       currentSession = session;
@@ -1223,7 +1238,8 @@
       const res = await fetch(`/api/terminal/${session}/${index}`, { method: 'POST' });
       const data = await res.json();
 
-      await new Promise(r => setTimeout(r, 500));
+      // Wait for ttyd to actually be serveable rather than a blind 500ms.
+      await waitForTtyd(`/term/${data.port}/`);
 
       const frame = document.getElementById('terminal-frame');
       frame.src = `/term/${data.port}/?_=${Date.now()}`;
@@ -1615,7 +1631,9 @@
         const key = el.dataset.key;
         if (mod) {
           cycleMod(mod);
-        } else if (key && ARROW_KEYS.has(key)) {
+        } else if (key && (ARROW_KEYS.has(key) || key === 'del' || key === 'backspace')) {
+          // Arrows, backspace and forward-delete repeat while held — the
+          // reliable hold-to-delete the iOS soft keyboard won't give us in xterm.
           startHoldKey(key);
         } else if (key) {
           pressKey(key);
@@ -1786,6 +1804,7 @@
       { id: 'ctrl-c',  label: '^C (interrupt)',   section: 'Navigation' },
       { id: 'home',    label: 'Home',             section: 'Editing' },
       { id: 'end',     label: 'End',              section: 'Editing' },
+      { id: 'backspace', label: 'Backspace (⌫)',     section: 'Editing' },
       { id: 'del',     label: 'Del (forward)',    section: 'Editing' },
       { id: 'ctrl-w',  label: '⌃W (del word)',    section: 'Editing' },
       { id: 'ctrl-u',  label: '⌃U (clear line)',  section: 'Editing' },

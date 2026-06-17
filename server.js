@@ -11,10 +11,12 @@ const worktrees = require('./lib/worktrees');
 const TtydManager = require('./lib/ttyd-manager');
 const { BellWatcher, SENTINEL_WINDOW } = require('./lib/bell-watcher');
 const PushManager = require('./lib/push-manager');
+const netguard = require('./lib/netguard');
 
 // Load .env file if present (simple key=value parser, no dependency)
 const os = require('os');
 const fs = require('fs');
+const zlib = require('zlib');
 const envPath = path.join(__dirname, '.env');
 if (fs.existsSync(envPath)) {
   for (const line of fs.readFileSync(envPath, 'utf8').split('\n')) {
@@ -31,6 +33,17 @@ if (fs.existsSync(envPath)) {
 
 // Config from env with defaults
 const PORT = parseInt(process.env.HEARTHBAY_PORT || '7682', 10);
+// Network guard (see security.md). HEARTHBAY_HOST picks the bind interface
+// ("tailscale" resolves the machine's Tailscale IPv4; throwing here is
+// deliberate — systemd retries until tailscaled is up). The allowlist
+// rejects requests whose Host/Origin doesn't name this machine, which is
+// the DNS-rebinding defense; HEARTHBAY_ALLOWED_HOSTS adds extras (e.g. a
+// reverse-proxy name) or "*" to disable. HEARTHBAY_REQUIRE_TS_USER gates
+// every request on the identity header injected by `tailscale serve` —
+// only meaningful with HEARTHBAY_HOST=127.0.0.1 behind that proxy.
+const BIND_HOST = netguard.resolveBindHost(process.env.HEARTHBAY_HOST);
+const ALLOWED_HOSTS = netguard.buildAllowedHosts(process.env.HEARTHBAY_ALLOWED_HOSTS);
+const REQUIRED_TS_USER = (process.env.HEARTHBAY_REQUIRE_TS_USER || '').trim();
 const TTYD_PATH = process.env.TTYD_PATH || findBinary('ttyd');
 const SESSIONS = (process.env.TMUX_SESSIONS || 'claude-hub,claude-yolo-hub,gemini-hub,copilot-hub').split(',').map((s) => s.trim());
 const TTYD_PORT_START = parseInt(process.env.TTYD_PORT_RANGE_START || '7690', 10);
@@ -238,6 +251,15 @@ const TERMINAL_THEME_SCRIPT = `<script>${TERMINAL_THEME_JS}</script>`;
 // Combined blob injected before </body> of the ttyd client page.
 const INJECTED_SCRIPTS = TOUCH_SCROLL_SCRIPT + TERMINAL_THEME_SCRIPT;
 
+// ttyd inlines its whole client (xterm.js) as one ~694KB <script>, identical
+// across every port/session. Re-downloading it over the (often slow tunnel)
+// link on every terminal open is the dominant open cost. We extract it, serve
+// it once at a content-addressed immutable URL, and rewrite each terminal page
+// to reference it — so it downloads a single time and is then served from the
+// browser cache on every subsequent open (any window). hash -> {raw, gz}.
+const ttydBundleCache = new Map();
+const TTYD_BUNDLE_RE = /<script type="text\/javascript">([\s\S]*?)<\/script>/;
+
 function findBinary(name) {
   try {
     return execFileSync('which', [name], { encoding: 'utf8' }).trim();
@@ -281,39 +303,50 @@ proxy.on('proxyRes', (proxyRes, req, res) => {
   const contentType = proxyRes.headers['content-type'] || '';
   const isHtml = contentType.toLowerCase().includes('text/html');
 
-  // Forward status + headers. We strip content-length on HTML because we're
-  // about to change the body length; node will fall back to chunked encoding.
-  const headers = Object.assign({}, proxyRes.headers);
-  if (isHtml) {
-    delete headers['content-length'];
-    delete headers['Content-Length'];
-  }
-  res.writeHead(proxyRes.statusCode, headers);
-
-  if (!isHtml) {
+  // Non-HTML (xterm bundles, fonts, …) and already-encoded responses stream
+  // through untouched — we only rewrite the HTML page.
+  if (!isHtml || proxyRes.headers['content-encoding']) {
+    res.writeHead(proxyRes.statusCode, proxyRes.headers);
     proxyRes.pipe(res);
     return;
   }
 
-  // ttyd serves its index uncompressed (verified) — no need to decompress.
-  // If a future ttyd version starts gzipping, we'd see content-encoding here;
-  // bail out and pipe through unchanged in that case to avoid corruption.
-  if (proxyRes.headers['content-encoding']) {
-    proxyRes.pipe(res);
-    return;
-  }
-
+  // HTML: buffer so we can (a) externalize ttyd's giant inlined bundle to a
+  // cached immutable URL and (b) inject our client scripts. The page would
+  // otherwise reach the client uncompressed (~700KB) on every open because we
+  // strip Accept-Encoding upstream to inject — so we gzip it ourselves too.
   const chunks = [];
   proxyRes.on('data', (chunk) => chunks.push(chunk));
   proxyRes.on('end', () => {
     let body = Buffer.concat(chunks).toString('utf8');
-    if (body.includes('</body>')) {
-      body = body.replace('</body>', INJECTED_SCRIPTS + '</body>');
-    } else {
-      // Fallback: append at the end if no </body> tag is present.
-      body += INJECTED_SCRIPTS;
+
+    // Externalize the ~694KB bundle to a content-addressed immutable URL.
+    const m = body.match(TTYD_BUNDLE_RE);
+    if (m && m[1].length > 100000) {
+      const hash = crypto.createHash('sha256').update(m[1]).digest('hex').slice(0, 16);
+      if (!ttydBundleCache.has(hash)) {
+        const raw = Buffer.from(m[1], 'utf8');
+        ttydBundleCache.set(hash, { raw, gz: zlib.gzipSync(raw) });
+      }
+      body = body.replace(m[0], `<script src="/__ttyd_bundle__/${hash}" type="text/javascript"></script>`);
     }
-    res.end(body);
+
+    body = body.includes('</body>')
+      ? body.replace('</body>', INJECTED_SCRIPTS + '</body>')
+      : body + INJECTED_SCRIPTS;
+    let out = Buffer.from(body, 'utf8');
+
+    const headers = Object.assign({}, proxyRes.headers);
+    delete headers['content-length']; delete headers['Content-Length'];
+    delete headers['content-encoding']; delete headers['Content-Encoding'];
+    headers['vary'] = 'Accept-Encoding';
+    if (String(req.headers['accept-encoding'] || '').includes('gzip')) {
+      out = zlib.gzipSync(out);
+      headers['content-encoding'] = 'gzip';
+    }
+    headers['content-length'] = out.length;
+    res.writeHead(proxyRes.statusCode, headers);
+    res.end(out);
   });
   proxyRes.on('error', (err) => {
     console.error('Proxy response error:', err.message);
@@ -322,6 +355,9 @@ proxy.on('proxyRes', (proxyRes, req, res) => {
 });
 
 const app = express();
+// Host/Origin validation first so everything — static assets, /api, the
+// /term ttyd proxy — sits behind it.
+app.use(netguard.expressGuard(ALLOWED_HOSTS, REQUIRED_TS_USER));
 // 256kb (vs the 100kb default) leaves headroom above the /api/paste text cap
 // (MAX_PASTE_LEN, 100KB) so a full grabbed prompt isn't rejected by the body
 // parser before our own length check returns a clean 400. Other routes keep
@@ -398,6 +434,22 @@ app.get('/api/hostname', (req, res) => {
   // for the "+" button when no window exists yet to infer a target from —
   // otherwise a cold-start instance (e.g. staging) has nothing to seed from.
   res.json({ hostname: os.hostname(), defaultSession: SESSIONS[0] });
+});
+
+// Serve ttyd's extracted client bundle, content-addressed + immutable. Populated
+// lazily by the /term proxy when a terminal page is first rewritten, so it
+// survives across windows/sessions and downloads only once per browser.
+app.get('/__ttyd_bundle__/:hash', (req, res) => {
+  const entry = ttydBundleCache.get(req.params.hash);
+  if (!entry) return res.status(404).end();
+  res.setHeader('Content-Type', 'application/javascript; charset=utf-8');
+  res.setHeader('Cache-Control', 'public, max-age=31536000, immutable');
+  res.setHeader('Vary', 'Accept-Encoding');
+  if (String(req.headers['accept-encoding'] || '').includes('gzip')) {
+    res.setHeader('Content-Encoding', 'gzip');
+    return res.end(entry.gz);
+  }
+  res.end(entry.raw);
 });
 
 // Push notifications. All four endpoints 503 when PUSH_ENABLED is off so
@@ -620,6 +672,7 @@ const ALLOWED_ACTIONS = {
   'key-home':   (t) => execFile('tmux', ['send-keys', '-t', t, 'Home']),
   'key-end':    (t) => execFile('tmux', ['send-keys', '-t', t, 'End']),
   'key-del':    (t) => execFile('tmux', ['send-keys', '-t', t, 'DC']),
+  'key-backspace': (t) => execFile('tmux', ['send-keys', '-t', t, 'BSpace']),
   'key-ctrl-w': (t) => execFile('tmux', ['send-keys', '-t', t, 'C-w']),
   'key-ctrl-u': (t) => execFile('tmux', ['send-keys', '-t', t, 'C-u']),
   'key-ctrl-k': (t) => execFile('tmux', ['send-keys', '-t', t, 'C-k']),
@@ -791,6 +844,12 @@ app.post('/api/upload/:session/:index', (req, res) => {
   }
   upload.single('file')(req, res, (err) => {
     if (err) {
+      // A partial file may have been written before the error (e.g. the upload
+      // was interrupted mid-stream over a flaky link) — multer doesn't always
+      // clean it up, leaving orphan tmp-* files. Remove it, and log the cause
+      // so "upload failed" is diagnosable rather than silent.
+      if (req.file && req.file.path) fs.unlink(req.file.path, () => {});
+      console.error(`Upload failed (${session}:${index}): ${err.code || ''} ${err.message || err}`.trim());
       // MulterError codes → HTTP status. Custom fileFilter errors carry .status.
       if (err.code === 'LIMIT_FILE_SIZE') {
         return res.status(413).json({ error: 'File too large' });
@@ -818,12 +877,16 @@ app.post('/api/upload/:session/:index', (req, res) => {
     fs.rename(req.file.path, finalPath, (renameErr) => {
       if (renameErr) {
         fs.unlink(req.file.path, () => {});
+        console.error(`Upload rename failed (${session}:${index}): ${renameErr.message}`);
         return res.status(500).json({ error: `Failed to save upload: ${renameErr.message}` });
       }
       const target = `${session}:${index}`;
       // Trailing space so the user can type more without a manual space first.
       execFile('tmux', ['send-keys', '-t', target, '-l', finalPath + ' '], (sendErr) => {
         if (sendErr) {
+          // File saved but the path couldn't be injected (e.g. the session/window
+          // is gone). Keep the file (it's a valid upload), but log why.
+          console.error(`Upload send-keys failed (${session}:${index}): ${sendErr.message.trim()}`);
           return res.status(500).json({ error: sendErr.message });
         }
         res.json({
@@ -956,8 +1019,10 @@ app.use('/term', (req, res) => {
 
 const server = http.createServer(app);
 
-// Proxy WebSocket upgrades to ttyd
+// Proxy WebSocket upgrades to ttyd. Upgrades bypass Express, so the
+// Host/Origin guard must run here too — this socket is a live terminal.
 server.on('upgrade', (req, socket, head) => {
+  if (!netguard.upgradeAllowed(req, socket, ALLOWED_HOSTS, REQUIRED_TS_USER)) return;
   const match = req.url.match(/^\/term\/(\d+)(\/|$)/);
   if (!match) return socket.destroy();
   const port = parseInt(match[1], 10);
@@ -968,8 +1033,21 @@ server.on('upgrade', (req, socket, head) => {
   proxy.ws(req, socket, head, { target: `http://127.0.0.1:${port}` });
 });
 
-server.listen(PORT, '0.0.0.0', () => {
+server.listen(PORT, BIND_HOST, () => {
   console.log(`hearthbay running on http://localhost:${PORT}`);
+  console.log(`Bind: ${BIND_HOST}${BIND_HOST === '0.0.0.0'
+    ? ' — ALL interfaces, including your LAN; set HEARTHBAY_HOST=tailscale to restrict (see security.md)'
+    : ''}`);
+  if (ALLOWED_HOSTS.wildcard) {
+    console.log('Host/Origin validation: DISABLED (HEARTHBAY_ALLOWED_HOSTS=*)');
+  } else {
+    console.log(`Host/Origin allowlist: ${[...ALLOWED_HOSTS.hosts].sort().join(', ')}`);
+  }
+  if (REQUIRED_TS_USER) {
+    console.log(`Requiring Tailscale identity: ${REQUIRED_TS_USER}${BIND_HOST !== '127.0.0.1'
+      ? ' — WARNING: only trustworthy when bound to 127.0.0.1 behind tailscale serve'
+      : ''}`);
+  }
   console.log(`Monitoring sessions: ${SESSIONS.join(', ')}`);
   console.log(`ttyd: ${TTYD_PATH}`);
   if (uploadsEnabled) {

@@ -288,6 +288,9 @@ Copy `.env.example` to `.env` and adjust as needed. All values have sensible def
 | `TTYD_PORT_RANGE_START` | `7690` | First port for per-session ttyd instances |
 | `TTYD_FONT_SIZE` | `14` | Terminal font size (tune for your phone) |
 | `HEARTHBAY_SESSION_CWD` | `$HOME` | Working directory new sessions/windows start in — see [Default workspace](#default-workspace) |
+| `HEARTHBAY_HOST` | `0.0.0.0` | Bind interface. `127.0.0.1` = reachable only via `tailscale serve` (recommended); `tailscale` = bind the Tailscale IP. See [Security](#security) |
+| `HEARTHBAY_REQUIRE_TS_USER` | (empty) | Require this tailnet login's `Tailscale-User-Login` header on every request + the terminal WS. See [Security](#security) |
+| `HEARTHBAY_ALLOWED_HOSTS` | (auto) | Extra Host/Origin allowlist entries (CSV); `*` disables validation. See [Security](#security) |
 | `UPLOAD_DIR` | `~/.hearthbay/uploads` | Where uploaded images are written |
 | `UPLOAD_MAX_BYTES` | `10485760` (10 MB) | Reject larger uploads with `413` |
 | `UPLOAD_RETENTION_DAYS` | `7` | Files older than this are swept on startup and every 6h |
@@ -299,6 +302,23 @@ Copy `.env.example` to `.env` and adjust as needed. All values have sensible def
 | `FILEBROWSER_LIST_MAX` | `2000` | Max directory entries returned per listing |
 | `FILEBROWSER_DENY` | (empty) | Extra deny-list globs (CSV), merged with built-in secret patterns |
 | `FILEBROWSER_WORKTREES` | `1` | Offer the repo's git worktrees as extra browse roots; `0` confines to the terminal cwd |
+
+## Security
+
+Hearthbay is, by function, a **remote shell**: anyone who can reach the port owns the account it runs as. There is no app-level login — the network is the gate. That's acceptable on a private Tailscale tailnet **once you close two holes** (full threat model and roadmap in [security.md](security.md)):
+
+| `.env` on each deployed instance | What it does |
+|---|---|
+| `HEARTHBAY_HOST=127.0.0.1` | Bind loopback only, so the dashboard is reachable **only** through `tailscale serve` — not on your LAN/Wi-Fi address (the default `0.0.0.0` exposes both). |
+| `HEARTHBAY_REQUIRE_TS_USER=<your-tailnet-login>` | Require the `Tailscale-User-Login` header `tailscale serve` injects, on every route **and** the terminal WebSocket — pinning access to *you*, not any device on the tailnet. Only sound behind the `127.0.0.1` bind (so serve is the sole path in and the header can't be forged). |
+
+On by default, no config needed: a **Host/Origin allowlist** on every request and WebSocket upgrade (DNS-rebinding defense), auto-built from this machine's names and self-healing; extend it with `HEARTHBAY_ALLOWED_HOSTS` if a legitimate name is missing.
+
+Notes:
+
+- Put these in **each instance's `.env`** — the Linux *and* macOS runners both ([Continuous deployment](#continuous-deployment-optional) below). `.env` is gitignored, so it survives each deploy's `git reset --hard`.
+- Find your tailnet login with `tailscale status` (the `user@…` column) — e.g. a GitHub login looks like `you@github`, a Sign-in-with-Apple one like `abc123@privaterelay.appleid.com`.
+- The CI deploy health check treats the gate's `403` (an unauthenticated loopback probe) as "service is up", so enabling the gate doesn't fail deploys.
 
 ## Continuous deployment (optional)
 

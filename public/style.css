@@ -691,6 +691,10 @@ html, body {
   cursor: pointer;
   user-select: none;
   -webkit-user-select: none;
+  /* iOS: stop the long-press callout and pan/zoom gestures from hijacking a
+   * held key — those fire pointercancel mid-hold and kill hold-to-repeat. */
+  -webkit-touch-callout: none;
+  touch-action: none;
 }
 .key:active {
   background: var(--accent-hub);
