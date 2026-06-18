@@ -742,11 +742,18 @@ app.get('/api/capture/:session/:index', (req, res) => {
   if (!validateIndex(index)) {
     return res.status(400).json({ error: 'Invalid index' });
   }
-  let lines = parseInt(req.query.scrollback, 10);
-  if (isNaN(lines) || lines < 0) lines = 0;
-  if (lines > CAPTURE_MAX_SCROLLBACK) lines = CAPTURE_MAX_SCROLLBACK;
   const args = ['capture-pane', '-p', '-J', '-t', `${session}:${index}`];
-  if (lines > 0) args.push('-S', `-${lines}`);
+  if (req.query.scrollback === 'all') {
+    // Entire pane history (bounded by tmux's history-limit and our maxBuffer).
+    // This is the grab default so a prompt that scrolled off the visible screen
+    // is still in the captured text — the whole point of the copy overlay.
+    args.push('-S', '-');
+  } else {
+    let lines = parseInt(req.query.scrollback, 10);
+    if (isNaN(lines) || lines < 0) lines = 0;
+    if (lines > CAPTURE_MAX_SCROLLBACK) lines = CAPTURE_MAX_SCROLLBACK;
+    if (lines > 0) args.push('-S', `-${lines}`);
+  }
   execFile('tmux', args, { maxBuffer: 8 * 1024 * 1024 }, (err, stdout) => {
     if (err) return res.status(500).json({ error: 'capture failed' });
     res.type('text/plain; charset=utf-8').send(stdout);
