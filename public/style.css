@@ -1418,6 +1418,11 @@ html, body {
   font-size: 0.8125rem;
   line-height: 1.5;
   tab-size: 2;
+  /* Wrap long lines (capture -J joins each row into one long line) so the whole
+     prompt is visible/selectable by vertical scroll — no horizontal scrolling.
+     overflow-wrap breaks unbroken strings (paths/URLs) instead of overflowing. */
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
   user-select: text;
   -webkit-user-select: text;
 }

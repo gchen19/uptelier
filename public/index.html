@@ -127,20 +127,25 @@
     <input type="file" id="upload-input" accept="image/*" hidden>
 
     <!-- Grab-text overlay. Lifts the pane's text (via GET /api/capture) out of
-         the ttyd canvas into a readonly <textarea>, where the phone's NATIVE
-         long-press selection (drag handles + the OS Copy / Select All bubble)
-         just works — so we don't ship our own copy/select buttons. Header keeps
-         only load-scrollback + close; the one non-native action, "Send to
-         session", is the full-width footer. Opened by the ⧉ toolbar button or by
-         long-pressing the terminal (which pre-selects the block you pressed).
-         Agent-controlled text only ever reaches .value (never HTML). -->
+         the ttyd canvas into a soft-wrapped readonly <textarea>, where the
+         phone's NATIVE long-press selection (drag handles + OS Copy bubble) works
+         for partial grabs. Header: load-scrollback, Copy (selection-or-all — the
+         one-tap path when a prompt is bigger than the screen), close. The footer
+         is "Send to session". Opened by the ⧉ toolbar button or by long-pressing
+         the terminal (which pre-selects the block you pressed). Agent-controlled
+         text only ever reaches .value (never HTML). -->
     <div id="grab-overlay" class="fb-overlay" hidden>
       <div class="fb-overlay-bar">
         <span class="fb-overlay-name">Grab text — long-press to select</span>
         <button type="button" class="fb-overlay-btn" id="grab-more" title="Load older scrollback" aria-label="Load older scrollback">&#10515;</button>
+        <button type="button" class="fb-overlay-btn" id="grab-copy" title="Copy (selection, or all)" aria-label="Copy selection or all">&#10697;</button>
         <button type="button" class="fb-overlay-btn" id="grab-close" title="Close" aria-label="Close">&times;</button>
       </div>
-      <textarea id="grab-text" class="grab-text" readonly wrap="off" inputmode="none" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"></textarea>
+      <!-- wrap="soft": capture uses `tmux capture-pane -J`, which joins each
+           wrapped row into one long logical line. Without soft wrap a prompt runs
+           off-screen horizontally and you can't drag-select it on a phone; soft
+           wrap makes every line fully visible and reachable by vertical scroll. -->
+      <textarea id="grab-text" class="grab-text" readonly wrap="soft" inputmode="none" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"></textarea>
       <div class="grab-footer">
         <button type="button" class="grab-send-btn" id="grab-send">Send to session &rarr;</button>
       </div>
@@ -2924,6 +2929,15 @@
         if (el) el.addEventListener('click', fn);
       };
       on('grab-more', () => openGrab(GRAB_SCROLLBACK));
+      // One-tap copy of the selection, or the whole capture when nothing is
+      // selected — so a prompt taller/wider than the screen is grabbable without
+      // dragging a selection across off-screen text.
+      on('grab-copy', () => {
+        const text = grabSelectedOrAll();
+        if (!text) return;
+        const all = !(ta && ta.selectionEnd > ta.selectionStart);
+        copyText(text, () => showToast(all ? 'Copied all' : 'Copied selection', { ttl: 1800 }));
+      });
       on('grab-send', () => openGrabSend(grabSelectedOrAll()));
       on('grab-close', closeGrab);
       // Double-tap selects a whole block (one prompt); native single long-press
