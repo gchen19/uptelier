@@ -126,18 +126,17 @@
     </div>
     <input type="file" id="upload-input" accept="image/*" hidden>
 
-    <!-- Grab-text overlay. Lifts the pane's text (via GET /api/capture) out of
-         the ttyd canvas into a soft-wrapped readonly <textarea>, where the
-         phone's NATIVE long-press selection (drag handles + OS Copy bubble) works
-         for partial grabs. Header: load-scrollback, Copy (selection-or-all — the
-         one-tap path when a prompt is bigger than the screen), close. The footer
-         is "Send to session". Opened by the ⧉ toolbar button or by long-pressing
-         the terminal (which pre-selects the block you pressed). Agent-controlled
+    <!-- Grab-text overlay. Lifts the pane's FULL history (GET
+         /api/capture?scrollback=all) out of the ttyd canvas into a soft-wrapped
+         readonly <textarea>, so a prompt that scrolled off the visible screen is
+         still here — scroll up within the overlay to reach it. Copy via the
+         phone's native long-press bubble (partial) or the Copy button
+         (selection-or-all). Header: Copy, close; footer: "Send to session".
+         Opened by the ⧉ toolbar button or a terminal long-press. Agent-controlled
          text only ever reaches .value (never HTML). -->
     <div id="grab-overlay" class="fb-overlay" hidden>
       <div class="fb-overlay-bar">
-        <span class="fb-overlay-name">Grab text — long-press to select</span>
-        <button type="button" class="fb-overlay-btn" id="grab-more" title="Load older scrollback" aria-label="Load older scrollback">&#10515;</button>
+        <span class="fb-overlay-name">Grab text — scroll up for history</span>
         <button type="button" class="fb-overlay-btn" id="grab-copy" title="Copy (selection, or all)" aria-label="Copy selection or all">&#10697;</button>
         <button type="button" class="fb-overlay-btn" id="grab-close" title="Close" aria-label="Close">&times;</button>
       </div>
@@ -1347,15 +1346,12 @@
         accum = 0;
         isSwiping = false;
         lpFired = false;
-        const pressY = startY;
         lpTimer = setTimeout(() => {
           lpTimer = null;
           if (isSwiping) return;
           lpFired = true;
           if (typeof buzz === 'function') buzz();
-          const rect = overlay.getBoundingClientRect();
-          const frac = rect.height ? (pressY - rect.top) / rect.height : 0.5;
-          openGrab(0, { selectFraction: frac });
+          openGrab(); // full-history capture; user scrolls the overlay to find + select
         }, LONG_PRESS_MS);
       }, { passive: false });
 
@@ -2754,16 +2750,15 @@
 
     // ── Grab text ────────────────────────────────────────────────────────────
     // The terminal is a ttyd canvas inside an iframe, where touch selection has
-    // no drag handles. openGrab() fetches the pane text (GET /api/capture) and
-    // drops it into a readonly <textarea>, then leans on the phone's NATIVE
-    // long-press selection (drag handles + the OS Copy / Select All bubble) for
-    // copying — the only custom action is Send-to-session. Entered via the ⧉
-    // toolbar button or a terminal long-press (which passes selectFraction to
-    // pre-select the block you pressed). Agent text only ever reaches .value.
-    const GRAB_SCROLLBACK = 2000; // lines pulled by the "load scrollback" button
-    let grabGen = 0;              // invalidates in-flight fetches on close/reload
+    // no drag handles. openGrab() captures the pane's FULL history (GET
+    // /api/capture?scrollback=all) — not just the visible screen — so a prompt
+    // that scrolled off the top is still present, and drops it into a soft-wrapped
+    // readonly <textarea>. The user scrolls the overlay to find their section and
+    // copies via the native long-press bubble or the Copy button. Entered via the
+    // ⧉ toolbar button or a terminal long-press. Agent text only reaches .value.
+    let grabGen = 0;             // invalidates in-flight fetches on close/reload
 
-    async function openGrab(scrollback = 0, opts) {
+    async function openGrab(scrollback = 'all') {
       if (currentSession === null) return;
       const ov = document.getElementById('grab-overlay');
       const ta = document.getElementById('grab-text');
@@ -2785,19 +2780,9 @@
         const text = await res.text();
         if (gen !== grabGen) return;
         ta.value = text;
-        // Newest output is at the bottom — scroll there so the latest prompt shows.
+        // Newest output is at the bottom — scroll there so the latest prompt shows;
+        // older history is reached by scrolling up within the overlay.
         ta.scrollTop = ta.scrollHeight;
-        // Long-press entry: pre-select the block nearest where the finger landed.
-        // We map the press height to a char offset (robust to line wrapping) and
-        // expand to the surrounding blank-line block; the user fine-tunes with the
-        // native drag handles. Pressing low → the latest output, which is usually
-        // the generated prompt.
-        if (opts && typeof opts.selectFraction === 'number') {
-          const frac = Math.min(1, Math.max(0, opts.selectFraction));
-          ta.selectionStart = ta.selectionEnd = Math.floor(frac * ta.value.length);
-          grabSelectBlock(ta);
-          ta.focus();
-        }
       } catch (err) {
         if (gen !== grabGen) return;
         ta.value = err.message || String(err);
@@ -2928,7 +2913,6 @@
         const el = document.getElementById(id);
         if (el) el.addEventListener('click', fn);
       };
-      on('grab-more', () => openGrab(GRAB_SCROLLBACK));
       // One-tap copy of the selection, or the whole capture when nothing is
       // selected — so a prompt taller/wider than the screen is grabbable without
       // dragging a selection across off-screen text.
