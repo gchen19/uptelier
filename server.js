@@ -78,6 +78,13 @@ const fbDenyConfig = filebrowser.buildDenyConfig(FILEBROWSER_DENY);
 // the terminal's directory only.
 const FILEBROWSER_WORKTREES = (process.env.FILEBROWSER_WORKTREES || '1') !== '0';
 
+// Debug mode. Off by default; staging turns it on via HEARTHBAY_DEBUG=1 in .env.
+// Surfaced to the client through /api/hostname so debug-only UI (e.g. the
+// terminal-open timing overlay) stays dormant in production. The client can also
+// opt in per-device via ?debug=1 or localStorage, so this is the default, not a
+// hard gate.
+const DEBUG = (process.env.HEARTHBAY_DEBUG || '0') !== '0';
+
 // Push notifications. Disabled by default so a fresh checkout doesn't
 // silently start signing and sending pushes until the operator opts in.
 // Toggle via PUSH_ENABLED=1 in .env once VAPID + subscriptions are tested.
@@ -433,7 +440,7 @@ app.get('/api/hostname', (req, res) => {
   // defaultSession is the first monitored session. The client falls back to it
   // for the "+" button when no window exists yet to infer a target from —
   // otherwise a cold-start instance (e.g. staging) has nothing to seed from.
-  res.json({ hostname: os.hostname(), defaultSession: SESSIONS[0] });
+  res.json({ hostname: os.hostname(), defaultSession: SESSIONS[0], debug: DEBUG });
 });
 
 // Serve ttyd's extracted client bundle, content-addressed + immutable. Populated
