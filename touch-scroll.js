@@ -19,6 +19,22 @@
         open: open,
         height: Math.max(0, gap),
       }, '*');
+      // Debug-only raw echo of this iframe's own visualViewport numbers, so the
+      // parent HUD can compare the iframe's gap math against its own for the
+      // same physical keyboard (soft-keyboard-debug.md, Fixture 2). Gated by
+      // the server-injected debug flag; the parent ignores it without the HUD.
+      if (window.__hbDebug) {
+        var ae = document.activeElement;
+        window.parent.postMessage({
+          type: 'hearthbay:kbdebug',
+          gap: Math.round(gap),
+          innerH: window.innerHeight,
+          vvH: Math.round(vv.height),
+          offTop: Math.round(vv.offsetTop),
+          active: ae ? (ae.tagName.toLowerCase() +
+            (ae.className ? '.' + String(ae.className).split(' ')[0] : '')) : 'none',
+        }, '*');
+      }
     } catch (_) {}
   }
   vv.addEventListener('resize', send);

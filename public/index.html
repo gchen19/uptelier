@@ -1442,7 +1442,7 @@
           document.querySelector('#list-view .header h1').textContent = data.hostname;
         }
         if (data.defaultSession) serverDefaultSession = data.defaultSession;
-        if (data.debug) debugEnabled = true; // server default (staging .env)
+        if (data.debug) { debugEnabled = true; mountKeybarHud(); } // server default (staging .env)
       })
       .catch(() => {});
 
@@ -3010,6 +3010,46 @@
     // vv catching up at session start — once vv has spoken, it's authoritative
     // and the floor only causes the keybar to float above the keyboard.
     let hasObservedRealKbSignal = false;
+    // Last hearthbay:kb state the iframe reported about its OWN visualViewport.
+    // The iframe's vv is the reliable iOS signal when the parent's stays quiet
+    // (focus inside the iframe), so we consult it before collapsing the keybar.
+    let iframeLastKb = { open: false, at: 0 };
+    // Timestamp of the last keystroke, to tell a keyboard *slide-in* (a close
+    // report arriving right after a keystroke, while the kb is rising) from a
+    // real *dismiss* (no recent keystroke). Only the former should be suppressed.
+    let lastKeydownAt = 0;
+
+    // True only when the keyboard is *provably* gone: the parent vv sees no gap
+    // AND the iframe (if it spoke recently) agrees it's closed. Used to override
+    // the two "leave it pinned" guards (fallback suppression + iframeReporting
+    // latch) that otherwise strand the keybar over a phantom keyboard on iOS —
+    // without reintroducing the desync those guards exist to prevent, because a
+    // genuinely-open keyboard makes the iframe report open and this returns false.
+    function kbProvablyClosed() {
+      const vv = window.visualViewport;
+      const parentGap = vv ? (window.innerHeight - vv.height - vv.offsetTop) : 0;
+      if (parentGap > 100) return false;          // parent vv still sees a keyboard
+      const ifrAge = performance.now() - iframeLastKb.at;
+      if (ifrAge < 2500 && iframeLastKb.open) return false; // iframe still sees one
+      return true;
+    }
+
+    // While a provisional floor is pinned, poll until the keyboard is provably
+    // gone, then collapse. One-shot/keystroke-armed timers miss the common case
+    // where the keyboard is dismissed seconds AFTER the last keystroke (no vv
+    // event, no focusout) — this catches the close whenever it actually happens.
+    // Self-stops as soon as the fallback is cleared by any path.
+    let kbFallbackWatch = null;
+    function armFallbackWatch() {
+      if (kbFallbackWatch) return;
+      kbFallbackWatch = setInterval(() => {
+        if (!keybar.dataset.kbFallback) { clearInterval(kbFallbackWatch); kbFallbackWatch = null; return; }
+        if (manualPinHeight === 0 && kbProvablyClosed()) {
+          clearProvisionalKbOpen();
+          clearInterval(kbFallbackWatch); kbFallbackWatch = null;
+        }
+      }, 600);
+    }
 
     function scheduleScrollHint() {
       // After kb-state changes, the terminal-wrapper height adjusts and
@@ -3044,7 +3084,11 @@
         // wrapper has shrunk so far the iframe no longer overlaps the
         // keyboard region (which then makes it report open:false and pin
         // the fallback floor forever).
-        if (iframeReporting && !kbOpen) return;
+        // Defer to the iframe's report while it's authoritative — UNLESS the
+        // keyboard is provably gone (parent + iframe agree closed), in which
+        // case the latch was stranding the keybar over empty space (the 310px
+        // "stuck after dismiss" case). Then fall through and collapse.
+        if (iframeReporting && !kbOpen && !kbProvablyClosed()) return;
         const effective = Math.max(Math.max(0, gap), manualPinHeight);
         keybar.style.setProperty('--kb-bottom', effective + 'px');
         delete keybar.dataset.kbFallback; // real signal supersedes fallback
@@ -3101,12 +3145,14 @@
       }
       if (keybar.classList.contains('kb-open')
           && parseFloat(getComputedStyle(keybar).getPropertyValue('--kb-bottom') || '0') >= KB_FALLBACK_HEIGHT) {
+        if (keybar.dataset.kbFallback) armFallbackWatch(); // keep watching it
         return; // already pinned at least as high as the floor
       }
       const effective = Math.max(KB_FALLBACK_HEIGHT, manualPinHeight);
       keybar.style.setProperty('--kb-bottom', effective + 'px');
       keybar.classList.add('kb-open', 'expanded');
       keybar.dataset.kbFallback = kind || 'tap';
+      armFallbackWatch();
       scheduleScrollHint();
     }
 
@@ -3127,6 +3173,11 @@
       if (e.origin && e.origin !== window.location.origin) return;
       const data = e.data;
       if (!data) return;
+
+      // Debug HUD (soft-keyboard-debug.md, Fixture 1): mirror every kb-relevant
+      // postMessage into the HUD's event log. No-op unless the HUD is mounted.
+      if (window.__kbNote && typeof data.type === 'string' && data.type.startsWith('hearthbay:'))
+        window.__kbNote(data.type.replace('hearthbay:', '') + (('open' in data) ? `(${data.open ? 'O' : 'x'}${Math.round(data.height || 0)})` : ''));
 
       // The injected terminal-theme.js signals once ttyd's xterm exists; reply
       // with the current palette so the terminal paints in the active theme.
@@ -3149,7 +3200,19 @@
       if (data.type === 'hearthbay:blur') {
         clearTimeout(focusoutClearTimer);
         focusoutClearTimer = setTimeout(() => {
-          if (keybar.dataset.kbFallback) clearProvisionalKbOpen();
+          if (keybar.dataset.kbFallback) {
+            clearProvisionalKbOpen();
+          } else if (manualPinHeight === 0
+                     && keybar.classList.contains('kb-open')
+                     && kbProvablyClosed()) {
+            // Focus left the editable element (keyboard dismissing) but a real
+            // measured height was latched and no collapse arrived — the
+            // iframeReporting latch / a quiet parent vv stranded it. Collapse
+            // now. (the 310px "stuck after tapping outside" case.)
+            keybar.style.setProperty('--kb-bottom', '0px');
+            keybar.classList.remove('kb-open');
+            if (!userPinned) keybar.classList.remove('expanded');
+          }
         }, 100);
         return;
       }
@@ -3162,12 +3225,32 @@
       // Also re-issue the scroll-to-bottom hint so the prompt stays in
       // view as xterm reflows during the keyboard slide-in animation.
       if (data.type === 'hearthbay:keydown') {
+        // triggerProvisionalKbOpen arms the recurring fallback watchdog, which
+        // collapses the 400px floor once the keyboard is provably gone — even
+        // when it's dismissed long after the last keystroke (no vv event, no
+        // focusout), which a one-shot keystroke-armed timer would miss.
+        lastKeydownAt = performance.now();
         triggerProvisionalKbOpen('keydown');
         scheduleScrollHint();
         return;
       }
 
+      // Debug-only raw echo of the iframe's own visualViewport numbers
+      // (soft-keyboard-debug.md, Fixture 2). Stashed for the HUD so we can
+      // compare the iframe's gap math against the parent's for the same
+      // physical keyboard. MUST sit before the hearthbay:kb return below.
+      if (data.type === 'hearthbay:kbdebug') {
+        window.__kbIframe = {
+          gap: data.gap, innerH: data.innerH, vvH: data.vvH,
+          active: data.active, at: performance.now(),
+        };
+        return;
+      }
+
       if (data.type !== 'hearthbay:kb') return;
+      // Record the iframe's own view of its keyboard (consulted by
+      // kbProvablyClosed before we override a "leave pinned" guard).
+      iframeLastKb = { open: !!data.open, at: performance.now() };
       // Iframe vv is the source of truth for the next 2s. Other signals defer.
       iframeReporting = true;
       clearTimeout(iframeReportingTimer);
@@ -3175,13 +3258,15 @@
 
       clearTimeout(kbFallbackTimer);
 
-      // If we're in a fallback (parent blur or iframe focus) and the vv
-      // says open:false, *suppress the collapse*. This is the bug we're
-      // fixing: vv reports open:false during the first keyboard slide-in
-      // even though the keyboard is genuinely opening. The fallback's
-      // belief that "user is typing → kb is up" is more reliable.
+      // If we're in a fallback and the iframe vv says open:false, suppress the
+      // collapse ONLY during the keyboard slide-in — vv reports open:false for
+      // a few hundred ms while the kb is rising right after a keystroke. But a
+      // close arriving with no recent keystroke is a real dismiss: honor it
+      // immediately (collapse now) instead of stranding the 400px floor until
+      // the watchdog poll catches it ~600ms later (the visible-flash case).
       if (keybar.dataset.kbFallback && !data.open) {
-        return;
+        if (performance.now() - lastKeydownAt < 600) return; // still sliding in
+        // else: real dismiss — fall through and let the collapse logic run.
       }
 
       // Cross-check iframe's "kb closed" against the parent's own vv. The
@@ -3254,6 +3339,137 @@
       }
       sync();
     })();
+
+    // ── Keybar state HUD (debug only) ─────────────────────────────────────────
+    // Live mirror of every signal that positions the keybar, so a desync between
+    // "kb-open is set" and "a keyboard is actually on screen" is visible
+    // on-device. Gated by debugEnabled — zero cost in production. The middle
+    // line is the H1 test: under interactive-widget=resizes-content the engine
+    // shrinks window.innerHeight when the keyboard opens (so dH grows and
+    // parentGap stays ~0); under resizes-visual (iOS) innerHeight is constant
+    // and parentGap tracks the keyboard. See soft-keyboard-debug.md.
+    // Hoisted (not an IIFE) and mount-guarded so it can be armed either
+    // synchronously here (?debug=1 / localStorage) OR later from the
+    // /api/hostname callback, which is when the server HEARTHBAY_DEBUG flag
+    // flips debugEnabled on staging — by which point this eval has long passed.
+    function mountKeybarHud() {
+      if (window.__kbHudMounted || !debugEnabled) return;
+      window.__kbHudMounted = true;
+
+      // Latest numbers the iframe reports about ITS OWN viewport (Fixture 2).
+      window.__kbIframe = window.__kbIframe || { gap: null, innerH: null, vvH: null, active: '', at: 0 };
+
+      // Self-calibrating keyboard-closed baseline: the largest innerHeight we've
+      // seen is the no-keyboard layout. innerHeight shrink vs this is the
+      // resizes-content (H1) discriminator — no session hook needed.
+      let baselineInnerH = window.innerHeight;
+
+      // Ring buffer of the last 8 kb-relevant events, newest last.
+      const log = [];
+      function note(tag) {
+        log.push(`${(performance.now() / 1000).toFixed(1)} ${tag}`);
+        while (log.length > 8) log.shift();
+      }
+      window.__kbNote = note; // let the message handler push into the same log
+
+      function shellInfo() {
+        const standalone = window.matchMedia('(display-mode: standalone)').matches
+          || window.navigator.standalone === true;
+        return standalone ? 'PWA' : 'tab';
+      }
+
+      let el;
+      function render() {
+        if (window.innerHeight > baselineInnerH) baselineInnerH = window.innerHeight;
+        if (!el) {
+          el = document.createElement('div');
+          el.id = 'kb-hud';
+          el.style.cssText = [
+            'position:fixed', 'top:0', 'left:0', 'z-index:99999',
+            'font:10px/1.35 ui-monospace,Menlo,monospace', 'white-space:pre',
+            'color:#0f0', 'background:rgba(0,0,0,.82)', 'padding:4px 6px',
+            // pointer-events:auto so a tap on the HUD copies state (Fixture 3).
+            // The hit target is the HUD box only (max-content), not 62vw, so it
+            // doesn't swallow taps across the top-left UI.
+            'pointer-events:auto', 'width:max-content', 'max-width:80vw',
+            'border-bottom-right-radius:6px',
+          ].join(';');
+          el.addEventListener('click', snapshotKbState);
+          document.body.appendChild(el);
+        }
+        const vv = window.visualViewport;
+        const parentGap = vv ? Math.round(window.innerHeight - vv.height - vv.offsetTop) : -1;
+        const dH = baselineInnerH - window.innerHeight; // resizes-content shrink (H1)
+        const kbBottom = Math.round(parseFloat(
+          getComputedStyle(keybar).getPropertyValue('--kb-bottom')) || 0);
+        const inset = Math.round(parseFloat(
+          getComputedStyle(document.documentElement)
+            .getPropertyValue('--terminal-bottom-inset')) || 0);
+        const cls = ['expanded', 'kb-open', 'show-edit', 'show-macros']
+          .filter((c) => keybar.classList.contains(c)).join('.') || '(collapsed)';
+        const ae = document.activeElement;
+        const aeDesc = ae
+          ? `${ae.tagName.toLowerCase()}${ae.className ? '.' + String(ae.className).split(' ')[0] : ''}`
+          : 'none';
+        const ifr = window.__kbIframe;
+        const ifrAge = ifr.at ? Math.round(performance.now() - ifr.at) : '∞';
+
+        el.textContent =
+          `KB ${shellInfo()}  innerH=${window.innerHeight}/${baselineInnerH} dH=${dH} vvH=${vv ? Math.round(vv.height) : '-'} off=${vv ? Math.round(vv.offsetTop) : '-'}\n` +
+          `parentGap=${parentGap}  iframeGap=${ifr.gap == null ? '-' : ifr.gap}(${ifrAge}ms) kbBottom=${kbBottom} inset=${inset}\n` +
+          `class=${cls}  fallback=${keybar.dataset.kbFallback || '-'} ifrReport=${iframeReporting ? 1 : 0} realSig=${hasObservedRealKbSignal ? 1 : 0} pin=${manualPinHeight}\n` +
+          `activeEl=${aeDesc}  sess=${currentSession ?? '-'}\n` +
+          `log: ${log.join(' | ')}`;
+      }
+
+      setInterval(render, 250);
+      const vv = window.visualViewport;
+      if (vv) {
+        vv.addEventListener('resize', () => { note('vv.resize'); render(); });
+        vv.addEventListener('scroll', () => { note('vv.scroll'); render(); });
+      }
+      window.addEventListener('focusin', () => note('p.focusin'));
+      window.addEventListener('focusout', () => note('p.focusout'));
+      render();
+    }
+    mountKeybarHud(); // synchronous path: ?debug=1 / localStorage
+
+    // One-tap state snapshot for bug reports over the tunnel (Fixture 3).
+    // Triggered by a tap on the HUD overlay. Copies the full kb state to the
+    // clipboard (HTTPS only; falls back to console.log on plain http or if the
+    // clipboard write is denied). See soft-keyboard-debug.md.
+    function snapshotKbState() {
+      if (!debugEnabled) return;
+      const vv = window.visualViewport;
+      const snap = {
+        t: new Date().toISOString(),
+        ua: navigator.userAgent,
+        shell: (window.matchMedia('(display-mode: standalone)').matches ? 'PWA' : 'tab'),
+        innerH: window.innerHeight,
+        vv: vv ? { h: Math.round(vv.height), off: Math.round(vv.offsetTop) } : null,
+        parentGap: vv ? Math.round(window.innerHeight - vv.height - vv.offsetTop) : null,
+        iframe: window.__kbIframe || null,
+        kbBottom: getComputedStyle(keybar).getPropertyValue('--kb-bottom').trim(),
+        inset: getComputedStyle(document.documentElement).getPropertyValue('--terminal-bottom-inset').trim(),
+        classes: keybar.className,
+        fallback: keybar.dataset.kbFallback || null,
+        iframeReporting, hasObservedRealKbSignal, manualPinHeight,
+        activeEl: document.activeElement
+          ? document.activeElement.tagName + '.' + (document.activeElement.className || '')
+          : null,
+        session: currentSession,
+      };
+      const text = JSON.stringify(snap, null, 2);
+      if (navigator.clipboard?.writeText) {
+        navigator.clipboard.writeText(text).then(
+          () => showToast('KB state copied', { type: 'info' }),
+          () => { console.log('[kbsnap]', text); showToast('KB state in console', { type: 'info' }); },
+        );
+      } else {
+        console.log('[kbsnap]', text);
+        showToast('KB state in console', { type: 'info' });
+      }
+    }
 
     // Start
     startPolling();
