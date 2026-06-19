@@ -3128,6 +3128,11 @@
       const data = e.data;
       if (!data) return;
 
+      // Debug HUD (soft-keyboard-debug.md, Fixture 1): mirror every kb-relevant
+      // postMessage into the HUD's event log. No-op unless the HUD is mounted.
+      if (window.__kbNote && typeof data.type === 'string' && data.type.startsWith('hearthbay:'))
+        window.__kbNote(data.type.replace('hearthbay:', '') + (('open' in data) ? `(${data.open ? 'O' : 'x'}${Math.round(data.height || 0)})` : ''));
+
       // The injected terminal-theme.js signals once ttyd's xterm exists; reply
       // with the current palette so the terminal paints in the active theme.
       if (data.type === 'hb-term-ready') {
@@ -3164,6 +3169,18 @@
       if (data.type === 'hearthbay:keydown') {
         triggerProvisionalKbOpen('keydown');
         scheduleScrollHint();
+        return;
+      }
+
+      // Debug-only raw echo of the iframe's own visualViewport numbers
+      // (soft-keyboard-debug.md, Fixture 2). Stashed for the HUD so we can
+      // compare the iframe's gap math against the parent's for the same
+      // physical keyboard. MUST sit before the hearthbay:kb return below.
+      if (data.type === 'hearthbay:kbdebug') {
+        window.__kbIframe = {
+          gap: data.gap, innerH: data.innerH, vvH: data.vvH,
+          active: data.active, at: performance.now(),
+        };
         return;
       }
 
@@ -3254,6 +3271,131 @@
       }
       sync();
     })();
+
+    // ── Keybar state HUD (debug only) ─────────────────────────────────────────
+    // Live mirror of every signal that positions the keybar, so a desync between
+    // "kb-open is set" and "a keyboard is actually on screen" is visible
+    // on-device. Gated by debugEnabled — zero cost in production. The middle
+    // line is the H1 test: under interactive-widget=resizes-content the engine
+    // shrinks window.innerHeight when the keyboard opens (so dH grows and
+    // parentGap stays ~0); under resizes-visual (iOS) innerHeight is constant
+    // and parentGap tracks the keyboard. See soft-keyboard-debug.md.
+    (function keybarHud() {
+      if (!debugEnabled) return;
+
+      // Latest numbers the iframe reports about ITS OWN viewport (Fixture 2).
+      window.__kbIframe = window.__kbIframe || { gap: null, innerH: null, vvH: null, active: '', at: 0 };
+
+      // Self-calibrating keyboard-closed baseline: the largest innerHeight we've
+      // seen is the no-keyboard layout. innerHeight shrink vs this is the
+      // resizes-content (H1) discriminator — no session hook needed.
+      let baselineInnerH = window.innerHeight;
+
+      // Ring buffer of the last 8 kb-relevant events, newest last.
+      const log = [];
+      function note(tag) {
+        log.push(`${(performance.now() / 1000).toFixed(1)} ${tag}`);
+        while (log.length > 8) log.shift();
+      }
+      window.__kbNote = note; // let the message handler push into the same log
+
+      function shellInfo() {
+        const standalone = window.matchMedia('(display-mode: standalone)').matches
+          || window.navigator.standalone === true;
+        return standalone ? 'PWA' : 'tab';
+      }
+
+      let el;
+      function render() {
+        if (window.innerHeight > baselineInnerH) baselineInnerH = window.innerHeight;
+        if (!el) {
+          el = document.createElement('div');
+          el.id = 'kb-hud';
+          el.style.cssText = [
+            'position:fixed', 'top:0', 'left:0', 'z-index:99999',
+            'font:10px/1.35 ui-monospace,Menlo,monospace', 'white-space:pre',
+            'color:#0f0', 'background:rgba(0,0,0,.82)', 'padding:4px 6px',
+            // pointer-events:auto so a tap on the HUD copies state (Fixture 3).
+            // The hit target is the HUD box only (max-content), not 62vw, so it
+            // doesn't swallow taps across the top-left UI.
+            'pointer-events:auto', 'width:max-content', 'max-width:80vw',
+            'border-bottom-right-radius:6px',
+          ].join(';');
+          el.addEventListener('click', snapshotKbState);
+          document.body.appendChild(el);
+        }
+        const vv = window.visualViewport;
+        const parentGap = vv ? Math.round(window.innerHeight - vv.height - vv.offsetTop) : -1;
+        const dH = baselineInnerH - window.innerHeight; // resizes-content shrink (H1)
+        const kbBottom = Math.round(parseFloat(
+          getComputedStyle(keybar).getPropertyValue('--kb-bottom')) || 0);
+        const inset = Math.round(parseFloat(
+          getComputedStyle(document.documentElement)
+            .getPropertyValue('--terminal-bottom-inset')) || 0);
+        const cls = ['expanded', 'kb-open', 'show-edit', 'show-macros']
+          .filter((c) => keybar.classList.contains(c)).join('.') || '(collapsed)';
+        const ae = document.activeElement;
+        const aeDesc = ae
+          ? `${ae.tagName.toLowerCase()}${ae.className ? '.' + String(ae.className).split(' ')[0] : ''}`
+          : 'none';
+        const ifr = window.__kbIframe;
+        const ifrAge = ifr.at ? Math.round(performance.now() - ifr.at) : '∞';
+
+        el.textContent =
+          `KB ${shellInfo()}  innerH=${window.innerHeight}/${baselineInnerH} dH=${dH} vvH=${vv ? Math.round(vv.height) : '-'} off=${vv ? Math.round(vv.offsetTop) : '-'}\n` +
+          `parentGap=${parentGap}  iframeGap=${ifr.gap == null ? '-' : ifr.gap}(${ifrAge}ms) kbBottom=${kbBottom} inset=${inset}\n` +
+          `class=${cls}  fallback=${keybar.dataset.kbFallback || '-'} ifrReport=${iframeReporting ? 1 : 0} realSig=${hasObservedRealKbSignal ? 1 : 0} pin=${manualPinHeight}\n` +
+          `activeEl=${aeDesc}  sess=${currentSession ?? '-'}\n` +
+          `log: ${log.join(' | ')}`;
+      }
+
+      setInterval(render, 250);
+      const vv = window.visualViewport;
+      if (vv) {
+        vv.addEventListener('resize', () => { note('vv.resize'); render(); });
+        vv.addEventListener('scroll', () => { note('vv.scroll'); render(); });
+      }
+      window.addEventListener('focusin', () => note('p.focusin'));
+      window.addEventListener('focusout', () => note('p.focusout'));
+      render();
+    })();
+
+    // One-tap state snapshot for bug reports over the tunnel (Fixture 3).
+    // Triggered by a tap on the HUD overlay. Copies the full kb state to the
+    // clipboard (HTTPS only; falls back to console.log on plain http or if the
+    // clipboard write is denied). See soft-keyboard-debug.md.
+    function snapshotKbState() {
+      if (!debugEnabled) return;
+      const vv = window.visualViewport;
+      const snap = {
+        t: new Date().toISOString(),
+        ua: navigator.userAgent,
+        shell: (window.matchMedia('(display-mode: standalone)').matches ? 'PWA' : 'tab'),
+        innerH: window.innerHeight,
+        vv: vv ? { h: Math.round(vv.height), off: Math.round(vv.offsetTop) } : null,
+        parentGap: vv ? Math.round(window.innerHeight - vv.height - vv.offsetTop) : null,
+        iframe: window.__kbIframe || null,
+        kbBottom: getComputedStyle(keybar).getPropertyValue('--kb-bottom').trim(),
+        inset: getComputedStyle(document.documentElement).getPropertyValue('--terminal-bottom-inset').trim(),
+        classes: keybar.className,
+        fallback: keybar.dataset.kbFallback || null,
+        iframeReporting, hasObservedRealKbSignal, manualPinHeight,
+        activeEl: document.activeElement
+          ? document.activeElement.tagName + '.' + (document.activeElement.className || '')
+          : null,
+        session: currentSession,
+      };
+      const text = JSON.stringify(snap, null, 2);
+      if (navigator.clipboard?.writeText) {
+        navigator.clipboard.writeText(text).then(
+          () => showToast('KB state copied', { type: 'info' }),
+          () => { console.log('[kbsnap]', text); showToast('KB state in console', { type: 'info' }); },
+        );
+      } else {
+        console.log('[kbsnap]', text);
+        showToast('KB state in console', { type: 'info' });
+      }
+    }
 
     // Start
     startPolling();

@@ -1,6 +1,6 @@
 # Soft Keyboard / Keybar Desync — Diagnosis & Debug Fixtures
 
-**Status:** investigation scoping doc
+**Status:** investigation — debug fixtures (§4) landed and gated; awaiting on-device data via §7
 **Area:** mobile soft-keyboard tracking (`public/index.html`, `touch-scroll.js`, `public/style.css`, `server.js`)
 **Symptom:** On a phone, opening a session sometimes leaves a large blank rectangle where the soft keyboard should be — the OS keyboard never paints, and/or the keybar is not moved to sit on top of it. State is "finicky": the same tap sequence works sometimes and not others, and it differs across browsers / PWA-vs-tab.
 
@@ -66,7 +66,9 @@ Every failure in this doc is a **violation of that invariant**: either `kb-open`
 
 Each hypothesis lists how to **confirm or rule it out** with the §4 fixtures.
 
-### H1 — `interactive-widget` mismatch between parent and iframe  ⭐ prime suspect
+### H1 — `interactive-widget` / `resizes-content` blinds the gap math  ⭐ prime suspect **on Chromium only**
+> **Engine caveat (read first).** This mechanism fires **only on engines that honor `interactive-widget`** — i.e. Chromium (Android Chrome, in-app Chrome webviews). **iOS Safari ignores the property entirely** and behaves `resizes-visual`-style (layout viewport stays full height, visual viewport shrinks), so on iOS the gap math is correct by construction and H1 does **not** apply. Screenshots **A (PWA)** and **B (Safari tab)** are WebKit/iOS, so H1 is *unlikely* to be their cause — look to H2–H5 there. H1 is the prime suspect specifically for **C (the third/Chromium browser)** and any Android shell. Confirm the engine from the HUD `shell`/UA line before trusting this row.
+
 `public/index.html` line 5 declares:
 ```html
 <meta name="viewport" content="... viewport-fit=cover, interactive-widget=resizes-content">
@@ -80,10 +82,12 @@ vp.content = 'width=device-width, initial-scale=1, maximum-scale=1, user-scalabl
 Why this matters: all the gap math (`window.innerHeight - vv.height - vv.offsetTop`) is written for **`resizes-visual`** semantics — layout viewport stays full height, visual viewport shrinks, so the difference *is* the keyboard height. Under **`resizes-content`**, the browser shrinks the layout viewport (and `window.innerHeight`) to fit above the keyboard, so `innerHeight - vv.height ≈ 0` and **`kbOpen = gap > 100` is never true** — the keyboard is never "detected," the keybar is never pinned, and the freshly-shrunk page leaves a blank band (shape B/C).
 
 Two extra wrinkles:
-- **Viewport metas inside iframes are ignored by browsers** — only the top-level document's viewport governs the visual viewport. So `touch-scroll.js` setting the iframe meta is effectively a no-op for *sizing*, but the **parent's** `resizes-content` still governs both. The net effect is: the parent and the iframe's `visualViewport` objects can report **different gap numbers for the same physical keyboard**, which is exactly the cross-check confusion in the `hearthbay:kb` handler ("iframe says closed, parent says open" and vice-versa).
+- **Viewport metas inside iframes are ignored by browsers** — only the top-level document's viewport governs the visual viewport. So `touch-scroll.js` setting the iframe meta is effectively a no-op for *sizing*, and the **parent's** `resizes-content` governs both documents. **Caution:** this cuts *against* the `parentGap` vs `iframeGap` divergence test — if both documents are driven by the same parent viewport semantics, both gaps tend to move *together*, so the divergence may **not** appear even when H1 is the true cause. Treat a divergence as corroboration, not proof; the reliable discriminator is the `innerH`-shrink test below.
 - `resizes-content` + a `position:fixed; height:100%` body (set by `touch-scroll.js`) can produce the "pinned but blank" look (shape A): the fixed body doesn't reflow, so the keyboard's reserved band shows through as dead space.
 
-**Confirm:** HUD shows `iframe-mode` ≠ `parent-mode`, or `parentGap ≈ 0` while a keyboard is clearly visible, or `parentGap` and `iframeGap` disagree by >100 for the same moment.
+**Confirm (primary, engine-honest test):** under `resizes-content` the engine shrinks `window.innerHeight` itself when the keyboard opens. The HUD's middle-of-top-line `dH=` field is `baselineInnerH − innerHeight` (baseline = the largest `innerHeight` seen, i.e. keyboard-closed). **`dH` jumping to ≈ keyboard height (>150) while `parentGap` stays ≈ 0** *is* H1 — the layout shrank instead of the visual viewport, so the gap math is blind. On iOS (`resizes-visual`) `dH` stays ≈ 0 and `parentGap` tracks the keyboard instead.
+
+**Confirm (corroborating):** `parentGap ≈ 0` while a keyboard is clearly visible; optionally `parentGap` and `iframeGap` disagree for the same moment (weak signal — see the wrinkle above).
 
 ### H2 — Keyboard never opens because focus isn't in the xterm helper textarea
 iOS only raises the soft keyboard for a focused editable element **as a direct result of a user gesture**. The xterm input sink is `.xterm-helper-textarea`. Re-entering a session, tapping a keybar button, returning from background, or a re-render can leave focus on `document.body` (or the button). Then: no keystrokes → the *only* thing that could pin the bar is a stale fallback (→ shape A), and the keyboard simply isn't there.
@@ -91,7 +95,7 @@ iOS only raises the soft keyboard for a focused editable element **as a direct r
 **Confirm:** HUD `activeEl` is **not** `textarea.xterm-helper-textarea` at the moment the bar is wrong; tapping into the terminal body (not a button) fixes it.
 
 ### H3 — Sticky / stale provisional fallback (`kbFallback` never cleared)
-`triggerProvisionalKbOpen` pins at 400px and sets `keybar.dataset.kbFallback`. It's only cleared by `clearProvisionalKbOpen()` on an iframe `hearthbay:blur` (focusout) with a 100ms grace — **and** only if `manualPinHeight===0`. If the focusout message never arrives (iframe focus model differs per engine), or a manual pin is set, the 400px band sticks with no keyboard underneath it → shape A. This is the same class of bug as the *removed* `window.blur` fallback noted in the code comments.
+`triggerProvisionalKbOpen` pins at 400px and sets `keybar.dataset.kbFallback`. The cleanup path is: an iframe `hearthbay:blur` (focusout) schedules `clearProvisionalKbOpen()` after a 100ms grace; `clearProvisionalKbOpen` then **only actually collapses the bar when `manualPinHeight === 0`** (index.html:3113 — the guard is the manual pin, *not* `hasObservedRealKbSignal`, which despite the comments gates only the 400px floor inside `triggerProvisionalKbOpen`, never the clear). Two ways it sticks → shape A: (a) the `hearthbay:blur` message never arrives (iframe focus model differs per engine), so the timer never fires; or (b) it fires but `manualPinHeight > 0`, so the clear is a no-op. Note case (b) makes H3 and **H4 the same failure** — a non-zero pin both forces the open state *and* blocks the fallback clear; if `pin > 0`, diagnose as H4. This is the same class of bug as the *removed* `window.blur` fallback noted in the code comments.
 
 **Confirm:** HUD shows `kbFallback = keydown|tap|focus` persisting for seconds with `parentGap ≈ 0` and no keystrokes; `lastMsg` is old.
 
@@ -114,34 +118,36 @@ The three screenshots are three shells (in-app/PWA, Safari tab, a third browser)
 
 ## 4. Debug fixtures
 
-Three drop-in fixtures. All are **gated behind the existing `debugEnabled` flag** (`?debug=1`, `localStorage 'hearthbay:debug'='1'`, or `HEARTHBAY_DEBUG=1` on the server), so they cost nothing in production — same pattern as the terminal-open profiler.
+Three fixtures, **now wired into the code** (not paste-in proposals). All are gated so they cost nothing in production — same pattern as the terminal-open profiler. The code blocks below document what was added; the §5 matrix and §7 protocol are what you run.
 
-> **Enable on a phone:** open the dashboard with `?debug=1` appended to the URL, or run `localStorage.setItem('hearthbay:debug','1')` once in a desktop devtools session against the same origin, or set `HEARTHBAY_DEBUG=1` on staging. The keybar HUD then appears top-left; the profiler overlay you already use stays top-right.
+**Gating — note the asymmetry:**
+- **Fixtures 1 & 3 (parent HUD + snapshot)** are gated by the parent's `debugEnabled` flag — enabled by `?debug=1`, `localStorage 'hearthbay:debug'='1'`, **or** `HEARTHBAY_DEBUG=1` on the server.
+- **Fixture 2 (iframe viewport echo)** runs inside the ttyd iframe, which has no `debugEnabled`. It is gated by `window.__hbDebug`, a flag `server.js` injects ahead of `touch-scroll.js` from the server-side `DEBUG` (`HEARTHBAY_DEBUG`). **Consequence:** `?debug=1`/localStorage light up the HUD but leave `iframeGap=-` (no echo). To get the `iframeGap` line you must set **`HEARTHBAY_DEBUG=1` on the server** — which is the staging path anyway. The HUD works fine without it; the primary H1 test (`dH`) doesn't need the iframe echo at all.
+
+> **Enable on a phone:** for the full HUD including `iframeGap`, set `HEARTHBAY_DEBUG=1` on staging (see the deploy-staging skill) and open the dashboard there. For a quick HUD-only check against any origin, append `?debug=1` to the URL or run `localStorage.setItem('hearthbay:debug','1')` once in a desktop devtools session against the same origin. The keybar HUD appears top-left; the profiler overlay you already use stays top-right.
 
 ### Fixture 1 — Keybar state HUD (parent)
 
-A 4-line live overlay that prints every variable that decides keybar position, sampled on a 4 Hz timer **and** on every relevant event. This is the single most useful artifact: it shows the invariant breaking in real time.
+A 5-line live overlay that prints every variable that decides keybar position, sampled on a 4 Hz timer **and** on every relevant event. This is the single most useful artifact: it shows the invariant breaking in real time.
 
-Paste near the bottom of the inline `<script>` in `public/index.html`, **after** `setupTerminalInset()` runs (it references `keybar`, `manualPinHeight`, `iframeReporting`, `hasObservedRealKbSignal`, `currentSession`, all already in scope):
+**As built:** added to the inline `<script>` in `public/index.html`, immediately after the `setupTerminalInset()` IIFE and before `// Start` (it references `keybar`, `manualPinHeight`, `iframeReporting`, `hasObservedRealKbSignal`, `currentSession`, all in scope there). Two differences from the original sketch:
+- Adds a self-calibrating `baselineInnerH` (running max of `window.innerHeight`) and a **`dH=` field** on the top line — the `resizes-content` discriminator (§3 H1). No session hook needed; the baseline calibrates from the keyboard-closed layout automatically.
+- The overlay is `pointer-events:auto` and sized `width:max-content` (not `62vw`) so a tap on the HUD box copies state (Fixture 3) without swallowing taps across the rest of the top-left UI.
 
 ```js
-// ── Keybar state HUD (debug only) ───────────────────────────────────────────
-// Live mirror of every signal that positions the keybar, so a desync between
-// "kb-open is set" and "a keyboard is actually on screen" is visible on-device.
-// Gated by debugEnabled — zero cost in production. See soft-keyboard-debug.md.
 (function keybarHud() {
   if (!debugEnabled) return;
-
-  // Latest numbers the iframe reports about ITS OWN viewport (Fixture 2).
   window.__kbIframe = window.__kbIframe || { gap: null, innerH: null, vvH: null, active: '', at: 0 };
 
-  // Ring buffer of the last 8 kb-relevant events, newest last.
+  // Self-calibrating keyboard-closed baseline: largest innerHeight seen.
+  let baselineInnerH = window.innerHeight;
+
   const log = [];
   function note(tag) {
     log.push(`${(performance.now() / 1000).toFixed(1)} ${tag}`);
     while (log.length > 8) log.shift();
   }
-  window.__kbNote = note; // let the message handler push into the same log
+  window.__kbNote = note;
 
   function shellInfo() {
     const standalone = window.matchMedia('(display-mode: standalone)').matches
@@ -151,6 +157,7 @@ Paste near the bottom of the inline `<script>` in `public/index.html`, **after**
 
   let el;
   function render() {
+    if (window.innerHeight > baselineInnerH) baselineInnerH = window.innerHeight;
     if (!el) {
       el = document.createElement('div');
       el.id = 'kb-hud';
@@ -158,12 +165,15 @@ Paste near the bottom of the inline `<script>` in `public/index.html`, **after**
         'position:fixed', 'top:0', 'left:0', 'z-index:99999',
         'font:10px/1.35 ui-monospace,Menlo,monospace', 'white-space:pre',
         'color:#0f0', 'background:rgba(0,0,0,.82)', 'padding:4px 6px',
-        'pointer-events:none', 'max-width:62vw', 'border-bottom-right-radius:6px',
+        'pointer-events:auto', 'width:max-content', 'max-width:80vw',
+        'border-bottom-right-radius:6px',
       ].join(';');
+      el.addEventListener('click', snapshotKbState);
       document.body.appendChild(el);
     }
     const vv = window.visualViewport;
     const parentGap = vv ? Math.round(window.innerHeight - vv.height - vv.offsetTop) : -1;
+    const dH = baselineInnerH - window.innerHeight; // resizes-content shrink (H1)
     const kbBottom = Math.round(parseFloat(
       getComputedStyle(keybar).getPropertyValue('--kb-bottom')) || 0);
     const inset = Math.round(parseFloat(
@@ -179,7 +189,7 @@ Paste near the bottom of the inline `<script>` in `public/index.html`, **after**
     const ifrAge = ifr.at ? Math.round(performance.now() - ifr.at) : '∞';
 
     el.textContent =
-      `KB ${shellInfo()}  innerH=${window.innerHeight} vvH=${vv ? Math.round(vv.height) : '-'} off=${vv ? Math.round(vv.offsetTop) : '-'}\n` +
+      `KB ${shellInfo()}  innerH=${window.innerHeight}/${baselineInnerH} dH=${dH} vvH=${vv ? Math.round(vv.height) : '-'} off=${vv ? Math.round(vv.offsetTop) : '-'}\n` +
       `parentGap=${parentGap}  iframeGap=${ifr.gap == null ? '-' : ifr.gap}(${ifrAge}ms) kbBottom=${kbBottom} inset=${inset}\n` +
       `class=${cls}  fallback=${keybar.dataset.kbFallback || '-'} ifrReport=${iframeReporting ? 1 : 0} realSig=${hasObservedRealKbSignal ? 1 : 0} pin=${manualPinHeight}\n` +
       `activeEl=${aeDesc}  sess=${currentSession ?? '-'}\n` +
@@ -196,7 +206,7 @@ Paste near the bottom of the inline `<script>` in `public/index.html`, **after**
 })();
 ```
 
-To make the **event log** capture the postMessage signals too, add one line at the top of the existing `window.addEventListener('message', (e) => { ... })` handler in `index.html`, right after `const data = e.data; if (!data) return;`:
+The **event log** also captures postMessage signals, via one line at the top of the `message` handler in `index.html`, right after `const data = e.data; if (!data) return;`:
 
 ```js
   if (window.__kbNote && typeof data.type === 'string' && data.type.startsWith('hearthbay:'))
@@ -205,36 +215,28 @@ To make the **event log** capture the postMessage signals too, add one line at t
 
 ### Fixture 2 — Iframe viewport echo (ttyd side)
 
-The parent can't see the iframe's `visualViewport` numbers — only the boolean-ish `hearthbay:kb` summary. To compare the two engines' views of the *same* keyboard (the crux of **H1** and **H5**), have the iframe echo its raw numbers + its own `activeElement`.
+The parent can't see the iframe's `visualViewport` numbers — only the boolean-ish `hearthbay:kb` summary. To compare the two documents' views of the *same* keyboard (corroborates **H1** and **H5**), the iframe echoes its raw numbers + its own `activeElement`.
 
-Add to `touch-scroll.js`, inside the existing `reportKbState()` IIFE, replacing its `send()` body (or alongside it):
+**As built — gating:** `touch-scroll.js` has no `debugEnabled`, so the echo is gated by `window.__hbDebug`, which `server.js` injects ahead of the script from the server-side `DEBUG` (`HEARTHBAY_DEBUG`). It is therefore only live when **`HEARTHBAY_DEBUG=1` is set on the server** (the staging path) — `?debug=1`/localStorage do *not* turn it on. Added inside `reportKbState()`'s `send()`, after the existing `hearthbay:kb` post:
 
 ```js
-  function send() {
-    var gap = window.innerHeight - vv.height - vv.offsetTop;
-    var open = gap > 100;
+  // server.js: const DEBUG_FLAG_SCRIPT = `<script>window.__hbDebug=${DEBUG...};</script>`
+  //            injected ahead of touch-scroll.js.
+  if (window.__hbDebug) {
     var ae = document.activeElement;
-    try {
-      window.parent.postMessage({
-        type: 'hearthbay:kb',
-        open: open,
-        height: Math.max(0, gap),
-      }, '*');
-      // Debug-only raw echo. Parent ignores it unless the HUD is active.
-      window.parent.postMessage({
-        type: 'hearthbay:kbdebug',
-        gap: Math.round(gap),
-        innerH: window.innerHeight,
-        vvH: Math.round(vv.height),
-        offTop: Math.round(vv.offsetTop),
-        active: ae ? (ae.tagName.toLowerCase() +
-          (ae.className ? '.' + String(ae.className).split(' ')[0] : '')) : 'none',
-      }, '*');
-    } catch (_) {}
+    window.parent.postMessage({
+      type: 'hearthbay:kbdebug',
+      gap: Math.round(gap),
+      innerH: window.innerHeight,
+      vvH: Math.round(vv.height),
+      offTop: Math.round(vv.offsetTop),
+      active: ae ? (ae.tagName.toLowerCase() +
+        (ae.className ? '.' + String(ae.className).split(' ')[0] : '')) : 'none',
+    }, '*');
   }
 ```
 
-Then in `index.html`'s `message` handler, add a branch (near the other `data.type` checks) to stash it for the HUD:
+The stash branch in `index.html`'s `message` handler **must sit before the `if (data.type !== 'hearthbay:kb') return;` line** (it's placed right after the `hearthbay:keydown` block) or it's dead code:
 
 ```js
   if (data.type === 'hearthbay:kbdebug') {
@@ -246,13 +248,13 @@ Then in `index.html`'s `message` handler, add a branch (near the other `data.typ
   }
 ```
 
-Now the HUD's `iframeGap=` vs `parentGap=` line is the **direct H1 test**: if they diverge for the same physical keyboard, the two documents disagree about viewport semantics.
+The HUD's `iframeGap=` vs `parentGap=` line is **corroborating only** for H1, not the decisive test — both documents are governed by the parent's viewport semantics, so the gaps often agree even when H1 holds (§3 wrinkle). The decisive test is the `dH` field from Fixture 1.
 
 ### Fixture 3 — One-tap state snapshot (for bug reports over the tunnel)
 
 Typing numbers off a phone screen is error-prone. This copies the full HUD state to the clipboard so a failure can be pasted into an issue verbatim.
 
-> **Don't** reuse the keybar `×` long-press — it already opens the settings drawer (`openSettingsDrawer()` at `LONG_PRESS_MS`). Instead, make the **HUD overlay itself** the trigger: in Fixture 1 change `'pointer-events:none'` to `'pointer-events:auto'` and add `el.addEventListener('click', snapshotKbState)` after the element is created. Tapping the HUD then copies state; nothing else changes.
+**As built:** the trigger is a **tap on the HUD overlay** (Fixture 1 wires `el.addEventListener('click', snapshotKbState)`) — *not* the keybar `×` long-press, which already opens the settings drawer (`openSettingsDrawer()` at `LONG_PRESS_MS`). The clipboard API requires a **secure context (HTTPS)**; on plain `http` `navigator.clipboard` is `undefined`, so the snapshot falls back to `console.log('[kbsnap]', …)` and a "KB state in console" toast. Staging is HTTPS, so the clipboard path works there.
 
 ```js
 // In index.html, debug-only. Called from a tap on the HUD overlay (Fixture 1).
@@ -278,10 +280,15 @@ function snapshotKbState() {
     session: currentSession,
   };
   const text = JSON.stringify(snap, null, 2);
-  navigator.clipboard?.writeText(text).then(
-    () => showToast('KB state copied', { type: 'info' }),
-    () => console.log('[kbsnap]', text),
-  );
+  if (navigator.clipboard?.writeText) {
+    navigator.clipboard.writeText(text).then(
+      () => showToast('KB state copied', { type: 'info' }),
+      () => { console.log('[kbsnap]', text); showToast('KB state in console', { type: 'info' }); },
+    );
+  } else {
+    console.log('[kbsnap]', text);
+    showToast('KB state in console', { type: 'info' });
+  }
 }
 ```
 
@@ -291,18 +298,19 @@ function snapshotKbState() {
 
 Reproduce the bug, glance at the HUD (or copy a snapshot), and match the row. "keyboard?" = is an OS keyboard physically visible on screen.
 
-| keyboard? | parentGap | iframeGap | fallback | pin | activeEl | realSig | ⇒ Root cause |
-|:--------:|:---------:|:---------:|:--------:|:---:|----------|:------:|--------------|
-| **no** | ~0 | ~0 | `keydown`/`tap` | 0 | not textarea | 0/1 | **H3** sticky fallback — bar pinned at 400 with no kb. Fix: tighten `clearProvisionalKbOpen`. |
-| **no** | ~0 | ~0 | `-` | **>0** | anything | — | **H4** manual pin floor. Fix: surface/auto-clear the per-session pin. |
-| **yes** | **~0** | **>150** | any | 0 | textarea | 0 | **H1** `resizes-content` on parent — parent vv blind to kb; only iframe sees it. Fix: align `interactive-widget`. |
-| **yes** | >150 | ~0 | any | 0 | textarea | 1 | **H1 (mirror)** iframe blind, parent sees it — viewport semantics inverted between docs. |
-| **no** | ~0 | ~0 | `-` | 0 | **body/button** | — | **H2** focus lost — keyboard never raised. Fix: refocus `.xterm-helper-textarea` on session-enter & after key taps. |
-| **no** | ~0 | ~0 | `-` | 0 | textarea | — | **H2** focus OK but no gesture raised kb (iOS needs a *direct* tap in the field). Tap terminal body to confirm. |
-| **stuck-open** | dropped to ~0 | last said open | `-` | 0 | textarea | 1 | **H5** `iframeReporting` latch holding `kb-open` ~2s after dismiss. Fix: shorten latch / honor parent collapse. |
+`fallback` is only ever `-` or `keydown` in the current code (`triggerProvisionalKbOpen` is called from exactly one site, `('keydown')`); there is no `tap`/`focus` kind despite the default argument.
+
+| keyboard? | dH | parentGap | iframeGap | fallback | pin | activeEl | ⇒ Root cause |
+|:--------:|:--:|:---------:|:---------:|:--------:|:---:|----------|--------------|
+| **no** | ~0 | ~0 | ~0 | `keydown` | 0 | not textarea | **H3** sticky fallback — bar pinned at 400 with no kb. Fix: tighten `clearProvisionalKbOpen`. |
+| **no** | ~0 | ~0 | ~0 | `keydown` or `-` | **>0** | anything | **H4** manual pin floor (also blocks the H3 clear). Fix: surface/auto-clear the per-session pin. |
+| **yes** | **>150** | **~0** | any | any | 0 | textarea | **H1** `resizes-content` (Chromium only) — layout shrank, parent vv blind to kb. Fix: align `interactive-widget`. Confirm engine via `shell`/UA. |
+| **no** | ~0 | ~0 | ~0 | `-` | 0 | **body/button** | **H2** focus lost — keyboard never raised. Fix: refocus `.xterm-helper-textarea` on session-enter & after key taps. |
+| **no** | ~0 | ~0 | ~0 | `-` | 0 | textarea | **H2** focus OK but no gesture raised kb (iOS needs a *direct* tap in the field). Tap terminal body to confirm. |
+| **stuck-open** | ~0 | dropped to ~0 | last said open | `-` | 0 | textarea | **H5** `iframeReporting` latch holding `kb-open` ~2s after dismiss. Fix: shorten latch / honor parent collapse. |
 | varies by shell | — | — | — | — | — | — | **H6** — log `shell` and compare; pick the failing shell and re-run the matrix within it. |
 
-The two **bold-cell** H1 rows are the decisive ones: if `parentGap` and `iframeGap` disagree by >150 for one physical keyboard, you have proof of the viewport-semantics mismatch and H1 is confirmed regardless of anything else.
+The decisive H1 cell is **`dH` (bold)**: if `window.innerHeight` itself shrinks (`dH > 150`) while `parentGap` stays ≈ 0 for one physical keyboard, the layout viewport collapsed under `resizes-content` and the gap math is blind — H1 confirmed. Confirm the engine is Chromium first (`shell`/UA); on iOS `dH` should stay ≈ 0. The older `parentGap` vs `iframeGap` divergence is corroboration only, not proof — both gaps are driven by the parent's viewport semantics (§3 wrinkle), so they often move together even when H1 holds.
 
 ---
 
@@ -311,7 +319,7 @@ The two **bold-cell** H1 rows are the decisive ones: if `parentGap` and `iframeG
 Ordered to apply **after** the matrix names a cause. Each is small and reversible.
 
 1. **H1 — unify viewport semantics.** Decide on one model and make both documents agree.
-   - *Option A (recommended):* drop the viewport-meta rewrite from `touch-scroll.js` entirely (iframe metas are ignored anyway), and on the **parent** switch to `interactive-widget=resizes-visual` so the gap math (`innerHeight - vv.height`) is correct by construction. Re-test the keybar-bottom inset in PWA + tab.
+   - *Option A (recommended):* drop the viewport-meta rewrite from `touch-scroll.js` entirely (iframe metas are ignored anyway), and on the **parent** switch to `interactive-widget=resizes-visual` so the gap math (`innerHeight - vv.height`) is correct by construction. This is *consistent with the existing `--terminal-bottom-inset` machinery* — that inset exists precisely to reserve space when the layout viewport does **not** shrink on its own, which is exactly the `resizes-visual` regime — so the move plays to code that's already there rather than against it. Mainly affects Chromium (iOS already behaves this way); re-test the keybar-bottom inset in PWA + tab on both engines.
    - *Option B:* keep `resizes-content` and **rewrite the detection** to not depend on the visual-viewport delta — under `resizes-content` you instead track `window.innerHeight` shrink vs a captured baseline, or use the `env(keyboard-inset-*)` variables. More invasive.
    - Either way, add a regression assert in `scripts/e2e.js` that fakes a keyboard and checks `kb-open` ⇔ pinned.
 
@@ -343,5 +351,5 @@ To gather a clean dataset rather than chasing it live:
 4. Run each snapshot through §5. The cause is usually consistent **within** a shell even when it differs **across** shells — that pattern itself is the H6 signal.
 
 ### Fastest triage if you only do one thing
-Open a session, tap into the terminal, **type one key**, and read the HUD's middle line. If `parentGap` and `iframeGap` disagree while a keyboard is visible → **H1**, fix the viewport meta. That single comparison resolves the most likely cause and is the reason Fixture 2 exists.
+Open a session, tap into the terminal, **type one key**, and read the HUD's **top line**. If a keyboard is visible but `dH` jumped (>150) while `parentGap` stayed ≈ 0 → **H1** on a Chromium engine (check `shell`/UA); fix the viewport semantics. If `parentGap` tracks the keyboard and `dH` stays ≈ 0, you're on iOS/`resizes-visual` and H1 is ruled out — drop to the matrix for H2–H5. That single read resolves the most likely cause.
 

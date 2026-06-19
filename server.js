@@ -255,8 +255,13 @@ const TOUCH_SCROLL_SCRIPT = `<script>${TOUCH_SCROLL_JS}</script>`;
 const TERMINAL_THEME_JS = fs.readFileSync(path.join(__dirname, 'terminal-theme.js'), 'utf8');
 const TERMINAL_THEME_SCRIPT = `<script>${TERMINAL_THEME_JS}</script>`;
 
+// Expose the server debug flag to the injected iframe scripts so the
+// soft-keyboard debug echo (touch-scroll.js, soft-keyboard-debug.md Fixture 2)
+// stays off in production. Set HEARTHBAY_DEBUG=1 to enable on staging.
+const DEBUG_FLAG_SCRIPT = `<script>window.__hbDebug=${DEBUG ? 'true' : 'false'};</script>`;
+
 // Combined blob injected before </body> of the ttyd client page.
-const INJECTED_SCRIPTS = TOUCH_SCROLL_SCRIPT + TERMINAL_THEME_SCRIPT;
+const INJECTED_SCRIPTS = DEBUG_FLAG_SCRIPT + TOUCH_SCROLL_SCRIPT + TERMINAL_THEME_SCRIPT;
 
 // ttyd inlines its whole client (xterm.js) as one ~694KB <script>, identical
 // across every port/session. Re-downloading it over the (often slow tunnel)
