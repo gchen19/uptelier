@@ -3010,6 +3010,25 @@
     // vv catching up at session start — once vv has spoken, it's authoritative
     // and the floor only causes the keybar to float above the keyboard.
     let hasObservedRealKbSignal = false;
+    // Last hearthbay:kb state the iframe reported about its OWN visualViewport.
+    // The iframe's vv is the reliable iOS signal when the parent's stays quiet
+    // (focus inside the iframe), so we consult it before collapsing the keybar.
+    let iframeLastKb = { open: false, at: 0 };
+
+    // True only when the keyboard is *provably* gone: the parent vv sees no gap
+    // AND the iframe (if it spoke recently) agrees it's closed. Used to override
+    // the two "leave it pinned" guards (fallback suppression + iframeReporting
+    // latch) that otherwise strand the keybar over a phantom keyboard on iOS —
+    // without reintroducing the desync those guards exist to prevent, because a
+    // genuinely-open keyboard makes the iframe report open and this returns false.
+    function kbProvablyClosed() {
+      const vv = window.visualViewport;
+      const parentGap = vv ? (window.innerHeight - vv.height - vv.offsetTop) : 0;
+      if (parentGap > 100) return false;          // parent vv still sees a keyboard
+      const ifrAge = performance.now() - iframeLastKb.at;
+      if (ifrAge < 2500 && iframeLastKb.open) return false; // iframe still sees one
+      return true;
+    }
 
     function scheduleScrollHint() {
       // After kb-state changes, the terminal-wrapper height adjusts and
@@ -3044,7 +3063,11 @@
         // wrapper has shrunk so far the iframe no longer overlaps the
         // keyboard region (which then makes it report open:false and pin
         // the fallback floor forever).
-        if (iframeReporting && !kbOpen) return;
+        // Defer to the iframe's report while it's authoritative — UNLESS the
+        // keyboard is provably gone (parent + iframe agree closed), in which
+        // case the latch was stranding the keybar over empty space (the 310px
+        // "stuck after dismiss" case). Then fall through and collapse.
+        if (iframeReporting && !kbOpen && !kbProvablyClosed()) return;
         const effective = Math.max(Math.max(0, gap), manualPinHeight);
         keybar.style.setProperty('--kb-bottom', effective + 'px');
         delete keybar.dataset.kbFallback; // real signal supersedes fallback
@@ -3154,7 +3177,19 @@
       if (data.type === 'hearthbay:blur') {
         clearTimeout(focusoutClearTimer);
         focusoutClearTimer = setTimeout(() => {
-          if (keybar.dataset.kbFallback) clearProvisionalKbOpen();
+          if (keybar.dataset.kbFallback) {
+            clearProvisionalKbOpen();
+          } else if (manualPinHeight === 0
+                     && keybar.classList.contains('kb-open')
+                     && kbProvablyClosed()) {
+            // Focus left the editable element (keyboard dismissing) but a real
+            // measured height was latched and no collapse arrived — the
+            // iframeReporting latch / a quiet parent vv stranded it. Collapse
+            // now. (the 310px "stuck after tapping outside" case.)
+            keybar.style.setProperty('--kb-bottom', '0px');
+            keybar.classList.remove('kb-open');
+            if (!userPinned) keybar.classList.remove('expanded');
+          }
         }, 100);
         return;
       }
@@ -3169,6 +3204,19 @@
       if (data.type === 'hearthbay:keydown') {
         triggerProvisionalKbOpen('keydown');
         scheduleScrollHint();
+        // Self-heal the provisional floor: a keystroke pins it (400px) before
+        // vv catches up, but on iOS the keyboard can close WITHOUT a focusout
+        // (focus lands on the iframe element), so nothing clears it and the bar
+        // strands over empty space. Expire it ~1.5s after the last keystroke
+        // unless the keyboard is provably still up — real typing keeps
+        // refreshing this, so it only fires once input has actually stopped.
+        if (keybar.dataset.kbFallback) {
+          clearTimeout(kbFallbackTimer);
+          kbFallbackTimer = setTimeout(() => {
+            if (keybar.dataset.kbFallback && manualPinHeight === 0 && kbProvablyClosed())
+              clearProvisionalKbOpen();
+          }, 1500);
+        }
         return;
       }
 
@@ -3185,6 +3233,9 @@
       }
 
       if (data.type !== 'hearthbay:kb') return;
+      // Record the iframe's own view of its keyboard (consulted by
+      // kbProvablyClosed before we override a "leave pinned" guard).
+      iframeLastKb = { open: !!data.open, at: performance.now() };
       // Iframe vv is the source of truth for the next 2s. Other signals defer.
       iframeReporting = true;
       clearTimeout(iframeReportingTimer);
