@@ -3030,6 +3030,23 @@
       return true;
     }
 
+    // While a provisional floor is pinned, poll until the keyboard is provably
+    // gone, then collapse. One-shot/keystroke-armed timers miss the common case
+    // where the keyboard is dismissed seconds AFTER the last keystroke (no vv
+    // event, no focusout) — this catches the close whenever it actually happens.
+    // Self-stops as soon as the fallback is cleared by any path.
+    let kbFallbackWatch = null;
+    function armFallbackWatch() {
+      if (kbFallbackWatch) return;
+      kbFallbackWatch = setInterval(() => {
+        if (!keybar.dataset.kbFallback) { clearInterval(kbFallbackWatch); kbFallbackWatch = null; return; }
+        if (manualPinHeight === 0 && kbProvablyClosed()) {
+          clearProvisionalKbOpen();
+          clearInterval(kbFallbackWatch); kbFallbackWatch = null;
+        }
+      }, 600);
+    }
+
     function scheduleScrollHint() {
       // After kb-state changes, the terminal-wrapper height adjusts and
       // xterm reflows. Tell the iframe to snap to the bottom of the
@@ -3124,12 +3141,14 @@
       }
       if (keybar.classList.contains('kb-open')
           && parseFloat(getComputedStyle(keybar).getPropertyValue('--kb-bottom') || '0') >= KB_FALLBACK_HEIGHT) {
+        if (keybar.dataset.kbFallback) armFallbackWatch(); // keep watching it
         return; // already pinned at least as high as the floor
       }
       const effective = Math.max(KB_FALLBACK_HEIGHT, manualPinHeight);
       keybar.style.setProperty('--kb-bottom', effective + 'px');
       keybar.classList.add('kb-open', 'expanded');
       keybar.dataset.kbFallback = kind || 'tap';
+      armFallbackWatch();
       scheduleScrollHint();
     }
 
@@ -3202,21 +3221,12 @@
       // Also re-issue the scroll-to-bottom hint so the prompt stays in
       // view as xterm reflows during the keyboard slide-in animation.
       if (data.type === 'hearthbay:keydown') {
+        // triggerProvisionalKbOpen arms the recurring fallback watchdog, which
+        // collapses the 400px floor once the keyboard is provably gone — even
+        // when it's dismissed long after the last keystroke (no vv event, no
+        // focusout), which a one-shot keystroke-armed timer would miss.
         triggerProvisionalKbOpen('keydown');
         scheduleScrollHint();
-        // Self-heal the provisional floor: a keystroke pins it (400px) before
-        // vv catches up, but on iOS the keyboard can close WITHOUT a focusout
-        // (focus lands on the iframe element), so nothing clears it and the bar
-        // strands over empty space. Expire it ~1.5s after the last keystroke
-        // unless the keyboard is provably still up — real typing keeps
-        // refreshing this, so it only fires once input has actually stopped.
-        if (keybar.dataset.kbFallback) {
-          clearTimeout(kbFallbackTimer);
-          kbFallbackTimer = setTimeout(() => {
-            if (keybar.dataset.kbFallback && manualPinHeight === 0 && kbProvablyClosed())
-              clearProvisionalKbOpen();
-          }, 1500);
-        }
         return;
       }
 
