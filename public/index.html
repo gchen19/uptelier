@@ -3014,6 +3014,10 @@
     // The iframe's vv is the reliable iOS signal when the parent's stays quiet
     // (focus inside the iframe), so we consult it before collapsing the keybar.
     let iframeLastKb = { open: false, at: 0 };
+    // Timestamp of the last keystroke, to tell a keyboard *slide-in* (a close
+    // report arriving right after a keystroke, while the kb is rising) from a
+    // real *dismiss* (no recent keystroke). Only the former should be suppressed.
+    let lastKeydownAt = 0;
 
     // True only when the keyboard is *provably* gone: the parent vv sees no gap
     // AND the iframe (if it spoke recently) agrees it's closed. Used to override
@@ -3225,6 +3229,7 @@
         // collapses the 400px floor once the keyboard is provably gone — even
         // when it's dismissed long after the last keystroke (no vv event, no
         // focusout), which a one-shot keystroke-armed timer would miss.
+        lastKeydownAt = performance.now();
         triggerProvisionalKbOpen('keydown');
         scheduleScrollHint();
         return;
@@ -3253,13 +3258,15 @@
 
       clearTimeout(kbFallbackTimer);
 
-      // If we're in a fallback (parent blur or iframe focus) and the vv
-      // says open:false, *suppress the collapse*. This is the bug we're
-      // fixing: vv reports open:false during the first keyboard slide-in
-      // even though the keyboard is genuinely opening. The fallback's
-      // belief that "user is typing → kb is up" is more reliable.
+      // If we're in a fallback and the iframe vv says open:false, suppress the
+      // collapse ONLY during the keyboard slide-in — vv reports open:false for
+      // a few hundred ms while the kb is rising right after a keystroke. But a
+      // close arriving with no recent keystroke is a real dismiss: honor it
+      // immediately (collapse now) instead of stranding the 400px floor until
+      // the watchdog poll catches it ~600ms later (the visible-flash case).
       if (keybar.dataset.kbFallback && !data.open) {
-        return;
+        if (performance.now() - lastKeydownAt < 600) return; // still sliding in
+        // else: real dismiss — fall through and let the collapse logic run.
       }
 
       // Cross-check iframe's "kb closed" against the parent's own vv. The
