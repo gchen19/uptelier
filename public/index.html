@@ -1442,7 +1442,7 @@
           document.querySelector('#list-view .header h1').textContent = data.hostname;
         }
         if (data.defaultSession) serverDefaultSession = data.defaultSession;
-        if (data.debug) debugEnabled = true; // server default (staging .env)
+        if (data.debug) { debugEnabled = true; mountKeybarHud(); } // server default (staging .env)
       })
       .catch(() => {});
 
@@ -3280,8 +3280,13 @@
     // shrinks window.innerHeight when the keyboard opens (so dH grows and
     // parentGap stays ~0); under resizes-visual (iOS) innerHeight is constant
     // and parentGap tracks the keyboard. See soft-keyboard-debug.md.
-    (function keybarHud() {
-      if (!debugEnabled) return;
+    // Hoisted (not an IIFE) and mount-guarded so it can be armed either
+    // synchronously here (?debug=1 / localStorage) OR later from the
+    // /api/hostname callback, which is when the server HEARTHBAY_DEBUG flag
+    // flips debugEnabled on staging — by which point this eval has long passed.
+    function mountKeybarHud() {
+      if (window.__kbHudMounted || !debugEnabled) return;
+      window.__kbHudMounted = true;
 
       // Latest numbers the iframe reports about ITS OWN viewport (Fixture 2).
       window.__kbIframe = window.__kbIframe || { gap: null, innerH: null, vvH: null, active: '', at: 0 };
@@ -3358,7 +3363,8 @@
       window.addEventListener('focusin', () => note('p.focusin'));
       window.addEventListener('focusout', () => note('p.focusout'));
       render();
-    })();
+    }
+    mountKeybarHud(); // synchronous path: ?debug=1 / localStorage
 
     // One-tap state snapshot for bug reports over the tunnel (Fixture 3).
     // Triggered by a tap on the HUD overlay. Copies the full kb state to the
