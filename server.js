@@ -759,8 +759,15 @@ app.get('/api/capture/:session/:index', (req, res) => {
     if (lines > CAPTURE_MAX_SCROLLBACK) lines = CAPTURE_MAX_SCROLLBACK;
     if (lines > 0) args.push('-S', `-${lines}`);
   }
+  // Time the tmux capture and report its size so the copy-overlay diagnostics
+  // (debug gate) can split server-capture cost from network + client layout.
+  // Same-origin fetch, so these custom headers are readable without CORS expose.
+  const t0 = process.hrtime.bigint();
   execFile('tmux', args, { maxBuffer: 8 * 1024 * 1024 }, (err, stdout) => {
     if (err) return res.status(500).json({ error: 'capture failed' });
+    const captureMs = Number(process.hrtime.bigint() - t0) / 1e6;
+    res.set('X-Capture-Ms', captureMs.toFixed(1));
+    res.set('X-Capture-Bytes', String(Buffer.byteLength(stdout)));
     res.type('text/plain; charset=utf-8').send(stdout);
   });
 });

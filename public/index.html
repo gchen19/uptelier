@@ -2758,18 +2758,127 @@
     // ⧉ toolbar button or a terminal long-press. Agent text only reaches .value.
     let grabGen = 0;             // invalidates in-flight fetches on close/reload
 
+    // ── Copy-overlay diagnostics (debug gate) ────────────────────────────────
+    // Long-press copy lags on big buffers. To localise it across the pipeline —
+    // server capture → network → DOM inject/layout → selection interaction — we
+    // time each stage in openGrab and run a frame-jank monitor while the overlay
+    // is open (rAF gap, not longtask: longtask is unsupported on iOS WebKit, the
+    // platform that actually lags). Gated on debugEnabled, same as the keybar
+    // HUD; a small top-right HUD shows the numbers and a tap copies the full
+    // snapshot to the clipboard (mobile can't easily read tiny on-screen text).
+    const grabDiag = { last: null, jank: null, longTasks: [], obs: null, rafId: 0, timer: 0, observing: false };
+
+    function grabDiagBegin(scrollback) {
+      const D = { scrollback, serverMs: null, serverBytes: null, netMs: null,
+        bodyMs: null, chars: null, lines: null, longestLine: null,
+        injectMs: null, scrollMs: null, t: new Date().toISOString() };
+      grabDiag.last = D;
+      grabDiag.jank = { frames: 0, janky: 0, maxGap: 0, totalGap: 0 };
+      grabDiag.longTasks = [];
+      grabDiag.observing = true;
+      // Frame-jank monitor: large gaps between rAF callbacks == the main thread
+      // stalled (e.g. a selection-handle drag re-laying-out the whole textarea).
+      let last = performance.now();
+      const tick = (now) => {
+        if (!grabDiag.observing) return;
+        const gap = now - last; last = now;
+        const j = grabDiag.jank;
+        j.frames++; j.totalGap += gap;
+        if (gap > j.maxGap) j.maxGap = gap;
+        if (gap > 50) j.janky++;
+        grabDiag.rafId = requestAnimationFrame(tick);
+      };
+      grabDiag.rafId = requestAnimationFrame(tick);
+      // Supplementary on Chrome/Android, absent on iOS — guarded, never required.
+      try {
+        if (window.PerformanceObserver && PerformanceObserver.supportedEntryTypes
+            && PerformanceObserver.supportedEntryTypes.includes('longtask')) {
+          grabDiag.obs = new PerformanceObserver((list) => {
+            for (const e of list.getEntries()) grabDiag.longTasks.push(Math.round(e.duration));
+          });
+          grabDiag.obs.observe({ entryTypes: ['longtask'] });
+        }
+      } catch (_) {}
+      grabDiag.timer = setInterval(grabDiagRender, 250);
+      grabDiagRender();
+      return D;
+    }
+
+    function grabDiagTeardown() {
+      grabDiag.observing = false;
+      if (grabDiag.rafId) cancelAnimationFrame(grabDiag.rafId);
+      if (grabDiag.timer) clearInterval(grabDiag.timer);
+      if (grabDiag.obs) { try { grabDiag.obs.disconnect(); } catch (_) {} grabDiag.obs = null; }
+      const el = document.getElementById('grab-diag-hud');
+      if (el) el.style.display = 'none';
+    }
+
+    function grabDiagRender() {
+      if (!debugEnabled) return;
+      let el = document.getElementById('grab-diag-hud');
+      if (!el) {
+        el = document.createElement('div');
+        el.id = 'grab-diag-hud';
+        el.style.cssText = [
+          'position:fixed', 'top:0', 'right:0', 'z-index:99999',
+          'font:10px/1.35 ui-monospace,Menlo,monospace', 'white-space:pre',
+          'text-align:right', 'color:#6cf', 'background:rgba(0,0,0,.82)',
+          'padding:4px 6px', 'pointer-events:auto', 'width:max-content',
+          'max-width:80vw', 'border-bottom-left-radius:6px',
+        ].join(';');
+        el.addEventListener('click', snapshotGrabDiag); // tap → clipboard
+        document.body.appendChild(el);
+      }
+      el.style.display = '';
+      const d = grabDiag.last, j = grabDiag.jank;
+      const n = (v) => (v == null ? '-' : Math.round(v));
+      const rows = [];
+      if (d) {
+        const kb = d.chars == null ? '-' : (d.chars / 1024).toFixed(0) + 'KB';
+        rows.push(`GRAB ${d.scrollback}  ${kb} ${d.lines == null ? '' : d.lines + 'ln'} ${d.longestLine == null ? '' : 'max' + d.longestLine}`.trim());
+        rows.push(`srv=${n(d.serverMs)} net=${n(d.netMs)} body=${n(d.bodyMs)}ms`);
+        rows.push(`inject=${n(d.injectMs)} scroll=${n(d.scrollMs)}ms`);
+      } else {
+        rows.push('GRAB diag');
+      }
+      if (j) rows.push(`jank ${j.janky}/${j.frames} max${n(j.maxGap)}ms${grabDiag.longTasks.length ? ' lt' + grabDiag.longTasks.length : ''}`);
+      el.textContent = rows.join('\n');
+    }
+
+    function snapshotGrabDiag() {
+      if (!debugEnabled) return;
+      const text = JSON.stringify({ ua: navigator.userAgent, last: grabDiag.last,
+        jank: grabDiag.jank, longTasks: grabDiag.longTasks }, null, 2);
+      if (navigator.clipboard && navigator.clipboard.writeText) {
+        navigator.clipboard.writeText(text).then(
+          () => showToast('Grab diag copied', { type: 'info' }),
+          () => { console.log('[grabdiag]', text); showToast('Grab diag in console', { type: 'info' }); },
+        );
+      } else {
+        console.log('[grabdiag]', text);
+        showToast('Grab diag in console', { type: 'info' });
+      }
+    }
+
     async function openGrab(scrollback = 'all') {
       if (currentSession === null) return;
       const ov = document.getElementById('grab-overlay');
       const ta = document.getElementById('grab-text');
       if (!ov || !ta) return;
       const gen = ++grabGen;
+      const D = debugEnabled ? grabDiagBegin(scrollback) : null;
       ta.value = 'Loading…';
       ov.hidden = false;
       const url = `/api/capture/${currentSession}/${currentIndex}`
         + (scrollback ? `?scrollback=${scrollback}` : '');
       try {
+        const tFetch = performance.now();
         const res = await fetch(url);
+        if (D) {
+          D.netMs = performance.now() - tFetch;
+          D.serverMs = parseFloat(res.headers.get('X-Capture-Ms'));
+          D.serverBytes = parseInt(res.headers.get('X-Capture-Bytes'), 10);
+        }
         if (gen !== grabGen) return; // closed or superseded mid-load
         if (!res.ok) {
           let msg = 'HTTP ' + res.status;
@@ -2777,12 +2886,29 @@
           ta.value = msg;
           return;
         }
+        const tBody = performance.now();
         const text = await res.text();
+        if (D) { D.bodyMs = performance.now() - tBody; D.chars = text.length; }
         if (gen !== grabGen) return;
+        const tInject = performance.now();
         ta.value = text;
+        // Read scrollHeight to force the inject's layout to flush synchronously,
+        // so injectMs captures the reflow cost rather than deferring it to paint.
+        const sh = ta.scrollHeight;
+        if (D) D.injectMs = performance.now() - tInject;
         // Newest output is at the bottom — scroll there so the latest prompt shows;
         // older history is reached by scrolling up within the overlay.
-        ta.scrollTop = ta.scrollHeight;
+        const tScroll = performance.now();
+        ta.scrollTop = sh;
+        if (D) {
+          D.scrollMs = performance.now() - tScroll;
+          // Payload shape last (a split over a multi-MB string isn't free) so it
+          // never inflates the inject/scroll numbers above.
+          const parts = text.split('\n');
+          D.lines = parts.length;
+          D.longestLine = parts.reduce((m, l) => (l.length > m ? l.length : m), 0);
+          grabDiagRender();
+        }
       } catch (err) {
         if (gen !== grabGen) return;
         ta.value = err.message || String(err);
@@ -2791,6 +2917,7 @@
 
     function closeGrab() {
       grabGen++; // invalidate any in-flight openGrab
+      grabDiagTeardown();
       const ov = document.getElementById('grab-overlay');
       if (ov) ov.hidden = true;
       const ta = document.getElementById('grab-text');
