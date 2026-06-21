@@ -140,7 +140,7 @@
          text only ever reaches .value (never HTML). -->
     <div id="grab-overlay" class="fb-overlay" hidden>
       <div class="fb-overlay-bar">
-        <span class="fb-overlay-name">Grab text — &infin; loads full history</span>
+        <span class="fb-overlay-name">Tap a line, drag handles · &infin; = all</span>
         <button type="button" class="fb-overlay-btn" id="grab-loadall" title="Load full history" aria-label="Load full history">&infin;</button>
         <button type="button" class="fb-overlay-btn" id="grab-copy" title="Copy (selection, or all)" aria-label="Copy selection or all">&#10697;</button>
         <button type="button" class="fb-overlay-btn" id="grab-close" title="Close" aria-label="Close">&times;</button>
@@ -2855,7 +2855,7 @@
     // snapshot to the clipboard (mobile can't easily read tiny on-screen text).
     // Bump on each copy-overlay deploy so the HUD shows which build is actually
     // running on the device — distinguishes "fix didn't work" from "stale cache".
-    const GRAB_DIAG_BUILD = 'g6';
+    const GRAB_DIAG_BUILD = 'g7';
     const grabDiag = { last: null, jank: null, longTasks: [], events: [], lastTag: '-', obs: null, rafId: 0, timer: 0, observing: false, wired: false };
 
     // Gesture-phase markers: bounding the capture (180KB→25KB) didn't kill the
@@ -2997,8 +2997,8 @@
     // iOS runs a data-detector scan when its native text-selection edit menu
     // opens, which froze ~8s @touchend on big captures (proven by the staging
     // diagnostics). So we render per-line divs and do our own selection: a line
-    // range [start,end] (inclusive). Tap a line → select its blank-line block;
-    // drag the start/end handles to extend by line. Copy/Send read the range.
+    // range [start,end] (inclusive). Tap a line → select that line; drag the
+    // start/end handles to extend the range by line. Copy/Send read the range.
     // The OS never builds a selection → never scans → never freezes.
     let grabLines = [];        // capture split into logical lines
     let grabLineEls = [];      // the rendered .grab-line divs, indexed like grabLines
@@ -3034,14 +3034,6 @@
     }
 
     const grabClampLine = (i) => Math.max(0, Math.min(grabLines.length - 1, i));
-
-    // Expand a line index to its blank-line-delimited block (one prompt/output).
-    function grabBlockAt(i) {
-      let s = i, e = i;
-      while (s > 0 && grabLines[s - 1].trim() !== '') s--;
-      while (e < grabLines.length - 1 && grabLines[e + 1].trim() !== '') e++;
-      return [s, e];
-    }
 
     // Apply the selection incrementally: only flip classes on lines that entered
     // or left the range since last time. O(delta), not O(all lines) — so dragging
@@ -3089,16 +3081,17 @@
     }
     const grabHasSelection = () => grabSel.start !== null;
 
-    // Tap a line → select its block. (Ignored mid-handle-drag.)
+    // Tap a line → select just that line (predictable: blank-line "blocks" are
+    // unreliable on terminal output with no blank lines and would grab the whole
+    // capture). Drag the handles to extend the range. (Ignored mid-handle-drag.)
     function grabLineClick(e) {
       if (grabDrag) return;
       const line = e.target.closest && e.target.closest('.grab-line');
       if (!line) return;
       const i = parseInt(line.dataset.i, 10);
       if (isNaN(i)) return;
-      const [s, ee] = grabBlockAt(i);
-      grabDiagMark('tap-block');
-      grabSetSelection(s, ee);
+      grabDiagMark('tap-line');
+      grabSetSelection(i, i);
     }
 
     function grabHandlePointerDown(e) {
@@ -3317,8 +3310,8 @@
       on('grab-loadall', () => openGrab('all')); // full history on demand
       on('grab-send', () => openGrabSend(grabSelectedOrAll()));
       on('grab-close', closeGrab);
-      // Tap a line selects its block (one prompt); drag the start/end handles to
-      // extend by line. Delegated so re-rendered lines stay wired.
+      // Tap a line selects that line; drag the start/end handles to extend the
+      // range. Delegated so re-rendered lines stay wired.
       const lines = document.getElementById('grab-lines');
       if (lines) {
         lines.addEventListener('click', grabLineClick);
