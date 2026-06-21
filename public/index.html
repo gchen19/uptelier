@@ -136,7 +136,8 @@
          text only ever reaches .value (never HTML). -->
     <div id="grab-overlay" class="fb-overlay" hidden>
       <div class="fb-overlay-bar">
-        <span class="fb-overlay-name">Grab text — scroll up for history</span>
+        <span class="fb-overlay-name">Grab text — &infin; loads full history</span>
+        <button type="button" class="fb-overlay-btn" id="grab-loadall" title="Load full history" aria-label="Load full history">&infin;</button>
         <button type="button" class="fb-overlay-btn" id="grab-copy" title="Copy (selection, or all)" aria-label="Copy selection or all">&#10697;</button>
         <button type="button" class="fb-overlay-btn" id="grab-close" title="Close" aria-label="Close">&times;</button>
       </div>
@@ -1355,7 +1356,7 @@
           if (isSwiping) return;
           lpFired = true;
           if (typeof buzz === 'function') buzz();
-          openGrab(); // full-history capture; user scrolls the overlay to find + select
+          openGrab(); // recent-window capture; ∞ button loads full history on demand
         }, LONG_PRESS_MS);
       }, { passive: false });
 
@@ -2822,12 +2823,15 @@
 
     // ── Grab text ────────────────────────────────────────────────────────────
     // The terminal is a ttyd canvas inside an iframe, where touch selection has
-    // no drag handles. openGrab() captures the pane's FULL history (GET
-    // /api/capture?scrollback=all) — not just the visible screen — so a prompt
-    // that scrolled off the top is still present, and drops it into a soft-wrapped
-    // readonly <textarea>. The user scrolls the overlay to find their section and
-    // copies via the native long-press bubble or the Copy button. Entered via the
-    // ⧉ toolbar button or a terminal long-press. Agent text only reaches .value.
+    // no drag handles. openGrab() captures a recent window of the pane (GET
+    // /api/capture?scrollback=N) — more than the visible screen, so a just-
+    // scrolled-off prompt is still present — and drops it into a soft-wrapped
+    // readonly <textarea>. The ∞ button re-opens with the full history when a
+    // prompt is further back (kept off the default because native textarea
+    // selection stalls on a very large capture — see GRAB_RECENT_LINES). The
+    // user scrolls the overlay to find their section and copies via the native
+    // long-press bubble or the Copy button. Entered via the ⧉ toolbar button or
+    // a terminal long-press. Agent text only reaches .value.
     let grabGen = 0;             // invalidates in-flight fetches on close/reload
 
     // ── Copy-overlay diagnostics (debug gate) ────────────────────────────────
@@ -2935,7 +2939,16 @@
       }
     }
 
-    async function openGrab(scrollback = 'all') {
+    // Default to a recent window, not the whole history. Native textarea
+    // selection on iOS is O(content): staging diagnostics showed a 6361-line /
+    // 180KB capture freezes mid-drag while the load pipeline itself is ~100ms —
+    // so the lever is fewer lines under the selection, not faster loading. The
+    // ∞ button (grab-loadall) re-opens with the full history on demand. ~1500
+    // lines is ~30 screens of scrollback — enough to reach a just-scrolled-off
+    // prompt — at roughly a quarter of the content that stalled.
+    const GRAB_RECENT_LINES = 1500;
+
+    async function openGrab(scrollback = GRAB_RECENT_LINES) {
       if (currentSession === null) return;
       const ov = document.getElementById('grab-overlay');
       const ta = document.getElementById('grab-text');
@@ -3124,6 +3137,7 @@
         const all = !(ta && ta.selectionEnd > ta.selectionStart);
         copyText(text, () => showToast(all ? 'Copied all' : 'Copied selection', { ttl: 1800 }));
       });
+      on('grab-loadall', () => openGrab('all')); // full history on demand
       on('grab-send', () => openGrabSend(grabSelectedOrAll()));
       on('grab-close', closeGrab);
       // Double-tap selects a whole block (one prompt); native single long-press
