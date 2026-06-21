@@ -225,10 +225,14 @@
       <div id="fb-modelview-body" class="fb-model-body"></div>
     </div>
 
-    <!-- Text / code viewer -->
+    <!-- Text / hex viewer -->
     <div id="fb-codeview" class="fb-overlay" hidden>
       <div class="fb-overlay-bar">
         <span id="fb-codeview-name" class="fb-overlay-name"></span>
+        <span class="fb-seg" role="group" aria-label="View mode">
+          <button type="button" class="fb-seg-btn" id="fb-codeview-text" title="Text view">Text</button>
+          <button type="button" class="fb-seg-btn" id="fb-codeview-hex" title="Hex view">Hex</button>
+        </span>
         <button type="button" class="fb-overlay-btn" id="fb-codeview-copy" title="Path options" aria-label="Path options">&#9112;</button>
         <button type="button" class="fb-overlay-btn" id="fb-codeview-download" title="Download" aria-label="Download">&#11015;</button>
         <button type="button" class="fb-overlay-btn" onclick="closeCodeView()" title="Close" aria-label="Close">&times;</button>
@@ -2244,7 +2248,8 @@
       if (kind === 'image') return '🖼️';
       if (kind === 'model') return '🧊';
       if (kind === 'text') return '📄';
-      return '⬇️';
+      if (kind === 'pdf') return '📕';
+      return '📄'; // unknown/binary — still opens the text/hex viewer on tap
     }
 
     function fbFmtSize(n) {
@@ -2259,9 +2264,10 @@
       return fbRoot.replace(/\/+$/, '') + '/' + rel;
     }
 
-    function fbRawUrl(rel, download) {
+    function fbRawUrl(rel, download, view) {
       const rootParam = fbRootPath ? `&root=${encodeURIComponent(fbRootPath)}` : '';
-      return `/api/files/${fbSession}/${fbIndex}/raw?path=${encodeURIComponent(rel)}${download ? '&download=1' : ''}${rootParam}`;
+      const q = download ? '&download=1' : (view ? '&view=1' : '');
+      return `/api/files/${fbSession}/${fbIndex}/raw?path=${encodeURIComponent(rel)}${q}${rootParam}`;
     }
 
     // Drop a literal string into the file browser's terminal via the macro
@@ -2435,15 +2441,11 @@
           if (entry.type === 'dir') { loadFiles(rel); return; }
           if (entry.kind === 'image') openLightbox(rel, entry.name);
           else if (entry.kind === 'model') openModelView(rel, entry.name);
-          else if (entry.kind === 'text') openCodeView(rel, entry.name);
           else if (entry.kind === 'pdf') openPdfView(rel, entry.name);
-          else {
-            // Non-previewable binary (xlsx/docx/zip/…). The save happens via a
-            // silent <a download> click, so without feedback it reads as "nothing
-            // happened" — show a toast to confirm the download started.
-            showToast('Downloading ' + entry.name + '…', { ttl: 4000 });
-            downloadFile(rel);
-          }
+          // Everything else — code, plain text, and opaque binaries alike — opens
+          // the text/hex viewer. It sniffs the bytes to pick Text or Hex as the
+          // default; Download stays one tap away in the viewer's bar.
+          else openCodeView(rel, entry.name);
         });
 
         // Long-press (touch hold or mouse hold) on a row opens the path chooser —
@@ -2711,18 +2713,85 @@
       if (ov) ov.hidden = true;
     }
 
+    // The text/hex viewer holds the fetched bytes so the Text/Hex toggle can
+    // re-render without re-fetching. fbViewMode is the active mode; the bytes are
+    // sniffed once on load to pick the default.
+    let fbViewBytes = null;     // Uint8Array of the loaded file, or null
+    let fbViewMode = 'text';    // 'text' | 'hex'
+    const FB_HEX_MAX = 256 * 1024; // bytes rendered as hex before truncating
+
+    // git's heuristic: a NUL byte in the head means binary; otherwise text unless
+    // control chars (outside \t\n\v\f\r) are common. High bytes are left alone so
+    // UTF-8 (Verilog, etc.) sniffs as text. Empty file → text.
+    function fbSniffIsText(bytes) {
+      const n = Math.min(bytes.length, 8192);
+      if (n === 0) return true;
+      let suspicious = 0;
+      for (let i = 0; i < n; i++) {
+        const b = bytes[i];
+        if (b === 0) return false;
+        if (b < 9 || (b > 13 && b < 32)) suspicious++;
+      }
+      return suspicious / n < 0.1;
+    }
+
+    // Classic `offset  hex…  |ascii|` dump, 16 bytes/row, capped so a large file
+    // can't blow up the DOM (Download fetches the whole thing).
+    function fbRenderHex(bytes) {
+      const n = Math.min(bytes.length, FB_HEX_MAX);
+      const rows = [];
+      for (let off = 0; off < n; off += 16) {
+        let hex = '', ascii = '';
+        for (let i = 0; i < 16; i++) {
+          const j = off + i;
+          if (j < n) {
+            const b = bytes[j];
+            hex += b.toString(16).padStart(2, '0') + ' ';
+            ascii += (b >= 32 && b < 127) ? String.fromCharCode(b) : '.';
+          } else {
+            hex += '   ';
+            ascii += ' ';
+          }
+          if (i === 7) hex += ' '; // gap between the two 8-byte halves
+        }
+        rows.push(off.toString(16).padStart(8, '0') + '  ' + hex + ' |' + ascii + '|');
+      }
+      let out = rows.join('\n');
+      if (bytes.length > n) out += `\n… ${bytes.length - n} more bytes — use Download for the full file.`;
+      return out;
+    }
+
+    function fbSetViewMode(mode) {
+      fbViewMode = mode;
+      const pre = document.getElementById('fb-codeview-pre');
+      const tBtn = document.getElementById('fb-codeview-text');
+      const hBtn = document.getElementById('fb-codeview-hex');
+      if (tBtn) tBtn.classList.toggle('active', mode === 'text');
+      if (hBtn) hBtn.classList.toggle('active', mode === 'hex');
+      if (!pre || !fbViewBytes) return;
+      pre.classList.toggle('fb-codeview-hex', mode === 'hex');
+      pre.textContent = mode === 'hex'
+        ? fbRenderHex(fbViewBytes)
+        : new TextDecoder('utf-8', { fatal: false }).decode(fbViewBytes);
+      pre.scrollTop = 0;
+    }
+
     async function openCodeView(rel, name) {
       const ov = document.getElementById('fb-codeview');
       const pre = document.getElementById('fb-codeview-pre');
       if (!ov || !pre) return;
       const gen = ++fbCodeGen;
+      fbViewBytes = null;
       document.getElementById('fb-codeview-name').textContent = name;
       document.getElementById('fb-codeview-copy').onclick = () => openPathActions(rel, name);
       document.getElementById('fb-codeview-download').onclick = () => downloadFile(rel);
+      document.getElementById('fb-codeview-text').onclick = () => fbSetViewMode('text');
+      document.getElementById('fb-codeview-hex').onclick = () => fbSetViewMode('hex');
+      pre.classList.remove('fb-codeview-hex');
       pre.textContent = 'Loading…';
       ov.hidden = false;
       try {
-        const res = await fetch(fbRawUrl(rel, false));
+        const res = await fetch(fbRawUrl(rel, false, true));
         if (gen !== fbCodeGen) return; // closed or superseded mid-load
         if (!res.ok) {
           let msg = 'HTTP ' + res.status;
@@ -2731,9 +2800,11 @@
           pre.textContent = msg + (res.status === 413 ? ' — use Download instead.' : '');
           return;
         }
-        const text = await res.text();
+        const buf = await res.arrayBuffer();
         if (gen !== fbCodeGen) return;
-        pre.textContent = text;
+        fbViewBytes = new Uint8Array(buf);
+        // Sniff once to pick the default viewer; the toggle overrides it.
+        fbSetViewMode(fbSniffIsText(fbViewBytes) ? 'text' : 'hex');
       } catch (err) {
         if (gen !== fbCodeGen) return;
         pre.textContent = err.message || String(err);
@@ -2742,10 +2813,11 @@
 
     function closeCodeView() {
       fbCodeGen++; // invalidate any in-flight openCodeView
+      fbViewBytes = null;
       const ov = document.getElementById('fb-codeview');
       if (ov) ov.hidden = true;
       const pre = document.getElementById('fb-codeview-pre');
-      if (pre) pre.textContent = '';
+      if (pre) { pre.textContent = ''; pre.classList.remove('fb-codeview-hex'); }
     }
 
     // ── Grab text ────────────────────────────────────────────────────────────

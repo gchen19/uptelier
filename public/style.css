@@ -1340,6 +1340,29 @@ html, body {
 }
 .fb-overlay-btn:active { background: var(--border); }
 
+/* Text/Hex segmented toggle in the viewer bar. Two buttons share a pill; the
+   active one is filled. Kept compact so the name + path/download/close buttons
+   still fit on a phone-width bar. */
+.fb-seg {
+  display: flex;
+  flex-shrink: 0;
+  border: 1px solid var(--border);
+  border-radius: 6px;
+  overflow: hidden;
+}
+.fb-seg-btn {
+  background: none;
+  border: none;
+  color: var(--text);
+  opacity: 0.55; /* inactive segment is dimmed; .active restores full weight */
+  font-size: 0.75rem;
+  padding: 0 10px;
+  min-height: var(--btn-tap);
+  cursor: pointer;
+}
+.fb-seg-btn + .fb-seg-btn { border-left: 1px solid var(--border); }
+.fb-seg-btn.active { background: var(--text); color: var(--bg); opacity: 1; }
+
 /* touch-action:none hands every touch to our pinch/pan handler (index.html) —
    without it the browser would try to scroll/zoom and the gestures never reach
    the image. overflow:hidden clips the image while it's panned past the edges. */
@@ -1395,6 +1418,12 @@ html, body {
   line-height: 1.5;
   white-space: pre;
   tab-size: 2;
+}
+/* Hex dump rows are ~75 cols wide; shrink a touch so more fits before the
+   horizontal scroll kicks in, and never wrap a row. */
+.fb-codeview-pre.fb-codeview-hex {
+  font-size: 0.7rem;
+  white-space: pre;
 }
 
 /* Grab-text surface: a readonly <textarea> (not <pre>) so mobile long-press +

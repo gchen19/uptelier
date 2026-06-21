@@ -362,6 +362,35 @@ async function main() {
   const modelOverlayPresent = await page.evaluate(() => !!document.getElementById('fb-modelview'));
   assert(modelOverlayPresent, '#fb-modelview overlay present in the DOM');
 
+  // --- text/hex viewer (sniff + hex render, in the real browser engine) ---
+  // openCodeView() decides Text-vs-Hex from the bytes and renders both modes
+  // itself, so the sniff + hex-dump helpers are the logic worth pinning. They're
+  // global (inline onclick handlers prove it), so we exercise them directly with
+  // crafted byte arrays — deterministic, no fixture file in the session cwd needed.
+  const viewerToggle = await page.evaluate(() =>
+    !!document.getElementById('fb-codeview-text') && !!document.getElementById('fb-codeview-hex'));
+  assert(viewerToggle, 'text/hex viewer has Text + Hex toggle buttons in the DOM');
+
+  const sniff = await page.evaluate(() => ({
+    verilog: window.fbSniffIsText(new TextEncoder().encode('module foo;\n  wire a;\nendmodule\n')),
+    nul: window.fbSniffIsText(new Uint8Array([0x89, 0x50, 0x4e, 0x47, 0x00, 0x1a])),
+    utf8: window.fbSniffIsText(new TextEncoder().encode('héllo 中文')),
+    empty: window.fbSniffIsText(new Uint8Array(0)),
+  }));
+  assert(sniff.verilog === true, 'fbSniffIsText: Verilog source sniffs as text');
+  assert(sniff.nul === false, 'fbSniffIsText: bytes with a NUL sniff as binary');
+  assert(sniff.utf8 === true, 'fbSniffIsText: UTF-8 high bytes (no NUL) sniff as text');
+  assert(sniff.empty === true, 'fbSniffIsText: empty file sniffs as text');
+
+  const hexDump = await page.evaluate(() =>
+    window.fbRenderHex(new TextEncoder().encode('tt_um_i2c')));
+  // 9 bytes → one row: offset 00000000, hex of "tt_um_i2c" (5f = '_' twice, a
+  // double space after the 8th byte from the group gap), ascii column echoes it.
+  assert(
+    /^00000000 {2}74 74 5f 75 6d 5f 69 32 {2}63 /.test(hexDump) && /\|tt_um_i2c {7}\|$/.test(hexDump),
+    `fbRenderHex: formats offset/hex/ascii row (got "${JSON.stringify(hexDump)}")`,
+  );
+
   await page.locator('#files-view .btn-back').click();
   await page.waitForFunction(
     () => !document.querySelector('#files-view').classList.contains('active'),
@@ -759,6 +788,15 @@ async function runFileBrowserTests() {
     fs.writeFileSync(path.join(fixtureDir, 'model.stl'), STL_BYTES);
     fs.writeFileSync(path.join(fixtureDir, 'icon.svg'), '<svg xmlns="http://www.w3.org/2000/svg"></svg>');
     fs.writeFileSync(path.join(fixtureDir, 'big.txt'), Buffer.alloc(2 * 1024 * 1024, 0x61)); // 2 MiB > 1 MiB inline cap
+    // Verilog: human-readable text with an extension NOT in TEXT_EXT, so it
+    // classifies as 'other' yet must still preview via the text/hex viewer's
+    // ?view=1 path. (TapeWright emits these.)
+    const VERILOG_BYTES = Buffer.from('module tt_um_i2c;\n  wire scl;\nendmodule\n');
+    fs.writeFileSync(path.join(fixtureDir, 'tt_um_i2c.v'), VERILOG_BYTES);
+    // Genuine binary: a NUL byte makes it sniff as binary, but ?view=1 must still
+    // serve the bytes inline (the viewer defaults it to Hex client-side).
+    const BIN_BYTES = Buffer.from([0x00, 0x01, 0x02, 0xff, 0xfe, 0x7f, 0x00, 0x42]);
+    fs.writeFileSync(path.join(fixtureDir, 'blob.bin'), BIN_BYTES);
     // A quote in the name would break an HTML attribute if the client ever put
     // filenames in attributes — guard that the server lists it cleanly.
     const trickyName = 'we"ird.txt';
@@ -793,6 +831,8 @@ async function runFileBrowserTests() {
     assert(byName['a.txt'] && byName['a.txt'].kind === 'text', '  a.txt listed as text');
     assert(byName['img.png'] && byName['img.png'].kind === 'image', '  img.png listed as image');
     assert(byName['model.stl'] && byName['model.stl'].kind === 'model', '  model.stl listed as model');
+    assert(byName['tt_um_i2c.v'] && byName['tt_um_i2c.v'].kind === 'other', '  tt_um_i2c.v listed (kind other — previews via sniffing, not the allowlist)');
+    assert(byName['blob.bin'] && byName['blob.bin'].kind === 'other', '  blob.bin listed as other');
     assert(byName['sub'] && byName['sub'].type === 'dir', '  sub listed as dir');
     assert(byName[trickyName] && byName[trickyName].kind === 'text', '  filename with a quote is listed cleanly');
     assert(!byName['.env'], '  .env hidden from listing');
@@ -857,6 +897,32 @@ async function runFileBrowserTests() {
     assert(bigInline.status === 413, `  big.txt inline → 413 (got ${bigInline.status}; note: relies on default FILEBROWSER_INLINE_MAX=1MiB)`);
     const bigDownload = await fetch(`${base}/raw?path=big.txt&download=1`);
     assert(bigDownload.status === 200, `  big.txt download → 200 (got ${bigDownload.status})`);
+
+    // --- Text/hex viewer (?view=1): any file served inline, capped, nosniff ---
+    // The viewer renders bytes itself (textContent / hex), so view=1 hands it the
+    // raw bytes of *any* classify() kind inline — never as an attachment, never a
+    // guessed mime — while keeping nosniff and the 1 MiB cap.
+    const vView = await fetch(`${base}/raw?path=tt_um_i2c.v&view=1`);
+    assert(vView.status === 200, `  .v view → 200 (got ${vView.status})`);
+    assert((vView.headers.get('content-type') || '') === 'application/octet-stream', `  .v view served as octet-stream (got ${vView.headers.get('content-type')})`);
+    assert(!/attachment/.test(vView.headers.get('content-disposition') || ''), '  .v view served inline, not attachment');
+    assert(vView.headers.get('x-content-type-options') === 'nosniff', '  .v view has nosniff header');
+    assert(Buffer.from(await vView.arrayBuffer()).equals(VERILOG_BYTES), '  .v view bytes round-trip unchanged');
+
+    // A genuine binary previews the same way (the client defaults it to Hex).
+    const binView = await fetch(`${base}/raw?path=blob.bin&view=1`);
+    assert(binView.status === 200, `  binary view → 200 (got ${binView.status})`);
+    assert(Buffer.from(await binView.arrayBuffer()).equals(BIN_BYTES), '  binary view bytes round-trip unchanged');
+
+    // The cap applies to the view path too (over-cap → 413, Download still works).
+    const bigView = await fetch(`${base}/raw?path=big.txt&view=1`);
+    assert(bigView.status === 413, `  big.txt view → 413 (cap enforced; got ${bigView.status})`);
+
+    // The jail + secret deny-list run before view mode — ?view=1 can't bypass them.
+    const envView = await fetch(`${base}/raw?path=${encodeURIComponent('.env')}&view=1`);
+    assert(envView.status === 403, `  .env view → 403 (deny-list still applies; got ${envView.status})`);
+    const travView = await fetch(`${base}/raw?path=${encodeURIComponent('../../../../etc/passwd')}&view=1`);
+    assert(travView.status === 403, `  traversal view → 403 (jail still applies; got ${travView.status})`);
 
     // --- Validation ---
     const badSession = await fetch(`${URL}/api/files/totally-not-a-session/0`);
