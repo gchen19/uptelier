@@ -255,8 +255,13 @@ const TOUCH_SCROLL_SCRIPT = `<script>${TOUCH_SCROLL_JS}</script>`;
 const TERMINAL_THEME_JS = fs.readFileSync(path.join(__dirname, 'terminal-theme.js'), 'utf8');
 const TERMINAL_THEME_SCRIPT = `<script>${TERMINAL_THEME_JS}</script>`;
 
+// Expose the server debug flag to the injected iframe scripts so the
+// soft-keyboard debug echo (touch-scroll.js, soft-keyboard-debug.md Fixture 2)
+// stays off in production. Set HEARTHBAY_DEBUG=1 to enable on staging.
+const DEBUG_FLAG_SCRIPT = `<script>window.__hbDebug=${DEBUG ? 'true' : 'false'};</script>`;
+
 // Combined blob injected before </body> of the ttyd client page.
-const INJECTED_SCRIPTS = TOUCH_SCROLL_SCRIPT + TERMINAL_THEME_SCRIPT;
+const INJECTED_SCRIPTS = DEBUG_FLAG_SCRIPT + TOUCH_SCROLL_SCRIPT + TERMINAL_THEME_SCRIPT;
 
 // ttyd inlines its whole client (xterm.js) as one ~694KB <script>, identical
 // across every port/session. Re-downloading it over the (often slow tunnel)
@@ -754,8 +759,15 @@ app.get('/api/capture/:session/:index', (req, res) => {
     if (lines > CAPTURE_MAX_SCROLLBACK) lines = CAPTURE_MAX_SCROLLBACK;
     if (lines > 0) args.push('-S', `-${lines}`);
   }
+  // Time the tmux capture and report its size so the copy-overlay diagnostics
+  // (debug gate) can split server-capture cost from network + client layout.
+  // Same-origin fetch, so these custom headers are readable without CORS expose.
+  const t0 = process.hrtime.bigint();
   execFile('tmux', args, { maxBuffer: 8 * 1024 * 1024 }, (err, stdout) => {
     if (err) return res.status(500).json({ error: 'capture failed' });
+    const captureMs = Number(process.hrtime.bigint() - t0) / 1e6;
+    res.set('X-Capture-Ms', captureMs.toFixed(1));
+    res.set('X-Capture-Bytes', String(Buffer.byteLength(stdout)));
     res.type('text/plain; charset=utf-8').send(stdout);
   });
 });
