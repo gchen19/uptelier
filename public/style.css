@@ -1426,9 +1426,11 @@ html, body {
   white-space: pre;
 }
 
-/* Grab-text surface: a readonly <textarea> (not <pre>) so mobile long-press +
-   drag-handle selection works. user-select:text overrides any global selection
-   suppression; readonly keeps the soft keyboard from auto-opening. */
+/* Grab-text surface: a scrolling container of per-line divs with our OWN
+   selection (tap-to-select-block + drag handles). Native selection is disabled
+   because finalising an OS text selection runs iOS's data-detector scan, which
+   froze ~8s on big captures (staging diagnostics: max..ms@touchend). We copy via
+   the overlay's own ⧉ / Send buttons, so the native bubble isn't needed. */
 .grab-text {
   flex: 1;
   min-height: 0;
@@ -1438,7 +1440,6 @@ html, body {
   padding-bottom: calc(12px + env(safe-area-inset-bottom));
   box-sizing: border-box;
   border: none;
-  resize: none;
   overflow: auto;
   -webkit-overflow-scrolling: touch;
   background: var(--bg);
@@ -1447,18 +1448,47 @@ html, body {
   font-size: 0.8125rem;
   line-height: 1.5;
   tab-size: 2;
-  /* Wrap long lines (capture -J joins each row into one long line) so the whole
-     prompt is visible/selectable by vertical scroll — no horizontal scrolling.
-     overflow-wrap breaks unbroken strings (paths/URLs) instead of overflowing. */
+  /* No native selection / callout → iOS never builds the edit menu, never scans. */
+  user-select: none;
+  -webkit-user-select: none;
+  -webkit-touch-callout: none;
+}
+/* Positioning context for the absolutely-placed drag handles; tall enough that
+   a short capture still fills the viewport so taps land on lines, not dead space. */
+.grab-lines {
+  position: relative;
+  min-height: 100%;
+}
+/* One logical capture line. Wrap long lines (capture -J joins rows) so a prompt
+   is fully visible by vertical scroll; empty lines keep a row's height. */
+.grab-line {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
-  user-select: text;
-  -webkit-user-select: text;
-  /* Suppress the iOS long-press callout. Finalising a selection (touchend) ran
-     the native callout's data-detector scan, which froze ~8s on big captures
-     (staging diagnostics: max..ms@touchend). We copy via the overlay's own
-     ⧉ / Send buttons, so the native Copy bubble isn't needed. */
-  -webkit-touch-callout: none;
+  min-height: 1.5em;
+  border-radius: 3px;
+}
+.grab-line.sel {
+  background: rgba(74, 158, 255, 0.32); /* fallback if color-mix unsupported */
+  background: color-mix(in srgb, var(--accent-hub) 38%, transparent);
+}
+/* Round-grip drag handles at the selection's first/last line. The visible dot
+   is small; a transparent inset expands the touch target to ~36px. touch-action
+   none so dragging a handle never scrolls the container. */
+.grab-handle {
+  position: absolute;
+  width: 16px;
+  height: 16px;
+  margin: -8px;
+  border-radius: 50%;
+  background: var(--accent-hub);
+  box-shadow: 0 0 0 2px var(--bg);
+  z-index: 3;
+  touch-action: none;
+}
+.grab-handle::before {
+  content: '';
+  position: absolute;
+  inset: -12px;            /* 40px tap target around the 16px dot */
 }
 
 /* Grab overlay footer: the one custom action (the OS handles copy/select via the

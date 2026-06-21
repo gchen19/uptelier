@@ -145,11 +145,19 @@
         <button type="button" class="fb-overlay-btn" id="grab-copy" title="Copy (selection, or all)" aria-label="Copy selection or all">&#10697;</button>
         <button type="button" class="fb-overlay-btn" id="grab-close" title="Close" aria-label="Close">&times;</button>
       </div>
-      <!-- wrap="soft": capture uses `tmux capture-pane -J`, which joins each
-           wrapped row into one long logical line. Without soft wrap a prompt runs
-           off-screen horizontally and you can't drag-select it on a phone; soft
-           wrap makes every line fully visible and reachable by vertical scroll. -->
-      <textarea id="grab-text" class="grab-text" readonly wrap="soft" inputmode="none" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false"></textarea>
+      <!-- Custom selection surface (NOT a textarea / native selection). iOS runs
+           a data-detector scan when its native selection edit menu opens, which
+           froze ~8s @touchend on big captures (staging diagnostics). We render
+           per-line divs, disable native selection, and do our own tap-to-select-
+           block + drag-handle range selection — so the OS menu never engages.
+           Each line wraps (capture -J joins rows into long logical lines) so a
+           prompt is fully visible/selectable by vertical scroll. -->
+      <div id="grab-text" class="grab-text">
+        <div id="grab-lines" class="grab-lines">
+          <div id="grab-handle-start" class="grab-handle" hidden aria-label="Selection start"></div>
+          <div id="grab-handle-end" class="grab-handle" hidden aria-label="Selection end"></div>
+        </div>
+      </div>
       <div class="grab-footer">
         <button type="button" class="grab-send-btn" id="grab-send">Send to session &rarr;</button>
       </div>
@@ -2829,13 +2837,12 @@
     // The terminal is a ttyd canvas inside an iframe, where touch selection has
     // no drag handles. openGrab() captures a recent window of the pane (GET
     // /api/capture?scrollback=N) — more than the visible screen, so a just-
-    // scrolled-off prompt is still present — and drops it into a soft-wrapped
-    // readonly <textarea>. The ∞ button re-opens with the full history when a
-    // prompt is further back (kept off the default because native textarea
-    // selection stalls on a very large capture — see GRAB_RECENT_LINES). The
-    // user scrolls the overlay to find their section and copies via the native
-    // long-press bubble or the Copy button. Entered via the ⧉ toolbar button or
-    // a terminal long-press. Agent text only reaches .value.
+    // scrolled-off prompt is still present — and renders it as per-line divs with
+    // our OWN selection (tap-a-block + drag handles; see grabRender below). The
+    // ∞ button re-opens with the full history when a prompt is further back. The
+    // user taps/drags to select and copies via the ⧉ / Send buttons. Entered via
+    // the ⧉ toolbar button or a terminal long-press. Agent text only reaches
+    // textContent, never innerHTML.
     let grabGen = 0;             // invalidates in-flight fetches on close/reload
 
     // ── Copy-overlay diagnostics (debug gate) ────────────────────────────────
@@ -2848,7 +2855,7 @@
     // snapshot to the clipboard (mobile can't easily read tiny on-screen text).
     // Bump on each copy-overlay deploy so the HUD shows which build is actually
     // running on the device — distinguishes "fix didn't work" from "stale cache".
-    const GRAB_DIAG_BUILD = 'g5';
+    const GRAB_DIAG_BUILD = 'g6';
     const grabDiag = { last: null, jank: null, longTasks: [], events: [], lastTag: '-', obs: null, rafId: 0, timer: 0, observing: false, wired: false };
 
     // Gesture-phase markers: bounding the capture (180KB→25KB) didn't kill the
@@ -2980,23 +2987,170 @@
       }
     }
 
-    // Default to a recent window, not the whole history. Native textarea
-    // selection on iOS is O(content): staging diagnostics showed a 6361-line /
-    // 180KB capture freezes mid-drag while the load pipeline itself is ~100ms —
-    // so the lever is fewer lines under the selection, not faster loading. The
-    // ∞ button (grab-loadall) re-opens with the full history on demand. ~1500
-    // lines is ~30 screens of scrollback — enough to reach a just-scrolled-off
-    // prompt — at roughly a quarter of the content that stalled.
+    // Default to a recent window, not the whole history — fewer line elements to
+    // render. The ∞ button (grab-loadall) re-opens with the full history on
+    // demand. ~1500 lines is ~30 screens of scrollback — enough to reach a
+    // just-scrolled-off prompt.
     const GRAB_RECENT_LINES = 1500;
+
+    // ── Custom selection model (no native OS selection — see .grab-text CSS) ──
+    // iOS runs a data-detector scan when its native text-selection edit menu
+    // opens, which froze ~8s @touchend on big captures (proven by the staging
+    // diagnostics). So we render per-line divs and do our own selection: a line
+    // range [start,end] (inclusive). Tap a line → select its blank-line block;
+    // drag the start/end handles to extend by line. Copy/Send read the range.
+    // The OS never builds a selection → never scans → never freezes.
+    let grabLines = [];        // capture split into logical lines
+    let grabLineEls = [];      // the rendered .grab-line divs, indexed like grabLines
+    let grabSel = { start: null, end: null };        // null = nothing selected
+    let grabSelApplied = { start: null, end: null };  // last range whose classes are on DOM
+    let grabDrag = null;       // 'start' | 'end' while a handle is being dragged
+
+    function grabRender(text) {
+      grabLines = text.split('\n');
+      const host = document.getElementById('grab-lines');
+      if (!host) return;
+      grabLineEls = new Array(grabLines.length);
+      const frag = document.createDocumentFragment();
+      for (let i = 0; i < grabLines.length; i++) {
+        const div = document.createElement('div');
+        div.className = 'grab-line';
+        div.dataset.i = String(i);
+        div.textContent = grabLines[i]; // agent text → textContent, never HTML
+        grabLineEls[i] = div;
+        frag.appendChild(div);
+      }
+      for (const which of ['start', 'end']) {
+        const h = document.createElement('div');
+        h.id = 'grab-handle-' + which;
+        h.className = 'grab-handle';
+        h.dataset.handle = which;
+        h.hidden = true;
+        frag.appendChild(h);
+      }
+      host.replaceChildren(frag);
+      grabSel = { start: null, end: null };
+      grabSelApplied = { start: null, end: null };
+    }
+
+    const grabClampLine = (i) => Math.max(0, Math.min(grabLines.length - 1, i));
+
+    // Expand a line index to its blank-line-delimited block (one prompt/output).
+    function grabBlockAt(i) {
+      let s = i, e = i;
+      while (s > 0 && grabLines[s - 1].trim() !== '') s--;
+      while (e < grabLines.length - 1 && grabLines[e + 1].trim() !== '') e++;
+      return [s, e];
+    }
+
+    // Apply the selection incrementally: only flip classes on lines that entered
+    // or left the range since last time. O(delta), not O(all lines) — so dragging
+    // a handle over a 1500-line capture stays smooth (the whole point).
+    function grabApplySelection() {
+      const prev = grabSelApplied, cur = grabSel;
+      if (prev.start !== null) {
+        for (let i = prev.start; i <= prev.end; i++) {
+          if ((cur.start === null || i < cur.start || i > cur.end) && grabLineEls[i]) {
+            grabLineEls[i].classList.remove('sel');
+          }
+        }
+      }
+      if (cur.start !== null) {
+        for (let i = cur.start; i <= cur.end; i++) {
+          if ((prev.start === null || i < prev.start || i > prev.end) && grabLineEls[i]) {
+            grabLineEls[i].classList.add('sel');
+          }
+        }
+      }
+      grabSelApplied = { start: cur.start, end: cur.end };
+      const hs = document.getElementById('grab-handle-start');
+      const he = document.getElementById('grab-handle-end');
+      if (cur.start === null) {
+        if (hs) hs.hidden = true;
+        if (he) he.hidden = true;
+        return;
+      }
+      const first = grabLineEls[cur.start], last = grabLineEls[cur.end];
+      if (hs && first) { hs.hidden = false; hs.style.top = first.offsetTop + 'px'; hs.style.left = first.offsetLeft + 'px'; }
+      if (he && last) { he.hidden = false; he.style.top = (last.offsetTop + last.offsetHeight) + 'px'; he.style.left = (last.offsetLeft + last.offsetWidth) + 'px'; }
+    }
+
+    function grabSetSelection(start, end) {
+      if (!grabLines.length) return;
+      start = grabClampLine(start); end = grabClampLine(end);
+      grabSel = { start: Math.min(start, end), end: Math.max(start, end) };
+      grabApplySelection();
+    }
+
+    // The selected line range joined, or the whole buffer when nothing selected.
+    function grabSelectedOrAll() {
+      if (grabSel.start === null) return grabLines.join('\n');
+      return grabLines.slice(grabSel.start, grabSel.end + 1).join('\n');
+    }
+    const grabHasSelection = () => grabSel.start !== null;
+
+    // Tap a line → select its block. (Ignored mid-handle-drag.)
+    function grabLineClick(e) {
+      if (grabDrag) return;
+      const line = e.target.closest && e.target.closest('.grab-line');
+      if (!line) return;
+      const i = parseInt(line.dataset.i, 10);
+      if (isNaN(i)) return;
+      const [s, ee] = grabBlockAt(i);
+      grabDiagMark('tap-block');
+      grabSetSelection(s, ee);
+    }
+
+    function grabHandlePointerDown(e) {
+      const h = e.target.closest && e.target.closest('.grab-handle');
+      if (!h || grabSel.start === null) return;
+      grabDrag = h.dataset.handle;
+      grabDiagMark('handle-down');
+      e.preventDefault();
+      try { h.setPointerCapture(e.pointerId); } catch (_) {}
+    }
+    function grabHandlePointerMove(e) {
+      if (!grabDrag) return;
+      e.preventDefault();
+      const host = document.getElementById('grab-text');
+      if (!host) return;
+      const r = host.getBoundingClientRect();
+      // Edge auto-scroll so the range can extend past the visible area.
+      if (e.clientY < r.top + 48) host.scrollTop -= 14;
+      else if (e.clientY > r.bottom - 48) host.scrollTop += 14;
+      // Find the line under the pointer; hide handles from hit-testing first so
+      // the handle itself doesn't shadow the line beneath it.
+      const hs = document.getElementById('grab-handle-start');
+      const he = document.getElementById('grab-handle-end');
+      const peHs = hs.style.pointerEvents, peHe = he.style.pointerEvents;
+      hs.style.pointerEvents = 'none'; he.style.pointerEvents = 'none';
+      const x = Math.min(Math.max(e.clientX, r.left + 4), r.right - 4);
+      const y = Math.min(Math.max(e.clientY, r.top + 1), r.bottom - 1);
+      const el = document.elementFromPoint(x, y);
+      hs.style.pointerEvents = peHs; he.style.pointerEvents = peHe;
+      const line = el && el.closest ? el.closest('.grab-line') : null;
+      if (!line) return;
+      const i = parseInt(line.dataset.i, 10);
+      if (isNaN(i)) return;
+      // Clamp so the handles don't cross (dragging 'start' past 'end' or back).
+      if (grabDrag === 'start') grabSel.start = grabClampLine(Math.min(i, grabSel.end));
+      else grabSel.end = grabClampLine(Math.max(i, grabSel.start));
+      grabApplySelection();
+    }
+    function grabHandlePointerUp() {
+      if (!grabDrag) return;
+      grabDrag = null;
+      grabDiagMark('handle-up');
+    }
 
     async function openGrab(scrollback = GRAB_RECENT_LINES) {
       if (currentSession === null) return;
       const ov = document.getElementById('grab-overlay');
-      const ta = document.getElementById('grab-text');
-      if (!ov || !ta) return;
+      const host = document.getElementById('grab-text');
+      if (!ov || !host) return;
       const gen = ++grabGen;
       const D = debugEnabled ? grabDiagBegin(scrollback) : null;
-      ta.value = 'Loading…';
+      grabRender('Loading…');
       ov.hidden = false;
       const url = `/api/capture/${currentSession}/${currentIndex}`
         + (scrollback ? `?scrollback=${scrollback}` : '');
@@ -3012,7 +3166,7 @@
         if (!res.ok) {
           let msg = 'HTTP ' + res.status;
           try { const j = await res.json(); if (j && j.error) msg = j.error; } catch (_) {}
-          ta.value = msg;
+          grabRender(msg);
           return;
         }
         const tBody = performance.now();
@@ -3020,57 +3174,39 @@
         if (D) { D.bodyMs = performance.now() - tBody; D.chars = text.length; }
         if (gen !== grabGen) return;
         const tInject = performance.now();
-        ta.value = text;
-        // Read scrollHeight to force the inject's layout to flush synchronously,
+        grabRender(text);
+        // Read scrollHeight to force the render's layout to flush synchronously,
         // so injectMs captures the reflow cost rather than deferring it to paint.
-        const sh = ta.scrollHeight;
+        const sh = host.scrollHeight;
         if (D) D.injectMs = performance.now() - tInject;
         // Newest output is at the bottom — scroll there so the latest prompt shows;
         // older history is reached by scrolling up within the overlay.
         const tScroll = performance.now();
-        ta.scrollTop = sh;
+        host.scrollTop = sh;
         if (D) {
           D.scrollMs = performance.now() - tScroll;
-          // Payload shape last (a split over a multi-MB string isn't free) so it
-          // never inflates the inject/scroll numbers above.
-          const parts = text.split('\n');
-          D.lines = parts.length;
-          D.longestLine = parts.reduce((m, l) => (l.length > m ? l.length : m), 0);
+          D.lines = grabLines.length;
+          D.longestLine = grabLines.reduce((m, l) => (l.length > m ? l.length : m), 0);
           grabDiagRender();
         }
       } catch (err) {
         if (gen !== grabGen) return;
-        ta.value = err.message || String(err);
+        grabRender(err.message || String(err));
       }
     }
 
     function closeGrab() {
       grabGen++; // invalidate any in-flight openGrab
       grabDiagTeardown();
+      grabDrag = null;
       const ov = document.getElementById('grab-overlay');
       if (ov) ov.hidden = true;
-      const ta = document.getElementById('grab-text');
-      if (ta) ta.value = '';
-    }
-
-    // The current selection, or the whole buffer when nothing is selected.
-    function grabSelectedOrAll() {
-      const ta = document.getElementById('grab-text');
-      if (!ta) return '';
-      const sel = ta.value.substring(ta.selectionStart, ta.selectionEnd);
-      return sel || ta.value;
-    }
-
-    // Double-tap / double-click selects the blank-line-delimited block under the
-    // caret — grabs exactly one generated prompt in a single gesture.
-    function grabSelectBlock(ta) {
-      const v = ta.value;
-      const pos = ta.selectionStart;
-      let start = v.lastIndexOf('\n\n', pos > 0 ? pos - 1 : 0);
-      start = start === -1 ? 0 : start + 2;
-      let end = v.indexOf('\n\n', pos);
-      end = end === -1 ? v.length : end;
-      ta.setSelectionRange(start, end);
+      grabLines = [];
+      grabLineEls = [];
+      grabSel = { start: null, end: null };
+      grabSelApplied = { start: null, end: null };
+      const host = document.getElementById('grab-lines');
+      if (host) host.replaceChildren(); // drop the DOM so it doesn't linger
     }
 
     // Send-to-session sheet: pick a destination window and paste the grabbed
@@ -3161,29 +3297,37 @@
       closeGrab();
     }
 
-    // Wire the grab overlay's static buttons + double-tap block selection once.
-    // The elements precede this inline script, so they already exist.
+    // Wire the grab overlay's buttons + custom selection once. The elements
+    // precede this inline script, so they already exist; the per-line divs are
+    // created later by grabRender, so line/handle events use delegation.
     (function wireGrabOverlay() {
-      const ta = document.getElementById('grab-text');
       const on = (id, fn) => {
         const el = document.getElementById(id);
         if (el) el.addEventListener('click', fn);
       };
       // One-tap copy of the selection, or the whole capture when nothing is
       // selected — so a prompt taller/wider than the screen is grabbable without
-      // dragging a selection across off-screen text.
+      // selecting at all.
       on('grab-copy', () => {
         const text = grabSelectedOrAll();
         if (!text) return;
-        const all = !(ta && ta.selectionEnd > ta.selectionStart);
+        const all = !grabHasSelection();
         copyText(text, () => showToast(all ? 'Copied all' : 'Copied selection', { ttl: 1800 }));
       });
       on('grab-loadall', () => openGrab('all')); // full history on demand
       on('grab-send', () => openGrabSend(grabSelectedOrAll()));
       on('grab-close', closeGrab);
-      // Double-tap selects a whole block (one prompt); native single long-press
-      // stays free-form selection + the OS Copy bubble.
-      if (ta) ta.addEventListener('dblclick', () => grabSelectBlock(ta));
+      // Tap a line selects its block (one prompt); drag the start/end handles to
+      // extend by line. Delegated so re-rendered lines stay wired.
+      const lines = document.getElementById('grab-lines');
+      if (lines) {
+        lines.addEventListener('click', grabLineClick);
+        lines.addEventListener('pointerdown', grabHandlePointerDown);
+      }
+      // Move/up on document so a drag keeps tracking if the finger leaves a line.
+      document.addEventListener('pointermove', grabHandlePointerMove, { passive: false });
+      document.addEventListener('pointerup', grabHandlePointerUp);
+      document.addEventListener('pointercancel', grabHandlePointerUp);
     })();
 
     // ── Scroll-controls overflow (⋮) ─────────────────────────────────────────
