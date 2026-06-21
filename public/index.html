@@ -2846,6 +2846,9 @@
     // platform that actually lags). Gated on debugEnabled, same as the keybar
     // HUD; a small bottom-left HUD shows the numbers and a tap copies the full
     // snapshot to the clipboard (mobile can't easily read tiny on-screen text).
+    // Bump on each copy-overlay deploy so the HUD shows which build is actually
+    // running on the device — distinguishes "fix didn't work" from "stale cache".
+    const GRAB_DIAG_BUILD = 'g5';
     const grabDiag = { last: null, jank: null, longTasks: [], events: [], lastTag: '-', obs: null, rafId: 0, timer: 0, observing: false, wired: false };
 
     // Gesture-phase markers: bounding the capture (180KB→25KB) didn't kill the
@@ -2951,6 +2954,14 @@
         rows.push('GRAB diag');
       }
       if (j) rows.push(`jank ${j.janky}/${j.frames} max${n(j.maxGap)}ms@${j.worstTag}${grabDiag.longTasks.length ? ' lt' + grabDiag.longTasks.length : ''}`);
+      // Build/asset probe: confirms the data-detector fix actually loaded on the
+      // device (cache can serve a stale style.css/meta). co=none + fd=1 means the
+      // fix is live — if it still freezes @touchend then the cheap fix is
+      // insufficient (→ structural). co=auto/empty means stale CSS, just reload.
+      const ta = document.getElementById('grab-text');
+      const co = ta ? (getComputedStyle(ta).getPropertyValue('-webkit-touch-callout') || '').trim() : '?';
+      const fd = document.querySelector('meta[name="format-detection"]') ? 1 : 0;
+      rows.push(`fix co=${co || '-'} fd=${fd} build=${GRAB_DIAG_BUILD}`);
       el.textContent = rows.join('\n');
     }
 
