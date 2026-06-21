@@ -2842,25 +2842,51 @@
     // platform that actually lags). Gated on debugEnabled, same as the keybar
     // HUD; a small bottom-left HUD shows the numbers and a tap copies the full
     // snapshot to the clipboard (mobile can't easily read tiny on-screen text).
-    const grabDiag = { last: null, jank: null, longTasks: [], obs: null, rafId: 0, timer: 0, observing: false };
+    const grabDiag = { last: null, jank: null, longTasks: [], events: [], lastTag: '-', obs: null, rafId: 0, timer: 0, observing: false, wired: false };
+
+    // Gesture-phase markers: bounding the capture (180KB→25KB) didn't kill the
+    // freeze, so it's the native selection gesture, not content volume. Tag the
+    // gesture phases (touchstart=loupe appears, selectionchange, touchend=callout
+    // menu) so we can attribute the stall — e.g. a big gap right after touchend
+    // points at the iOS callout / data-detector scan, not the loupe itself.
+    function grabDiagMark(tag) {
+      if (!grabDiag.observing) return;
+      grabDiag.lastTag = tag;
+      grabDiag.events.push(`${(performance.now() / 1000).toFixed(2)} ${tag}`);
+      while (grabDiag.events.length > 12) grabDiag.events.shift();
+    }
+    function grabDiagWire() {
+      if (grabDiag.wired) return;
+      grabDiag.wired = true;
+      const ta = document.getElementById('grab-text');
+      if (ta) {
+        ta.addEventListener('touchstart', () => grabDiagMark('touchstart'), { passive: true });
+        ta.addEventListener('touchend', () => grabDiagMark('touchend'), { passive: true });
+      }
+      document.addEventListener('selectionchange', () => grabDiagMark('selchange'));
+    }
 
     function grabDiagBegin(scrollback) {
       const D = { scrollback, serverMs: null, serverBytes: null, netMs: null,
         bodyMs: null, chars: null, lines: null, longestLine: null,
         injectMs: null, scrollMs: null, t: new Date().toISOString() };
       grabDiag.last = D;
-      grabDiag.jank = { frames: 0, janky: 0, maxGap: 0, totalGap: 0 };
+      grabDiag.jank = { frames: 0, janky: 0, maxGap: 0, totalGap: 0, worstTag: '-' };
       grabDiag.longTasks = [];
+      grabDiag.events = [];
+      grabDiag.lastTag = '-';
       grabDiag.observing = true;
+      grabDiagWire();
       // Frame-jank monitor: large gaps between rAF callbacks == the main thread
-      // stalled (e.g. a selection-handle drag re-laying-out the whole textarea).
+      // stalled. The phase tag in flight when the gap lands tells us which part
+      // of the native selection gesture is responsible.
       let last = performance.now();
       const tick = (now) => {
         if (!grabDiag.observing) return;
         const gap = now - last; last = now;
         const j = grabDiag.jank;
         j.frames++; j.totalGap += gap;
-        if (gap > j.maxGap) j.maxGap = gap;
+        if (gap > j.maxGap) { j.maxGap = gap; j.worstTag = grabDiag.lastTag; }
         if (gap > 50) j.janky++;
         grabDiag.rafId = requestAnimationFrame(tick);
       };
@@ -2920,14 +2946,14 @@
       } else {
         rows.push('GRAB diag');
       }
-      if (j) rows.push(`jank ${j.janky}/${j.frames} max${n(j.maxGap)}ms${grabDiag.longTasks.length ? ' lt' + grabDiag.longTasks.length : ''}`);
+      if (j) rows.push(`jank ${j.janky}/${j.frames} max${n(j.maxGap)}ms@${j.worstTag}${grabDiag.longTasks.length ? ' lt' + grabDiag.longTasks.length : ''}`);
       el.textContent = rows.join('\n');
     }
 
     function snapshotGrabDiag() {
       if (!debugEnabled) return;
       const text = JSON.stringify({ ua: navigator.userAgent, last: grabDiag.last,
-        jank: grabDiag.jank, longTasks: grabDiag.longTasks }, null, 2);
+        jank: grabDiag.jank, events: grabDiag.events, longTasks: grabDiag.longTasks }, null, 2);
       if (navigator.clipboard && navigator.clipboard.writeText) {
         navigator.clipboard.writeText(text).then(
           () => showToast('Grab diag copied', { type: 'info' }),
