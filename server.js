@@ -1001,10 +1001,17 @@ app.get('/api/files/:session/:index/raw', (req, res) => {
 
     const name = path.basename(abs);
     const info = filebrowser.classify(name);
-    const wantDownload = req.query.download === '1' || !info.inline;
+    // The text/hex viewer fetches bytes with ?view=1 and renders them itself
+    // (textContent / hex dump — never injected as html/svg), so any file is safe
+    // to hand it inline regardless of classify(). We still cap the size and keep
+    // nosniff + octet-stream so the browser never executes the bytes.
+    const wantView = req.query.view === '1';
+    const wantDownload = !wantView && (req.query.download === '1' || !info.inline);
 
     // Inline size caps — over the cap the client falls back to download.
-    if (!wantDownload) {
+    if (wantView) {
+      if (st.size > FILEBROWSER_INLINE_MAX) return res.status(413).json({ error: 'Too large to preview' });
+    } else if (!wantDownload) {
       const cap = info.kind === 'image' ? FILEBROWSER_IMAGE_MAX
         : info.kind === 'model' ? FILEBROWSER_MODEL_MAX
         : FILEBROWSER_INLINE_MAX;
@@ -1017,6 +1024,8 @@ app.get('/api/files/:session/:index/raw', (req, res) => {
       const safe = name.replace(/[^A-Za-z0-9._-]/g, '_') || 'download';
       res.set('Content-Type', 'application/octet-stream');
       res.set('Content-Disposition', `attachment; filename="${safe}"`);
+    } else if (wantView) {
+      res.set('Content-Type', 'application/octet-stream');
     } else {
       res.set('Content-Type', info.mime);
     }
