@@ -635,6 +635,12 @@ html, body {
   background: #000;
   pointer-events: none;
 }
+/* Author `display: flex` outranks the UA `[hidden] { display: none }`, so without
+ * this the spinner stays visible after `hidden = true` — covering a working
+ * terminal. Same trap as `.push-banner[hidden]`. */
+.terminal-loading[hidden] {
+  display: none;
+}
 .terminal-loading-spinner {
   width: 32px;
   height: 32px;
