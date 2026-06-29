@@ -651,6 +651,40 @@ html, body {
 }
 @keyframes terminal-spin { to { transform: rotate(360deg); } }
 
+/* Portrait lock fallback for phones (see the markup comment). Hidden by default;
+ * shown only on a coarse-pointer device in landscape with a short viewport —
+ * i.e. a phone turned sideways, where the soft keyboard + keybar crowd out the
+ * terminal. Tablets/desktops (tall viewport, fine pointer) never match. */
+.rotate-prompt { display: none; }
+@media (orientation: landscape) and (pointer: coarse) and (max-height: 500px) {
+  .rotate-prompt {
+    display: flex;
+    position: fixed;
+    inset: 0;
+    z-index: 1000;
+    align-items: center;
+    justify-content: center;
+    background: var(--bg);
+    color: var(--text);
+    text-align: center;
+    padding: 24px;
+  }
+}
+.rotate-prompt-icon {
+  font-size: 2.5rem;
+  margin-bottom: 12px;
+  opacity: 0.85;
+}
+.rotate-prompt-title {
+  font-size: 1.125rem;
+  font-weight: 600;
+}
+.rotate-prompt-sub {
+  margin-top: 6px;
+  font-size: 0.875rem;
+  color: var(--text-dim);
+}
+
 /* Key bar — three-state collapsible UI.
  *   default (no class)   = collapsed FAB pill, bottom-right corner
  *   .expanded            = full-width bar at viewport bottom

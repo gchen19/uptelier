@@ -32,7 +32,7 @@
       } catch (e) {}
     })();
   </script>
-  <link rel="stylesheet" href="style.css?v=10">
+  <link rel="stylesheet" href="style.css?v=11">
   <!-- Resolves the bare `three` / `three/addons/` specifiers used by the lazily
        imported STL viewer (public/vendor/stlviewer.js). Importmaps apply to
        dynamic import() too, so three.js itself loads only on first .stl tap. -->
@@ -46,6 +46,19 @@
   </script>
 </head>
 <body>
+
+  <!-- Portrait lock. The manifest's orientation:portrait is honored by Android
+       but ignored by iOS Safari/PWA, and there's no web orientation-lock API on
+       iOS. So on a phone in landscape (coarse pointer + short viewport) we cover
+       the app with this prompt — keyboard + keybar leave no room for the terminal
+       there. Desktop/tablet landscape (tall viewport / fine pointer) never see it. -->
+  <div id="rotate-prompt" class="rotate-prompt" aria-hidden="true">
+    <div class="rotate-prompt-inner">
+      <div class="rotate-prompt-icon">↻</div>
+      <p class="rotate-prompt-title">Rotate to portrait</p>
+      <p class="rotate-prompt-sub">Hearthbay is portrait-only on phones</p>
+    </div>
+  </div>
 
   <!-- List View -->
   <div id="list-view" class="view active">
@@ -1469,6 +1482,17 @@
         if (nativeTerm.term) { try { nativeTerm.term.blur(); } catch (_) {} }
       }
     }
+
+    // When a phone rotates into landscape the portrait-lock cover (CSS) appears;
+    // drop the keyboard so it isn't left open behind it (and the keybar collapses
+    // back to a clean state for when the user rotates upright again).
+    (function setupPortraitLock() {
+      if (!window.matchMedia) return;
+      const mq = window.matchMedia('(orientation: landscape) and (pointer: coarse) and (max-height: 500px)');
+      const onChange = (e) => { if (e.matches) blurTerminal(); };
+      if (mq.addEventListener) mq.addEventListener('change', onChange);
+      else if (mq.addListener) mq.addListener(onChange); // older WebKit
+    })();
 
     async function openSession(session, index, name) {
       otStart();
