@@ -1459,6 +1459,17 @@
       if (frame) { try { frame.focus(); } catch (_) {} }
     }
 
+    // Blur the live terminal to dismiss the soft keyboard. Native: blur xterm's
+    // helper textarea (iOS lowers the keyboard). Used when collapsing the keybar
+    // so the keyboard goes down with it — otherwise the collapsed FAB ends up
+    // stranded behind the still-open keyboard (it's position:fixed off the layout
+    // viewport, which iOS keeps full-height under the keyboard).
+    function blurTerminal() {
+      if (termBackend === 'native') {
+        if (nativeTerm.term) { try { nativeTerm.term.blur(); } catch (_) {} }
+      }
+    }
+
     async function openSession(session, index, name) {
       otStart();
       stopPolling();
@@ -1697,6 +1708,9 @@
         keybar.style.setProperty('--kb-bottom', '0px');
         delete keybar.dataset.kbFallback;
         userPinned = false;
+        // Dismiss the keyboard too, so the collapsed FAB drops to the real
+        // viewport bottom instead of hiding behind a still-open keyboard.
+        blurTerminal();
       }
       if (typeof buzz === 'function') buzz();
     }
