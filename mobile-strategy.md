@@ -102,6 +102,33 @@ Once xterm.js is first-party, here is the concrete keyboard/scroll/perf recipe.
 - Use the **WebGL** render addon on phones with a **canvas** fallback (feature-detect context loss). Mobile GPUs handle a glyph-atlas terminal well; DOM rendering is the jank source.
 - Throttle/coalesce PTY output to animation frames; cap scrollback. No cross-iframe `postMessage` on the hot path anymore.
 
+### 4.4 Device & responsive strategy — phone, tablet, desktop
+
+**Decision: one app, one origin, one port — responsive + capability-adaptive. No per-device ports. No UA redirect.**
+
+The Android and desktop experiences are *extensions of the same app*, not separate builds. They talk to the same tmux backend and differ only in **presentation and input affordances** — exactly what media queries + runtime capability detection handle. Two properties make multi-variant hosting actively harmful:
+
+1. **Single-port exposure is a security property** (per the README): per-session terminals bind localhost-only behind the one public port, gated by netguard/Tailscale. A second variant on a second port doubles the attack surface and gives netguard a second thing to police.
+2. **It's a PWA** with one `manifest.webmanifest` `start_url` and one install identity. Separate ports/origins fragment "Add to Home Screen" into two installs/icons/scopes; a redirect from the `start_url` also fights the standalone scope.
+
+**Why not a UA auto-redirect:** UA sniffing is static at load (can't react to a desktop window dragged narrow, a phone rotated, or a tablet docked to a keyboard), **iPadOS Safari reports as desktop macOS** (tablets routed wrong), and it breaks the PWA scope. If a manual override is wanted, use a **persisted compact/expanded toggle** (localStorage), not a hard redirect.
+
+**Adapt on capability, never on device name.** Once xterm.js is first-party (§3 option c), this is just CSS/JS:
+
+| Signal | Drives |
+|---|---|
+| `pointer: coarse` / no physical keyboard | Show the **keybar** + touch gestures; raise soft keyboard on focus |
+| `pointer: fine` + `hover` (desktop) | **Hide the keybar**; enable real keyboard shortcuts, mouse-wheel scrollback, native selection/clipboard |
+| viewport width | Phone: one focused session. Wide: persistent session list **alongside** the terminal; eventually a multi-pane grid |
+
+Per class:
+- **Android** — same "mobile" layout as iOS, but Blink *does* support the modern keyboard APIs (`interactive-widget`, VirtualKeyboard API, layout-viewport resize so `dvh` reacts). **Progressively enhance:** use them when present, fall back to `visualViewport` where absent. The keybar still earns its place (soft keyboards lack Esc/Ctrl/arrows). No separate Android variant.
+- **Desktop** — purely *additive*: the entire soft-keyboard problem class **disappears** (hardware keyboard, no keyboard insets). Gains: shortcuts, wheel scroll, clipboard, room for multiple sessions. Reached by widening the same layout and hiding touch-only chrome.
+
+**The one legitimate exception:** if desktop ever becomes a genuinely different product (a multi-pane IDE-like grid sharing almost no layout with the phone), prefer a **route within the same origin/port/PWA** (`/` vs `/grid`) with a soft, user-overridable hint — never a separate port.
+
+This is the right framing for Phase 2 (§6): "render responsively across phone → tablet → desktop with capability-gated chrome," not "build a mobile terminal." The visual audit found the app has **no width breakpoints and no landscape handling** today, so this is the missing responsive layer extended up the size range — not new architecture.
+
 ---
 
 ## 5. Design review — non-architecture issues found
