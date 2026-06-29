@@ -641,6 +641,16 @@ html, body {
   -webkit-touch-callout: none;
   -webkit-user-select: none;
 }
+/* Desktop / mouse devices (e.g. the macOS standalone PWA, pointer:fine): the
+ * overlay exists only to read touch swipe/long-press gestures, which never fire
+ * here. Left enabled it swallows every click — and the native-path mousedown
+ * preventDefault blocks focus — so xterm never gets (or can't regain) focus and
+ * typing dies: the keyboard/caret "activates then immediately closes". Let mouse
+ * events fall through to xterm, whose own click-to-focus / wheel / selection is
+ * exactly what a pointer device wants. Coarse-pointer (touch) paths are unchanged. */
+@media (hover: hover) and (pointer: fine) {
+  .touch-overlay { pointer-events: none; }
+}
 
 /* First-party xterm.js mount (HEARTHBAY_TERM=native). Fills the wrapper the
  * same way the iframe does; xterm's FitAddon sizes the grid to this box.
