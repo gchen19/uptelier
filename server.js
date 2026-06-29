@@ -625,7 +625,7 @@ app.delete('/api/session/:session/:index', (req, res) => {
   });
 });
 
-app.post('/api/terminal/:session/:index', (req, res) => {
+app.post('/api/terminal/:session/:index', async (req, res) => {
   const { session, index } = req.params;
   if (!validateSession(session)) {
     return res.status(400).json({ error: 'Invalid session' });
@@ -633,7 +633,17 @@ app.post('/api/terminal/:session/:index', (req, res) => {
   if (!validateIndex(index)) {
     return res.status(400).json({ error: 'Invalid index' });
   }
-  const port = manager.spawn(session, parseInt(index, 10));
+  const idx = parseInt(index, 10);
+  const port = manager.spawn(session, idx);
+  // Confirm ttyd actually came up before handing the port back — otherwise a
+  // ttyd that crashes on launch (e.g. the libwebsockets/ttyd ABI skew) would
+  // just leave the client with a blank terminal iframe and no error. See
+  // scripts/doctor.sh for the standalone preflight that checks the same thing.
+  const ready = await manager.ensureReady(session, idx);
+  if (!ready.ok) {
+    console.error(`ttyd not ready for ${session}:${idx}: ${ready.error}`);
+    return res.status(502).json({ error: ready.error });
+  }
   res.json({ port });
 });
 

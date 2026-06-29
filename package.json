@@ -6,6 +6,7 @@
   "scripts": {
     "start": "node server.js",
     "test": "node --test",
+    "doctor": "bash scripts/doctor.sh",
     "screenshot": "node scripts/screenshot.js",
     "e2e": "node scripts/e2e.js",
     "install-launchagent": "bash scripts/install-launchagent.sh",

@@ -1297,6 +1297,19 @@
       const data = await res.json();
       otMark('post');
 
+      // ttyd failed to start (e.g. a libwebsockets/ttyd version skew). Surface
+      // the server's reason instead of loading a blank terminal iframe, and
+      // bail back to the list so the user isn't stuck on an empty screen.
+      if (!res.ok) {
+        showToast(data.error || 'Terminal failed to start', { type: 'error' });
+        document.getElementById('session-view').classList.remove('active');
+        document.getElementById('list-view').classList.add('active');
+        currentSession = null;
+        currentIndex = null;
+        startPolling();
+        return;
+      }
+
       // Wait for ttyd to actually be serveable rather than a blind 500ms.
       await waitForTtyd(`/term/${data.port}/`);
       otMark('ttyd');
