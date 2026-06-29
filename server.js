@@ -699,10 +699,15 @@ const ALLOWED_ACTIONS = {
   },
   'line-up': (target) => {
     execFile('tmux', ['copy-mode', '-t', target]);
-    setTimeout(() => execFile('tmux', ['send-keys', '-t', target, '-N', '3', 'Up']), 50);
+    // `-X scroll-up` moves the VIEWPORT up a line; a bare `Up` only moves the
+    // copy cursor and doesn't scroll until the cursor reaches the top edge
+    // (the "cursor moves but the screen doesn't" swipe bug).
+    setTimeout(() => execFile('tmux', ['send-keys', '-t', target, '-X', '-N', '3', 'scroll-up']), 50);
   },
   'line-down': (target) => {
-    execFile('tmux', ['send-keys', '-t', target, '-N', '3', 'Down']);
+    // `-X scroll-down` scrolls the viewport; a no-op when not in copy-mode (vs a
+    // bare `Down` which would leak arrow keys to the app on a downward swipe).
+    execFile('tmux', ['send-keys', '-t', target, '-X', '-N', '3', 'scroll-down']);
   },
   // Phase 1: keys missing from mobile soft keyboards.
   'key-esc':    (t) => execFile('tmux', ['send-keys', '-t', t, 'Escape']),
