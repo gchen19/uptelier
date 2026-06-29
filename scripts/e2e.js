@@ -315,6 +315,13 @@ async function main() {
   await page.waitForSelector('#session-view.active', { timeout: 5000 });
   assert(true, 'session-view became active');
 
+  // The session view now switches in immediately with a loading state (#50) and
+  // the iframe src is set once ttyd is ready — so wait for it rather than reading
+  // synchronously the instant the view becomes active.
+  await page.waitForFunction(
+    () => /^\/term\/\d+\//.test(document.getElementById('terminal-frame').getAttribute('src') || ''),
+    null, { timeout: 8000 },
+  ).catch(() => {});
   const frameSrc = await page.locator('#terminal-frame').getAttribute('src');
   assert(/^\/term\/\d+\//.test(frameSrc || ''), `iframe src points at proxy (got "${frameSrc}")`);
 
