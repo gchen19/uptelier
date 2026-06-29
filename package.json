@@ -21,9 +21,14 @@
     "express": "^5.2.1",
     "http-proxy": "^1.18.1",
     "multer": "^2.1.1",
-    "web-push": "^3.6.7"
+    "node-pty": "^1.1.0",
+    "web-push": "^3.6.7",
+    "ws": "^8.21.0"
   },
   "devDependencies": {
     "playwright": "^1.59.1"
+  },
+  "allowScripts": {
+    "node-pty@1.1.0": true
   }
 }
