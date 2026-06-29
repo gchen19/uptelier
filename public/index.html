@@ -1651,8 +1651,9 @@
             inCopyMode = false;
           }
           if (termBackend === 'native') {
-            // Focus inside the user gesture so iOS raises the keyboard. No iframe
-            // pass-through; the native xterm textarea is focused directly.
+            // Focus inside the user gesture so the soft keyboard rises. The
+            // mousedown handler below keeps this tap from blurring the textarea
+            // on Android (see there).
             focusNativeTerminal();
             return;
           }
@@ -1665,6 +1666,16 @@
           setTimeout(() => { overlay.style.pointerEvents = ''; }, 300);
         }
       }, { passive: true });
+
+      // Keep a tap on the overlay from stealing focus off the xterm textarea.
+      // Android Chrome synthesizes a mousedown on this non-focusable div after
+      // the tap, which blurs the terminal so the soft keyboard never rises;
+      // preventing the mousedown default stops the focus-steal. Native only, and
+      // harmless on iOS (which doesn't blur on a div tap). Doesn't affect the
+      // touchend focus() that raises the keyboard.
+      overlay.addEventListener('mousedown', function(e) {
+        if (termBackend === 'native') e.preventDefault();
+      });
 
       // Block pinch zoom and double-tap zoom
       overlay.addEventListener('gesturestart', e => e.preventDefault(), { passive: false });
@@ -3741,6 +3752,10 @@
     }
 
     // visualViewport: detect soft keyboard, position bar above it.
+    // Self-calibrating baseline = the tallest innerHeight seen with no keyboard,
+    // used to spot the layout-viewport shrink that Blink's
+    // interactive-widget=resizes-content produces (see update()).
+    let kbBaselineInnerH = window.innerHeight;
     (function() {
       const vv = window.visualViewport;
       if (!vv) return;
@@ -3751,7 +3766,21 @@
         // overshoot; bound it to a sane range so the keybar can't jump.
         const offTop = Math.max(0, Math.min(vv.offsetTop || 0, window.innerHeight));
         const gap = Math.max(0, Math.min(window.innerHeight - vv.height - offTop, window.innerHeight));
-        const kbOpen = gap > 100;
+        // Two platform models, one detector:
+        //  - iOS / resizes-visual: the keyboard opens a visual-viewport GAP
+        //    (innerHeight steady, vv.height shrinks) → `gap` above.
+        //  - Android Blink / interactive-widget=resizes-content: the keyboard
+        //    shrinks the LAYOUT viewport (innerHeight drops, gap stays ~0) →
+        //    detect via the innerHeight shrink `dH`. Gated on the native terminal
+        //    being focused so a hiding/showing address bar isn't misread as a
+        //    keyboard. --kb-bottom stays `gap` (0 in this mode), which is correct:
+        //    the layout already shrank, so the keybar pinned at bottom:0 sits
+        //    right above the keyboard.
+        if (window.innerHeight > kbBaselineInnerH) kbBaselineInnerH = window.innerHeight;
+        const ae = document.activeElement;
+        const termFocused = !!(ae && ae.classList && ae.classList.contains('xterm-helper-textarea'));
+        const dH = termFocused ? Math.max(0, kbBaselineInnerH - window.innerHeight) : 0;
+        const kbOpen = gap > 100 || dH > 100;
         if (kbOpen) hasObservedRealKbSignal = true;
         // Native path: the iframe arbitration below never engages (no iframe
         // postMessages), so this handler IS the keyboard tracker. Snap the
