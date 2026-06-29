@@ -115,6 +115,12 @@
     </div>
     <div id="terminal-wrapper" class="terminal-wrapper">
       <iframe id="terminal-frame" class="terminal-frame"></iframe>
+      <!-- First-party xterm.js mount (HEARTHBAY_TERM=native). Hidden unless the
+           native backend is active; the iframe above is hidden in that case. -->
+      <div id="terminal-native" class="terminal-native" hidden></div>
+      <div id="terminal-loading" class="terminal-loading" hidden aria-hidden="true">
+        <div class="terminal-loading-spinner"></div>
+      </div>
       <div id="touch-overlay" class="touch-overlay"></div>
     </div>
     <div id="settings-drawer" class="settings-drawer" aria-hidden="true">
@@ -530,6 +536,12 @@
     // Push the current palette into the ttyd iframe (handled by the injected
     // terminal-theme.js). No-op when no terminal is mounted (about:blank).
     function postTermTheme() {
+      // Native path: set the palette directly on the live xterm instance.
+      try {
+        if (typeof nativeTerm !== 'undefined' && nativeTerm.term) {
+          nativeTerm.term.options.theme = currentTermPalette();
+        }
+      } catch (_) {}
       try {
         const frame = document.getElementById('terminal-frame');
         if (!frame || !frame.contentWindow) return;
@@ -745,6 +757,12 @@
     let pollTimer = null;
     let currentSession = null;
     let currentIndex = null;
+
+    // Terminal backend: 'ttyd' (default, proxied iframe) or 'native' (first-party
+    // xterm.js over WebSocket, epic #49). Resolved from /api/hostname at startup;
+    // openSession()/goBack() branch on it. Until it resolves we assume 'ttyd' so
+    // the legacy path stays the default.
+    let termBackend = 'ttyd';
 
     // Debug mode drives debug-only UI (e.g. the terminal-open profiler overlay).
     // Resolved synchronously from ?debug=1 or localStorage so it's available
@@ -1284,15 +1302,201 @@
         + `total ${tot} ms`;
     }
 
+    // ── First-party terminal (HEARTHBAY_TERM=native) ─────────────────────────
+    // Renders xterm.js directly over a WebSocket to a node-pty bridge, with no
+    // iframe and no ttyd in the loop — which is what makes visualViewport a
+    // reliable keyboard signal on iOS (mobile-strategy.md §2.3/§3c). Additive:
+    // the whole block is dormant unless termBackend === 'native'.
+    const nativeTerm = {
+      term: null, fit: null, webgl: null, ws: null,
+      resizeObs: null, session: null, index: null,
+    };
+
+    // Lazy-load the vendored xterm assets once, on first native open, so the
+    // ttyd path never pays for them. Mirrors the on-demand three.js load.
+    let xtermLoadPromise = null;
+    function loadXterm() {
+      if (xtermLoadPromise) return xtermLoadPromise;
+      xtermLoadPromise = new Promise((resolve, reject) => {
+        const css = document.createElement('link');
+        css.rel = 'stylesheet';
+        css.href = '/vendor/xterm/xterm.css';
+        document.head.appendChild(css);
+        const loadScript = (src) => new Promise((res, rej) => {
+          const s = document.createElement('script');
+          s.src = src;
+          s.onload = res;
+          s.onerror = () => rej(new Error('failed to load ' + src));
+          document.head.appendChild(s);
+        });
+        // xterm core first (defines globalThis.Terminal), then the addons.
+        loadScript('/vendor/xterm/xterm.js')
+          .then(() => Promise.all([
+            loadScript('/vendor/xterm/addon-fit.js'),
+            loadScript('/vendor/xterm/addon-webgl.js'),
+          ]))
+          .then(resolve, reject);
+      });
+      return xtermLoadPromise;
+    }
+
+    function nativeFontSize() {
+      // Larger glyphs on touch devices; desktop keeps the dense default.
+      return window.matchMedia('(pointer: coarse)').matches ? 16 : 14;
+    }
+
+    // Recompute the grid from the wrapper size and tell the PTY. Called on open,
+    // on viewport/keyboard changes, and when the keybar inset resizes the box.
+    function fitNativeTerminal() {
+      if (!nativeTerm.term || !nativeTerm.fit) return;
+      try {
+        nativeTerm.fit.fit();
+        const d = nativeTerm.fit.proposeDimensions();
+        if (d && nativeTerm.ws && nativeTerm.ws.readyState === WebSocket.OPEN) {
+          nativeTerm.ws.send(JSON.stringify({ type: 'resize', cols: d.cols, rows: d.rows }));
+        }
+      } catch (_) {}
+    }
+
+    function focusNativeTerminal() {
+      if (nativeTerm.term) { try { nativeTerm.term.focus(); } catch (_) {} }
+    }
+
+    async function openNativeTerminal(session, index) {
+      await loadXterm();
+      // Re-entrancy guard: a rapid re-open replaces an existing terminal.
+      closeNativeTerminal();
+
+      const term = new Terminal({
+        cursorBlink: true,
+        fontSize: nativeFontSize(),
+        fontFamily: 'ui-monospace, SFMono-Regular, Menlo, Consolas, "Liberation Mono", monospace',
+        scrollback: 5000,
+        theme: currentTermPalette(),
+        allowProposedApi: true,
+        // Vertical drag does our scroll/selection gestures (touch-overlay);
+        // xterm shouldn't also try to select on touch.
+        rightClickSelectsWord: false,
+      });
+      const fit = new FitAddon.FitAddon();
+      term.loadAddon(fit);
+
+      const container = document.getElementById('terminal-native');
+      term.open(container);
+
+      // WebGL renderer with a canvas fallback (§4.3). Context loss → drop the
+      // addon so xterm falls back to the DOM/canvas renderer rather than going
+      // blank on a flaky mobile GPU.
+      try {
+        const webgl = new WebglAddon.WebglAddon();
+        webgl.onContextLoss(() => { try { webgl.dispose(); } catch (_) {} nativeTerm.webgl = null; });
+        term.loadAddon(webgl);
+        nativeTerm.webgl = webgl;
+      } catch (_) { nativeTerm.webgl = null; }
+
+      nativeTerm.term = term;
+      nativeTerm.fit = fit;
+      nativeTerm.session = session;
+      nativeTerm.index = index;
+
+      fit.fit();
+      const dims = fit.proposeDimensions() || { cols: 80, rows: 24 };
+
+      const proto = location.protocol === 'https:' ? 'wss' : 'ws';
+      const ws = new WebSocket(
+        `${proto}://${location.host}/ws/term/${encodeURIComponent(session)}/${index}`
+        + `?cols=${dims.cols}&rows=${dims.rows}`
+      );
+      ws.binaryType = 'arraybuffer';
+      nativeTerm.ws = ws;
+
+      const enc = new TextEncoder();
+      // User input → PTY as binary frames (so a literal "{" is never parsed as
+      // a control message server-side).
+      term.onData((d) => {
+        if (ws.readyState === WebSocket.OPEN) ws.send(enc.encode(d));
+      });
+      // PTY output → xterm. Server sends text frames; tolerate binary too.
+      ws.onmessage = (e) => {
+        term.write(typeof e.data === 'string' ? e.data : new Uint8Array(e.data));
+      };
+      ws.onopen = () => {
+        otMark('xterm');
+        document.getElementById('terminal-loading').hidden = true;
+        fitNativeTerminal();
+        focusNativeTerminal();
+      };
+      ws.onclose = () => { /* tmux client gone; goBack()/reopen handles teardown */ };
+
+      // Reflow the grid when the wrapper resizes (keyboard inset, rotation).
+      if (typeof ResizeObserver === 'function') {
+        nativeTerm.resizeObs = new ResizeObserver(() => fitNativeTerminal());
+        nativeTerm.resizeObs.observe(container);
+      }
+    }
+
+    function closeNativeTerminal() {
+      if (nativeTerm.resizeObs) { try { nativeTerm.resizeObs.disconnect(); } catch (_) {} nativeTerm.resizeObs = null; }
+      if (nativeTerm.ws) {
+        try { nativeTerm.ws.onclose = null; nativeTerm.ws.close(); } catch (_) {}
+        nativeTerm.ws = null;
+      }
+      if (nativeTerm.webgl) { try { nativeTerm.webgl.dispose(); } catch (_) {} nativeTerm.webgl = null; }
+      if (nativeTerm.term) { try { nativeTerm.term.dispose(); } catch (_) {} nativeTerm.term = null; }
+      nativeTerm.fit = null;
+      nativeTerm.session = null;
+      nativeTerm.index = null;
+      const container = document.getElementById('terminal-native');
+      if (container) container.innerHTML = '';
+    }
+
+    // Focus the live terminal (native xterm or ttyd iframe) so the soft keyboard
+    // is raised/kept inside the user-gesture task. Called on session-enter and
+    // after keybar taps.
+    function focusTerminal() {
+      if (termBackend === 'native') { focusNativeTerminal(); return; }
+      const frame = document.getElementById('terminal-frame');
+      if (frame) { try { frame.focus(); } catch (_) {} }
+    }
+
     async function openSession(session, index, name) {
       otStart();
       stopPolling();
       currentSession = session;
       currentIndex = index;
+      // Reset transient keybar modifier state so a new session starts clean (#54).
+      resetModState();
       reloadPreferences(); // load this session's hidden-keys + macros
 
       document.getElementById('session-title').textContent = `${session}:${index} - ${name}`;
+      updateSessionAccent(); // colour the session view by agent type (if enabled)
 
+      // Switch to the session view IMMEDIATELY with a loading state, rather than
+      // blocking on terminal startup behind a blank screen (#50).
+      const loading = document.getElementById('terminal-loading');
+      const frame = document.getElementById('terminal-frame');
+      const nativeEl = document.getElementById('terminal-native');
+      loading.hidden = false;
+      document.getElementById('list-view').classList.remove('active');
+      document.getElementById('session-view').classList.add('active');
+
+      if (termBackend === 'native') {
+        // First-party path: no ttyd port, no iframe.
+        frame.hidden = true;
+        nativeEl.hidden = false;
+        try {
+          await openNativeTerminal(session, index);
+        } catch (err) {
+          loading.hidden = true;
+          showToast('Terminal failed to start', { type: 'error' });
+          console.error('native terminal open failed:', err);
+        }
+        return;
+      }
+
+      // Legacy ttyd path (default).
+      nativeEl.hidden = true;
+      frame.hidden = false;
       const res = await fetch(`/api/terminal/${session}/${index}`, { method: 'POST' });
       const data = await res.json();
       otMark('post');
@@ -1301,15 +1505,9 @@
       await waitForTtyd(`/term/${data.port}/`);
       otMark('ttyd');
 
-      const frame = document.getElementById('terminal-frame');
-      frame.onload = () => otMark('iframe');
+      frame.onload = () => { otMark('iframe'); loading.hidden = true; };
       otMark('src');
       frame.src = `/term/${data.port}/?_=${Date.now()}`;
-
-      updateSessionAccent(); // colour the session view by agent type (if enabled)
-
-      document.getElementById('list-view').classList.remove('active');
-      document.getElementById('session-view').classList.add('active');
     }
 
     async function sendAction(action) {
@@ -1392,12 +1590,20 @@
         while (Math.abs(accum) >= SCROLL_STEP) {
           if (accum < 0) {
             // Swiped down (natural scroll = scroll up / back in history)
-            sendAction('line-up');
+            if (termBackend === 'native') {
+              if (nativeTerm.term) nativeTerm.term.scrollLines(-1);
+            } else {
+              sendAction('line-up');
+              inCopyMode = true;
+            }
             accum += SCROLL_STEP;
-            inCopyMode = true;
           } else {
             // Swiped up (natural scroll = scroll down / forward)
-            sendAction('line-down');
+            if (termBackend === 'native') {
+              if (nativeTerm.term) nativeTerm.term.scrollLines(1);
+            } else {
+              sendAction('line-down');
+            }
             accum -= SCROLL_STEP;
           }
         }
@@ -1407,6 +1613,12 @@
         cancelLongPress();
         if (lpFired) { lpFired = false; return; } // long-press already opened Grab
         if (!isSwiping) {
+          if (termBackend === 'native') {
+            // Native xterm: focus inside the user gesture so iOS raises the
+            // keyboard. No iframe pass-through, no tmux copy-mode to exit.
+            focusNativeTerminal();
+            return;
+          }
           // Exit tmux copy mode first, then pass tap to terminal
           if (inCopyMode) {
             sendAction('scroll-exit');
@@ -1429,13 +1641,21 @@
     })();
 
     async function goBack() {
-      const frame = document.getElementById('terminal-frame');
-      frame.src = 'about:blank';
-
-      if (currentSession !== null) {
-        await fetch(`/api/terminal/${currentSession}/${currentIndex}`, { method: 'DELETE' });
+      document.getElementById('terminal-loading').hidden = true;
+      if (termBackend === 'native') {
+        // Closing the WebSocket kills the PTY (detaches the tmux client); there's
+        // no ttyd port to release.
+        closeNativeTerminal();
         currentSession = null;
         currentIndex = null;
+      } else {
+        const frame = document.getElementById('terminal-frame');
+        frame.src = 'about:blank';
+        if (currentSession !== null) {
+          await fetch(`/api/terminal/${currentSession}/${currentIndex}`, { method: 'DELETE' });
+          currentSession = null;
+          currentIndex = null;
+        }
       }
 
       // Reset transient keybar state so next session opens clean.
@@ -1459,6 +1679,7 @@
           document.querySelector('#list-view .header h1').textContent = data.hostname;
         }
         if (data.defaultSession) serverDefaultSession = data.defaultSession;
+        if (data.backend === 'native' || data.backend === 'ttyd') termBackend = data.backend;
         if (data.debug) { debugEnabled = true; mountKeybarHud(); } // server default (staging .env)
       })
       .catch(() => {});
@@ -1509,6 +1730,17 @@
           const btn = document.querySelector(`[data-mod="${m}"]`);
           if (btn) btn.dataset.state = 'idle';
         }
+      }
+    }
+
+    // Reset every modifier to idle (and clear its button highlight). Called on
+    // session-enter so a Ctrl/Shift left armed/locked in a previous window
+    // doesn't silently apply to the first keypress of the next one (#54).
+    function resetModState() {
+      for (const m of Object.keys(modState)) {
+        modState[m] = 'idle';
+        const btn = document.querySelector(`[data-mod="${m}"]`);
+        if (btn) btn.dataset.state = 'idle';
       }
     }
 
@@ -1698,6 +1930,10 @@
         } else if (key) {
           pressKey(key);
         }
+        // Keep the soft keyboard up after a keybar tap (native path: focus the
+        // xterm helper textarea inside this user gesture). preventDefault above
+        // already stops focus theft; this is the determinism belt-and-suspenders.
+        if (termBackend === 'native' && (mod || key)) focusNativeTerminal();
       });
       wrapper.addEventListener('pointermove', (e) => {
         if (!pending) return;
@@ -3447,10 +3683,16 @@
 
     function scheduleScrollHint() {
       // After kb-state changes, the terminal-wrapper height adjusts and
-      // xterm reflows. Tell the iframe to snap to the bottom of the
-      // scrollback so the TUI prompt is visible again.
+      // xterm reflows. Snap to the bottom of the scrollback so the TUI prompt
+      // is visible again.
       clearTimeout(scrollHintTimer);
       scrollHintTimer = setTimeout(() => {
+        // Native path: refit the grid to the new box and pin to the bottom.
+        if (termBackend === 'native') {
+          fitNativeTerminal();
+          if (nativeTerm.term) { try { nativeTerm.term.scrollToBottom(); } catch (_) {} }
+          return;
+        }
         const iframe = document.getElementById('terminal-frame');
         if (iframe && iframe.contentWindow) {
           try {
@@ -3468,9 +3710,18 @@
       const vv = window.visualViewport;
       if (!vv) return;
       function update() {
-        const gap = window.innerHeight - vv.height - vv.offsetTop;
+        // Single source of truth for the keyboard, first-party (§4.1). offsetTop
+        // is clamped: on iOS it can briefly read a stale/large value during a
+        // viewport scroll, which would otherwise make the gap negative or
+        // overshoot; bound it to a sane range so the keybar can't jump.
+        const offTop = Math.max(0, Math.min(vv.offsetTop || 0, window.innerHeight));
+        const gap = Math.max(0, Math.min(window.innerHeight - vv.height - offTop, window.innerHeight));
         const kbOpen = gap > 100;
         if (kbOpen) hasObservedRealKbSignal = true;
+        // Native path: the iframe arbitration below never engages (no iframe
+        // postMessages), so this handler IS the keyboard tracker. Snap the
+        // first-party terminal to the bottom as the grid reflows.
+        if (termBackend === 'native') scheduleScrollHint();
         // The iframe is "authoritative" only as a fallback for when the
         // parent's vv stays quiet on iOS Safari (focus inside iframe).
         // If the parent's vv sees the keyboard, the parent's number is the
