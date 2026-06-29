@@ -135,6 +135,12 @@
 :root {
   --bell-bg: color-mix(in srgb, var(--bell) 15%, transparent);
   --bell-bg-strong: color-mix(in srgb, var(--bell) 25%, transparent);
+  /* "Running" (agent actively working) — a calm blue pulse, deliberately
+     distinct from the red bell so done vs. working read at a glance. Tracks
+     the active theme via --accent-hub. */
+  --running: var(--accent-hub);
+  --running-bg: color-mix(in srgb, var(--running) 10%, transparent);
+  --running-bg-strong: color-mix(in srgb, var(--running) 20%, transparent);
   /* Glassy translucent surfaces (keybar / toasts) — surface color + blur. */
   --glass: color-mix(in srgb, var(--surface) 96%, transparent);
   --glass-light: color-mix(in srgb, var(--surface) 85%, transparent);
@@ -362,6 +368,18 @@ html, body {
   50% { background: var(--bell-bg-strong); }
 }
 
+.window-card.is-running {
+  border-left: 4px solid var(--running);
+  background: var(--running-bg);
+  animation: running-pulse 2.4s ease-in-out infinite;
+}
+
+/* Slower / gentler than bell-pulse — "working" should feel ambient, not urgent. */
+@keyframes running-pulse {
+  0%, 100% { background: var(--running-bg); }
+  50% { background: var(--running-bg-strong); }
+}
+
 /* List tiles preview their terminal theme: renderWindows sets data-theme on a
    card whose terminal resolves to a non-chrome theme, which re-scopes the
    palette vars so the whole card (surface / text / border / badge) renders in
@@ -432,6 +450,27 @@ html, body {
 @keyframes dot-pulse {
   0%, 100% { opacity: 1; }
   50% { opacity: 0.4; }
+}
+
+/* A small rotating ring — reads as "working" at a glance, mirrors the spinner
+   the agent itself shows in the terminal. */
+.run-spinner {
+  width: 12px;
+  height: 12px;
+  border-radius: 50%;
+  border: 2px solid color-mix(in srgb, var(--running) 30%, transparent);
+  border-top-color: var(--running);
+  flex-shrink: 0;
+  animation: run-spin 0.8s linear infinite;
+}
+
+@keyframes run-spin {
+  to { transform: rotate(360deg); }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .window-card.is-running { animation: none; }
+  .run-spinner { animation-duration: 2s; }
 }
 
 .window-card.is-muted {

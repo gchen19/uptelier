@@ -846,6 +846,15 @@
           : 'hub';
         const bellClass = w.hasBell ? ' has-bell' : '';
         const bellDot = w.hasBell ? '<div class="bell-dot"></div>' : '';
+        // "Running" = agent actively producing output. The bell ("done / needs
+        // attention") is the higher-priority signal, so a window that's still
+        // ringing shows red, not the running pulse — same precedence the mute
+        // indicator uses below.
+        const running = w.isRunning && !w.hasBell;
+        const runClass = running ? ' is-running' : '';
+        const runSpinner = running
+          ? '<div class="run-spinner" aria-label="Agent running" title="Running"></div>'
+          : '';
         const sessionMuted = muteEnabled && deviceMutes.sessions.has(w.session);
         const windowMuted  = muteEnabled && deviceMutes.windows.has(`${w.session}:${w.index}`);
         const muted = sessionMuted || windowMuted;
@@ -878,13 +887,14 @@
         return `
           <div class="swipe-container" data-session="${w.session}" data-index="${w.index}">
             ${muteBtn}
-            <div class="window-card${bellClass}${muteClass}"${themeAttr} onclick="openSession('${w.session}', ${w.index}, '${escapeHtml(w.name)}')">
+            <div class="window-card${bellClass}${runClass}${muteClass}"${themeAttr} onclick="openSession('${w.session}', ${w.index}, '${escapeHtml(w.name)}')">
               <span class="badge ${badgeClass}">${badgeLabel}</span>
               <div class="window-info">
                 <div class="window-name">${escapeHtml(w.name)}</div>
                 <div class="window-path">${escapeHtml(shortPath)}</div>
               </div>
               ${bellDot}
+              ${runSpinner}
               ${muteIndicator}
               <span class="window-index">#${w.index}</span>
             </div>
