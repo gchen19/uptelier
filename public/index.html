@@ -1587,23 +1587,20 @@
         lastY = y;
         accum += delta;
 
+        // Scroll via tmux copy-mode for BOTH backends. tmux drives the rendered
+        // display in either case (the native xterm is just a tmux client over the
+        // PTY), so this scrolls the real tmux scrollback — including agent TUIs
+        // running in the alternate screen, where xterm's own viewport has no
+        // scrollback to move (the reason native term.scrollLines() did nothing).
         while (Math.abs(accum) >= SCROLL_STEP) {
           if (accum < 0) {
             // Swiped down (natural scroll = scroll up / back in history)
-            if (termBackend === 'native') {
-              if (nativeTerm.term) nativeTerm.term.scrollLines(-1);
-            } else {
-              sendAction('line-up');
-              inCopyMode = true;
-            }
+            sendAction('line-up');
+            inCopyMode = true;
             accum += SCROLL_STEP;
           } else {
             // Swiped up (natural scroll = scroll down / forward)
-            if (termBackend === 'native') {
-              if (nativeTerm.term) nativeTerm.term.scrollLines(1);
-            } else {
-              sendAction('line-down');
-            }
+            sendAction('line-down');
             accum -= SCROLL_STEP;
           }
         }
@@ -1613,16 +1610,16 @@
         cancelLongPress();
         if (lpFired) { lpFired = false; return; } // long-press already opened Grab
         if (!isSwiping) {
-          if (termBackend === 'native') {
-            // Native xterm: focus inside the user gesture so iOS raises the
-            // keyboard. No iframe pass-through, no tmux copy-mode to exit.
-            focusNativeTerminal();
-            return;
-          }
-          // Exit tmux copy mode first, then pass tap to terminal
+          // Exit tmux copy mode first (both backends), then focus the terminal.
           if (inCopyMode) {
             sendAction('scroll-exit');
             inCopyMode = false;
+          }
+          if (termBackend === 'native') {
+            // Focus inside the user gesture so iOS raises the keyboard. No iframe
+            // pass-through; the native xterm textarea is focused directly.
+            focusNativeTerminal();
+            return;
           }
           // Pass tap through to the iframe for keyboard focus
           overlay.style.pointerEvents = 'none';
