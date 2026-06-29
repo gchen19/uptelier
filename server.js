@@ -9,6 +9,8 @@ const { listWindows } = require('./lib/tmux');
 const filebrowser = require('./lib/filebrowser');
 const worktrees = require('./lib/worktrees');
 const TtydManager = require('./lib/ttyd-manager');
+const NativeTermManager = require('./lib/native-term');
+const { WebSocketServer } = require('ws');
 const { BellWatcher, SENTINEL_WINDOW } = require('./lib/bell-watcher');
 const PushManager = require('./lib/push-manager');
 const netguard = require('./lib/netguard');
@@ -48,6 +50,11 @@ const TTYD_PATH = process.env.TTYD_PATH || findBinary('ttyd');
 const SESSIONS = (process.env.TMUX_SESSIONS || 'claude-hub,claude-yolo-hub,gemini-hub,copilot-hub').split(',').map((s) => s.trim());
 const TTYD_PORT_START = parseInt(process.env.TTYD_PORT_RANGE_START || '7690', 10);
 const TTYD_FONT_SIZE = parseInt(process.env.TTYD_FONT_SIZE || '14', 10);
+// Terminal backend: 'ttyd' (default, the proxied-iframe path) or 'native' (the
+// first-party xterm.js + node-pty + WebSocket path, epic #49). The native path
+// is additive and flag-gated — flipping back to 'ttyd' fully restores the old
+// behaviour. See mobile-strategy.md and .env.example.
+const TERM_BACKEND = (process.env.HEARTHBAY_TERM || 'ttyd').trim().toLowerCase();
 // Working directory for sessions/windows started from the web app. Defaults to
 // $HOME so behavior is unchanged unless an operator opts into a workspace dir.
 const SESSION_CWD = process.env.HEARTHBAY_SESSION_CWD || process.env.HOME || '/';
@@ -287,6 +294,14 @@ const manager = new TtydManager({
   fontSize: TTYD_FONT_SIZE,
 });
 
+// First-party terminal bridge (HEARTHBAY_TERM=native). Instantiated regardless
+// of the flag (cheap), but only fed connections when the upgrade handler routes
+// the native WebSocket path to it. noServer:true — we do the protocol upgrade
+// ourselves in server.on('upgrade') so netguard runs first, same as the ttyd
+// proxy path.
+const nativeTerm = new NativeTermManager({ sessionCwd: SESSION_CWD });
+const nativeWss = new WebSocketServer({ noServer: true });
+
 const bellWatcher = new BellWatcher(SESSIONS);
 bellWatcher.start();
 
@@ -445,7 +460,14 @@ app.get('/api/hostname', (req, res) => {
   // defaultSession is the first monitored session. The client falls back to it
   // for the "+" button when no window exists yet to infer a target from —
   // otherwise a cold-start instance (e.g. staging) has nothing to seed from.
-  res.json({ hostname: os.hostname(), defaultSession: SESSIONS[0], debug: DEBUG });
+  res.json({ hostname: os.hostname(), defaultSession: SESSIONS[0], debug: DEBUG, backend: TERM_BACKEND });
+});
+
+// Which terminal backend is active, so the client knows whether to allocate a
+// ttyd port + iframe or open a first-party WebSocket. Included in /api/hostname
+// too (fetched at startup), but exposed standalone for clarity/testing.
+app.get('/api/term-info', (req, res) => {
+  res.json({ backend: TERM_BACKEND });
 });
 
 // Serve ttyd's extracted client bundle, content-addressed + immutable. Populated
@@ -677,10 +699,15 @@ const ALLOWED_ACTIONS = {
   },
   'line-up': (target) => {
     execFile('tmux', ['copy-mode', '-t', target]);
-    setTimeout(() => execFile('tmux', ['send-keys', '-t', target, '-N', '3', 'Up']), 50);
+    // `-X scroll-up` moves the VIEWPORT up a line; a bare `Up` only moves the
+    // copy cursor and doesn't scroll until the cursor reaches the top edge
+    // (the "cursor moves but the screen doesn't" swipe bug).
+    setTimeout(() => execFile('tmux', ['send-keys', '-t', target, '-X', '-N', '3', 'scroll-up']), 50);
   },
   'line-down': (target) => {
-    execFile('tmux', ['send-keys', '-t', target, '-N', '3', 'Down']);
+    // `-X scroll-down` scrolls the viewport; a no-op when not in copy-mode (vs a
+    // bare `Down` which would leak arrow keys to the app on a downward swipe).
+    execFile('tmux', ['send-keys', '-t', target, '-X', '-N', '3', 'scroll-down']);
   },
   // Phase 1: keys missing from mobile soft keyboards.
   'key-esc':    (t) => execFile('tmux', ['send-keys', '-t', t, 'Escape']),
@@ -1068,6 +1095,32 @@ const server = http.createServer(app);
 // Host/Origin guard must run here too — this socket is a live terminal.
 server.on('upgrade', (req, socket, head) => {
   if (!netguard.upgradeAllowed(req, socket, ALLOWED_HOSTS, REQUIRED_TS_USER)) return;
+
+  // First-party terminal path (HEARTHBAY_TERM=native): /ws/term/:session/:index.
+  // netguard already ran above — same auth as the ttyd socket. We terminate the
+  // WebSocket here (handleUpgrade) and hand the live socket to the PTY bridge.
+  // Session/index are validated against the monitored-session allowlist before
+  // any tmux attach, so the socket can't target an arbitrary window.
+  if (TERM_BACKEND === 'native') {
+    const nm = req.url.match(/^\/ws\/term\/([^/]+)\/(\d+)(?:\?|$)/);
+    if (nm) {
+      const session = decodeURIComponent(nm[1]);
+      const index = nm[2];
+      if (!validateSession(session) || !validateIndex(index)) {
+        return socket.destroy();
+      }
+      const url = new URL(req.url, 'http://localhost');
+      const cols = url.searchParams.get('cols');
+      const rows = url.searchParams.get('rows');
+      nativeWss.handleUpgrade(req, socket, head, (ws) => {
+        nativeTerm.attach(ws, session, parseInt(index, 10), { cols, rows });
+      });
+      return;
+    }
+    // Not the native route — fall through to the ttyd proxy below (e.g. the
+    // /term/PORT/ws socket is still used by any ttyd page left open).
+  }
+
   const match = req.url.match(/^\/term\/(\d+)(\/|$)/);
   if (!match) return socket.destroy();
   const port = parseInt(match[1], 10);
@@ -1094,6 +1147,7 @@ server.listen(PORT, BIND_HOST, () => {
       : ''}`);
   }
   console.log(`Monitoring sessions: ${SESSIONS.join(', ')}`);
+  console.log(`Terminal backend: ${TERM_BACKEND}${TERM_BACKEND === 'native' ? ' (first-party xterm.js + node-pty)' : ' (ttyd proxy)'}`);
   console.log(`ttyd: ${TTYD_PATH}`);
   if (uploadsEnabled) {
     console.log(`Uploads: ${UPLOAD_DIR} (max ${UPLOAD_MAX_BYTES} bytes, retention ${UPLOAD_RETENTION_DAYS}d)`);
@@ -1128,6 +1182,7 @@ function shutdown() {
   console.log('Shutting down, cleaning up ttyd processes...');
   bellWatcher.stop();
   manager.killAll();
+  nativeTerm.killAll();
   server.close();
   process.exit(0);
 }
