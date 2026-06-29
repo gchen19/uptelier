@@ -1579,6 +1579,35 @@
       const SWIPE_THRESHOLD = 8;  // px before we decide it's a swipe
       const SCROLL_STEP = 30;     // px per scroll action
 
+      // Native scroll, routed by what the focused app actually wants:
+      //  - App with mouse reporting on (a TUI like claude in the alternate
+      //    screen): dispatch a wheel event so xterm encodes it in the app's own
+      //    mouse protocol and sends it over the ws — the app scrolls its content.
+      //    tmux copy-mode can't help here (the alternate screen has no tmux
+      //    scrollback), which is why `scroll-up` did nothing there.
+      //  - Plain shell (no mouse reporting): scroll tmux's scrollback via
+      //    copy-mode; xterm's local buffer doesn't hold tmux history (tmux
+      //    repaints in place rather than feeding lines into scrollback).
+      function nativeScrollStep(dir /* -1 up, +1 down */) {
+        const t = nativeTerm.term;
+        if (!t) return;
+        const mode = t.modes && t.modes.mouseTrackingMode;
+        if (mode && mode !== 'none') {
+          const el = (t.element && t.element.querySelector('.xterm-viewport')) || t.element;
+          if (el) {
+            const r = el.getBoundingClientRect();
+            el.dispatchEvent(new WheelEvent('wheel', {
+              deltaY: dir * 120, deltaMode: 0,
+              clientX: r.left + r.width / 2, clientY: r.top + r.height / 2,
+              bubbles: true, cancelable: true,
+            }));
+          }
+        } else {
+          sendAction(dir < 0 ? 'line-up' : 'line-down');
+          if (dir < 0) inCopyMode = true;
+        }
+      }
+
       // Long-press → Grab text. Emulates the native "hold to select" gesture the
       // canvas can't: holding still for LONG_PRESS_MS (no swipe) opens the grab
       // overlay pre-selecting the block under the finger. A swipe (movement) or
@@ -1622,22 +1651,17 @@
         lastY = y;
         accum += delta;
 
-        // Scroll via tmux copy-mode for BOTH backends. tmux drives the rendered
-        // display in either case (the native xterm is just a tmux client over the
-        // PTY), so this scrolls the real tmux scrollback — including agent TUIs
-        // running in the alternate screen, where xterm's own viewport has no
-        // scrollback to move (the reason native term.scrollLines() did nothing).
         while (Math.abs(accum) >= SCROLL_STEP) {
-          if (accum < 0) {
-            // Swiped down (natural scroll = scroll up / back in history)
-            sendAction('line-up');
-            inCopyMode = true;
-            accum += SCROLL_STEP;
+          // accum<0 = swiped down = scroll up / back in history; accum>0 = forward.
+          const dir = accum < 0 ? -1 : 1;
+          if (termBackend === 'native') {
+            nativeScrollStep(dir);
           } else {
-            // Swiped up (natural scroll = scroll down / forward)
-            sendAction('line-down');
-            accum -= SCROLL_STEP;
+            // ttyd path: tmux copy-mode scrollback.
+            sendAction(dir < 0 ? 'line-up' : 'line-down');
+            if (dir < 0) inCopyMode = true;
           }
+          accum -= dir * SCROLL_STEP;
         }
       }, { passive: false });
 
