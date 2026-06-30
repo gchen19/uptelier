@@ -410,44 +410,87 @@
       { v: '1.4', px: 22 },
     ];
 
-    // xterm.js theme objects, one per dashboard theme — used to recolor the ttyd
-    // terminal surface so it follows the selected theme (Phase 1: global only).
-    // The parent resolves the active theme and posts the matching palette to the
-    // injected terminal-theme.js in the ttyd iframe. Distinct from the CSS --*
-    // chrome vars, but background/foreground are kept aligned with --bg/--text.
-    // See terminal-theming.md.
+    // Terminal-specific palette per dashboard theme: cursor, selection, and the
+    // 16 ANSI colours. `background`, `foreground`, and `cursorAccent` are NOT
+    // stored here — they track the chrome `--bg`/`--text` CSS tokens (single
+    // source of truth, no colour written in two files) and are merged in by
+    // paletteFor() below. nord and solarized keep an explicit `foreground`
+    // because their terminal text intentionally differs from the brighter chrome
+    // `--text`. Used to recolour the live terminal so it follows the selected
+    // theme; selectable per agent/window. See terminal-theming.md.
     const TERM_PALETTES = {
       midnight: {
-        background: '#1a1a2e', foreground: '#e0e0e0', cursor: '#4a9eff', cursorAccent: '#1a1a2e', selectionBackground: 'rgba(74,158,255,0.30)',
+        cursor: '#4a9eff', selectionBackground: 'rgba(74,158,255,0.30)',
         black: '#1a1a2e', red: '#ff6b6b', green: '#22c55e', yellow: '#f5c542', blue: '#4a9eff', magenta: '#8b5cf6', cyan: '#4dd0e1', white: '#e0e0e0',
         brightBlack: '#565869', brightRed: '#ff8a8a', brightGreen: '#4ade80', brightYellow: '#ffd966', brightBlue: '#74b4ff', brightMagenta: '#a78bfa', brightCyan: '#6fe3f0', brightWhite: '#ffffff',
       },
       amoled: {
-        background: '#000000', foreground: '#e6e6e6', cursor: '#4a9eff', cursorAccent: '#000000', selectionBackground: 'rgba(74,158,255,0.30)',
+        cursor: '#4a9eff', selectionBackground: 'rgba(74,158,255,0.30)',
         black: '#0c0c10', red: '#ff6b6b', green: '#22c55e', yellow: '#f5c542', blue: '#4a9eff', magenta: '#a78bfa', cyan: '#4dd0e1', white: '#e6e6e6',
         brightBlack: '#5a5a66', brightRed: '#ff8a8a', brightGreen: '#4ade80', brightYellow: '#ffd966', brightBlue: '#74b4ff', brightMagenta: '#c4b5fd', brightCyan: '#6fe3f0', brightWhite: '#ffffff',
       },
       monokai: { // canonical Monokai
-        background: '#272822', foreground: '#f8f8f2', cursor: '#f8f8f0', cursorAccent: '#272822', selectionBackground: 'rgba(73,72,62,0.65)',
+        cursor: '#f8f8f0', selectionBackground: 'rgba(73,72,62,0.65)',
         black: '#272822', red: '#f92672', green: '#a6e22e', yellow: '#f4bf75', blue: '#66d9ef', magenta: '#ae81ff', cyan: '#a1efe4', white: '#f8f8f2',
         brightBlack: '#75715e', brightRed: '#f92672', brightGreen: '#a6e22e', brightYellow: '#f4bf75', brightBlue: '#66d9ef', brightMagenta: '#ae81ff', brightCyan: '#a1efe4', brightWhite: '#f9f8f5',
       },
       nord: { // canonical Nord terminal mapping
-        background: '#2e3440', foreground: '#d8dee9', cursor: '#d8dee9', cursorAccent: '#2e3440', selectionBackground: 'rgba(136,192,208,0.30)',
+        foreground: '#d8dee9', cursor: '#d8dee9', selectionBackground: 'rgba(136,192,208,0.30)',
         black: '#3b4252', red: '#bf616a', green: '#a3be8c', yellow: '#ebcb8b', blue: '#81a1c1', magenta: '#b48ead', cyan: '#88c0d0', white: '#e5e9f0',
         brightBlack: '#4c566a', brightRed: '#bf616a', brightGreen: '#a3be8c', brightYellow: '#ebcb8b', brightBlue: '#81a1c1', brightMagenta: '#b48ead', brightCyan: '#8fbcbb', brightWhite: '#eceff4',
       },
       solarized: { // canonical Solarized Light
-        background: '#fdf6e3', foreground: '#657b83', cursor: '#657b83', cursorAccent: '#fdf6e3', selectionBackground: 'rgba(38,139,210,0.25)',
+        foreground: '#657b83', cursor: '#657b83', selectionBackground: 'rgba(38,139,210,0.25)',
         black: '#073642', red: '#dc322f', green: '#859900', yellow: '#b58900', blue: '#268bd2', magenta: '#d33682', cyan: '#2aa198', white: '#eee8d5',
         brightBlack: '#002b36', brightRed: '#cb4b16', brightGreen: '#586e75', brightYellow: '#657b83', brightBlue: '#839496', brightMagenta: '#6c71c4', brightCyan: '#93a1a1', brightWhite: '#fdf6e3',
       },
       paper: { // light, tuned for contrast on a near-white surface
-        background: '#faf7f2', foreground: '#1f2024', cursor: '#2563eb', cursorAccent: '#faf7f2', selectionBackground: 'rgba(37,99,235,0.20)',
+        cursor: '#2563eb', selectionBackground: 'rgba(37,99,235,0.20)',
         black: '#1f2024', red: '#d1242f', green: '#16a34a', yellow: '#9a6700', blue: '#2563eb', magenta: '#7c3aed', cyan: '#0e7490', white: '#6b6f76',
         brightBlack: '#57606a', brightRed: '#ea580c', brightGreen: '#1a7f37', brightYellow: '#b45309', brightBlue: '#1d4ed8', brightMagenta: '#8250df', brightCyan: '#0891b2', brightWhite: '#1f2024',
       },
     };
+
+    // Read each theme's chrome --bg/--text once, by re-scoping a hidden probe
+    // element with data-theme (the same mechanism the picker swatches use). The
+    // terminal's background/foreground/cursorAccent derive from these so a colour
+    // is never duplicated between this script and style.css. Built lazily and
+    // cached; getComputedStyle preserves the raw token (hex stays hex) for
+    // unregistered custom properties, so the merged palette is byte-identical to
+    // an inline one. (Classic scripts run after render-blocking CSS loads, so the
+    // tokens always resolve.)
+    let chromeTokenCache = null;
+    function chromeTokens(id) {
+      if (!chromeTokenCache) {
+        chromeTokenCache = {};
+        const probe = document.createElement('div');
+        probe.style.display = 'none';
+        document.documentElement.appendChild(probe);
+        for (const t of THEMES) {
+          probe.setAttribute('data-theme', t.id);
+          const c = getComputedStyle(probe);
+          chromeTokenCache[t.id] = {
+            bg: c.getPropertyValue('--bg').trim(),
+            text: c.getPropertyValue('--text').trim(),
+          };
+        }
+        probe.remove();
+      }
+      return chromeTokenCache[id] || chromeTokenCache.midnight;
+    }
+
+    // The full xterm theme object for a theme id: the terminal-specific palette
+    // merged with the chrome-derived bg/fg/cursorAccent.
+    function paletteFor(id) {
+      const base = TERM_PALETTES[id] ? id : 'midnight';
+      const ck = chromeTokens(base);
+      return {
+        ...TERM_PALETTES[base],
+        background: ck.bg,
+        foreground: TERM_PALETTES[base].foreground || ck.text,
+        cursorAccent: ck.bg,
+      };
+    }
 
     const darkModeMQ = window.matchMedia('(prefers-color-scheme: dark)');
 
@@ -536,7 +579,7 @@
       let sess = null, idx = null;
       try { sess = currentSession; idx = currentIndex; } catch (_) { sess = null; idx = null; } // TDZ-safe at startup
       const id = sess ? resolveTermThemeId(sess, idx) : resolveTheme(getThemePref());
-      return TERM_PALETTES[id] || TERM_PALETTES.midnight;
+      return paletteFor(id);
     }
     // <select> of palette choices for the current window (in-session drawer).
     function termWindowPaletteHtml(session, index) {

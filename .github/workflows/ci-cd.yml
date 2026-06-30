@@ -1,8 +1,9 @@
 name: CI/CD
 
 # Runs on self-hosted runners registered to this repo.
-# - test:         every push and PR — isolated e2e smoke test on the Linux
-#                 runner (label: hearthbay); see scripts/ci-e2e.sh.
+# - test:         every push and PR — isolated e2e smoke test (both terminal
+#                 backends) plus the theme-matrix visual regression, on the Linux
+#                 runner (label: hearthbay); see scripts/ci-e2e.sh + ci-visual.sh.
 # - deploy:       pushes to main only — refresh the Linux live checkout and
 #                 restart its systemd --user service (label: hearthbay).
 # - deploy-macos: pushes to main only — refresh the Mac live checkout
@@ -34,6 +35,12 @@ jobs:
 
       - name: Isolated e2e smoke test
         run: bash scripts/ci-e2e.sh
+
+      - name: Theme-matrix visual regression
+        # Pixel-baseline check of the app chrome across all 6 themes. Baselines
+        # (tests/visual/baseline/) are renderer-pinned to this self-hosted runner;
+        # after a Playwright/Chromium bump, regenerate with `npm run visual:update`.
+        run: bash scripts/ci-visual.sh
 
   deploy:
     needs: test

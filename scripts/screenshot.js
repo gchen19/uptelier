@@ -9,6 +9,7 @@
 // Output: screenshots/<name>.png (overwritten each run).
 
 const { chromium, devices } = require('playwright');
+const { waitForNativeTerminal } = require('./lib/harness');
 const fs = require('fs');
 const path = require('path');
 
@@ -91,8 +92,18 @@ async function main() {
     });
     await firstCard.locator('.window-card').click();
     await page.waitForSelector('#session-view.active', { timeout: 5000 }).catch(() => {});
-    // Give ttyd a moment to render inside the iframe.
-    await page.waitForTimeout(1500);
+    // Wait for the terminal to render before shooting. Native: the xterm mount
+    // + open PTY socket; ttyd: a fixed beat for the iframe to load.
+    const backend = await page.evaluate(() =>
+      typeof termBackend !== 'undefined' ? termBackend : 'ttyd',
+    );
+    if (backend === 'native') {
+      await waitForNativeTerminal(page, { timeout: 8000 }).catch(() =>
+        console.warn('native terminal did not come up within 8s'),
+      );
+    } else {
+      await page.waitForTimeout(1500);
+    }
 
     // State 1: collapsed FAB (default).
     await page.evaluate(() => {

@@ -4,3 +4,4 @@ node_modules/
 /tmp/
 screenshots/
 .claude/skills/*
+tests/visual/diff/

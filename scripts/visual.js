@@ -1,0 +1,208 @@
+#!/usr/bin/env node
+// Theme-matrix visual regression for hearthbay's app chrome.
+//
+// Captures deterministic, terminal-free chrome views across all 6 themes and
+// pixel-compares them against committed baselines. This is the "test the colour
+// scheme / UX" tool the native-terminal cutover unblocked. It deliberately does
+// NOT touch the xterm canvas — WebGL comes back blank in headless/swiftshader
+// capture, so terminal *content* is asserted via the e2e buffer reads, never
+// pixels. Here we shoot only the HTML/CSS chrome the themes actually skin.
+//
+// Views per theme (all static given fixed windows, so they diff cleanly):
+//   - list-view        : header + session cards (accents, badges, surfaces)
+//   - appearance-drawer : the theme picker itself — the densest colour sample
+//   - new-session-modal : modal chrome over a dimmed backdrop
+//
+// Usage:
+//   URL=http://localhost:PORT node scripts/visual.js            # compare vs baseline
+//   URL=... node scripts/visual.js --update                     # (re)generate baselines
+//   TARGET=emulator CDP_URL=http://localhost:9222 \
+//     node scripts/visual.js                                    # on-device lane (real Blink)
+//
+// Baselines: tests/visual/baseline/<view>.<theme>.png (committed). On a mismatch
+// the diff image is written to tests/visual/diff/ (gitignored). Baselines are
+// renderer-specific —
+// (re)generate them on the same box that runs the comparison. Here CI *is* the
+// self-hosted runner, so a baseline captured locally is valid in CI.
+
+const fs = require('fs');
+const path = require('path');
+const { PNG } = require('pngjs');
+const pixelmatch = require('pixelmatch').default || require('pixelmatch');
+const { acquireBrowser, TARGET } = require('./lib/harness');
+
+const URL = process.env.URL || 'http://localhost:7682';
+const UPDATE = process.argv.includes('--update');
+// Allow >0 because antialiasing on text can flip a handful of subpixels even on
+// the same renderer. 0.1% of the viewport is far below any real visual change.
+const MAX_RATIO = Number(process.env.VISUAL_MAX_RATIO || 0.001);
+
+const THEMES = ['midnight', 'amoled', 'monokai', 'nord', 'solarized', 'paper'];
+
+// Committed baselines live under a tracked path (NOT screenshots/, which is
+// gitignored wholesale); transient diff images sit alongside, gitignored.
+const OUT = path.join(__dirname, '..', 'tests', 'visual');
+const BASE_DIR = path.join(OUT, 'baseline');
+const DIFF_DIR = path.join(OUT, 'diff');
+
+let failures = 0;
+let compared = 0;
+
+// Injected before every page load to keep captures deterministic:
+//  - freeze transitions/animations and hide the caret (no mid-blink diffs);
+//  - neutralise the session card's STATEFUL indicators. isRunning is
+//    time-dependent (lib/tmux.js: active within RUNNING_THRESHOLD_MS of the last
+//    activity), so the running spinner/pulse — and the bell — flip based on
+//    wall-clock timing during the capture loop. Force the idle card look and hide
+//    the spinner/dot so list-view snapshots are stable. These dynamic indicators
+//    are excluded from regression on purpose, the same way the WebGL terminal is.
+function freezeMotion() {
+  window.addEventListener('DOMContentLoaded', () => {
+    const s = document.createElement('style');
+    s.textContent =
+      '*,*::before,*::after{transition:none!important;animation:none!important;' +
+      'caret-color:transparent!important;scroll-behavior:auto!important}' +
+      '.run-spinner,.bell-dot{display:none!important}' +
+      '.window-card.is-running,.window-card.has-bell{' +
+      'border-left:1px solid var(--border)!important;background:var(--surface)!important}';
+    document.head.appendChild(s);
+  });
+}
+
+function compare(name, actualBuf) {
+  compared += 1;
+  const basePath = path.join(BASE_DIR, name + '.png');
+
+  if (UPDATE || !fs.existsSync(basePath)) {
+    fs.mkdirSync(BASE_DIR, { recursive: true });
+    fs.writeFileSync(basePath, actualBuf);
+    console.log(`  ~ ${UPDATE ? 'updated' : 'created'} baseline ${name}`);
+    return;
+  }
+
+  const actual = PNG.sync.read(actualBuf);
+  const base = PNG.sync.read(fs.readFileSync(basePath));
+
+  if (actual.width !== base.width || actual.height !== base.height) {
+    fs.mkdirSync(DIFF_DIR, { recursive: true });
+    fs.writeFileSync(path.join(DIFF_DIR, name + '.png'), actualBuf);
+    console.error(
+      `  ✗ ${name} — size ${actual.width}x${actual.height} vs baseline ${base.width}x${base.height}`,
+    );
+    failures += 1;
+    return;
+  }
+
+  const { width, height } = base;
+  const diff = new PNG({ width, height });
+  const n = pixelmatch(base.data, actual.data, diff.data, width, height, { threshold: 0.1 });
+  const ratio = n / (width * height);
+
+  if (ratio > MAX_RATIO) {
+    fs.mkdirSync(DIFF_DIR, { recursive: true });
+    fs.writeFileSync(path.join(DIFF_DIR, name + '.png'), PNG.sync.write(diff));
+    console.error(
+      `  ✗ ${name} — ${n} px differ (${(ratio * 100).toFixed(3)}% > ${(MAX_RATIO * 100).toFixed(2)}%) → tests/visual/diff/${name}.png`,
+    );
+    failures += 1;
+    return;
+  }
+  console.log(`  ✓ ${name} — ${n} px differ (${(ratio * 100).toFixed(3)}%)`);
+}
+
+async function waitListLoaded(page) {
+  await page.waitForFunction(
+    () => {
+      const el = document.querySelector('#window-list');
+      return el && !el.textContent.includes('Loading');
+    },
+    { timeout: 8000 },
+  );
+}
+
+async function setTheme(page, themeId) {
+  await page.evaluate((id) => localStorage.setItem('hearthbay:theme', id), themeId);
+  await page.reload({ waitUntil: 'load' });
+  await waitListLoaded(page);
+  // Let the pre-paint theme apply and the list settle.
+  await page.waitForTimeout(150);
+}
+
+async function shoot(page) {
+  return page.screenshot({ fullPage: false });
+}
+
+async function captureTheme(page, theme) {
+  await setTheme(page, theme);
+
+  // 1. list-view (close any leftover overlay first).
+  await page.evaluate(() => {
+    document.querySelectorAll('.settings-drawer.open, .new-session-modal.open')
+      .forEach((el) => el.classList.remove('open'));
+  });
+  await page.waitForTimeout(80);
+  compare(`list-view.${theme}`, await shoot(page));
+
+  // 2. appearance drawer — the theme picker.
+  await page.evaluate(() => {
+    if (typeof openAppearanceDrawer === 'function') openAppearanceDrawer();
+    else document.getElementById('appearance-drawer').classList.add('open');
+  });
+  await page.waitForTimeout(150);
+  compare(`appearance-drawer.${theme}`, await shoot(page));
+  await page.evaluate(() =>
+    document.getElementById('appearance-drawer').classList.remove('open'),
+  );
+  await page.waitForTimeout(80);
+
+  // 3. new-session modal.
+  await page.evaluate(() => {
+    const btn = document.querySelector('button.btn-header[title="New session"]');
+    if (btn) btn.click();
+    else document.getElementById('new-session-modal').classList.add('open');
+  });
+  await page.waitForTimeout(150);
+  compare(`new-session-modal.${theme}`, await shoot(page));
+  await page.evaluate(() =>
+    document.getElementById('new-session-modal').classList.remove('open'),
+  );
+  await page.waitForTimeout(80);
+}
+
+async function main() {
+  fs.mkdirSync(OUT, { recursive: true });
+  const { page, close } = await acquireBrowser({ initScript: freezeMotion });
+
+  page.on('pageerror', (err) => console.error('[pageerror]', err.message));
+
+  console.log(`→ ${URL}  (TARGET=${TARGET}${UPDATE ? ', --update' : ''})`);
+  await page.goto(URL, { waitUntil: 'load' });
+  await waitListLoaded(page);
+
+  for (const theme of THEMES) {
+    console.log(`\ntheme: ${theme}`);
+    try {
+      await captureTheme(page, theme);
+    } catch (err) {
+      console.error(`  ✗ ${theme} errored: ${err.message}`);
+      failures += 1;
+    }
+  }
+
+  await close();
+
+  console.log(
+    `\n${compared} view(s) across ${THEMES.length} themes — ${failures} mismatch(es).`,
+  );
+  if (UPDATE) {
+    console.log('Baselines written. Review them, then commit tests/visual/baseline/.');
+    return;
+  }
+  if (failures) process.exit(1);
+  console.log('All theme views match baseline.');
+}
+
+main().catch((err) => {
+  console.error(err);
+  process.exit(1);
+});

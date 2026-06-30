@@ -4,13 +4,15 @@
 // window, the kill flow (swipe → Kill → confirm modal → DELETE) tears
 // it down, PWA install criteria are met (manifest parseable, service
 // worker active, offline.html reachable), swipe-to-delete reveals the
-// Kill button, session view opens with a terminal iframe whose src
-// points at the proxied ttyd endpoint.
+// Kill button, and the session view brings up a working terminal —
+// the first-party xterm.js + PTY socket on the native backend, or the
+// proxied ttyd iframe on the legacy backend (whichever the server runs).
 //
 // Usage: URL=http://localhost:7682 node scripts/e2e.js
 // Exits 0 on success, 1 on any failed assertion.
 
 const { chromium, devices } = require('playwright');
+const { waitForNativeTerminal, readTerminalBuffer } = require('./lib/harness');
 const { execFile } = require('child_process');
 const { promisify } = require('util');
 const fs = require('fs');
@@ -41,6 +43,11 @@ function assert(cond, msg) {
 async function main() {
   const browser = await chromium.launch();
   const context = await browser.newContext({ ...devices[DEVICE] });
+  // Best-effort: lets the grab copy test read the clipboard back. Over plain
+  // http (non-secure context) the read is usually still blocked, so the copy
+  // path is primarily verified via its toast — this just enables the bonus
+  // assertion where the browser allows it.
+  await context.grantPermissions(['clipboard-read', 'clipboard-write']).catch(() => {});
   const page = await context.newPage();
   page.on('pageerror', (err) => {
     console.error(`[pageerror] ${err.message}`);
@@ -310,25 +317,63 @@ async function main() {
   });
 
   // --- session view ---
+  // Backend-aware: the server reports its terminal backend via /api/hostname,
+  // which the client exposes as the `termBackend` page global. The native path
+  // (HEARTHBAY_TERM=native) renders xterm.js first-party into #terminal-native
+  // over a PTY WebSocket; the legacy ttyd path renders an iframe proxied at
+  // /term/PORT. CI exercises both (scripts/ci-e2e.sh loops the backends).
   console.log('\nsession-view');
   await first.locator('.window-card').click();
   await page.waitForSelector('#session-view.active', { timeout: 5000 });
   assert(true, 'session-view became active');
 
-  // The session view now switches in immediately with a loading state (#50) and
-  // the iframe src is set once ttyd is ready — so wait for it rather than reading
-  // synchronously the instant the view becomes active.
-  await page.waitForFunction(
-    () => /^\/term\/\d+\//.test(document.getElementById('terminal-frame').getAttribute('src') || ''),
-    null, { timeout: 8000 },
-  ).catch(() => {});
-  const frameSrc = await page.locator('#terminal-frame').getAttribute('src');
-  assert(/^\/term\/\d+\//.test(frameSrc || ''), `iframe src points at proxy (got "${frameSrc}")`);
+  const backend = await page.evaluate(() =>
+    typeof termBackend !== 'undefined' ? termBackend : 'ttyd',
+  );
+  console.log(`  • backend: ${backend}`);
 
-  // Give ttyd a chance to load inside the iframe.
-  await page.waitForTimeout(1500);
-  const xtermPresent = await page.frameLocator('#terminal-frame').locator('.xterm, body').count();
-  assert(xtermPresent > 0, 'iframe document loaded');
+  if (backend === 'native') {
+    // First-party xterm: assert the mount, a live PTY socket, and that the
+    // cell buffer is actually populated (the WebGL canvas itself can't be
+    // pixel-asserted headless — read the buffer model instead).
+    try {
+      await waitForNativeTerminal(page, { timeout: 10000 });
+      assert(true, 'native xterm mounted with an open PTY socket');
+      const wsOpen = await page.evaluate(
+        () => typeof nativeTerm !== 'undefined' && !!nativeTerm.ws && nativeTerm.ws.readyState === 1,
+      );
+      assert(wsOpen, 'native PTY WebSocket is OPEN');
+      const buf = await readTerminalBuffer(page, { rows: 0 });
+      assert(typeof buf === 'string', 'xterm buffer is readable via the cell model');
+      // C: copy/paste + scroll interactions against the real xterm.
+      await runNativeInteractionTests(page);
+    } catch (err) {
+      console.error(`  ✗ native terminal did not come up: ${err.message}`);
+      failures += 1;
+    }
+  } else {
+    // The iframe src is set only after POST /api/terminal spawns ttyd and
+    // waitForTtyd() confirms it's serveable, so wait for it rather than racing
+    // an instant read.
+    let frameSrc = null;
+    try {
+      await page.waitForFunction(
+        () => {
+          const src = document.getElementById('terminal-frame').getAttribute('src');
+          return src && /^\/term\/\d+\//.test(src);
+        },
+        { timeout: 8000 },
+      );
+      frameSrc = await page.locator('#terminal-frame').getAttribute('src');
+    } catch (_) {
+      frameSrc = await page.locator('#terminal-frame').getAttribute('src');
+    }
+    assert(/^\/term\/\d+\//.test(frameSrc || ''), `iframe src points at proxy (got "${frameSrc}")`);
+    // Give ttyd a chance to load inside the iframe.
+    await page.waitForTimeout(1500);
+    const xtermPresent = await page.frameLocator('#terminal-frame').locator('.xterm, body').count();
+    assert(xtermPresent > 0, 'iframe document loaded');
+  }
 
   // --- files view (in-browser DOM wiring smoke test) ---
   // The open session is the bootstrap shell window (cwd = $HOME); tapping 📁
@@ -421,6 +466,166 @@ async function main() {
     process.exit(1);
   }
   console.log('\nAll assertions passed.');
+}
+
+// C: native-terminal interaction tests — the grab (copy/paste) overlay and
+// scroll-to-bottom, driven through the DOM against the first-party xterm. This
+// is what the native cutover unblocked: with xterm no longer walled off in a
+// cross-document iframe, we can read its buffer and exercise the real selection/
+// copy/paste/scroll flows. Seeds deterministic scrollback into the currently-open
+// session, uses a throwaway window as the paste destination, and tidies up after.
+// Runs only on the native backend (the scroll assertions read the live xterm
+// buffer; the grab overlay itself is backend-agnostic).
+async function runNativeInteractionTests(page) {
+  console.log('\nnative interaction (grab + scroll)');
+
+  const sess = await page.evaluate(() => ({
+    s: typeof currentSession !== 'undefined' ? currentSession : null,
+    i: typeof currentIndex !== 'undefined' ? currentIndex : null,
+  }));
+  if (!sess.s || sess.i === null) {
+    console.log('  • skipping — no open session');
+    return;
+  }
+  const target = `${sess.s}:${sess.i}`;
+
+  // Seed deterministic scrollback so grab has content and the viewport can
+  // actually scroll off the bottom.
+  await tmux('send-keys', '-t', target, 'for i in $(seq 1 120); do echo "grabline-$i"; done', 'Enter');
+  await page
+    .waitForFunction(
+      () => {
+        const t = typeof nativeTerm !== 'undefined' && nativeTerm.term;
+        if (!t) return false;
+        const b = t.buffer.active;
+        for (let k = Math.max(0, b.length - 40); k < b.length; k++) {
+          const ln = b.getLine(k);
+          if (ln && ln.translateToString(true).includes('grabline-120')) return true;
+        }
+        return false;
+      },
+      { timeout: 8000 },
+    )
+    .catch(() => {});
+
+  // --- grab overlay: /api/capture + render of the live pane ---
+  try {
+    await page.evaluate(() => openGrab());
+    await page.waitForFunction(
+      () => {
+        const ov = document.getElementById('grab-overlay');
+        return ov && !ov.hidden && document.querySelectorAll('#grab-lines .grab-line').length > 0;
+      },
+      { timeout: 8000 },
+    );
+    const grabbed = await page.evaluate(() =>
+      typeof grabSelectedOrAll === 'function' ? grabSelectedOrAll() : '',
+    );
+    assert(/grabline-120/.test(grabbed), 'grab overlay captured the live pane (sees grabline-120)');
+    const grablineCount = (grabbed.match(/grabline-\d+/g) || []).length;
+    assert(grablineCount >= 20, `grab captured multi-line scrollback (${grablineCount} grabline-N rows)`);
+
+    // --- copy: source text + "Copied" toast (+ best-effort clipboard read) ---
+    await page.evaluate(() => document.getElementById('grab-copy').click());
+    const copiedToast = await page
+      .waitForFunction(
+        () => {
+          const c = document.getElementById('toast-container');
+          return c && /Copied/i.test(c.textContent || '');
+        },
+        { timeout: 3000 },
+      )
+      .then(() => true)
+      .catch(() => false);
+    assert(copiedToast, 'Copy shows a "Copied" toast');
+    const clip = await page.evaluate(async () => {
+      try { return await navigator.clipboard.readText(); } catch (_) { return null; }
+    });
+    if (clip != null) {
+      assert(/grabline-120/.test(clip), 'clipboard holds the copied capture');
+    } else {
+      console.log('  • clipboard read unavailable over http (copy verified via toast)');
+    }
+
+    // --- paste round-trip: grabSendTo → POST /api/paste → lands in a pane ---
+    // This is the "insert, don't paste" path the mobile UX depends on.
+    const pasteWin = `e2e-paste-${process.pid}-${Date.now()}`;
+    let pasteIdx = null;
+    try {
+      await tmux('new-window', '-t', sess.s, '-n', pasteWin, '-d');
+      const listing = await tmux('list-windows', '-t', sess.s, '-F', '#I #W');
+      const m = listing.split('\n').find((l) => l.endsWith(' ' + pasteWin));
+      pasteIdx = m ? m.split(' ')[0] : null;
+      if (pasteIdx) {
+        const marker = `paste-marker-${Date.now()}`;
+        const ok = await page.evaluate(
+          async ({ s, i, text }) => {
+            try { await grabSendTo(s, i, text, false); return true; } catch (_) { return false; }
+          },
+          { s: sess.s, i: pasteIdx, text: marker },
+        );
+        assert(ok, 'grabSendTo POSTed /api/paste without error');
+        // The marker has no whitespace, so normalise the capture before matching:
+        // a freshly-spawned pane can wrap/redraw the pasted line across display
+        // rows (which capture-pane emits as separate lines), and the prompt may
+        // still be settling — retry briefly rather than racing a single read.
+        let landed = false;
+        let lastCap = '';
+        for (let attempt = 0; attempt < 6 && !landed; attempt++) {
+          await new Promise((r) => setTimeout(r, 200));
+          lastCap = await tmux('capture-pane', '-t', `${sess.s}:${pasteIdx}`, '-p', '-S', '-6');
+          if (lastCap.replace(/\s+/g, '').includes(marker)) landed = true;
+        }
+        assert(
+          landed,
+          `paste landed in destination pane (last line: "${lastCap.trim().split('\n').pop()}")`,
+        );
+      } else {
+        console.log('  • skipping paste round-trip — could not create destination window');
+      }
+    } finally {
+      if (pasteIdx) await tmux('kill-window', '-t', `${sess.s}:${pasteIdx}`).catch(() => {});
+    }
+  } catch (err) {
+    console.error(`  ✗ grab suite errored: ${err.message}`);
+    failures += 1;
+  } finally {
+    await page.evaluate(() => { if (typeof closeGrab === 'function') closeGrab(); }).catch(() => {});
+  }
+
+  // --- scroll / scroll-to-bottom ---
+  // The native shell scroll is tmux copy-mode, NOT xterm's own buffer: tmux
+  // repaints the pane in place, so xterm holds no tmux history (see the
+  // nativeScrollStep comment in index.html). For a non-mouse-reporting shell,
+  // nativeScrollStep('up') fires sendAction('line-up') → the server enters
+  // copy-mode and scrolls the viewport; touchend fires 'scroll-exit' to return
+  // to the live tail (the scroll-to-bottom). nativeScrollStep is closure-scoped,
+  // so we drive sendAction (the global it calls) — the faithful shell path; the
+  // touch gesture + mouse-reporting branch are a Tier-2 emulator check.
+  try {
+    const paneInMode = async () =>
+      (await tmux('display-message', '-p', '-t', target, '#{pane_in_mode}')).trim();
+    assert((await paneInMode()) === '0', 'pane starts on the live tail (not copy-mode)');
+
+    await page.evaluate(() => sendAction('line-up'));
+    await new Promise((r) => setTimeout(r, 250)); // copy-mode + the 50ms-deferred scroll-up
+    assert((await paneInMode()) === '1', 'scroll-up enters tmux copy-mode (native shell scroll)');
+    const pos = parseInt(
+      (await tmux('display-message', '-p', '-t', target, '#{scroll_position}')).trim() || '0',
+      10,
+    );
+    assert(pos > 0, `viewport scrolled up off the live tail (scroll_position=${pos})`);
+
+    await page.evaluate(() => sendAction('scroll-exit'));
+    await new Promise((r) => setTimeout(r, 200));
+    assert((await paneInMode()) === '0', 'scroll-exit returns to the live tail (scroll-to-bottom)');
+  } catch (err) {
+    console.error(`  ✗ scroll suite errored: ${err.message}`);
+    failures += 1;
+  }
+
+  // Tidy the seeded scrollback so it doesn't bleed into later steps.
+  await tmux('send-keys', '-t', target, 'clear', 'Enter').catch(() => {});
 }
 
 // Verifies the Phase 1 key endpoints (key-esc/tab/up/down/left/right/ctrl-c)

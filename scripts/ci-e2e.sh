@@ -30,10 +30,12 @@
 #     of the deep runner-checkout path.
 #
 # A single bootstrap shell window lets the test exercise the session-view /
-# ttyd / key-endpoint / upload paths instead of soft-skipping them. Everything
-# is torn down on exit.
+# terminal / key-endpoint / upload paths instead of soft-skipping them. The
+# suite is run once per terminal backend (native + ttyd; see BACKENDS below),
+# restarting the server between them. Everything is torn down on exit.
 #
-# Usage: bash scripts/ci-e2e.sh
+# Usage: bash scripts/ci-e2e.sh           # both backends (ttyd auto-skipped if absent)
+#        BACKENDS="native" bash scripts/ci-e2e.sh
 # Exits with the e2e test's status code.
 set -uo pipefail
 
@@ -50,8 +52,6 @@ export UPLOAD_DIR="$WORK/u"
 # hearthbay on the old fixed 7782/7790 can never collide with — and silently
 # hijack — this run. Still overridable via env for debugging.
 free_port() { node -e 'const s=require("net").createServer();s.listen(0,"127.0.0.1",()=>{const p=s.address().port;s.close(()=>console.log(p))})'; }
-export HEARTHBAY_PORT="${HEARTHBAY_PORT:-$(free_port)}"
-export TTYD_PORT_RANGE_START="${TTYD_PORT_RANGE_START:-$(free_port)}"
 export TMUX_SESSIONS="claude-hub"
 export PUSH_ENABLED="0"
 mkdir -p "$TMUX_TMPDIR" "$UPLOAD_DIR"
@@ -72,7 +72,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-echo "→ isolated test: port $HEARTHBAY_PORT, socket $SOCK"
+echo "→ isolated test: socket $SOCK"
 
 # Bootstrap one harmless shell window so the list/session-view tests have a card.
 tmux -S "$SOCK" new-session -d -c "$HOME" -s claude-hub -n hbshell
@@ -86,34 +86,65 @@ if [ "$windows" != "claude-hub:hbshell" ]; then
   exit 1
 fi
 
-# Start the throwaway server (inherits TMUX unset + TMUX_TMPDIR set).
-node "$REPO_DIR/server.js" &
-SERVER_PID=$!
+# Backends to exercise. `native` is the first-party xterm.js + PTY-socket path
+# (becoming the default); `ttyd` is the legacy proxied-iframe path. Both share
+# this one isolated tmux/server harness — we just restart the server per backend
+# on a fresh port. ttyd is skipped when its binary isn't installed. Override the
+# set with e.g. BACKENDS="native".
+BACKENDS="${BACKENDS:-native ttyd}"
 
-# Wait for *our* server to accept connections (up to ~20s), identity-checked.
-# We require /api/windows to report the bootstrap `hbshell` window — only our
-# throwaway server (pointed at the private socket above) can see it. If a foreign
-# hearthbay holds this port, it won't show hbshell, so a port hijack fails loudly
-# here instead of silently running the whole suite against the wrong server.
-# Liveness is checked first, so a bind failure surfaces as a clear error not a hang.
-ready=""
-for _ in $(seq 1 40); do
-  if ! kill -0 "$SERVER_PID" 2>/dev/null; then
-    echo "✗ server exited before becoming ready (could not bind port $HEARTHBAY_PORT?)" >&2
-    exit 1
+# Start the throwaway server for one backend on a fresh free port, wait until it
+# is ready (identity-checked: only our private-socket server reports `hbshell`,
+# so a foreign hearthbay on the port can't silently hijack the run), then run the
+# e2e smoke from $HOME (short prompt — see header). Returns the test's status.
+run_suite() {
+  local backend="$1"
+  if [ "$backend" = "ttyd" ] && ! command -v ttyd >/dev/null 2>&1; then
+    echo "→ skipping ttyd backend (ttyd binary not found)"
+    return 0
   fi
-  if curl -fs "http://localhost:$HEARTHBAY_PORT/api/windows" 2>/dev/null | grep -q '"hbshell"'; then
-    ready=1; break
+
+  local port; port="$(free_port)"
+  export HEARTHBAY_PORT="$port"
+  export HEARTHBAY_TERM="$backend"
+  if [ "$backend" = "ttyd" ]; then
+    export TTYD_PORT_RANGE_START="$(free_port)"
+  else
+    unset TTYD_PORT_RANGE_START
   fi
-  sleep 0.5
+  echo "→ backend: $backend  (port $port)"
+
+  # Inherits TMUX unset + TMUX_TMPDIR set.
+  node "$REPO_DIR/server.js" &
+  SERVER_PID=$!
+
+  local ready=""
+  for _ in $(seq 1 40); do
+    if ! kill -0 "$SERVER_PID" 2>/dev/null; then
+      echo "✗ server exited before becoming ready (could not bind port $port?)" >&2
+      return 1
+    fi
+    if curl -fs "http://localhost:$port/api/windows" 2>/dev/null | grep -q '"hbshell"'; then
+      ready=1; break
+    fi
+    sleep 0.5
+  done
+  if [ -z "$ready" ]; then
+    echo "✗ server did not become ready, or a foreign server holds port $port (no hbshell window seen)" >&2
+    return 1
+  fi
+
+  ( cd "$HOME" && URL="http://localhost:$port" node "$REPO_DIR/scripts/e2e.js" )
+  local rc=$?
+
+  kill "$SERVER_PID" 2>/dev/null
+  wait "$SERVER_PID" 2>/dev/null
+  SERVER_PID=""
+  return $rc
+}
+
+overall=0
+for backend in $BACKENDS; do
+  run_suite "$backend" || overall=1
 done
-
-if [ -z "$ready" ]; then
-  echo "✗ server did not become ready, or a foreign server holds port $HEARTHBAY_PORT (no hbshell window seen)" >&2
-  exit 1
-fi
-
-# Run the smoke test against the throwaway instance, from $HOME so the windows
-# it creates get a short prompt (see header).
-( cd "$HOME" && URL="http://localhost:$HEARTHBAY_PORT" node "$REPO_DIR/scripts/e2e.js" )
-exit $?
+exit $overall
