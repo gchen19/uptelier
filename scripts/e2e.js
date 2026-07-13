@@ -75,8 +75,8 @@ async function main() {
   // --- create-session via + button ---
   // Regression guard: the + button must open the in-app modal (not
   // window.prompt/confirm — Brave on iOS blocks both), name input must
-  // accept text, and "Shell only" must fire POST /api/session and create
-  // a tmux window. Picks shell-only so the new window doesn't actually
+  // accept text, and the "Shell" tool button must fire POST /api/session and
+  // create a tmux window. Picks the shell tool so the new window doesn't
   // launch `claude` and leak a process. Cleans up via the UI kill flow
   // below, with a raw `tmux kill-window` fallback in finally.
   console.log('\ncreate-session');
@@ -99,7 +99,7 @@ async function main() {
       (r) => r.url().endsWith('/api/session/claude-hub') && r.request().method() === 'POST',
       { timeout: 5000 },
     );
-    await page.locator('.new-session-btn[data-mode="shell"]').click();
+    await page.locator('.new-session-btn[data-tool="shell"]').click();
     const response = await responsePromise;
     assert(response.ok(), `POST /api/session/claude-hub returned ${response.status()}`);
     const body = await response.json().catch(() => ({}));

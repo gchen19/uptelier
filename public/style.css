@@ -1245,6 +1245,19 @@ html, body {
 }
 .new-session-btn-primary:active { opacity: 0.8; }
 
+/* Tool picker: a compact vertical list of full-width buttons, one per tool in
+   the server registry. Streamlines the old two-button row into something that
+   scales cleanly to several tools on a narrow screen. */
+.new-session-tools {
+  flex-direction: column;
+  align-items: stretch;
+  gap: 8px;
+}
+.new-session-tools .new-session-btn {
+  width: 100%;
+  text-align: center;
+}
+
 /* Destructive variant (Kill window, Delete macro). Shares the modal shell. */
 .new-session-btn-danger {
   background: var(--accent-yolo);

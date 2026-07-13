@@ -297,9 +297,12 @@
         <button type="button" class="new-session-close-btn" aria-label="Cancel">&times;</button>
       </div>
       <input id="new-session-name-input" type="text" placeholder="Window name (optional)" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
-      <div class="new-session-actions">
-        <button type="button" class="new-session-btn" data-mode="shell">Shell only</button>
-        <button type="button" class="new-session-btn new-session-btn-primary" data-mode="claude">Start claude</button>
+      <!-- Tool picker. Populated from the server tool registry (/api/hostname
+           `tools`) at startup; these two are the graceful fallback if that list
+           never lands. -->
+      <div class="new-session-actions new-session-tools" id="new-session-tools">
+        <button type="button" class="new-session-btn" data-tool="shell">Shell</button>
+        <button type="button" class="new-session-btn new-session-btn-primary" data-tool="claude">Claude</button>
       </div>
     </div>
   </div>
@@ -858,6 +861,10 @@
     // First monitored session, from /api/hostname. Seeds the "+" button on a
     // cold-start instance that has no windows yet to infer a target from.
     let serverDefaultSession = null;
+    // Tools the server offers at session creation (ids + labels only), from
+    // /api/hostname. Null until it lands; the modal keeps its static fallback
+    // buttons (shell + claude) until then.
+    let serverTools = null;
 
     // Per-device mute state. Populated by loadMutes() after we know our
     // subscription endpoint; empty Sets when not subscribed.
@@ -1043,21 +1050,40 @@
       delete modal.dataset.targetSession;
     }
 
-    async function submitNewSession(mode) {
+    // Rebuild the tool-picker buttons from the server registry (ids + labels).
+    // The first tool is styled as primary; the rest are plain. Ids flow back to
+    // the server verbatim as the `tool` field — the server maps id -> command.
+    function renderNewSessionTools(list) {
+      const container = document.getElementById('new-session-tools');
+      if (!container || !Array.isArray(list) || !list.length) return;
+      container.innerHTML = '';
+      list.forEach((t, i) => {
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'new-session-btn' + (i === 0 ? ' new-session-btn-primary' : '');
+        btn.dataset.tool = t.id;
+        btn.textContent = t.label || t.id;
+        container.appendChild(btn);
+      });
+    }
+
+    async function submitNewSession(tool) {
       const modal = document.getElementById('new-session-modal');
       const input = document.getElementById('new-session-name-input');
       if (!modal || !input) return;
       const session = modal.dataset.targetSession;
       if (!session) return;
       const name = input.value.trim();
-      const shell = (mode === 'shell');
+      // Send `shell` too so an older (cached) server that only understands the
+      // legacy boolean still opens a bare shell when that's what was picked.
+      const shell = (tool === 'shell');
       closeNewSessionModal();
       let res;
       try {
         res = await fetch(`/api/session/${session}`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ name, shell }),
+          body: JSON.stringify({ name, tool, shell }),
         });
       } catch (err) {
         showToast(`Couldn't create session: ${err.message || err}`, { type: 'error' });
@@ -1081,7 +1107,7 @@
           return;
         }
         if (e.target.classList.contains('new-session-btn')) {
-          submitNewSession(e.target.dataset.mode);
+          submitNewSession(e.target.dataset.tool);
           return;
         }
         // Tap on the backdrop (the modal element itself) cancels.
@@ -1092,7 +1118,10 @@
         input.addEventListener('keydown', (e) => {
           if (e.key === 'Enter') {
             e.preventDefault();
-            submitNewSession('claude');
+            // Default to the primary (first) tool the server offers; fall back
+            // to claude if the registry hasn't landed yet.
+            const primary = (serverTools && serverTools[0] && serverTools[0].id) || 'claude';
+            submitNewSession(primary);
           } else if (e.key === 'Escape') {
             e.preventDefault();
             closeNewSessionModal();
@@ -1917,6 +1946,10 @@
           document.querySelector('#list-view .header h1').textContent = data.hostname;
         }
         if (data.defaultSession) serverDefaultSession = data.defaultSession;
+        if (Array.isArray(data.tools) && data.tools.length) {
+          serverTools = data.tools;
+          renderNewSessionTools(serverTools);
+        }
         if (data.backend === 'native' || data.backend === 'ttyd') termBackend = data.backend;
         if (data.debug) { debugEnabled = true; mountKeybarHud(); } // server default (staging .env)
       })

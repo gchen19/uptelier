@@ -14,6 +14,7 @@ const { WebSocketServer } = require('ws');
 const { BellWatcher, SENTINEL_WINDOW } = require('./lib/bell-watcher');
 const PushManager = require('./lib/push-manager');
 const netguard = require('./lib/netguard');
+const tools = require('./lib/tools');
 
 // Load .env file if present (simple key=value parser, no dependency)
 const os = require('os');
@@ -48,6 +49,17 @@ const ALLOWED_HOSTS = netguard.buildAllowedHosts(process.env.HEARTHBAY_ALLOWED_H
 const REQUIRED_TS_USER = (process.env.HEARTHBAY_REQUIRE_TS_USER || '').trim();
 const TTYD_PATH = process.env.TTYD_PATH || findBinary('ttyd');
 const SESSIONS = (process.env.TMUX_SESSIONS || 'claude-hub,claude-yolo-hub,gemini-hub,copilot-hub').split(',').map((s) => s.trim());
+// Tool registry: id -> launch command for a fresh window. The single source of
+// truth for what "start a tool" means. Operators extend/override it via the
+// HEARTHBAY_TOOLS JSON env (see lib/tools.js); a malformed value warns and
+// falls back to defaults rather than taking the server down.
+let TOOL_REGISTRY;
+try {
+  TOOL_REGISTRY = tools.buildToolRegistry(process.env.HEARTHBAY_TOOLS);
+} catch (err) {
+  console.warn(`Tools: ${err.message}; using defaults`);
+  TOOL_REGISTRY = tools.buildToolRegistry(null);
+}
 const TTYD_PORT_START = parseInt(process.env.TTYD_PORT_RANGE_START || '7690', 10);
 const TTYD_FONT_SIZE = parseInt(process.env.TTYD_FONT_SIZE || '14', 10);
 // Terminal backend: 'native' (default, epic #49 — the first-party xterm.js +
@@ -462,7 +474,16 @@ app.get('/api/hostname', (req, res) => {
   // defaultSession is the first monitored session. The client falls back to it
   // for the "+" button when no window exists yet to infer a target from —
   // otherwise a cold-start instance (e.g. staging) has nothing to seed from.
-  res.json({ hostname: os.hostname(), defaultSession: SESSIONS[0], debug: DEBUG, backend: TERM_BACKEND });
+  // tools: the client-safe view of the tool registry (ids + labels, never the
+  // commands) so the new-session modal can render one button per configured
+  // tool instead of a hardcoded shell/claude pair.
+  res.json({
+    hostname: os.hostname(),
+    defaultSession: SESSIONS[0],
+    debug: DEBUG,
+    backend: TERM_BACKEND,
+    tools: tools.publicList(TOOL_REGISTRY),
+  });
 });
 
 // Which terminal backend is active, so the client knows whether to allocate a
@@ -608,26 +629,46 @@ app.get('/api/windows', async (req, res) => {
   res.json(windows.filter(w => w.name !== SENTINEL_WINDOW));
 });
 
-// Create a new claude session in a tmux window
+// Create a new tmux window and launch the selected tool in it. The client
+// sends a `tool` id; the id -> command mapping lives in the server-side
+// registry (strict allowlist), so no raw command ever crosses the wire.
 app.post('/api/session/:session', (req, res) => {
   const { session } = req.params;
   if (!validateSession(session)) {
     return res.status(400).json({ error: 'Invalid session' });
   }
   const name = (req.body && req.body.name) ? req.body.name.replace(/[^a-zA-Z0-9_.-]/g, '-') : 'new';
-  const shellOnly = req.body && req.body.shell;
-  const cmd = session.includes('yolo') ? 'claude --dangerously-skip-permissions' : 'claude';
+  const body = req.body || {};
+  // Resolve which command to launch:
+  //   1. new client: a `tool` id -> registry command (allowlist-validated).
+  //   2. legacy client: no `tool`, `shell:true` -> shell only, else claude
+  //      (with the yolo flag inferred from the session name, as before).
+  let cmd;
+  if (body.tool != null) {
+    if (!tools.hasTool(TOOL_REGISTRY, body.tool)) {
+      return res.status(400).json({ error: 'Invalid tool' });
+    }
+    cmd = tools.commandFor(TOOL_REGISTRY, body.tool);
+  } else if (body.shell) {
+    cmd = '';
+  } else {
+    cmd = session.includes('yolo')
+      ? tools.commandFor(TOOL_REGISTRY, 'claude-yolo')
+      : tools.commandFor(TOOL_REGISTRY, 'claude');
+  }
+  // An empty command means "shell only": open the window, send nothing.
+  const launch = cmd ? cmd : null;
   execFile('tmux', ['has-session', '-t', session], (err) => {
     if (err) {
       execFile('tmux', ['new-session', '-d', '-s', session, '-n', name, '-c', SESSION_CWD], (err2) => {
         if (err2) return res.status(500).json({ error: err2.message });
-        if (!shellOnly) execFile('tmux', ['send-keys', '-t', session, cmd, 'Enter']);
+        if (launch) execFile('tmux', ['send-keys', '-t', session, launch, 'Enter']);
         res.json({ ok: true });
       });
     } else {
       execFile('tmux', ['new-window', '-t', session, '-n', name, '-c', SESSION_CWD], (err2) => {
         if (err2) return res.status(500).json({ error: err2.message });
-        if (!shellOnly) execFile('tmux', ['send-keys', '-t', `${session}:${name}`, cmd, 'Enter']);
+        if (launch) execFile('tmux', ['send-keys', '-t', `${session}:${name}`, launch, 'Enter']);
         res.json({ ok: true });
       });
     }
