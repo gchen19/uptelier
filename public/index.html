@@ -120,9 +120,9 @@
              scrolls coarsely; this keeps the precise hold-to-repeat + jump-to-live
              without crowding the header. -->
         <div id="scroll-menu" class="scroll-menu" hidden>
-          <button class="scroll-menu-item" ontouchstart="startHold('scroll-up')" ontouchend="stopHold()" onmousedown="startHold('scroll-up')" onmouseup="stopHold()"><span class="scroll-menu-icon">&#9650;</span> Scroll up</button>
-          <button class="scroll-menu-item" ontouchstart="startHold('scroll-down')" ontouchend="stopHold()" onmousedown="startHold('scroll-down')" onmouseup="stopHold()"><span class="scroll-menu-icon">&#9660;</span> Scroll down</button>
-          <button class="scroll-menu-item" onclick="sendAction('scroll-exit'); closeScrollMenu()"><span class="scroll-menu-icon">&#8595;|</span> Jump to live</button>
+          <button class="scroll-menu-item" ontouchstart="startHold(-1)" ontouchend="stopHold()" onmousedown="startHold(-1)" onmouseup="stopHold()"><span class="scroll-menu-icon">&#9650;</span> Scroll up</button>
+          <button class="scroll-menu-item" ontouchstart="startHold(1)" ontouchend="stopHold()" onmousedown="startHold(1)" onmouseup="stopHold()"><span class="scroll-menu-icon">&#9660;</span> Scroll down</button>
+          <button class="scroll-menu-item" onclick="jumpToLive()"><span class="scroll-menu-icon">&#8595;|</span> Jump to live</button>
         </div>
       </div>
     </div>
@@ -1618,13 +1618,58 @@
       await fetch(`/api/action/${currentSession}/${currentIndex}/${action}`, { method: 'POST' });
     }
 
-    // Hold-to-repeat for scroll buttons
+    // Scroll controls — shared by the ⋮ scroll menu and the swipe overlay.
+    // `inCopyMode` and nativeScrollStep live here (not trapped in the
+    // touch-overlay IIFE below) so the menu buttons drive the exact same
+    // context-aware path the swipe does (#65). The swipe overlay reads/writes
+    // this same state.
     let holdTimer = null;
     let holdInterval = null;
-    function startHold(action) {
-      sendAction(action);
+    let inCopyMode = false;
+
+    // Native scroll, routed by what the focused app actually wants:
+    //  - App with mouse reporting on (a TUI like claude in the alternate
+    //    screen): dispatch a wheel event so xterm encodes it in the app's own
+    //    mouse protocol and sends it over the ws — the app scrolls its content.
+    //    tmux copy-mode can't help here (the alternate screen has no tmux
+    //    scrollback), which is why the raw `scroll-up` action did nothing there.
+    //  - Plain shell (no mouse reporting): scroll tmux's scrollback via
+    //    copy-mode; xterm's local buffer doesn't hold tmux history (tmux
+    //    repaints in place rather than feeding lines into scrollback).
+    function nativeScrollStep(dir /* -1 up, +1 down */) {
+      const t = nativeTerm.term;
+      if (!t) return;
+      const mode = t.modes && t.modes.mouseTrackingMode;
+      if (mode && mode !== 'none') {
+        const el = (t.element && t.element.querySelector('.xterm-viewport')) || t.element;
+        if (el) {
+          const r = el.getBoundingClientRect();
+          el.dispatchEvent(new WheelEvent('wheel', {
+            deltaY: dir * 120, deltaMode: 0,
+            clientX: r.left + r.width / 2, clientY: r.top + r.height / 2,
+            bubbles: true, cancelable: true,
+          }));
+        }
+      } else {
+        sendAction(dir < 0 ? 'line-up' : 'line-down');
+        if (dir < 0) inCopyMode = true;
+      }
+    }
+
+    // One scroll step, backend-aware. Native routes through nativeScrollStep
+    // (works in both alt-screen TUIs and plain shells); ttyd keeps the legacy
+    // copy-mode actions until Phase 3.
+    function scrollStep(dir /* -1 up, +1 down */) {
+      if (termBackend === 'native') { nativeScrollStep(dir); return; }
+      sendAction(dir < 0 ? 'scroll-up' : 'scroll-down');
+      if (dir < 0) inCopyMode = true;
+    }
+
+    // Hold-to-repeat for the ⋮ scroll menu's Scroll up / Scroll down.
+    function startHold(dir /* -1 up, +1 down */) {
+      scrollStep(dir);
       holdTimer = setTimeout(() => {
-        holdInterval = setInterval(() => sendAction(action), 150);
+        holdInterval = setInterval(() => scrollStep(dir), 150);
       }, 400);
     }
     function stopHold() {
@@ -1632,6 +1677,28 @@
       clearInterval(holdInterval);
       holdTimer = null;
       holdInterval = null;
+    }
+
+    // "Jump to live" — return to the live tail from wherever we are.
+    //
+    // On native, tmux's own mouse handling enters copy-mode when a wheel scroll
+    // arrives (tmux forces mouse-tracking on the terminal, so our swipe/menu
+    // scroll is delivered as SGR mouse — see nativeScrollStep). That means the
+    // pane can be in copy-mode with the client's `inCopyMode` flag still false,
+    // so the old flag-gated exit was a no-op (#65). Fire the copy-mode cancel
+    // unconditionally instead: `copy-cancel` (tmux `-X cancel`) leaves copy-mode
+    // however it was entered and is a harmless no-op when not in a mode — no
+    // client-side state tracking needed, no stray key leaked to the app.
+    function jumpToLive() {
+      if (termBackend === 'native') {
+        sendAction('copy-cancel');
+      } else {
+        // ttyd: Escape + `-X cancel`, which also dismisses a copy-mode search prompt.
+        sendAction('scroll-exit');
+      }
+      inCopyMode = false;
+      if (nativeTerm.term) { try { nativeTerm.term.scrollToBottom(); } catch (_) {} }
+      closeScrollMenu();
     }
 
     // Touch overlay: intercepts swipes for scrolling, passes taps to iframe
@@ -1643,38 +1710,10 @@
       let lastY = 0;
       let accum = 0;
       let isSwiping = false;
-      let inCopyMode = false;
       const SWIPE_THRESHOLD = 8;  // px before we decide it's a swipe
       const SCROLL_STEP = 30;     // px per scroll action
-
-      // Native scroll, routed by what the focused app actually wants:
-      //  - App with mouse reporting on (a TUI like claude in the alternate
-      //    screen): dispatch a wheel event so xterm encodes it in the app's own
-      //    mouse protocol and sends it over the ws — the app scrolls its content.
-      //    tmux copy-mode can't help here (the alternate screen has no tmux
-      //    scrollback), which is why `scroll-up` did nothing there.
-      //  - Plain shell (no mouse reporting): scroll tmux's scrollback via
-      //    copy-mode; xterm's local buffer doesn't hold tmux history (tmux
-      //    repaints in place rather than feeding lines into scrollback).
-      function nativeScrollStep(dir /* -1 up, +1 down */) {
-        const t = nativeTerm.term;
-        if (!t) return;
-        const mode = t.modes && t.modes.mouseTrackingMode;
-        if (mode && mode !== 'none') {
-          const el = (t.element && t.element.querySelector('.xterm-viewport')) || t.element;
-          if (el) {
-            const r = el.getBoundingClientRect();
-            el.dispatchEvent(new WheelEvent('wheel', {
-              deltaY: dir * 120, deltaMode: 0,
-              clientX: r.left + r.width / 2, clientY: r.top + r.height / 2,
-              bubbles: true, cancelable: true,
-            }));
-          }
-        } else {
-          sendAction(dir < 0 ? 'line-up' : 'line-down');
-          if (dir < 0) inCopyMode = true;
-        }
-      }
+      // nativeScrollStep + inCopyMode are hoisted to the outer scope (above) so
+      // the ⋮ scroll menu shares this exact path (#65).
 
       // Long-press → Grab text. Emulates the native "hold to select" gesture the
       // canvas can't: holding still for LONG_PRESS_MS (no swipe) opens the grab

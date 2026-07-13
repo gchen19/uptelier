@@ -699,6 +699,15 @@ const ALLOWED_ACTIONS = {
     execFile('tmux', ['send-keys', '-t', target, 'Escape']);
     setTimeout(() => execFile('tmux', ['send-keys', '-t', target, '-X', 'cancel']), 20);
   },
+  'copy-cancel': (target) => {
+    // Leave tmux copy-mode from any entry point (swipe, wheel-via-mouse, manual)
+    // and snap back to the live tail. `-X cancel` is tmux's canonical copy-mode
+    // exit; when the pane isn't in a mode it's a harmless no-op ("not in a
+    // mode") that sends no key to the app. Unlike scroll-exit it emits no bare
+    // Escape, so it's safe to fire unconditionally — the native client can't
+    // reliably know when tmux's own mouse handling put the pane into copy-mode.
+    execFile('tmux', ['send-keys', '-t', target, '-X', 'cancel']);
+  },
   'line-up': (target) => {
     execFile('tmux', ['copy-mode', '-t', target]);
     // `-X scroll-up` moves the VIEWPORT up a line; a bare `Up` only moves the
