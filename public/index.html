@@ -316,6 +316,23 @@
     </div>
   </div>
 
+  <!-- Generic input modal. Drives inputDialog({title, placeholder, maxLength})
+       — a Promise-returning replacement for window.prompt(), which Brave on iOS
+       blocks. Used for adding custom macros (label, then text). -->
+  <div id="input-modal" class="new-session-modal" aria-hidden="true">
+    <div class="new-session-content" role="dialog" aria-labelledby="input-modal-title">
+      <div class="new-session-header">
+        <h2 id="input-modal-title"></h2>
+        <button type="button" class="new-session-close-btn" data-input="cancel" aria-label="Cancel">&times;</button>
+      </div>
+      <input id="input-modal-input" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
+      <div class="new-session-actions">
+        <button type="button" class="new-session-btn" data-input="cancel">Cancel</button>
+        <button type="button" class="new-session-btn new-session-btn-primary" data-input="ok">OK</button>
+      </div>
+    </div>
+  </div>
+
   <!-- Path-actions sheet. Driven by openPathActions(rel, name) from the file
        browser (long-press a row, or a viewer header button): shows a file/folder's
        absolute path and either sends it straight into the terminal (tmux send-keys,
@@ -1117,6 +1134,49 @@
         }
         modal.addEventListener('click', onClick);
         document.addEventListener('keydown', onKey);
+      });
+    }
+
+    // Promise-returning replacement for window.prompt(). Resolves to the raw
+    // field value on OK / Enter, or null on Cancel / backdrop / Escape (so the
+    // caller can tell "empty" from "cancelled"). maxLength caps the field so the
+    // value can't exceed the caller's limit. Used because Brave on iOS blocks
+    // window.prompt() entirely.
+    function inputDialog({ title = '', placeholder = '', value = '', maxLength = 0 } = {}) {
+      return new Promise((resolve) => {
+        const modal = document.getElementById('input-modal');
+        const titleEl = document.getElementById('input-modal-title');
+        const input = document.getElementById('input-modal-input');
+        if (!modal || !titleEl || !input) return resolve(null);
+        const okBtn = modal.querySelector('[data-input="ok"]');
+        titleEl.textContent = title;
+        input.placeholder = placeholder;
+        input.value = value;
+        if (maxLength > 0) input.setAttribute('maxlength', String(maxLength));
+        else input.removeAttribute('maxlength');
+        modal.classList.add('open');
+        modal.setAttribute('aria-hidden', 'false');
+        // Defer focus so iOS lifts the keyboard reliably.
+        setTimeout(() => input.focus(), 0);
+
+        function cleanup(result) {
+          modal.classList.remove('open');
+          modal.setAttribute('aria-hidden', 'true');
+          modal.removeEventListener('click', onClick);
+          input.removeEventListener('keydown', onKey);
+          resolve(result);
+        }
+        function onClick(e) {
+          if (e.target === okBtn) cleanup(input.value);
+          else if (e.target.dataset && e.target.dataset.input === 'cancel') cleanup(null);
+          else if (e.target === modal) cleanup(null); // backdrop
+        }
+        function onKey(e) {
+          if (e.key === 'Enter') { e.preventDefault(); cleanup(input.value); }
+          else if (e.key === 'Escape') { e.preventDefault(); cleanup(null); }
+        }
+        modal.addEventListener('click', onClick);
+        input.addEventListener('keydown', onKey);
       });
     }
 
@@ -2239,21 +2299,35 @@
       });
     }
 
-    function addCustomMacro() {
+    async function addCustomMacro() {
       if (userMacros.length >= MAX_USER_MACROS) {
-        alert(`Maximum ${MAX_USER_MACROS} custom macros. Delete one first.`);
+        showToast(`Maximum ${MAX_USER_MACROS} custom macros. Delete one first.`, { type: 'error' });
         return;
       }
-      const label = (prompt(`Macro label (1-${MAX_LABEL_LEN} chars):`) || '').trim();
+      // Prompt for label, then text, via the in-DOM input modal — Brave on iOS
+      // blocks window.prompt() entirely. inputDialog() returns null on cancel so
+      // we can bail without adding a macro; maxLength caps the field, but the
+      // length checks stay as a defensive guard (and to trim the label).
+      const rawLabel = await inputDialog({
+        title: 'Macro label',
+        placeholder: `1-${MAX_LABEL_LEN} chars`,
+        maxLength: MAX_LABEL_LEN,
+      });
+      if (rawLabel == null) return;
+      const label = rawLabel.trim();
       if (!label) return;
       if (label.length > MAX_LABEL_LEN) {
-        alert(`Label too long (max ${MAX_LABEL_LEN} chars).`);
+        showToast(`Label too long (max ${MAX_LABEL_LEN} chars).`, { type: 'error' });
         return;
       }
-      const text = prompt(`Macro text (1-${MAX_TEXT_LEN} chars):`);
+      const text = await inputDialog({
+        title: 'Macro text',
+        placeholder: `1-${MAX_TEXT_LEN} chars`,
+        maxLength: MAX_TEXT_LEN,
+      });
       if (text == null || text.length === 0) return;
       if (text.length > MAX_TEXT_LEN) {
-        alert(`Text too long (max ${MAX_TEXT_LEN} chars).`);
+        showToast(`Text too long (max ${MAX_TEXT_LEN} chars).`, { type: 'error' });
         return;
       }
       userMacros.push({ label, text });
