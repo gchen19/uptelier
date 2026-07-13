@@ -450,6 +450,9 @@ async function main() {
   );
   assert(true, 'files-view closed back to the session');
 
+  // Phase 4 fence: with the session still open, verify the soft-keyboard pin.
+  await runKeyboardFenceTests(page, backend);
+
   await browser.close();
 
   // --- key endpoints (throwaway tmux window) ---
@@ -466,6 +469,81 @@ async function main() {
     process.exit(1);
   }
   console.log('\nAll assertions passed.');
+}
+
+// Phase 4 regression fence (epic #49): kb-open ⇔ keybar pinned.
+//
+// The whole point of the first-party (native) migration is that the soft
+// keyboard is tracked directly from the parent's `visualViewport` — no iframe,
+// no postMessage arbitration. This fence fakes a keyboard by shrinking the
+// visual viewport and asserts the production detector still (a) pins the keybar
+// to the keyboard top (`.kb-open` + `--kb-bottom` > 0) when it opens and
+// (b) collapses it (`--kb-bottom` → 0, `.kb-open` dropped) when it hides.
+//
+// It runs in both PWA-standalone and browser-tab display modes: the detector
+// must NOT branch on display-mode, so the pin has to behave identically in
+// both — if a future change reintroduces a mode-specific arbitration that
+// strands the keybar in one mode, this catches it.
+//
+// Native-only: on the ttyd fallback the keyboard is reported via iframe
+// postMessages we can't synthesize from the parent, so the fence is skipped.
+async function runKeyboardFenceTests(page, backend) {
+  console.log('\nkeyboard fence (kb-open ⇔ keybar pinned)');
+  if (backend !== 'native') {
+    console.log('  • skipping — ttyd tracks the keyboard via iframe postMessage, not the first-party visualViewport');
+    return;
+  }
+
+  // Read a custom prop off #keybar and whether it carries .kb-open.
+  const readKeybar = () => page.evaluate(() => {
+    const kb = document.getElementById('keybar');
+    return {
+      kbOpen: kb.classList.contains('kb-open'),
+      bottom: parseInt(getComputedStyle(kb).getPropertyValue('--kb-bottom') || '0', 10) || 0,
+    };
+  });
+
+  // Drive the real visualViewport `resize` handler by overriding the read-only
+  // height/offsetTop with getters, then dispatching the event the tracker listens on.
+  const fakeViewport = (shrinkPx) => page.evaluate((px) => {
+    const vv = window.visualViewport;
+    Object.defineProperty(vv, 'height', { configurable: true, get: () => window.innerHeight - px });
+    Object.defineProperty(vv, 'offsetTop', { configurable: true, get: () => 0 });
+    vv.dispatchEvent(new Event('resize'));
+  }, shrinkPx);
+
+  for (const mode of ['tab', 'standalone']) {
+    // Force `(display-mode: standalone)` to match (or not) so both contexts run
+    // through the same pin logic.
+    await page.evaluate((m) => {
+      const real = window.__realMatchMedia || (window.__realMatchMedia = window.matchMedia.bind(window));
+      window.matchMedia = (q) => {
+        if (/display-mode:\s*standalone/.test(q)) {
+          const base = real(q);
+          return {
+            matches: m === 'standalone', media: q, onchange: null,
+            addEventListener() {}, removeEventListener() {},
+            addListener() {}, removeListener() {}, dispatchEvent: () => false,
+            __proto__: base,
+          };
+        }
+        return real(q);
+      };
+    }, mode);
+
+    await fakeViewport(300); // keyboard opens: viewport shrinks 300px
+    const open = await readKeybar();
+    assert(open.kbOpen, `[${mode}] keybar gets .kb-open when the keyboard opens`);
+    assert(open.bottom > 100, `[${mode}] --kb-bottom tracks the keyboard height (got ${open.bottom}px)`);
+
+    await fakeViewport(0); // keyboard hides: viewport restored
+    const closed = await readKeybar();
+    assert(!closed.kbOpen, `[${mode}] keybar drops .kb-open when the keyboard hides`);
+    assert(closed.bottom === 0, `[${mode}] --kb-bottom collapses to 0 when the keyboard hides (got ${closed.bottom}px)`);
+  }
+
+  // Restore the real matchMedia so nothing downstream sees the override.
+  await page.evaluate(() => { if (window.__realMatchMedia) window.matchMedia = window.__realMatchMedia; });
 }
 
 // C: native-terminal interaction tests — the grab (copy/paste) overlay and

@@ -1,7 +1,8 @@
 // Hearthbay service worker.
 //
-// Deliberately minimal for static content: hearthbay is a live proxy to ttyd
-// over WebSocket, so aggressive offline caching is *worse* than failing fast —
+// Deliberately minimal for static content: hearthbay streams a live terminal
+// over WebSocket (a first-party node-pty bridge by default, or the ttyd proxy
+// fallback), so aggressive offline caching is *worse* than failing fast —
 // a cached shell paired with a dead WS endpoint would mislead the user about
 // which agents are reachable, and stale session-list state would mask bells.
 //

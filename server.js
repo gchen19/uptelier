@@ -50,11 +50,13 @@ const TTYD_PATH = process.env.TTYD_PATH || findBinary('ttyd');
 const SESSIONS = (process.env.TMUX_SESSIONS || 'claude-hub,claude-yolo-hub,gemini-hub,copilot-hub').split(',').map((s) => s.trim());
 const TTYD_PORT_START = parseInt(process.env.TTYD_PORT_RANGE_START || '7690', 10);
 const TTYD_FONT_SIZE = parseInt(process.env.TTYD_FONT_SIZE || '14', 10);
-// Terminal backend: 'ttyd' (default, the proxied-iframe path) or 'native' (the
-// first-party xterm.js + node-pty + WebSocket path, epic #49). The native path
-// is additive and flag-gated — flipping back to 'ttyd' fully restores the old
-// behaviour. See mobile-strategy.md and .env.example.
-const TERM_BACKEND = (process.env.HEARTHBAY_TERM || 'ttyd').trim().toLowerCase();
+// Terminal backend: 'native' (default, epic #49 — the first-party xterm.js +
+// node-pty + WebSocket path) or 'ttyd' (the legacy proxied-iframe fallback).
+// The cutover to native-by-default landed in the epic #49 Phase 3; ttyd stays
+// as a one-env-var escape hatch (`HEARTHBAY_TERM=ttyd`) until the native path
+// has soaked and the ttyd machinery is deleted. See mobile-strategy.md and
+// .env.example.
+const TERM_BACKEND = (process.env.HEARTHBAY_TERM || 'native').trim().toLowerCase();
 // Working directory for sessions/windows started from the web app. Defaults to
 // $HOME so behavior is unchanged unless an operator opts into a workspace dir.
 const SESSION_CWD = process.env.HEARTHBAY_SESSION_CWD || process.env.HOME || '/';
@@ -1148,7 +1150,7 @@ server.listen(PORT, BIND_HOST, () => {
   }
   console.log(`Monitoring sessions: ${SESSIONS.join(', ')}`);
   console.log(`Terminal backend: ${TERM_BACKEND}${TERM_BACKEND === 'native' ? ' (first-party xterm.js + node-pty)' : ' (ttyd proxy)'}`);
-  console.log(`ttyd: ${TTYD_PATH}`);
+  if (TERM_BACKEND === 'ttyd') console.log(`ttyd: ${TTYD_PATH}`);
   if (uploadsEnabled) {
     console.log(`Uploads: ${UPLOAD_DIR} (max ${UPLOAD_MAX_BYTES} bytes, retention ${UPLOAD_RETENTION_DAYS}d)`);
   } else {

@@ -16,7 +16,7 @@ The name also signals what Hearthbay is not: it's not an AI assistant, not affil
 
 - **Session list** — shows all `claude-hub`, `claude-yolo-hub`, `gemini-hub`, and `copilot-hub` tmux windows, auto-refreshes every 3s
 - **Bell alerts** — windows with pending bells are highlighted red (pulsing)
-- **Terminal access** — tap a session to open a full terminal via [ttyd](https://github.com/nicedining/ttyd)
+- **Terminal access** — tap a session to open a full terminal: a first-party [xterm.js](https://xtermjs.org/) client streamed over a node-pty WebSocket bridge (no iframe, no ttyd in the loop). A legacy [ttyd](https://github.com/nicedining/ttyd) fallback is available via `HEARTHBAY_TERM=ttyd`
 - **Create sessions** — tap + to create a new named session, with the option to start claude immediately or drop into bash first
 - **Kill sessions** — swipe left on a session card to reveal a kill button
 - **Touch scrolling** — swipe to scroll through terminal history (enters tmux copy-mode automatically, tap to exit)
@@ -48,38 +48,41 @@ The name also signals what Hearthbay is not: it's not an AI assistant, not affil
 │  ├── GET  /api/files/:s/:i    File list │
 │  ├── GET  /api/files/:s/:i/raw File read│
 │  ├── GET  /api/reload-events  Dev SSE   │
-│  └── /term/:port/*            Proxy ──────► ttyd (:7690+, localhost only)
+│  ├── WS   /ws/term/:s/:i      Native ────► node-pty ──► tmux attach-session
+│  └── /term/:port/*            Proxy ──────► ttyd (:7690+, localhost, fallback)
 │                                         │     └── tmux attach-session
 └─────────────────────────────────────────┘
 ```
 
-- Per-session ttyd instances are spawned on demand (ports 7690+) and proxied through the main server — single port exposure
+- **Native backend (default)** — the dashboard opens a WebSocket to `/ws/term/:session/:index`; the server bridges it to a `node-pty` running `tmux attach-session`, and a first-party xterm.js client renders it in-page. No iframe, no ttyd, no per-session ports
+- **ttyd fallback** (`HEARTHBAY_TERM=ttyd`) — per-session ttyd instances are spawned on demand (ports 7690+) and proxied through the main server in an iframe — single port exposure
 - Touch overlay on the dashboard intercepts swipe gestures and sends scroll commands via the tmux API
 - The keybar routes taps to one of three endpoints: `/api/action/:s/:i/key-*` (single keys, allowlisted), `/api/key/:s/:i` (chord sequences like `S-Tab`, `C-r`, `Escape Escape` — token-allowlisted), or `/api/macro/:s/:i` (literal text via `tmux send-keys -l`, length-capped, control chars rejected)
-- The proxy injects `touch-scroll.js` into ttyd's HTML response at runtime — no build step, edits to the script apply on server restart
-- Tap passes through to the terminal iframe for keyboard input
+- In the ttyd fallback, the proxy injects `touch-scroll.js` into ttyd's HTML response at runtime — no build step, edits to the script apply on server restart
 
 ## Requirements
 
 - macOS or Linux (Ubuntu/Debian)
-- [Node.js](https://nodejs.org/) 18+
+- [Node.js](https://nodejs.org/) 18+ (plus `make`/`g++`/`python` so `npm ci` can build node-pty's native addon)
 - [tmux](https://github.com/tmux/tmux)
-- [ttyd](https://github.com/nicedining/ttyd)
 - [Tailscale](https://tailscale.com/) (for remote/phone access)
+- [ttyd](https://github.com/nicedining/ttyd) — **optional**, only for the `HEARTHBAY_TERM=ttyd` fallback backend
 
 ### Installing dependencies
 
 **macOS:**
 ```bash
-brew install tmux ttyd node tailscale
+brew install tmux node tailscale
+brew install ttyd   # optional — only for the ttyd fallback backend
 ```
 
 **Ubuntu/Debian:**
 ```bash
-sudo apt install tmux ttyd
+sudo apt install tmux
 curl -fsSL https://deb.nodesource.com/setup_lts.x | sudo -E bash -
 sudo apt install -y nodejs
 curl -fsSL https://tailscale.com/install.sh | sh
+sudo apt install ttyd   # optional — only for the ttyd fallback backend
 ```
 
 ### Setting up Tailscale
@@ -283,10 +286,11 @@ Copy `.env.example` to `.env` and adjust as needed. All values have sensible def
 | Variable | Default | Description |
 |---|---|---|
 | `HEARTHBAY_PORT` | `7682` | Dashboard server port |
-| `TTYD_PATH` | auto-detected | Path to ttyd binary |
+| `HEARTHBAY_TERM` | `native` | Terminal backend: `native` (first-party xterm.js + node-pty WebSocket) or `ttyd` (legacy proxied-iframe fallback) |
 | `TMUX_SESSIONS` | `claude-hub,claude-yolo-hub,gemini-hub,copilot-hub` | Comma-separated tmux session names to monitor |
-| `TTYD_PORT_RANGE_START` | `7690` | First port for per-session ttyd instances |
-| `TTYD_FONT_SIZE` | `14` | Terminal font size (tune for your phone) |
+| `TTYD_PATH` | auto-detected | Path to ttyd binary (ttyd fallback only) |
+| `TTYD_PORT_RANGE_START` | `7690` | First port for per-session ttyd instances (ttyd fallback only) |
+| `TTYD_FONT_SIZE` | `14` | Terminal font size, tune for your phone (ttyd fallback only) |
 | `HEARTHBAY_SESSION_CWD` | `$HOME` | Working directory new sessions/windows start in — see [Default workspace](#default-workspace) |
 | `HEARTHBAY_HOST` | `0.0.0.0` | Bind interface. `127.0.0.1` = reachable only via `tailscale serve` (recommended); `tailscale` = bind the Tailscale IP. See [Security](#security) |
 | `HEARTHBAY_REQUIRE_TS_USER` | (empty) | Require this tailnet login's `Tailscale-User-Login` header on every request + the terminal WS. See [Security](#security) |
@@ -339,12 +343,12 @@ To run your own: register a self-hosted runner with the label `hearthbay`, creat
 
 macOS has no `systemctl`, so the Mac gets its own job on a runner labeled `hearthbay-mac`. It refreshes `$HOME/hearthbay-live` and restarts the LaunchAgent with `launchctl kickstart -k gui/$(id -u)/com.hearthbay`. The deploy dir is resolved `$HOME`-relative **on the runner**, and the `DEPLOY_DIR` / `SERVICE_NAME` variables above are intentionally ignored — they target the Linux box, and a single repo variable can't send two machines to different paths.
 
-The Mac serves a **single** instance. Rather than running a second copy alongside your dev tree (which would double up ttyd processes and push notifications against the same tmux), point the existing `com.hearthbay` LaunchAgent at the live checkout. Edits then live in your dev clone while the service runs from `~/hearthbay-live`, and each deploy `git reset --hard`s the live checkout without touching dev work. VAPID keys and push subscriptions live in `~/.hearthbay/`, so the cutover doesn't disturb them.
+The Mac serves a **single** instance. Rather than running a second copy alongside your dev tree (which would double up terminal backends and push notifications against the same tmux), point the existing `com.hearthbay` LaunchAgent at the live checkout. Edits then live in your dev clone while the service runs from `~/hearthbay-live`, and each deploy `git reset --hard`s the live checkout without touching dev work. VAPID keys and push subscriptions live in `~/.hearthbay/`, so the cutover doesn't disturb them.
 
 To run your own:
 
 1. Register a self-hosted runner labeled `hearthbay-mac` and install it as a service: `./svc.sh install && ./svc.sh start`.
-2. Create `~/hearthbay-live` — a clone with its own `.env`; copy any untracked assets it references (e.g. a custom ttyd index).
+2. Create `~/hearthbay-live` — a clone with its own `.env`; copy any untracked assets it references (e.g. a custom ttyd index, if you run the ttyd fallback).
 3. Repoint the LaunchAgent at it: run `scripts/install-launchagent.sh` from inside `~/hearthbay-live`, then `launchctl unload`/`load` `~/Library/LaunchAgents/com.hearthbay.plist`.
 
 > **The macOS runner is a LaunchAgent**, so it only picks up jobs while you're logged into the GUI session — which is also what lets it `kickstart` the GUI-domain `com.hearthbay`. If a merge doesn't deploy to the Mac, confirm you're logged in and the runner is up: `cd ~/actions-runner && ./svc.sh status`.
@@ -438,7 +442,7 @@ The e2e suite (~80 assertions) covers the UI (list view, swipe-to-delete, sessio
 
 When the server is running, any save under `public/` is fanned out to connected browsers as an SSE event — they reload automatically. No bundler.
 
-`touch-scroll.js` is injected into ttyd's HTML at runtime by the proxy (no build step). Edits apply on server restart.
+In the ttyd fallback backend, `touch-scroll.js` is injected into ttyd's HTML at runtime by the proxy (no build step). Edits apply on server restart. (The native backend renders its own xterm.js client and doesn't use this injection.)
 
 The full design history — the four phases the keybar shipped in (essentials → modifiers → editing → polish) and what shipped in the Phase 4 backlog (iframe bootstrap, snippet macros, custom user macros, settings drawer, per-session prefs, manual pin-high, hold-to-repeat tuning) — lives in [phases.md](phases.md).
 

@@ -814,11 +814,13 @@
     let currentSession = null;
     let currentIndex = null;
 
-    // Terminal backend: 'ttyd' (default, proxied iframe) or 'native' (first-party
-    // xterm.js over WebSocket, epic #49). Resolved from /api/hostname at startup;
-    // openSession()/goBack() branch on it. Until it resolves we assume 'ttyd' so
-    // the legacy path stays the default.
-    let termBackend = 'ttyd';
+    // Terminal backend: 'native' (default, first-party xterm.js over WebSocket,
+    // epic #49) or 'ttyd' (the legacy proxied-iframe fallback). Resolved from
+    // /api/hostname at startup; openSession()/goBack() branch on it. Until it
+    // resolves we assume 'native' to match the server default, so a very fast
+    // card-tap before resolution doesn't take the ttyd path against a native
+    // server.
+    let termBackend = 'native';
 
     // Debug mode drives debug-only UI (e.g. the terminal-open profiler overlay).
     // Resolved synchronously from ?debug=1 or localStorage so it's available
