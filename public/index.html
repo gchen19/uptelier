@@ -32,7 +32,7 @@
       } catch (e) {}
     })();
   </script>
-  <link rel="stylesheet" href="style.css?v=11">
+  <link rel="stylesheet" href="style.css?v=12">
   <!-- Resolves the bare `three` / `three/addons/` specifiers used by the lazily
        imported STL viewer (public/vendor/stlviewer.js). Importmaps apply to
        dynamic import() too, so three.js itself loads only on first .stl tap. -->
@@ -191,8 +191,8 @@
           <button class="key" data-key="tab">Tab</button>
           <button class="key" data-key="enter">↵</button>
           <button class="key" data-key="esc-esc" title="Double Escape — Claude rewind">Esc²</button>
-          <button class="key key-mod" data-mod="ctrl" data-state="idle">Ctrl</button>
-          <button class="key key-mod" data-mod="shift" data-state="idle">Shift</button>
+          <button class="key key-mod" data-mod="ctrl" data-state="idle" aria-pressed="false">Ctrl</button>
+          <button class="key key-mod" data-mod="shift" data-state="idle" aria-pressed="false">Shift</button>
         </div>
         <div class="keybar-row">
           <button class="key" data-key="up">↑</button>
@@ -203,6 +203,7 @@
           <button class="key keybar-toggle" data-toggle="edit" data-state="idle" title="Text editing keys">⋯</button>
           <button class="key keybar-toggle" data-toggle="macros" data-state="idle" title="Macros / slash commands">/</button>
           <button type="button" class="key key-upload" data-action="upload" aria-label="Attach image" title="Upload image" onclick="triggerImageUpload()">📎</button>
+          <button class="key key-pin-badge" data-pin-clear title="Keybar pinned above keyboard — tap to unpin" aria-label="Unpin keybar" hidden>📌</button>
           <button class="key keybar-close" aria-label="Hide keys">×</button>
         </div>
         <div class="keybar-row keybar-row-edit">
@@ -1898,6 +1899,9 @@
       kb.style.setProperty('--kb-bottom', '0px');
       delete kb.dataset.kbFallback;
       userPinned = false;
+      // A Ctrl/Shift left armed or locked here would otherwise silently modify
+      // the first keypress of whatever session is opened next (#54).
+      resetModState();
 
       document.getElementById('session-view').classList.remove('active');
       document.getElementById('list-view').classList.add('active');
@@ -1949,24 +1953,39 @@
     // applies to the first repeat only, since pressKey itself consumes).
     const modState = { ctrl: 'idle', shift: 'idle' };
     const MOD_CYCLE = { idle: 'armed', armed: 'locked', locked: 'idle' };
+    // KEY_BASE doubles as the "can this key take a modifier?" set: only keys
+    // with a tmux base token here get a C-/S- prefix. Home/End/Del/Backspace
+    // are included so Ctrl+Home etc. produce the real chord rather than
+    // silently dropping the armed modifier (#54). DC/BSpace are tmux's names
+    // for forward-delete / backspace; tmux composes C-/S- onto all of them.
     const KEY_BASE = {
       esc: 'Escape', tab: 'Tab', enter: 'Enter',
       up: 'Up', down: 'Down', left: 'Left', right: 'Right',
+      home: 'Home', end: 'End', del: 'DC', backspace: 'BSpace',
     };
+    // aria-pressed tri-state for a sticky toggle: idle=off, armed=partial
+    // ("mixed"), locked=on. Paired with the data-state colour + glyph cue so
+    // the state is conveyed to assistive tech and non-colour users too (#54).
+    const MOD_ARIA = { idle: 'false', armed: 'mixed', locked: 'true' };
+
+    // Single writer for a modifier's state: keeps modState, the button's
+    // data-state (colour + ::after glyph) and aria-pressed in lockstep.
+    function setModState(name, state) {
+      modState[name] = state;
+      const btn = document.querySelector(`[data-mod="${name}"]`);
+      if (btn) {
+        btn.dataset.state = state;
+        btn.setAttribute('aria-pressed', MOD_ARIA[state]);
+      }
+    }
 
     function cycleMod(name) {
-      modState[name] = MOD_CYCLE[modState[name]];
-      const btn = document.querySelector(`[data-mod="${name}"]`);
-      if (btn) btn.dataset.state = modState[name];
+      setModState(name, MOD_CYCLE[modState[name]]);
     }
 
     function consumeArmed() {
       for (const m of Object.keys(modState)) {
-        if (modState[m] === 'armed') {
-          modState[m] = 'idle';
-          const btn = document.querySelector(`[data-mod="${m}"]`);
-          if (btn) btn.dataset.state = 'idle';
-        }
+        if (modState[m] === 'armed') setModState(m, 'idle');
       }
     }
 
@@ -1974,10 +1993,23 @@
     // session-enter so a Ctrl/Shift left armed/locked in a previous window
     // doesn't silently apply to the first keypress of the next one (#54).
     function resetModState() {
+      for (const m of Object.keys(modState)) setModState(m, 'idle');
+    }
+
+    // A modifier is held but the pressed key has no modifiable base (the
+    // pre-composed ⌃W/⌃U/⌃K chords, or the Esc² rewind). Rather than sending
+    // the plain key and silently swallowing the modifier (#54), refuse: keep
+    // the modifier armed (leave modState untouched) and buzz + pulse the mod
+    // button(s) so the drop is felt and seen, not invisible.
+    function rejectModifiedKey() {
+      if (typeof buzz === 'function') buzz();
       for (const m of Object.keys(modState)) {
-        modState[m] = 'idle';
+        if (modState[m] === 'idle') continue;
         const btn = document.querySelector(`[data-mod="${m}"]`);
-        if (btn) btn.dataset.state = 'idle';
+        if (!btn) continue;
+        btn.classList.remove('mod-reject');
+        void btn.offsetWidth; // restart the animation on repeat presses
+        btn.classList.add('mod-reject');
       }
     }
 
@@ -1991,16 +2023,21 @@
     }
 
     function pressKey(name) {
-      if (name === 'esc-esc') {
-        sendChord('Escape Escape');
-        consumeArmed();
-        return;
-      }
       const mods = [];
       if (modState.ctrl !== 'idle') mods.push('C');
       if (modState.shift !== 'idle') mods.push('S');
-      const base = KEY_BASE[name];
-      if (mods.length > 0 && base) {
+      const base = KEY_BASE[name]; // undefined for esc-esc and the ⌃-chords
+
+      // Modifier armed but this key can't compose one (esc-esc, ⌃W/⌃U/⌃K).
+      // Refuse instead of silently sending the plain key + eating the mod (#54).
+      if (mods.length > 0 && !base) {
+        rejectModifiedKey();
+        return; // modState untouched → modifier stays armed for the next key
+      }
+
+      if (name === 'esc-esc') {
+        sendChord('Escape Escape');
+      } else if (mods.length > 0 && base) {
         let chord = mods.join('-') + '-' + base;
         // tmux send-keys treats `S-Tab` as plain Tab (0x09). The token that
         // sends real back-tab (CSI Z) — what Claude/Gemini bind to for plan
@@ -2115,6 +2152,12 @@
         }
         e.preventDefault();
         buzz();
+        if (el.dataset.pinClear !== undefined) {
+          // The always-visible 📌 badge: tap unpins so the manual pin is a
+          // reversible escape hatch, not a trap reachable only via the drawer.
+          clearManualPin();
+          return;
+        }
         if (el.classList.contains('keybar-close')) {
           // Tap = collapse (on pointerup). Long-press = open settings.
           pending = { kind: 'close', x: e.clientX, y: e.clientY, fired: false };
@@ -2410,6 +2453,35 @@
       try { localStorage.setItem(key, String(n || 0)); } catch (_) {}
     }
     let manualPinHeight = 0;
+    // Has the keyboard been observed genuinely OPEN since the manual pin was
+    // last set/loaded? The auto-clear (below) only fires on a keyboard-closed
+    // signal that follows a keyboard-open one — so a stray close at session
+    // start can't retire a pin the user just enabled before they've typed. Set
+    // true at every genuine kb-open detection point. (#54)
+    let kbSeenOpenSincePin = false;
+
+    // Toggle the always-visible 📌 badge in the keybar so the manual pin isn't
+    // an invisible trap only reachable via the hidden settings drawer. Tapping
+    // the badge clears the pin (wired in the keybar pointerdown handler). (#54)
+    function updatePinIndicator() {
+      const badge = document.querySelector('.key-pin-badge');
+      if (badge) badge.hidden = !(manualPinHeight > 0);
+    }
+
+    // Retire the manual pin. Called by the user (badge / drawer checkbox) and
+    // automatically on a genuine keyboard-closed signal, so enabling the escape
+    // hatch once doesn't strand the keybar floating at PIN_DEFAULT_HEIGHT
+    // forever with the keyboard down (#54). Mirrors state into the drawer
+    // checkbox if it happens to be open.
+    function clearManualPin() {
+      manualPinHeight = 0;
+      savePinHeight(0);
+      kbSeenOpenSincePin = false;
+      updatePinIndicator();
+      const cb = document.querySelector('[data-pin-high]');
+      if (cb) cb.checked = false;
+      refreshKbState();
+    }
 
     function refreshKbState() {
       // Recompute --kb-bottom and kb-open with the manual-pin floor.
@@ -2430,6 +2502,10 @@
     function setPinHeight(n) {
       manualPinHeight = n;
       savePinHeight(n);
+      // Freshly (re)set pin: don't auto-clear until we've actually seen the
+      // keyboard open and then close under this pin.
+      kbSeenOpenSincePin = false;
+      updatePinIndicator();
       refreshKbState();
     }
 
@@ -2440,6 +2516,8 @@
       hiddenKeys = loadHiddenKeys();
       userMacros = loadUserMacros();
       manualPinHeight = loadPinHeight();
+      kbSeenOpenSincePin = false; // new session: require an open→close before auto-clear
+      updatePinIndicator();
       applyHiddenKeys();
       renderMacros();
       refreshKbState();
@@ -3986,7 +4064,7 @@
         const termFocused = !!(ae && ae.classList && ae.classList.contains('xterm-helper-textarea'));
         const dH = termFocused ? Math.max(0, kbBaselineInnerH - window.innerHeight) : 0;
         const kbOpen = gap > 100 || dH > 100;
-        if (kbOpen) hasObservedRealKbSignal = true;
+        if (kbOpen) { hasObservedRealKbSignal = true; kbSeenOpenSincePin = true; }
         // Native path: the iframe arbitration below never engages (no iframe
         // postMessages), so this handler IS the keyboard tracker. Snap the
         // first-party terminal to the bottom as the grid reflows.
@@ -4003,6 +4081,14 @@
         // case the latch was stranding the keybar over empty space (the 310px
         // "stuck after dismiss" case). Then fall through and collapse.
         if (iframeReporting && !kbOpen && !kbProvablyClosed()) return;
+        // Keyboard provably gone under a manual pin that was up while the
+        // keyboard was open: retire the pin so it doesn't strand the keybar
+        // floating at PIN_DEFAULT_HEIGHT (#54). Covers the native backend,
+        // where this vv handler — not the iframe postMessage path — is the
+        // keyboard tracker.
+        if (!kbOpen && manualPinHeight > 0 && kbSeenOpenSincePin && kbProvablyClosed()) {
+          clearManualPin();
+        }
         const effective = Math.max(Math.max(0, gap), manualPinHeight);
         keybar.style.setProperty('--kb-bottom', effective + 'px');
         delete keybar.dataset.kbFallback; // real signal supersedes fallback
@@ -4054,6 +4140,7 @@
         keybar.classList.add('kb-open', 'expanded');
         delete keybar.dataset.kbFallback;
         hasObservedRealKbSignal = true;
+        kbSeenOpenSincePin = true; // vv confirms the keyboard is up
         scheduleScrollHint();
         return;
       }
@@ -4194,6 +4281,7 @@
         if (parentGap > 100) {
           delete keybar.dataset.kbFallback;
           hasObservedRealKbSignal = true;
+          kbSeenOpenSincePin = true; // keyboard is genuinely up (parent vv)
           const eff = Math.max(parentGap, manualPinHeight);
           keybar.style.setProperty('--kb-bottom', eff + 'px');
           keybar.classList.add('kb-open', 'expanded');
@@ -4202,7 +4290,17 @@
       }
 
       delete keybar.dataset.kbFallback;
-      if (data.open) hasObservedRealKbSignal = true;
+      if (data.open) {
+        hasObservedRealKbSignal = true;
+        kbSeenOpenSincePin = true;
+      } else if (manualPinHeight > 0 && kbSeenOpenSincePin) {
+        // Authoritative keyboard-closed (iframe vv, having passed the slide-in
+        // and parent-vv cross-checks above) after the keyboard was open under
+        // this pin: retire the manual pin so it doesn't strand the keybar at
+        // PIN_DEFAULT_HEIGHT with the keyboard down (#54). clearManualPin()
+        // zeroes manualPinHeight before the height math below collapses it.
+        clearManualPin();
+      }
       const effective = Math.max(Math.max(0, data.height || 0), manualPinHeight);
       keybar.style.setProperty('--kb-bottom', effective + 'px');
       if (data.open || manualPinHeight > 0) {

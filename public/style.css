@@ -848,6 +848,33 @@ html, body {
   border-color: var(--accent-gemini);
   color: white;
 }
+/* Non-colour state cue (#54): a glyph after the label distinguishes armed
+ * from locked without relying on colour alone. armed = hollow ring (applies
+ * to one upcoming press); locked = filled dot (persists until tapped off). */
+.key-mod[data-state="armed"]::after,
+.key-mod[data-state="locked"]::after {
+  margin-left: 0.28em;
+  font-size: 0.7em;
+  line-height: 1;
+  vertical-align: 0.12em;
+}
+.key-mod[data-state="armed"]::after  { content: "\25CB"; } /* ○ hollow */
+.key-mod[data-state="locked"]::after { content: "\25CF"; } /* ● filled */
+
+/* Refusal pulse when a modifier is held over a key that can't compose one
+ * (the ⌃W/⌃U/⌃K chords or Esc²). The modifier stays armed; this shake makes
+ * the refusal visible so the modifier isn't silently dropped (#54). */
+@keyframes modReject {
+  0%, 100% { transform: translateX(0); }
+  20%, 60% { transform: translateX(-2px); }
+  40%, 80% { transform: translateX(2px); }
+}
+.key-mod.mod-reject { animation: modReject 0.3s ease; }
+
+/* Always-visible "pinned" badge: makes the manual keybar pin a reversible,
+ * visible escape hatch (tap to unpin) instead of an invisible trap (#54). */
+.key-pin-badge { font-size: 0.95rem; }
+.key-pin-badge[hidden] { display: none; }
 
 /* Phase 3: edit-palette overflow toggle + third row visibility.
  * Same state-machine attribute as modifiers ("locked" when open). */
