@@ -14,6 +14,7 @@
     "visual:update": "bash scripts/ci-visual.sh --update",
     "install-launchagent": "bash scripts/install-launchagent.sh",
     "install-systemd": "bash scripts/install-systemd.sh",
+    "install-claude-hook": "bash scripts/install-claude-hook.sh",
     "setup": "npm install && bash scripts/install-service.sh"
   },
   "keywords": [],

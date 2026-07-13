@@ -35,6 +35,11 @@ echo "Installed systemd user service to: $SERVICE_FILE"
 echo "  Node: $NODE_PATH"
 echo "  Script: $SCRIPT_DIR/server.js"
 echo ""
+
+# Register the Tier 3 worktree-notify Claude Code hook (idempotent, non-fatal).
+bash "$SCRIPT_DIR/scripts/install-claude-hook.sh" || true
+echo ""
+
 echo "To start now:  systemctl --user start hearthbay"
 echo "To stop:       systemctl --user stop hearthbay"
 echo "To view logs:  journalctl --user -u hearthbay -f"

@@ -121,8 +121,14 @@ failing the tool call. `ExitWorktree` sends an empty cwd to clear the override.
 Point `HEARTHBAY_URL` at the server if it isn't on the default
 `http://127.0.0.1:7682`.
 
-Install it in the **user-level** `~/.claude/settings.json` (so it fires across
-all repos/sessions, not just this one):
+It installs itself. `npm run setup` (via `install-launchagent.sh` /
+`install-systemd.sh`) runs `scripts/install-claude-hook.sh`, which idempotently
+merges the entry below into the **user-level** `~/.claude/settings.json` (so it
+fires across all repos/sessions, not just this one) using this repo's absolute
+hook path. The merge is non-destructive — it backs the file up, preserves every
+existing key, and never duplicates the hook on re-run; re-running just refreshes
+the command path. Run it standalone with `npm run install-claude-hook`. The
+registered entry:
 
 ```json
 {
@@ -278,9 +284,6 @@ source file opens in the viewer with working Copy-path, and Download pulls the
 - **Git changed-files + per-file colored diff** for phone code review
   (`/api/git/status` + `/api/git/diff`); the jailed-root helpers are designed to
   accept it without rework.
-- **Auto-install the Tier 3 hook** — today `scripts/hooks/worktree-notify.js`
-  is wired up by hand in `~/.claude/settings.json` (see "Tier 3 hook"); a setup
-  step in `scripts/install-*.sh` could add it automatically.
 - **More 3D formats** (`.obj`, `.3mf`, `.ply`, glTF) in the model viewer — the
   `model` kind + `stlviewer.js` are structured to accept more loaders; STL only
   for now.

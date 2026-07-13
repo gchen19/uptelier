@@ -43,5 +43,10 @@ echo "Installed LaunchAgent to: $PLIST_DEST"
 echo "  Node: $NODE_PATH"
 echo "  Script: $SCRIPT_DIR/server.js"
 echo ""
+
+# Register the Tier 3 worktree-notify Claude Code hook (idempotent, non-fatal).
+bash "$SCRIPT_DIR/scripts/install-claude-hook.sh" || true
+echo ""
+
 echo "To start now:  launchctl load $PLIST_DEST"
 echo "To stop:       launchctl unload $PLIST_DEST"
