@@ -4,17 +4,21 @@ const http = require('http');
 const httpProxy = require('http-proxy');
 const crypto = require('crypto');
 const multer = require('multer');
-const { execFile, execFileSync, spawn } = require('child_process');
-const { listWindows } = require('./lib/tmux');
+const { execFileSync } = require('child_process');
+const { getBackend, SENTINEL_WINDOW } = require('./lib/terminal-backend');
 const filebrowser = require('./lib/filebrowser');
 const worktrees = require('./lib/worktrees');
 const TtydManager = require('./lib/ttyd-manager');
 const NativeTermManager = require('./lib/native-term');
 const { WebSocketServer } = require('ws');
-const { BellWatcher, SENTINEL_WINDOW } = require('./lib/bell-watcher');
 const PushManager = require('./lib/push-manager');
 const netguard = require('./lib/netguard');
 const tools = require('./lib/tools');
+
+// The multiplexer engine, behind the TerminalBackend seam (#87). Every tmux
+// invocation in this file funnels through `backend` so a second engine can be
+// swapped in without touching the route handlers.
+const backend = getBackend();
 
 // Load .env file if present (simple key=value parser, no dependency)
 const os = require('os');
@@ -160,7 +164,7 @@ async function pushPollTick() {
   try {
     let windows;
     try {
-      windows = (await listWindows(SESSIONS)).filter((w) => w.name !== SENTINEL_WINDOW);
+      windows = (await backend.listWindows(SESSIONS)).filter((w) => w.name !== SENTINEL_WINDOW);
     } catch (err) {
       console.warn(`Push poll: listWindows failed: ${err.message}`);
       return;
@@ -322,10 +326,10 @@ const manager = new TtydManager({
 // the native WebSocket path to it. noServer:true — we do the protocol upgrade
 // ourselves in server.on('upgrade') so netguard runs first, same as the ttyd
 // proxy path.
-const nativeTerm = new NativeTermManager({ sessionCwd: SESSION_CWD });
+const nativeTerm = new NativeTermManager({ backend, sessionCwd: SESSION_CWD });
 const nativeWss = new WebSocketServer({ noServer: true });
 
-const bellWatcher = new BellWatcher(SESSIONS);
+const bellWatcher = backend.bellSource(SESSIONS);
 bellWatcher.start();
 
 // selfHandleResponse lets us buffer/modify the ttyd HTML response before
@@ -429,12 +433,7 @@ function validateIndex(index) {
 // Resolve a window's live working directory (the file-browser jail root). Read
 // from tmux per request so the root is never trusted from the client.
 function paneCwd(session, index, cb) {
-  execFile('tmux', ['display-message', '-p', '-t', `${session}:${index}`, '#{pane_current_path}'], (err, stdout) => {
-    if (err) return cb(err);
-    const dir = (stdout || '').trim();
-    if (!dir) return cb(new Error('No working directory'));
-    cb(null, dir);
-  });
+  backend.paneCwd(session, index).then((dir) => cb(null, dir), (err) => cb(err));
 }
 
 // Shared preamble for the file-browser routes: gate on FILEBROWSER_ENABLED,
@@ -634,14 +633,14 @@ fs.watch(path.join(__dirname, 'public'), (_eventType, filename) => {
 });
 
 app.get('/api/windows', async (req, res) => {
-  const windows = await listWindows(SESSIONS);
+  const windows = await backend.listWindows(SESSIONS);
   res.json(windows.filter(w => w.name !== SENTINEL_WINDOW));
 });
 
 // Create a new tmux window and launch the selected tool in it. The client
 // sends a `tool` id; the id -> command mapping lives in the server-side
 // registry (strict allowlist), so no raw command ever crosses the wire.
-app.post('/api/session/:session', (req, res) => {
+app.post('/api/session/:session', async (req, res) => {
   const { session } = req.params;
   if (!validateSession(session)) {
     return res.status(400).json({ error: 'Invalid session' });
@@ -667,21 +666,18 @@ app.post('/api/session/:session', (req, res) => {
   }
   // An empty command means "shell only": open the window, send nothing.
   const launch = cmd ? cmd : null;
-  execFile('tmux', ['has-session', '-t', session], (err) => {
-    if (err) {
-      execFile('tmux', ['new-session', '-d', '-s', session, '-n', name, '-c', SESSION_CWD], (err2) => {
-        if (err2) return res.status(500).json({ error: err2.message });
-        if (launch) execFile('tmux', ['send-keys', '-t', session, launch, 'Enter']);
-        res.json({ ok: true });
-      });
+  try {
+    if (await backend.hasSession(session)) {
+      await backend.newWindow(session, { name, cwd: SESSION_CWD });
+      if (launch) backend.sendKeys(`${session}:${name}`, launch, 'Enter');
     } else {
-      execFile('tmux', ['new-window', '-t', session, '-n', name, '-c', SESSION_CWD], (err2) => {
-        if (err2) return res.status(500).json({ error: err2.message });
-        if (launch) execFile('tmux', ['send-keys', '-t', `${session}:${name}`, launch, 'Enter']);
-        res.json({ ok: true });
-      });
+      await backend.newSession(session, { name, cwd: SESSION_CWD });
+      if (launch) backend.sendKeys(session, launch, 'Enter');
     }
-  });
+    res.json({ ok: true });
+  } catch (err) {
+    res.status(500).json({ error: err.message });
+  }
 });
 
 // Kill a tmux window
@@ -693,10 +689,10 @@ app.delete('/api/session/:session/:index', (req, res) => {
   if (!validateIndex(index)) {
     return res.status(400).json({ error: 'Invalid index' });
   }
-  execFile('tmux', ['kill-window', '-t', `${session}:${index}`], (err) => {
-    if (err) return res.status(500).json({ error: err.message });
-    res.json({ ok: true });
-  });
+  backend.killWindow(session, index).then(
+    () => res.json({ ok: true }),
+    (err) => res.status(500).json({ error: err.message }),
+  );
 });
 
 app.post('/api/terminal/:session/:index', async (req, res) => {
@@ -735,57 +731,57 @@ app.delete('/api/terminal/:session/:index', (req, res) => {
 
 const ALLOWED_ACTIONS = {
   'scroll-up': (target) => {
-    execFile('tmux', ['copy-mode', '-t', target]);
-    setTimeout(() => execFile('tmux', ['send-keys', '-t', target, 'PageUp']), 50);
+    backend.enterCopyMode(target);
+    setTimeout(() => backend.sendKeys(target, 'PageUp'), 50);
   },
   'scroll-down': (target) => {
-    execFile('tmux', ['send-keys', '-t', target, 'PageDown']);
+    backend.sendKeys(target, 'PageDown');
   },
   'scroll-exit': (target) => {
     // Escape first to dismiss a copy-mode search/command prompt — there a bare
     // `q` is just typed into the search term and never exits. Then `-X cancel`,
     // tmux's canonical "leave copy-mode", which can't be swallowed as a literal
     // key. If not in a mode the cancel is a harmless no-op.
-    execFile('tmux', ['send-keys', '-t', target, 'Escape']);
-    setTimeout(() => execFile('tmux', ['send-keys', '-t', target, '-X', 'cancel']), 20);
+    backend.sendKeys(target, 'Escape');
+    setTimeout(() => backend.sendCopyCommand(target, 'cancel'), 20);
   },
   'copy-cancel': (target) => {
-    // Leave tmux copy-mode from any entry point (swipe, wheel-via-mouse, manual)
-    // and snap back to the live tail. `-X cancel` is tmux's canonical copy-mode
-    // exit; when the pane isn't in a mode it's a harmless no-op ("not in a
-    // mode") that sends no key to the app. Unlike scroll-exit it emits no bare
-    // Escape, so it's safe to fire unconditionally — the native client can't
-    // reliably know when tmux's own mouse handling put the pane into copy-mode.
-    execFile('tmux', ['send-keys', '-t', target, '-X', 'cancel']);
+    // Leave copy-mode from any entry point (swipe, wheel-via-mouse, manual) and
+    // snap back to the live tail. `cancel` is the canonical copy-mode exit; when
+    // the pane isn't in a mode it's a harmless no-op ("not in a mode") that sends
+    // no key to the app. Unlike scroll-exit it emits no bare Escape, so it's safe
+    // to fire unconditionally — the native client can't reliably know when the
+    // engine's own mouse handling put the pane into copy-mode.
+    backend.sendCopyCommand(target, 'cancel');
   },
   'line-up': (target) => {
-    execFile('tmux', ['copy-mode', '-t', target]);
-    // `-X scroll-up` moves the VIEWPORT up a line; a bare `Up` only moves the
-    // copy cursor and doesn't scroll until the cursor reaches the top edge
-    // (the "cursor moves but the screen doesn't" swipe bug).
-    setTimeout(() => execFile('tmux', ['send-keys', '-t', target, '-X', '-N', '3', 'scroll-up']), 50);
+    backend.enterCopyMode(target);
+    // `scroll-up` moves the VIEWPORT up a line; a bare `Up` only moves the copy
+    // cursor and doesn't scroll until the cursor reaches the top edge (the
+    // "cursor moves but the screen doesn't" swipe bug).
+    setTimeout(() => backend.sendCopyCommand(target, '-N', '3', 'scroll-up'), 50);
   },
   'line-down': (target) => {
-    // `-X scroll-down` scrolls the viewport; a no-op when not in copy-mode (vs a
+    // `scroll-down` scrolls the viewport; a no-op when not in copy-mode (vs a
     // bare `Down` which would leak arrow keys to the app on a downward swipe).
-    execFile('tmux', ['send-keys', '-t', target, '-X', '-N', '3', 'scroll-down']);
+    backend.sendCopyCommand(target, '-N', '3', 'scroll-down');
   },
   // Phase 1: keys missing from mobile soft keyboards.
-  'key-esc':    (t) => execFile('tmux', ['send-keys', '-t', t, 'Escape']),
-  'key-tab':    (t) => execFile('tmux', ['send-keys', '-t', t, 'Tab']),
-  'key-up':     (t) => execFile('tmux', ['send-keys', '-t', t, 'Up']),
-  'key-down':   (t) => execFile('tmux', ['send-keys', '-t', t, 'Down']),
-  'key-left':   (t) => execFile('tmux', ['send-keys', '-t', t, 'Left']),
-  'key-right':  (t) => execFile('tmux', ['send-keys', '-t', t, 'Right']),
-  'key-ctrl-c': (t) => execFile('tmux', ['send-keys', '-t', t, 'C-c']),
+  'key-esc':    (t) => backend.sendKeys(t, 'Escape'),
+  'key-tab':    (t) => backend.sendKeys(t, 'Tab'),
+  'key-up':     (t) => backend.sendKeys(t, 'Up'),
+  'key-down':   (t) => backend.sendKeys(t, 'Down'),
+  'key-left':   (t) => backend.sendKeys(t, 'Left'),
+  'key-right':  (t) => backend.sendKeys(t, 'Right'),
+  'key-ctrl-c': (t) => backend.sendKeys(t, 'C-c'),
   // Phase 3: text-editing operations on the prompt.
-  'key-home':   (t) => execFile('tmux', ['send-keys', '-t', t, 'Home']),
-  'key-end':    (t) => execFile('tmux', ['send-keys', '-t', t, 'End']),
-  'key-del':    (t) => execFile('tmux', ['send-keys', '-t', t, 'DC']),
-  'key-backspace': (t) => execFile('tmux', ['send-keys', '-t', t, 'BSpace']),
-  'key-ctrl-w': (t) => execFile('tmux', ['send-keys', '-t', t, 'C-w']),
-  'key-ctrl-u': (t) => execFile('tmux', ['send-keys', '-t', t, 'C-u']),
-  'key-ctrl-k': (t) => execFile('tmux', ['send-keys', '-t', t, 'C-k']),
+  'key-home':   (t) => backend.sendKeys(t, 'Home'),
+  'key-end':    (t) => backend.sendKeys(t, 'End'),
+  'key-del':    (t) => backend.sendKeys(t, 'DC'),
+  'key-backspace': (t) => backend.sendKeys(t, 'BSpace'),
+  'key-ctrl-w': (t) => backend.sendKeys(t, 'C-w'),
+  'key-ctrl-u': (t) => backend.sendKeys(t, 'C-u'),
+  'key-ctrl-k': (t) => backend.sendKeys(t, 'C-k'),
 };
 
 app.post('/api/action/:session/:index/:action', (req, res) => {
@@ -826,7 +822,7 @@ app.post('/api/macro/:session/:index', (req, res) => {
   if (MACRO_BAD.test(text)) {
     return res.status(400).json({ error: 'text contains disallowed control characters' });
   }
-  execFile('tmux', ['send-keys', '-t', `${session}:${index}`, '-l', text]);
+  backend.sendLiteral(`${session}:${index}`, text);
   res.json({ ok: true });
 });
 
@@ -845,29 +841,28 @@ app.get('/api/capture/:session/:index', (req, res) => {
   if (!validateIndex(index)) {
     return res.status(400).json({ error: 'Invalid index' });
   }
-  const args = ['capture-pane', '-p', '-J', '-t', `${session}:${index}`];
+  let scrollback;
   if (req.query.scrollback === 'all') {
-    // Entire pane history (bounded by tmux's history-limit and our maxBuffer).
+    // Entire pane history (bounded by the engine's history-limit and maxBuffer).
     // This is the grab default so a prompt that scrolled off the visible screen
     // is still in the captured text — the whole point of the copy overlay.
-    args.push('-S', '-');
+    scrollback = 'all';
   } else {
     let lines = parseInt(req.query.scrollback, 10);
     if (isNaN(lines) || lines < 0) lines = 0;
     if (lines > CAPTURE_MAX_SCROLLBACK) lines = CAPTURE_MAX_SCROLLBACK;
-    if (lines > 0) args.push('-S', `-${lines}`);
+    scrollback = lines;
   }
-  // Time the tmux capture and report its size so the copy-overlay diagnostics
-  // (debug gate) can split server-capture cost from network + client layout.
+  // Time the capture and report its size so the copy-overlay diagnostics (debug
+  // gate) can split server-capture cost from network + client layout.
   // Same-origin fetch, so these custom headers are readable without CORS expose.
   const t0 = process.hrtime.bigint();
-  execFile('tmux', args, { maxBuffer: 8 * 1024 * 1024 }, (err, stdout) => {
-    if (err) return res.status(500).json({ error: 'capture failed' });
+  backend.capturePane(session, index, { scrollback }).then((stdout) => {
     const captureMs = Number(process.hrtime.bigint() - t0) / 1e6;
     res.set('X-Capture-Ms', captureMs.toFixed(1));
     res.set('X-Capture-Bytes', String(Buffer.byteLength(stdout)));
     res.type('text/plain; charset=utf-8').send(stdout);
-  });
+  }, () => res.status(500).json({ error: 'capture failed' }));
 });
 
 // Send arbitrary-length text into a pane via a tmux paste-buffer. The macro
@@ -894,24 +889,10 @@ app.post('/api/paste/:session/:index', (req, res) => {
   }
   const submit = req.body && req.body.submit === true;
   const target = `${session}:${index}`;
-  const buf = `hb-${Date.now()}-${crypto.randomBytes(3).toString('hex')}`;
-  const child = spawn('tmux', ['load-buffer', '-b', buf, '-']);
-  let done = false;
-  const fail = (msg) => { if (!done) { done = true; res.status(500).json({ error: msg }); } };
-  child.on('error', () => fail('load-buffer failed'));
-  child.stdin.on('error', () => {}); // swallow EPIPE if tmux exits before we finish writing
-  child.on('close', (code) => {
-    if (done) return;
-    if (code !== 0) return fail('load-buffer failed');
-    execFile('tmux', ['paste-buffer', '-d', '-p', '-b', buf, '-t', target], (e2) => {
-      if (done) return;
-      done = true;
-      if (e2) return res.status(500).json({ error: 'paste-buffer failed' });
-      if (submit) execFile('tmux', ['send-keys', '-t', target, 'Enter']);
-      res.json({ ok: true });
-    });
-  });
-  child.stdin.end(text, 'utf8');
+  backend.paste(target, text, { submit }).then(
+    () => res.json({ ok: true }),
+    (err) => res.status(500).json({ error: err.message }),
+  );
 });
 
 // Phase 2: chord/sequence endpoint for modifier combos + multi-key sequences
@@ -941,7 +922,7 @@ app.post('/api/key/:session/:index', (req, res) => {
       return res.status(400).json({ error: `invalid token: ${t}` });
     }
   }
-  execFile('tmux', ['send-keys', '-t', `${session}:${index}`, ...tokens]);
+  backend.sendChord(`${session}:${index}`, tokens);
   res.json({ ok: true });
 });
 
@@ -1006,7 +987,7 @@ app.post('/api/upload/:session/:index', (req, res) => {
       }
       const target = `${session}:${index}`;
       // Trailing space so the user can type more without a manual space first.
-      execFile('tmux', ['send-keys', '-t', target, '-l', finalPath + ' '], (sendErr) => {
+      backend.sendLiteral(target, finalPath + ' ', (sendErr) => {
         if (sendErr) {
           // File saved but the path couldn't be injected (e.g. the session/window
           // is gone). Keep the file (it's a valid upload), but log why.

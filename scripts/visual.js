@@ -51,7 +51,7 @@ let compared = 0;
 // Injected before every page load to keep captures deterministic:
 //  - freeze transitions/animations and hide the caret (no mid-blink diffs);
 //  - neutralise the session card's STATEFUL indicators. isRunning is
-//    time-dependent (lib/tmux.js: active within RUNNING_THRESHOLD_MS of the last
+//    time-dependent (lib/terminal-backend.js: active within RUNNING_THRESHOLD_MS of the last
 //    activity), so the running spinner/pulse — and the bell — flip based on
 //    wall-clock timing during the capture loop. Force the idle card look and hide
 //    the spinner/dot so list-view snapshots are stable. These dynamic indicators
