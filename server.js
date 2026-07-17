@@ -5,7 +5,12 @@ const httpProxy = require('http-proxy');
 const crypto = require('crypto');
 const multer = require('multer');
 const { execFileSync } = require('child_process');
-const { getBackend, SENTINEL_WINDOW } = require('./lib/terminal-backend');
+const { getBackend, PARK_WINDOW, SENTINEL_WINDOW } = require('./lib/terminal-backend');
+
+// Hidden windows the engine keeps for bookkeeping — never shown to the client.
+// PARK_WINDOW is the #89 bell-park; SENTINEL_WINDOW is the retired sentinel,
+// still filtered in case one lingers from a pre-upgrade run.
+const isHiddenWindow = (w) => w.name === PARK_WINDOW || w.name === SENTINEL_WINDOW;
 const filebrowser = require('./lib/filebrowser');
 const worktrees = require('./lib/worktrees');
 const TtydManager = require('./lib/ttyd-manager');
@@ -164,7 +169,7 @@ async function pushPollTick() {
   try {
     let windows;
     try {
-      windows = (await backend.listWindows(SESSIONS)).filter((w) => w.name !== SENTINEL_WINDOW);
+      windows = (await backend.listWindows(SESSIONS)).filter((w) => !isHiddenWindow(w));
     } catch (err) {
       console.warn(`Push poll: listWindows failed: ${err.message}`);
       return;
@@ -634,7 +639,7 @@ fs.watch(path.join(__dirname, 'public'), (_eventType, filename) => {
 
 app.get('/api/windows', async (req, res) => {
   const windows = await backend.listWindows(SESSIONS);
-  res.json(windows.filter(w => w.name !== SENTINEL_WINDOW));
+  res.json(windows.filter((w) => !isHiddenWindow(w)));
 });
 
 // Create a new tmux window and launch the selected tool in it. The client
