@@ -36,6 +36,23 @@ for bin in tmux node curl; do
     bad "$bin not found in PATH"
   fi
 done
+# 1b. WSL2 guard: WSL appends the Windows PATH, so a Windows node/npm/tmux under
+#     /mnt/c can shadow (or stand in for) the Linux-native binary. Run against
+#     Linux paths it misbehaves — npm builds node-pty's native addon wrong, tmux
+#     can't drive real ptys. Require the in-distro package instead.
+if grep -qiE 'microsoft|wsl' /proc/version 2>/dev/null; then
+  for bin in tmux node npm; do
+    p="$(command -v "$bin" 2>/dev/null)" || continue
+    case "$p" in
+      /mnt/*)
+        bad "$bin resolves to a Windows binary inside WSL ($p)"
+        note "Install the Linux-native $bin in the distro (see the README"
+        note "'Windows (WSL2)' section); a /mnt/c binary breaks the native build."
+        ;;
+    esac
+  done
+fi
+
 if [ "$fail" -ne 0 ]; then
   echo
   echo "doctor: missing dependencies — install them and re-run."

@@ -47,7 +47,12 @@ const PORT = parseInt(process.env.HEARTHBAY_PORT || '7682', 10);
 const BIND_HOST = netguard.resolveBindHost(process.env.HEARTHBAY_HOST);
 const ALLOWED_HOSTS = netguard.buildAllowedHosts(process.env.HEARTHBAY_ALLOWED_HOSTS);
 const REQUIRED_TS_USER = (process.env.HEARTHBAY_REQUIRE_TS_USER || '').trim();
-const TTYD_PATH = process.env.TTYD_PATH || findBinary('ttyd');
+// ttyd is only required for the legacy ttyd backend. The default native backend
+// needs no ttyd, so a missing binary must NOT take the server down (README and
+// doctor.sh both treat ttyd as optional). Resolve it as required only when
+// HEARTHBAY_TERM=ttyd; otherwise absence yields a null path and a warning.
+const TTYD_REQUIRED = (process.env.HEARTHBAY_TERM || 'native').trim().toLowerCase() === 'ttyd';
+const TTYD_PATH = process.env.TTYD_PATH || findBinary('ttyd', { required: TTYD_REQUIRED });
 const SESSIONS = (process.env.TMUX_SESSIONS || 'claude-hub,claude-yolo-hub,gemini-hub,copilot-hub').split(',').map((s) => s.trim());
 // Tool registry: id -> launch command for a fresh window. The single source of
 // truth for what "start a tool" means. Operators extend/override it via the
@@ -293,12 +298,16 @@ const INJECTED_SCRIPTS = DEBUG_FLAG_SCRIPT + TOUCH_SCROLL_SCRIPT + TERMINAL_THEM
 const ttydBundleCache = new Map();
 const TTYD_BUNDLE_RE = /<script type="text\/javascript">([\s\S]*?)<\/script>/;
 
-function findBinary(name) {
+function findBinary(name, { required = true } = {}) {
   try {
     return execFileSync('which', [name], { encoding: 'utf8' }).trim();
   } catch {
-    console.error(`Could not find ${name} in PATH`);
-    process.exit(1);
+    if (required) {
+      console.error(`Could not find ${name} in PATH`);
+      process.exit(1);
+    }
+    console.warn(`Optional binary '${name}' not found in PATH — only needed for HEARTHBAY_TERM=ttyd; continuing.`);
+    return null;
   }
 }
 

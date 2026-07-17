@@ -31,7 +31,7 @@ The name also signals what Hearthbay is not: it's not an AI assistant, not affil
 - **Mobile-optimized** — large touch targets, dark theme, pinch/zoom disabled
 - **Scroll buttons** — hold-to-repeat up/down buttons in the header as a fallback
 - **Install as a PWA** — Safari's *Add to Home Screen* turns Hearthbay into a standalone app (no URL bar, themed status bar, own icon) — see [Install on iPhone as a PWA](#install-on-iphone-as-a-pwa-optional)
-- **Cross-platform** — macOS (launchctl) and Linux (systemd)
+- **Cross-platform** — macOS (launchctl), Linux (systemd), and Windows via WSL2 (logon Scheduled Task) — see [Windows (WSL2)](#windows-wsl2)
 
 ## Architecture
 
@@ -62,7 +62,7 @@ The name also signals what Hearthbay is not: it's not an AI assistant, not affil
 
 ## Requirements
 
-- macOS or Linux (Ubuntu/Debian)
+- macOS, Linux (Ubuntu/Debian), or Windows via **WSL2** (the server runs *inside* the Linux distro — see [Windows (WSL2)](#windows-wsl2))
 - [Node.js](https://nodejs.org/) 18+ (plus `make`/`g++`/`python` so `npm ci` can build node-pty's native addon)
 - [tmux](https://github.com/tmux/tmux)
 - [Tailscale](https://tailscale.com/) (for remote/phone access)
@@ -84,6 +84,8 @@ sudo apt install -y nodejs
 curl -fsSL https://tailscale.com/install.sh | sh
 sudo apt install ttyd   # optional — only for the ttyd fallback backend
 ```
+
+**Windows (WSL2):** Hearthbay has no native-Windows build — the whole app is built on tmux, which has no working Windows port. Instead you run it *inside* a WSL2 Linux distro, where it runs unchanged, and Tailscale runs on the Windows host. Install WSL2 (`wsl --install` in an elevated PowerShell, then reboot), open your distro, and follow the **Ubuntu/Debian** steps above *inside WSL*. Then see [Windows (WSL2)](#windows-wsl2) for host-side auto-start and networking.
 
 ### Setting up Tailscale
 
@@ -118,7 +120,7 @@ cd hearthbay
 npm run setup
 ```
 
-This installs dependencies and installs a service for auto-start on login (LaunchAgent on macOS, systemd user service on Linux).
+This installs dependencies and installs a service for auto-start on login (LaunchAgent on macOS, systemd user service on Linux). On **Windows/WSL2**, run this inside WSL for the in-distro service, then run the PowerShell installer on the host for logon auto-start — see [Windows (WSL2)](#windows-wsl2).
 
 Or step by step:
 
@@ -139,6 +141,11 @@ launchctl load ~/Library/LaunchAgents/com.hearthbay.plist
 systemctl --user start hearthbay
 ```
 
+**Windows (WSL2):** from PowerShell on the host —
+```powershell
+Start-ScheduledTask -TaskName Hearthbay
+```
+
 ## Usage
 
 ```bash
@@ -152,6 +159,53 @@ Then open `http://localhost:7682` (or your Tailscale IP from a phone).
 ### Bash helpers
 
 See [`bashrc.example`](bashrc.example) for a complete set of shell functions that wrap `claude`, `gemini`, and `copilot` to run inside tmux hub sessions, with `hearth-start`/`hearth-stop`/`hearth-restart` helpers for both macOS and Linux. Copy what you need into your `~/.bashrc`.
+
+## Windows (WSL2)
+
+Hearthbay's entire model is tmux sessions, and tmux has no working native-Windows port — so on Windows you run the whole app **inside a WSL2 Linux distro**, where it runs unchanged, and let **Tailscale run on the Windows host**. This is the supported path today; a native ConPTY backend is tracked separately as a future epic.
+
+**Keep the checkout in the WSL filesystem** (e.g. `~/hearthbay`), **not** under `/mnt/c/...`. node-pty's native addon and the file browser's I/O are dramatically faster on the ext4 side, and `/mnt/c` has POSIX-permission quirks that break the native build.
+
+### Install
+
+1. **Install WSL2** (once), from an elevated PowerShell, then reboot:
+   ```powershell
+   wsl --install
+   ```
+2. **Inside WSL**, install the [Ubuntu/Debian dependencies](#installing-dependencies), clone the repo into the Linux home, and run setup — this installs the in-distro systemd user service (which runs while a WSL session is alive):
+   ```bash
+   git clone git@github.com:gchen19/hearthbay.git ~/hearthbay
+   cd ~/hearthbay
+   npm run setup
+   ```
+   > **Install a Linux-native Node inside the distro.** WSL appends the Windows `PATH`, so if Node is installed on Windows its `node`/`npm` under `/mnt/c/Program Files/nodejs` can shadow (or masquerade as) the Linux binary. Run against Linux paths it builds node-pty's native addon wrong and the native backend won't start. `which node` must resolve to a Linux path (e.g. `/usr/bin/node`), **not** `/mnt/c/...`. `npm run setup` runs `scripts/doctor.sh`, which now fails loudly if it catches a `/mnt/c` Node/npm/tmux.
+3. **On the Windows host**, register logon auto-start (a Scheduled Task that launches the WSL server at login and keeps it up):
+   ```powershell
+   powershell -ExecutionPolicy Bypass -File scripts\install-service.ps1
+   ```
+   Flags: `-Distro <name>` (defaults to your default distro), `-User <name>`, `-RepoPath <wsl-path>` (default `~/hearthbay`), `-Port <n>`, `-NoStart`, and `-Uninstall` to remove it. The installer writes an inspectable `~/.hearthbay/run.sh` inside WSL and points the task at it (restart-on-failure, mirroring systemd/launchd). Logs land at `~/.hearthbay/logs/hearthbay.log`.
+
+Control the host task from PowerShell:
+```powershell
+Start-ScheduledTask   -TaskName Hearthbay
+Stop-ScheduledTask    -TaskName Hearthbay
+Get-Content \\wsl.localhost\Ubuntu\home\<you>\.hearthbay\logs\hearthbay.log -Wait -Tail 50
+```
+Optional `hearth-start`/`hearth-stop`/`hearth-restart` PowerShell functions are printed by the installer to paste into your `$PROFILE`.
+
+### Networking (Tailscale on the host)
+
+Run **Tailscale on Windows, not inside WSL.** WSL2 forwards the host's `localhost` into the distro, so the server listening on `localhost:7682` inside WSL is reachable from the host — and you front it the same way as everywhere else, from a host PowerShell:
+
+```powershell
+tailscale serve --bg http://localhost:7682
+```
+
+That gives you the HTTPS `*.ts.net` URL for [phone/PWA access](#install-on-iphone-as-a-pwa-optional) with no extra config. Notes:
+
+- **`localhost` forwarding** is on by default (`localhostForwarding=true` in `.wslconfig`). If a host→WSL `localhost` connection fails, either restart WSL (`wsl --shutdown`) or, on Windows 11 23H2+, switch to **mirrored networking** (`[wsl2] networkingMode=mirrored` in `%USERPROFILE%\.wslconfig`), which makes host and WSL share one network stack so `localhost` is seamless.
+- Set **`HEARTHBAY_HOST=127.0.0.1`** in the WSL-side `.env` so the server binds loopback and is reachable only via `tailscale serve` — see [Security](#security). (Binding the Tailscale IP directly from inside WSL won't work; the tailnet address lives on the host.)
+- The console-flash the logon task can cause, and the `conhost.exe --headless` mitigation, are documented inline at the bottom of `scripts/install-service.ps1`.
 
 ## Install on iPhone as a PWA (optional)
 
