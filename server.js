@@ -85,7 +85,11 @@ const TTYD_FONT_SIZE = parseInt(process.env.TTYD_FONT_SIZE || '14', 10);
 const TERM_BACKEND = (process.env.HEARTHBAY_TERM || 'native').trim().toLowerCase();
 // Working directory for sessions/windows started from the web app. Defaults to
 // $HOME so behavior is unchanged unless an operator opts into a workspace dir.
-const SESSION_CWD = process.env.HEARTHBAY_SESSION_CWD || process.env.HOME || '/';
+// $HOME is unset on native Windows (it's %USERPROFILE%), so fall back to
+// os.homedir() before the last-resort '/' — otherwise sessions spawn in '/',
+// which isn't a valid cwd on Windows.
+const SESSION_CWD =
+  process.env.HEARTHBAY_SESSION_CWD || process.env.HOME || os.homedir() || '/';
 
 // Image upload config. Defaults match image-upload.md spec.
 const UPLOAD_DIR = process.env.UPLOAD_DIR
