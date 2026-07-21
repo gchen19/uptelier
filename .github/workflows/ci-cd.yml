@@ -9,7 +9,10 @@ name: CI/CD
 # - deploy-macos: pushes to main only — refresh the Mac live checkout
 #                 ($HOME/hearthbay-live) and restart the com.hearthbay
 #                 LaunchAgent (label: hearthbay-mac).
-# Both deploy jobs are gated on `test` passing and run in parallel.
+# - deploy-win:   pushes to main only — refresh the Windows live checkout
+#                 (%USERPROFILE%\hearthbay-live) and restart the Hearthbay
+#                 logon Scheduled Task (label: hearthbay-win).
+# All deploy jobs are gated on `test` passing and run in parallel.
 on:
   push:
     branches: [main]
@@ -134,3 +137,55 @@ jobs:
           done
           echo "service did not come back up on ${port}" >&2
           exit 1
+
+  deploy-win:
+    needs: test
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: [self-hosted, hearthbay-win]
+    # Fail fast if the Windows runner is offline rather than hanging the run.
+    timeout-minutes: 15
+    defaults:
+      run:
+        # Windows PowerShell 5.1, not `pwsh` — 5.1 ships with Windows, so the
+        # runner host needs no extra install. Everything below is 5.1-compatible.
+        shell: powershell
+    steps:
+      - name: Resolve deploy dir
+        # Same reasoning as the Mac job: deliberately ignores vars.DEPLOY_DIR
+        # (that targets the Linux box) and resolves a profile-relative path on
+        # the runner, so the operator's home never lands in this file or the logs.
+        run: |
+          "DEPLOY_DIR=$env:USERPROFILE\hearthbay-live" |
+            Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Update live checkout
+        # The `powershell` shell only propagates the *last* command's exit code,
+        # so each native call is checked explicitly or a failed fetch/reset would
+        # sail through and we'd "deploy" a stale tree.
+        run: |
+          Set-Location -LiteralPath $env:DEPLOY_DIR
+          git fetch --prune origin
+          if ($LASTEXITCODE -ne 0) { throw "git fetch failed ($LASTEXITCODE)" }
+          git reset --hard origin/main
+          if ($LASTEXITCODE -ne 0) { throw "git reset failed ($LASTEXITCODE)" }
+          # Production deps only — this is a dedicated live checkout, separate
+          # from the dev tree, matching the Linux and macOS deploys.
+          npm ci --omit=dev
+          if ($LASTEXITCODE -ne 0) { throw "npm ci failed ($LASTEXITCODE)" }
+
+      - name: Restart service and verify it is serving
+        # Windows has neither systemctl nor launchctl; the native service is the
+        # per-user logon Scheduled Task registered by
+        # `scripts/install-service.ps1 -Native`.
+        #
+        # Restart and health check live together in restart-service.ps1 rather
+        # than inline here, because a correct restart is not just stop-then-start:
+        # the task's process is cmd.exe and node is its *child*, so stopping the
+        # task orphans the server. The orphan keeps the port — which would make an
+        # inline health check pass against the stale process — and keeps the log
+        # file open, so the relaunched instance dies on its own redirect. The
+        # script reaps it in between. Sharing the file with `hearth-restart` also
+        # keeps the interactive and CI paths from drifting.
+        run: |
+          & "$env:DEPLOY_DIR\scripts\restart-service.ps1" -RepoPath $env:DEPLOY_DIR
+          if ($LASTEXITCODE -ne 0) { throw "restart-service.ps1 failed ($LASTEXITCODE)" }

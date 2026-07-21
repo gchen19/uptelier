@@ -1,0 +1,120 @@
+<#
+.SYNOPSIS
+  Restart the Hearthbay Scheduled Task and wait for the server to answer.
+
+.DESCRIPTION
+  `Stop-ScheduledTask` terminates the task's own process, but the native task runs
+  `cmd.exe /c run.cmd`, which spawns node as a *grandchild*. Stopping the task
+  therefore reaps cmd.exe and orphans the server, which is worse than it sounds:
+
+    * the orphan keeps holding the listening port, so a health check against that
+      port still passes - against the stale process, serving the old code;
+    * it also keeps the log file open for append, so the relaunched instance
+      cannot open its own redirect and dies immediately (LastTaskResult 1) with
+      nothing written anywhere to say why.
+
+  The net effect is a deploy that reports success and changes nothing. So: stop
+  the task, reap whatever still holds the port, start it again, then poll until
+  the server actually answers.
+
+  Used by the `deploy-win` CI job and by `hearth-restart`; keeping it in one file
+  means the interactive and automated paths cannot drift.
+
+.PARAMETER RepoPath
+  The checkout whose .env supplies the port. Default: the checkout this script
+  lives in.
+
+.PARAMETER Port
+  Override the port instead of reading it from .env.
+
+.PARAMETER TimeoutSec
+  How long to wait for the server to answer after starting. Default: 30. A cold
+  `node server.js` on Windows is measurably slower to bind than the Linux and
+  macOS services.
+
+.EXAMPLE
+  powershell -ExecutionPolicy Bypass -File scripts\restart-service.ps1
+.EXAMPLE
+  powershell -ExecutionPolicy Bypass -File scripts\restart-service.ps1 -RepoPath $env:DEPLOY_DIR
+#>
+
+param(
+  [string]$RepoPath,
+  [int]$Port,
+  [int]$TimeoutSec = 30
+)
+
+$ErrorActionPreference = 'Stop'
+$TaskName = 'Hearthbay'
+
+if (-not $RepoPath) { $RepoPath = Split-Path -Parent $PSScriptRoot }
+
+# --- resolve the port ---------------------------------------------------------
+# Mirrors the server's own .env parser (KEY = value, '#' comments, trimmed).
+if (-not $Port) {
+  $Port = 7682
+  $envFile = Join-Path $RepoPath '.env'
+  if (Test-Path -LiteralPath $envFile) {
+    $m = Select-String -LiteralPath $envFile -Pattern '^\s*HEARTHBAY_PORT\s*=\s*(\d+)' |
+      Select-Object -First 1
+    if ($m) { $Port = [int]$m.Matches[0].Groups[1].Value }
+  }
+}
+Write-Host "Restarting '$TaskName' (port $Port, repo $RepoPath)"
+
+if (-not (Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue)) {
+  throw "No Scheduled Task named '$TaskName'. Install it first: scripts\install-service.ps1 -Native"
+}
+
+# --- stop ---------------------------------------------------------------------
+Stop-ScheduledTask -TaskName $TaskName
+foreach ($i in 1..30) {
+  if ((Get-ScheduledTask -TaskName $TaskName).State -ne 'Running') { break }
+  Start-Sleep -Seconds 1
+}
+if ((Get-ScheduledTask -TaskName $TaskName).State -eq 'Running') {
+  throw "Task '$TaskName' did not stop within 30s"
+}
+
+# --- reap the orphan ----------------------------------------------------------
+# Identify the server by what actually matters - who holds the port - rather than
+# by process name alone, so a dev instance on a different port is never touched.
+# Only node is reaped: if something else has the port, that is a misconfiguration
+# to report, not a process to kill.
+foreach ($i in 1..10) {
+  $conn = Get-NetTCPConnection -LocalPort $Port -State Listen -ErrorAction SilentlyContinue |
+    Select-Object -First 1
+  if (-not $conn) { break }
+  $proc = Get-Process -Id $conn.OwningProcess -ErrorAction SilentlyContinue
+  if (-not $proc) { break }
+  if ($proc.ProcessName -ne 'node') {
+    throw "Port $Port is held by $($proc.ProcessName) (pid $($proc.Id)), not node. Refusing to kill it."
+  }
+  Write-Host "  reaping orphaned server (pid $($proc.Id)) still holding port $Port"
+  Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
+  Start-Sleep -Seconds 1
+}
+
+# --- start --------------------------------------------------------------------
+Start-ScheduledTask -TaskName $TaskName
+
+# --- wait for it to actually serve --------------------------------------------
+# A 403 is the identity gate (HEARTHBAY_REQUIRE_TS_USER) rejecting an
+# unauthenticated loopback probe - which still proves the server is up.
+# Accept 200 (gate off) or 403 (gate on); only a dead port keeps retrying.
+foreach ($i in 1..$TimeoutSec) {
+  try {
+    $code = (Invoke-WebRequest "http://localhost:$Port/" -UseBasicParsing -TimeoutSec 5).StatusCode
+  } catch {
+    $code = $_.Exception.Response.StatusCode.value__
+  }
+  if ($code -eq 200 -or $code -eq 403) {
+    Write-Host "service is serving on $Port (HTTP $code) after ${i}s"
+    exit 0
+  }
+  Start-Sleep -Seconds 1
+}
+
+$result = (Get-ScheduledTaskInfo -TaskName $TaskName).LastTaskResult
+Write-Error "service did not come back up on $Port within ${TimeoutSec}s (task LastTaskResult=$result)"
+exit 1

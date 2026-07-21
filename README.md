@@ -162,7 +162,9 @@ See [`bashrc.example`](bashrc.example) for a complete set of shell functions tha
 
 ## Windows (WSL2)
 
-Hearthbay's entire model is tmux sessions, and tmux has no working native-Windows port — so on Windows you run the whole app **inside a WSL2 Linux distro**, where it runs unchanged, and let **Tailscale run on the Windows host**. This is the supported path today; a native ConPTY backend is tracked separately as a future epic.
+Hearthbay's entire model is tmux sessions, so the **recommended** Windows path is to run the whole app **inside a WSL2 Linux distro**, where it runs unchanged, and let **Tailscale run on the Windows host**. Everything below describes that path.
+
+Running natively on Windows also works — the first-party terminal backend drives the [tmux-windows](https://github.com/arndawg/tmux-windows) fork over ConPTY — and it is what the `deploy-win` CI job deploys. Use it when you'd rather not keep a WSL distro alive; see [Windows runner (`deploy-win`)](#windows-runner-deploy-win) for the install. WSL2 stays the better-worn path.
 
 **Keep the checkout in the WSL filesystem** (e.g. `~/hearthbay`), **not** under `/mnt/c/...`. node-pty's native addon and the file browser's I/O are dramatically faster on the ext4 side, and `/mnt/c` has POSIX-permission quirks that break the native build.
 
@@ -184,6 +186,8 @@ Hearthbay's entire model is tmux sessions, and tmux has no working native-Window
    powershell -ExecutionPolicy Bypass -File scripts\install-service.ps1
    ```
    Flags: `-Distro <name>` (defaults to your default distro), `-User <name>`, `-RepoPath <wsl-path>` (default `~/hearthbay`), `-Port <n>`, `-NoStart`, and `-Uninstall` to remove it. The installer writes an inspectable `~/.hearthbay/run.sh` inside WSL and points the task at it (restart-on-failure, mirroring systemd/launchd). Logs land at `~/.hearthbay/logs/hearthbay.log`.
+
+   Add `-Native` to run the server directly on Windows instead of inside WSL (requires `tmux.exe` on PATH). Both modes register the same `Hearthbay` task, so installing one replaces the other.
 
 Control the host task from PowerShell:
 ```powershell
@@ -374,13 +378,13 @@ On by default, no config needed: a **Host/Origin allowlist** on every request an
 
 Notes:
 
-- Put these in **each instance's `.env`** — the Linux *and* macOS runners both ([Continuous deployment](#continuous-deployment-optional) below). `.env` is gitignored, so it survives each deploy's `git reset --hard`.
+- Put these in **each instance's `.env`** — the Linux, macOS *and* Windows runners all ([Continuous deployment](#continuous-deployment-optional) below). `.env` is gitignored, so it survives each deploy's `git reset --hard`.
 - Find your tailnet login with `tailscale status` (the `user@…` column) — e.g. a GitHub login looks like `you@github`, a Sign-in-with-Apple one like `abc123@privaterelay.appleid.com`.
 - The CI deploy health check treats the gate's `403` (an unauthenticated loopback probe) as "service is up", so enabling the gate doesn't fail deploys.
 
 ## Continuous deployment (optional)
 
-`.github/workflows/ci-cd.yml` runs the e2e smoke test on every push and PR, and — on pushes to `main` — deploys to one or more [self-hosted runners](https://docs.github.com/en/actions/hosting-your-own-runners). Each deploy job refreshes a live checkout to `origin/main`, installs production dependencies, and restarts the service. Both deploy jobs are gated on `test` passing and run in parallel, so a Linux box and a Mac stay in sync from the same merge.
+`.github/workflows/ci-cd.yml` runs the e2e smoke test on every push and PR, and — on pushes to `main` — deploys to one or more [self-hosted runners](https://docs.github.com/en/actions/hosting-your-own-runners). Each deploy job refreshes a live checkout to `origin/main`, installs production dependencies, and restarts the service. All deploy jobs are gated on `test` passing and run in parallel, so a Linux box, a Mac, and a Windows host stay in sync from the same merge.
 
 ### Linux runner (`deploy`)
 
@@ -406,6 +410,46 @@ To run your own:
 3. Repoint the LaunchAgent at it: run `scripts/install-launchagent.sh` from inside `~/hearthbay-live`, then `launchctl unload`/`load` `~/Library/LaunchAgents/com.hearthbay.plist`.
 
 > **The macOS runner is a LaunchAgent**, so it only picks up jobs while you're logged into the GUI session — which is also what lets it `kickstart` the GUI-domain `com.hearthbay`. If a merge doesn't deploy to the Mac, confirm you're logged in and the runner is up: `cd ~/actions-runner && ./svc.sh status`.
+
+### Windows runner (`deploy-win`)
+
+Windows has neither `systemctl` nor `launchctl`, so it gets its own job on a runner labeled `hearthbay-win`. It refreshes `%USERPROFILE%\hearthbay-live` and restarts the `Hearthbay` **logon Scheduled Task** via `scripts/restart-service.ps1`. As on the Mac, the deploy dir is resolved profile-relative **on the runner**, and `DEPLOY_DIR` / `SERVICE_NAME` are intentionally ignored.
+
+> **Restart the service with `scripts/restart-service.ps1`, never a bare `Stop-ScheduledTask`.** The task's process is `cmd.exe`, and node is its *child* — so stopping the task reaps the shell and leaves the server running. The orphan holds the port (a health check would pass against the stale process, so a deploy looks successful while changing nothing) and holds the log file open, which makes the relaunched instance die on its own redirect with nothing logged. The script stops the task, reaps whatever still holds the port, restarts, and waits for a real response.
+
+This deploys the **native** Windows backend — `node server.js` on Windows driving `tmux.exe` — not the WSL2 path from [Windows (WSL2)](#windows-wsl2). One script installs both; `-Native` picks the Windows one. They register the same task name, so a host runs one or the other, not both.
+
+To run your own:
+
+1. Install the prereqs on the host: Git, Node.js 20+, and tmux — `winget install arndawg.tmux-windows`. The server spawns `tmux` as a bare command, so **tmux.exe must be on PATH**; the installer refuses to register the task otherwise. winget adds it to your user PATH, but **already-open shells keep their old environment** — start a fresh terminal before running the installer, or the tmux check will fail even though tmux is installed. Confirm with `tmux -V` (expect `tmux 3.6a-win32`).
+2. Register a self-hosted runner labeled `hearthbay-win` — **without** `--runasservice` (see the caveat below). Grab a token from Settings → Actions → Runners, or straight from the CLI so it never touches your clipboard:
+   ```powershell
+   $tok = gh api -X POST repos/<owner>/hearthbay/actions/runners/registration-token --jq .token
+   .\config.cmd --url https://github.com/<owner>/hearthbay --token $tok `
+     --name hearthbay-win --labels hearthbay-win --work _work --unattended
+   ```
+3. Start the runner from your logon session with a Scheduled Task, so it returns at every login. This is the runner-side mirror of the `Hearthbay` task itself, and needs no stored password:
+   ```powershell
+   $dir = 'C:\actions-runner-hearthbay'
+   Register-ScheduledTask -TaskName 'Hearthbay Runner (interactive)' `
+     -Action (New-ScheduledTaskAction -Execute 'cmd.exe' -Argument "/c `"$dir\run.cmd`"" -WorkingDirectory $dir) `
+     -Trigger (New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME) `
+     -Settings (New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) `
+       -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1) -MultipleInstances IgnoreNew) `
+     -Principal (New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\$env:USERNAME" `
+       -LogonType Interactive -RunLevel Limited)
+   Start-ScheduledTask -TaskName 'Hearthbay Runner (interactive)'
+   ```
+4. Create `%USERPROFILE%\hearthbay-live` — a clone with its own `.env`. Give it its **own `HEARTHBAY_PORT`** if you also run a dev instance on the same host, or the two will fight over the port. Close both [Security](#security) holes here too: `HEARTHBAY_HOST=127.0.0.1` (**not** `tailscale` — that binds the tailnet IP only, and every deploy health check probes loopback) plus `HEARTHBAY_REQUIRE_TS_USER`.
+5. Install the service pointing at it — run the installer *from inside* the live checkout, which is where it defaults its repo path:
+   ```
+   cd $env:USERPROFILE\hearthbay-live
+   powershell -ExecutionPolicy Bypass -File scripts\install-service.ps1 -Native
+   ```
+
+Logs land in `%USERPROFILE%\.hearthbay\logs\hearthbay.log`, and the generated launcher (`%USERPROFILE%\.hearthbay\run.cmd`) is plain batch — run it by hand to debug a service that won't come up. If the task keeps reporting `LastTaskResult: 1` with nothing in the log, suspect an orphan holding the log file: `Get-ScheduledTaskInfo -TaskName Hearthbay` plus `Get-NetTCPConnection -LocalPort <port> -State Listen` will show it.
+
+> **Don't install the Windows runner as a service.** `--runasservice` puts it in session 0 as `NETWORK SERVICE`, where it can neither see nor start a per-user logon Scheduled Task — the deploy's restart step would fail even though the runner shows online. (`--windowslogonaccount` would fix the session but requires storing your Windows password; the logon task above achieves the same thing without one.) The trade-off is the one the macOS LaunchAgent already makes: **it only picks up jobs while that user is logged in.** If a merge doesn't deploy to Windows, confirm you're logged in and the task is up: `Get-ScheduledTask -TaskName 'Hearthbay Runner (interactive)'`.
 
 > **Push changes via a pull request, not straight to `main`.** Server-side branch protection isn't available on a free private repo, so the `test` check gates merges by convention only — a direct push to `main` skips the gate and, if it breaks the e2e, silently blocks deploys (the CI badge goes red). Land work through a PR and let `test` pass first.
 

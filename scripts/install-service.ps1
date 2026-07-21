@@ -1,29 +1,47 @@
 <#
 .SYNOPSIS
-  Install (or remove) Hearthbay auto-start on a Windows host with the WSL2 backend.
+  Install (or remove) Hearthbay auto-start on a Windows host - WSL2 or native.
 
 .DESCRIPTION
-  Hearthbay's runtime - tmux, node-pty, node - lives inside WSL2, not on Windows.
-  This registers a per-user *logon* Scheduled Task that launches `npm start` inside
-  your WSL distro and keeps it running, so the dashboard is up whenever you log in.
-  It is the Windows sibling of install-systemd.sh (Linux) and install-launchagent.sh
-  (macOS).
+  Registers a per-user *logon* Scheduled Task that starts Hearthbay and keeps it
+  running, so the dashboard is up whenever you log in. It is the Windows sibling
+  of install-systemd.sh (Linux) and install-launchagent.sh (macOS).
 
-  To avoid the notorious PowerShell -> wsl.exe -> bash quoting problems, the launch
-  command is written once as a real `run.sh` inside the WSL filesystem (via the
-  \\wsl.localhost UNC path). The Scheduled Task then just executes that script, so
-  the task action carries no nested quotes and run.sh is inspectable/debuggable.
+  Two backends, selected by -Native:
+
+  * default (WSL2, #84) - Hearthbay's runtime (tmux, node-pty, node) lives inside
+    your WSL distro and the task launches `npm start` in there.
+  * -Native (#90) - Hearthbay runs directly on Windows via the first-party
+    terminal backend (HEARTHBAY_TERM=native, the default since #88) against
+    tmux.exe. No WSL involved. This is what the `deploy-win` CI job restarts.
+
+  Either way the launch command is written once as a real script under
+  ~/.hearthbay (run.sh inside WSL, run.cmd on Windows) and the Scheduled Task just
+  executes that file. The task action therefore carries no nested quotes, and the
+  launcher stays inspectable and runnable by hand when debugging.
+
+  Both modes register the *same* task name, so a host runs one Hearthbay service -
+  installing one replaces the other.
+
+.PARAMETER Native
+  Run Hearthbay natively on Windows instead of inside WSL2. Requires node and
+  tmux.exe on PATH.
 
 .PARAMETER Distro
   WSL distro name (e.g. Ubuntu). Default: the system default distro (wsl -l -v).
+  Ignored with -Native.
 
 .PARAMETER User
   WSL username the server runs as. Default: the distro's default user (whoami).
+  Ignored with -Native.
 
 .PARAMETER RepoPath
-  Path to the hearthbay checkout *inside WSL*. Default: ~/hearthbay. Keep the repo
-  in the WSL filesystem (not /mnt/c/...) so node-pty's native addon and file I/O are
-  fast. A path with spaces is resolved to an absolute, quoted path automatically.
+  Path to the hearthbay checkout. Inside WSL by default (~/hearthbay); keep it in
+  the WSL filesystem (not /mnt/c/...) so node-pty's native addon and file I/O are
+  fast. With -Native this is a Windows path and defaults to the checkout this
+  script lives in - so `cd ~\hearthbay-live; ...\install-service.ps1 -Native`
+  points the service at that checkout, mirroring the macOS LaunchAgent flow.
+  A path with spaces is resolved to an absolute, quoted path automatically.
 
 .PARAMETER Port
   Dashboard port, used only for the printed health hint. Default: 7682.
@@ -39,10 +57,13 @@
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File scripts\install-service.ps1 -Distro Ubuntu -RepoPath ~/hearthbay
 .EXAMPLE
+  powershell -ExecutionPolicy Bypass -File scripts\install-service.ps1 -Native
+.EXAMPLE
   powershell -ExecutionPolicy Bypass -File scripts\install-service.ps1 -Uninstall
 #>
 
 param(
+  [switch]$Native,
   [string]$Distro,
   [string]$User,
   [string]$RepoPath = '~/hearthbay',
@@ -56,23 +77,151 @@ $env:WSL_UTF8 = '1'   # make `wsl -l -v` emit UTF-8 instead of UTF-16LE
 
 $TaskName = 'Hearthbay'
 
-# --- locate wsl.exe -----------------------------------------------------------
-$wsl = Join-Path $env:WINDIR 'System32\wsl.exe'
-if (-not (Test-Path $wsl)) {
-  throw "wsl.exe not found at $wsl. Install WSL2 first: https://learn.microsoft.com/windows/wsl/install"
-}
-
 # --- uninstall short-circuit --------------------------------------------------
+# Backend-agnostic: both modes register the same task name.
 if ($Uninstall) {
   $existing = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
   if ($existing) {
     try { Stop-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue } catch {}
     Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false
-    Write-Host "Removed Scheduled Task '$TaskName'. (run.sh in WSL was left in place.)"
+    Write-Host "Removed Scheduled Task '$TaskName'. (The generated launcher under ~/.hearthbay was left in place.)"
   } else {
     Write-Host "No Scheduled Task named '$TaskName' found; nothing to remove."
   }
   return
+}
+
+# --- shared: Scheduled Task registration --------------------------------------
+# Restart-on-failure parity with systemd (Restart=on-failure) and launchd
+# (KeepAlive): retry every minute, effectively unbounded, no run-time limit.
+function Register-HearthbayTask {
+  param([string]$Execute, [string]$Argument)
+
+  $action  = New-ScheduledTaskAction -Execute $Execute -Argument $Argument
+  $trigger = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
+  $settings = New-ScheduledTaskSettingsSet `
+    -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable `
+    -ExecutionTimeLimit ([TimeSpan]::Zero) `
+    -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) `
+    -MultipleInstances IgnoreNew -Hidden
+  $principal = New-ScheduledTaskPrincipal `
+    -UserId "$env:USERDOMAIN\$env:USERNAME" -LogonType Interactive -RunLevel Limited
+
+  try {
+    Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger `
+      -Settings $settings -Principal $principal -Force | Out-Null
+  } catch {
+    throw "Failed to register the Scheduled Task ($($_.Exception.Message)). " +
+          "If this is a permissions error, re-run from an elevated PowerShell."
+  }
+  Write-Host "Registered Scheduled Task: $TaskName (trigger: at logon of $env:USERNAME)"
+}
+
+function Write-HearthbayControlHints {
+  param([string]$LogPath, [string]$Extra)
+
+  # Restart goes through restart-service.ps1, not a bare stop/start: stopping the
+  # task reaps cmd.exe but orphans the node it spawned, which then holds both the
+  # port and the log file and silently blocks the relaunch. See that script.
+  Write-Host ""
+  Write-Host "Hearthbay will auto-start at logon. Control it with:"
+  Write-Host "  Start:    Start-ScheduledTask   -TaskName $TaskName"
+  Write-Host "  Stop:     Stop-ScheduledTask    -TaskName $TaskName"
+  Write-Host "  Restart:  scripts\restart-service.ps1"
+  Write-Host "  Logs:     Get-Content '$LogPath' -Wait -Tail 50"
+  Write-Host "  Remove:   scripts\install-service.ps1 -Uninstall"
+  Write-Host ""
+  Write-Host "Then open http://localhost:$Port$Extra"
+  Write-Host "For phone access, run Tailscale on the *Windows host* and: tailscale serve --bg http://localhost:$Port"
+  Write-Host ""
+  Write-Host "Optional - add hearth-* helpers to your PowerShell `$PROFILE:"
+  Write-Host "  function hearth-start   { Start-ScheduledTask -TaskName $TaskName }"
+  Write-Host "  function hearth-stop    { Stop-ScheduledTask  -TaskName $TaskName }"
+  Write-Host "  function hearth-restart { & '$PSScriptRoot\restart-service.ps1' }"
+}
+
+# --- native (Windows) backend -------------------------------------------------
+if ($Native) {
+  # Default the repo to the checkout this script lives in, so running it from
+  # inside ~\hearthbay-live points the service there (macOS LaunchAgent flow).
+  if (-not $PSBoundParameters.ContainsKey('RepoPath')) {
+    $RepoPath = Split-Path -Parent $PSScriptRoot
+  }
+  $repoAbs = (Resolve-Path -LiteralPath $RepoPath -ErrorAction SilentlyContinue).Path
+  if (-not $repoAbs) { throw "Repo not found at '$RepoPath'. Pass -RepoPath <path>." }
+  if (-not (Test-Path -LiteralPath (Join-Path $repoAbs 'server.js'))) {
+    throw "'$repoAbs' does not look like a hearthbay checkout (no server.js)."
+  }
+  Write-Host "Repo:        $repoAbs"
+
+  # node and tmux must be resolvable. The server spawns tmux as a bare command
+  # (lib/native-term.js, lib/tmux.js), so what matters is that tmux.exe is on the
+  # PATH *of the task's process* - we pin its directory into run.cmd below rather
+  # than trusting whatever PATH the logon session happens to have.
+  $nodeCmd = Get-Command node -CommandType Application -ErrorAction SilentlyContinue |
+    Select-Object -First 1
+  if (-not $nodeCmd) {
+    throw "node not found on PATH. Install Node.js 20+ (e.g. winget install OpenJS.NodeJS.LTS)."
+  }
+  $nodeExe = $nodeCmd.Source
+  Write-Host "node:        $nodeExe"
+
+  $tmuxCmd = Get-Command tmux -CommandType Application -ErrorAction SilentlyContinue |
+    Select-Object -First 1
+  if (-not $tmuxCmd) {
+    throw "tmux.exe not found on PATH. The native backend drives real tmux on Windows; " +
+          "install it with: winget install arndawg.tmux-windows"
+  }
+  $tmuxDir = Split-Path -Parent $tmuxCmd.Source
+  Write-Host "tmux:        $($tmuxCmd.Source)"
+
+  # --- write run.cmd ----------------------------------------------------------
+  # Absolute, quoted paths throughout so it is space-safe, and PATH is pinned so
+  # the task does not depend on the ambient logon environment. Logs append to the
+  # same ~/.hearthbay/logs/hearthbay.log the WSL path uses.
+  $hbDir   = Join-Path $env:USERPROFILE '.hearthbay'
+  $logDir  = Join-Path $hbDir 'logs'
+  $logPath = Join-Path $logDir 'hearthbay.log'
+  $runCmdPath = Join-Path $hbDir 'run.cmd'
+  $runCmdContent = @"
+@echo off
+REM Auto-generated by scripts\install-service.ps1 -Native - do not edit; re-run the installer.
+REM Launches the Hearthbay server natively on Windows and keeps it in the
+REM foreground so the Scheduled Task treats it as a live service.
+set "PATH=$tmuxDir;$(Split-Path -Parent $nodeExe);%PATH%"
+cd /d "$repoAbs" || exit /b 1
+if not exist "$logDir" mkdir "$logDir"
+"$nodeExe" server.js >> "$logPath" 2>&1
+"@
+
+  New-Item -ItemType Directory -Force -Path $logDir | Out-Null
+  # OEM codepage + CRLF is what cmd.exe expects of a batch file (matters if the
+  # profile path carries non-ASCII characters).
+  Set-Content -LiteralPath $runCmdPath -Value $runCmdContent -Encoding oem
+  Write-Host "Wrote launcher: $runCmdPath"
+
+  # cmd.exe /c keeps the quoting in one place (the launcher). Stop-ScheduledTask
+  # terminates the task's whole process tree, so node goes down with it.
+  Register-HearthbayTask -Execute "$env:WINDIR\System32\cmd.exe" -Argument "/c `"$runCmdPath`""
+
+  if (-not $NoStart) {
+    Start-ScheduledTask -TaskName $TaskName
+    Write-Host "Started now."
+  }
+
+  # NOTE: as with the WSL path, a Scheduled Task action can briefly flash a
+  # console window at logon. Swap -Execute for conhost.exe with
+  # "--headless cmd.exe /c <run.cmd>" to suppress it entirely on Windows 11.
+
+  Write-HearthbayControlHints -LogPath $logPath -Extra '.'
+  return
+}
+
+# --- WSL2 backend (default) ---------------------------------------------------
+# --- locate wsl.exe -----------------------------------------------------------
+$wsl = Join-Path $env:WINDIR 'System32\wsl.exe'
+if (-not (Test-Path $wsl)) {
+  throw "wsl.exe not found at $wsl. Install WSL2 first: https://learn.microsoft.com/windows/wsl/install"
 }
 
 # --- resolve the default distro if not given ----------------------------------
@@ -139,26 +288,7 @@ $runShWin = Join-Path $hbDirWin 'run.sh'
 Write-Host "Wrote launcher: $runShAbs"
 
 # --- register the logon Scheduled Task ----------------------------------------
-# Restart-on-failure parity with systemd (Restart=on-failure) and launchd
-# (KeepAlive): retry every minute, effectively unbounded, no run-time limit.
-$action  = New-ScheduledTaskAction -Execute $wsl -Argument "-d $Distro -u $User -- $runShAbs"
-$trigger = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
-$settings = New-ScheduledTaskSettingsSet `
-  -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable `
-  -ExecutionTimeLimit ([TimeSpan]::Zero) `
-  -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) `
-  -MultipleInstances IgnoreNew -Hidden
-$principal = New-ScheduledTaskPrincipal `
-  -UserId "$env:USERDOMAIN\$env:USERNAME" -LogonType Interactive -RunLevel Limited
-
-try {
-  Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger `
-    -Settings $settings -Principal $principal -Force | Out-Null
-} catch {
-  throw "Failed to register the Scheduled Task ($($_.Exception.Message)). " +
-        "If this is a permissions error, re-run from an elevated PowerShell."
-}
-Write-Host "Registered Scheduled Task: $TaskName (trigger: at logon of $env:USERNAME)"
+Register-HearthbayTask -Execute $wsl -Argument "-d $Distro -u $User -- $runShAbs"
 
 # --- register the Tier 3 worktree-notify Claude hook (idempotent, non-fatal) --
 try {
@@ -178,18 +308,5 @@ if (-not $NoStart) {
 # conhost.exe with args "--headless $wsl -d $Distro -u $User -- $runShAbs", or wrap
 # the launch in a hidden shim. Left plain here for transparency/debuggability.
 
-Write-Host ""
-Write-Host "Hearthbay will auto-start at logon. Control it with:"
-Write-Host "  Start:    Start-ScheduledTask   -TaskName $TaskName"
-Write-Host "  Stop:     Stop-ScheduledTask    -TaskName $TaskName"
-Write-Host "  Restart:  Stop-ScheduledTask -TaskName $TaskName; Start-ScheduledTask -TaskName $TaskName"
-Write-Host "  Logs:     Get-Content '$uncHome\.hearthbay\logs\hearthbay.log' -Wait -Tail 50"
-Write-Host "  Remove:   scripts\install-service.ps1 -Uninstall"
-Write-Host ""
-Write-Host "Then open http://localhost:$Port (WSL2 forwards localhost to the host)."
-Write-Host "For phone access, run Tailscale on the *Windows host* and: tailscale serve --bg http://localhost:$Port"
-Write-Host ""
-Write-Host "Optional - add hearth-* helpers to your PowerShell `$PROFILE:"
-Write-Host "  function hearth-start   { Start-ScheduledTask -TaskName $TaskName }"
-Write-Host "  function hearth-stop    { Stop-ScheduledTask  -TaskName $TaskName }"
-Write-Host "  function hearth-restart { Stop-ScheduledTask -TaskName $TaskName; Start-ScheduledTask -TaskName $TaskName }"
+Write-HearthbayControlHints -LogPath "$uncHome\.hearthbay\logs\hearthbay.log" `
+  -Extra ' (WSL2 forwards localhost to the host).'
