@@ -421,7 +421,7 @@ This deploys the **native** Windows backend — `node server.js` on Windows driv
 
 To run your own:
 
-1. Install the prereqs on the host: Git, Node.js 20+, and tmux — `winget install arndawg.tmux-windows`. The server spawns `tmux` as a bare command, so **tmux.exe must be on PATH**; the installer refuses to register the task otherwise. winget adds it to your user PATH, but **already-open shells keep their old environment** — start a fresh terminal before running the installer, or the tmux check will fail even though tmux is installed. Confirm with `tmux -V` (expect `tmux 3.6a-win32`).
+1. Install the prereqs on the host: Git, Node.js 20+, and tmux — `winget install arndawg.tmux-windows`. The installer needs to find `tmux` either **on PATH** or via `HEARTHBAY_TMUX=<path\to\tmux.exe>` in the checkout's `.env` (the same variable the server reads to locate it); it refuses to register the task if neither resolves. If you rely on PATH, note winget adds it to your user PATH but **already-open shells keep their old environment** — start a fresh terminal first, or the tmux check fails even though tmux is installed. Confirm with `tmux -V` (expect `tmux 3.6a-win32`).
 2. Register a self-hosted runner labeled `hearthbay-win` — **without** `--runasservice` (see the caveat below). Grab a token from Settings → Actions → Runners, or straight from the CLI so it never touches your clipboard:
    ```powershell
    $tok = gh api -X POST repos/<owner>/hearthbay/actions/runners/registration-token --jq .token

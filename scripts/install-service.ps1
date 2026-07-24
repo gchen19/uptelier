@@ -154,10 +154,7 @@ if ($Native) {
   }
   Write-Host "Repo:        $repoAbs"
 
-  # node and tmux must be resolvable. The server spawns tmux as a bare command
-  # (lib/native-term.js, lib/tmux.js), so what matters is that tmux.exe is on the
-  # PATH *of the task's process* - we pin its directory into run.cmd below rather
-  # than trusting whatever PATH the logon session happens to have.
+  # node must be resolvable to launch the server.
   $nodeCmd = Get-Command node -CommandType Application -ErrorAction SilentlyContinue |
     Select-Object -First 1
   if (-not $nodeCmd) {
@@ -166,14 +163,40 @@ if ($Native) {
   $nodeExe = $nodeCmd.Source
   Write-Host "node:        $nodeExe"
 
-  $tmuxCmd = Get-Command tmux -CommandType Application -ErrorAction SilentlyContinue |
-    Select-Object -First 1
-  if (-not $tmuxCmd) {
-    throw "tmux.exe not found on PATH. The native backend drives real tmux on Windows; " +
-          "install it with: winget install arndawg.tmux-windows"
+  # Resolve the tmux binary the server will drive. The backend takes it from
+  # HEARTHBAY_TMUX or falls back to a bare `tmux` (lib/terminal-backend.js), so
+  # tmux need not be on PATH if HEARTHBAY_TMUX names it. Resolve in that order:
+  #   1. HEARTHBAY_TMUX in this shell's environment,
+  #   2. HEARTHBAY_TMUX in the checkout's .env (what the running server will read),
+  #   3. `tmux` on PATH.
+  # Whichever wins, we still pin its directory onto run.cmd's PATH below, so the
+  # task does not depend on the ambient logon environment.
+  $tmuxPath = $env:HEARTHBAY_TMUX
+  if (-not $tmuxPath) {
+    $envFile = Join-Path $repoAbs '.env'
+    if (Test-Path -LiteralPath $envFile) {
+      $m = Select-String -LiteralPath $envFile -Pattern '^\s*HEARTHBAY_TMUX\s*=\s*(.+?)\s*$' |
+        Select-Object -First 1
+      if ($m) { $tmuxPath = $m.Matches[0].Groups[1].Value.Trim('"').Trim("'") }
+    }
   }
-  $tmuxDir = Split-Path -Parent $tmuxCmd.Source
-  Write-Host "tmux:        $($tmuxCmd.Source)"
+  if ($tmuxPath) {
+    if (-not (Test-Path -LiteralPath $tmuxPath)) {
+      throw "HEARTHBAY_TMUX points at '$tmuxPath', which does not exist."
+    }
+    $tmuxExe = (Resolve-Path -LiteralPath $tmuxPath).Path
+  } else {
+    $tmuxCmd = Get-Command tmux -CommandType Application -ErrorAction SilentlyContinue |
+      Select-Object -First 1
+    if (-not $tmuxCmd) {
+      throw "tmux not found. The native backend drives real tmux on Windows; either " +
+            "install it (winget install arndawg.tmux-windows) so it is on PATH, " +
+            "or set HEARTHBAY_TMUX=<path\to\tmux.exe> in the checkout's .env."
+    }
+    $tmuxExe = $tmuxCmd.Source
+  }
+  $tmuxDir = Split-Path -Parent $tmuxExe
+  Write-Host "tmux:        $tmuxExe"
 
   # --- write run.cmd ----------------------------------------------------------
   # Absolute, quoted paths throughout so it is space-safe, and PATH is pinned so
@@ -200,8 +223,9 @@ if not exist "$logDir" mkdir "$logDir"
   Set-Content -LiteralPath $runCmdPath -Value $runCmdContent -Encoding oem
   Write-Host "Wrote launcher: $runCmdPath"
 
-  # cmd.exe /c keeps the quoting in one place (the launcher). Stop-ScheduledTask
-  # terminates the task's whole process tree, so node goes down with it.
+  # cmd.exe /c keeps the quoting in one place (the launcher). Note node is a
+  # *grandchild* of the task (task -> cmd.exe -> node), so Stop-ScheduledTask
+  # does NOT take node down with it - restart-service.ps1 reaps the orphan.
   Register-HearthbayTask -Execute "$env:WINDIR\System32\cmd.exe" -Argument "/c `"$runCmdPath`""
 
   if (-not $NoStart) {
