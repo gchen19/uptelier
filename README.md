@@ -160,6 +160,16 @@ Then open `http://localhost:7682` (or your Tailscale IP from a phone).
 
 See [`bashrc.example`](bashrc.example) for a complete set of shell functions that wrap `claude`, `gemini`, and `copilot` to run inside tmux hub sessions, with `hearth-start`/`hearth-stop`/`hearth-restart` helpers for both macOS and Linux. Copy what you need into your `~/.bashrc`.
 
+### PowerShell helpers (native Windows)
+
+[`profile.example.ps1`](profile.example.ps1) is the Windows-native counterpart: it wraps `claude`, `claude-yolo`, `gemini`, and `copilot` so that starting one from your PowerShell prompt runs it inside the same tmux hub the dashboard monitors — so a session you launch locally shows up on your phone. It also provides `hearth-start`/`hearth-stop`/`hearth-restart`. Dot-source it from your `$PROFILE`:
+
+```powershell
+. "$HOME\hearthbay\profile.example.ps1"
+```
+
+You don't need this for the dashboard itself — tapping **+** in the web app creates and launches agents server-side regardless. It only matters for surfacing agents you start from your own terminal. For those to appear, the shell's `tmux` must be the **same binary and socket** the service uses: set `HEARTHBAY_TMUX` to the same `tmux.exe` in both your `$PROFILE` and the service's `.env` (or just make sure the `tmux` on your PATH is the one the service runs).
+
 ## Windows (WSL2)
 
 Hearthbay's entire model is tmux sessions, so the **recommended** Windows path is to run the whole app **inside a WSL2 Linux distro**, where it runs unchanged, and let **Tailscale run on the Windows host**. Everything below describes that path.
