@@ -365,6 +365,7 @@ Copy `.env.example` to `.env` and adjust as needed. All values have sensible def
 | `HEARTHBAY_TERM` | `native` | Terminal backend: `native` (first-party xterm.js + node-pty WebSocket) or `ttyd` (legacy proxied-iframe fallback) |
 | `HEARTHBAY_ENGINE` | `tmux` | Multiplexer engine: `tmux` (default everywhere), `zellij` (native Windows — tmux-windows crashes on the Claude TUI, see [Native Windows engines](#native-windows-engines)), or `wsl` (native Windows server driving a real Linux tmux inside WSL2) |
 | `HEARTHBAY_ZELLIJ` | auto-detected | Path to the zellij binary (`HEARTHBAY_ENGINE=zellij` only) |
+| `HEARTHBAY_ZELLIJ_SHELL` | engine default (`cmd.exe` on Windows) | Pane shell for zellij sessions, e.g. `powershell` or `pwsh` |
 | `HEARTHBAY_WSL_DISTRO` | WSL default | Distro for `HEARTHBAY_ENGINE=wsl` (e.g. `Ubuntu`) |
 | `TMUX_SESSIONS` | `claude-hub,claude-yolo-hub,gemini-hub,copilot-hub` | Comma-separated tmux session names to monitor |
 | `TTYD_PATH` | auto-detected | Path to ttyd binary (ttyd fallback only) |

@@ -161,15 +161,31 @@ jobs:
       - name: Update live checkout
         # The `powershell` shell only propagates the *last* command's exit code,
         # so each native call is checked explicitly or a failed fetch/reset would
-        # sail through and we'd "deploy" a stale tree.
+        # sail through and we'd "deploy" a stale tree. Code only — deps are
+        # installed after the stop step below (git reset never touches the
+        # untracked node_modules, so nothing here needs the server down).
         run: |
           Set-Location -LiteralPath $env:DEPLOY_DIR
           git fetch --prune origin
           if ($LASTEXITCODE -ne 0) { throw "git fetch failed ($LASTEXITCODE)" }
           git reset --hard origin/main
           if ($LASTEXITCODE -ne 0) { throw "git reset failed ($LASTEXITCODE)" }
-          # Production deps only — this is a dedicated live checkout, separate
-          # from the dev tree, matching the Linux and macOS deploys.
+
+      - name: Stop service before reinstalling deps
+        # A running server has node-pty's conpty.node loaded as soon as any
+        # terminal has ever attached, and Windows refuses to unlink a loaded
+        # DLL — `npm ci` over a live server dies with EPERM on that file. Stop
+        # (and reap the orphan) first; the restart step below brings it back.
+        # Runs the just-updated script, so new flags are always available.
+        run: |
+          & "$env:DEPLOY_DIR\scripts\restart-service.ps1" -RepoPath $env:DEPLOY_DIR -StopOnly
+          if ($LASTEXITCODE -ne 0) { throw "restart-service.ps1 -StopOnly failed ($LASTEXITCODE)" }
+
+      - name: Install production deps
+        # Dedicated live checkout, separate from the dev tree, matching the
+        # Linux and macOS deploys.
+        run: |
+          Set-Location -LiteralPath $env:DEPLOY_DIR
           npm ci --omit=dev
           if ($LASTEXITCODE -ne 0) { throw "npm ci failed ($LASTEXITCODE)" }
 

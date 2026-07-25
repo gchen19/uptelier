@@ -32,6 +32,13 @@
   `node server.js` on Windows is measurably slower to bind than the Linux and
   macOS services.
 
+.PARAMETER StopOnly
+  Stop the task and reap the orphan, then exit without restarting. deploy-win
+  runs this BEFORE `npm ci`: a running server has node-pty's conpty.node
+  loaded once any terminal has attached, and Windows refuses to unlink a
+  loaded DLL — so installing over a live server fails with EPERM. Stop first,
+  install, then run the full restart.
+
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File scripts\restart-service.ps1
 .EXAMPLE
@@ -41,11 +48,14 @@
 param(
   [string]$RepoPath,
   [int]$Port,
-  [int]$TimeoutSec = 30
+  [int]$TimeoutSec = 30,
+  [switch]$StopOnly,
+  # A second instance (e.g. a staging server) runs under its own Scheduled
+  # Task; point this at it. Default is the production task.
+  [string]$TaskName = 'Hearthbay'
 )
 
 $ErrorActionPreference = 'Stop'
-$TaskName = 'Hearthbay'
 
 if (-not $RepoPath) { $RepoPath = Split-Path -Parent $PSScriptRoot }
 
@@ -93,6 +103,11 @@ foreach ($i in 1..10) {
   Write-Host "  reaping orphaned server (pid $($proc.Id)) still holding port $Port"
   Stop-Process -Id $proc.Id -Force -ErrorAction SilentlyContinue
   Start-Sleep -Seconds 1
+}
+
+if ($StopOnly) {
+  Write-Host "stopped and reaped; not restarting (-StopOnly)"
+  exit 0
 }
 
 # --- start --------------------------------------------------------------------
