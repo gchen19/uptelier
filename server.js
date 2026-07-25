@@ -5,6 +5,29 @@ const httpProxy = require('http-proxy');
 const crypto = require('crypto');
 const multer = require('multer');
 const { execFileSync } = require('child_process');
+const os = require('os');
+const fs = require('fs');
+
+// Load .env file if present (simple key=value parser, no dependency).
+// This MUST run before any ./lib require: getBackend() picks the multiplexer
+// engine from HEARTHBAY_ENGINE at construction time — and worktrees.js
+// constructs it at require time — so a loader placed after those lines makes
+// every engine/binary variable in .env silently inert (the live-service bug:
+// HEARTHBAY_ENGINE=zellij in .env still booted the tmux engine).
+const envPath = path.join(__dirname, '.env');
+if (fs.existsSync(envPath)) {
+  for (const line of fs.readFileSync(envPath, 'utf8').split('\n')) {
+    const trimmed = line.trim();
+    if (!trimmed || trimmed.startsWith('#')) continue;
+    const eq = trimmed.indexOf('=');
+    if (eq > 0) {
+      const key = trimmed.slice(0, eq).trim();
+      const val = trimmed.slice(eq + 1).trim();
+      if (!process.env[key]) process.env[key] = val;
+    }
+  }
+}
+
 const { getBackend, PARK_WINDOW, SENTINEL_WINDOW } = require('./lib/terminal-backend');
 
 // Hidden windows the engine keeps for bookkeeping — never shown to the client.
@@ -25,23 +48,7 @@ const tools = require('./lib/tools');
 // swapped in without touching the route handlers.
 const backend = getBackend();
 
-// Load .env file if present (simple key=value parser, no dependency)
-const os = require('os');
-const fs = require('fs');
 const zlib = require('zlib');
-const envPath = path.join(__dirname, '.env');
-if (fs.existsSync(envPath)) {
-  for (const line of fs.readFileSync(envPath, 'utf8').split('\n')) {
-    const trimmed = line.trim();
-    if (!trimmed || trimmed.startsWith('#')) continue;
-    const eq = trimmed.indexOf('=');
-    if (eq > 0) {
-      const key = trimmed.slice(0, eq).trim();
-      const val = trimmed.slice(eq + 1).trim();
-      if (!process.env[key]) process.env[key] = val;
-    }
-  }
-}
 
 // Config from env with defaults
 const PORT = parseInt(process.env.HEARTHBAY_PORT || '7682', 10);
