@@ -174,7 +174,15 @@ You don't need this for the dashboard itself — tapping **+** in the web app cr
 
 Hearthbay's entire model is tmux sessions, so the **recommended** Windows path is to run the whole app **inside a WSL2 Linux distro**, where it runs unchanged, and let **Tailscale run on the Windows host**. Everything below describes that path.
 
-Running natively on Windows also works — the first-party terminal backend drives the [tmux-windows](https://github.com/arndawg/tmux-windows) fork over ConPTY — and it is what the `deploy-win` CI job deploys. Use it when you'd rather not keep a WSL distro alive; see [Windows runner (`deploy-win`)](#windows-runner-deploy-win) for the install. WSL2 stays the better-worn path.
+Running natively on Windows also works and is what the `deploy-win` CI job deploys. Use it when you'd rather not keep a WSL distro alive; see [Windows runner (`deploy-win`)](#windows-runner-deploy-win) for the install and [Native Windows engines](#native-windows-engines) for the multiplexer choice — the default tmux-windows engine cannot render the Claude TUI, so a native install should set `HEARTHBAY_ENGINE=zellij` (or `wsl`). WSL2 stays the better-worn path.
+
+### Native Windows engines
+
+The server's whole terminal layer sits behind one seam (`HEARTHBAY_ENGINE`), so a native-Windows install can pick its multiplexer:
+
+- **`zellij`** — runs sessions on [Zellij](https://zellij.dev)'s native Windows build (0.44.3+). This is the engine that actually renders the Claude TUI natively: every published [tmux-windows](https://github.com/arndawg/tmux-windows) build crashes its server the instant Claude paints (#102), while Zellij survives it. Install Zellij (`winget install zellij` or drop `zellij.exe` on PATH / point `HEARTHBAY_ZELLIJ` at it) and set `HEARTHBAY_ENGINE=zellij`. Sessions map to Zellij sessions, windows to tabs (addressed by stable tab id), bells to Zellij's per-tab bell notifications, and the file browser gets live pane cwds (better than tmux-windows, which reports none). Validate a host with `node scripts/win-spike-zellij.js`. Prototype-grade caveats: Zellij sessions die on server restart if the host reboots (Zellij offers resurrection on attach; Hearthbay starts fresh), and scroll gestures drive Zellij's viewport scrolling rather than tmux copy-mode.
+- **`wsl`** — the server stays native on Windows, but every tmux command runs inside your WSL2 distro (`wsl -e tmux …`), i.e. a real Linux tmux with months of soak. Claude runs on the Linux side; paths are translated at the boundary (`C:\…` ↔ `/mnt/c/…`, distro paths surface as `\\wsl.localhost\…`), so the file browser and worktree attribution keep working. Needs tmux + your agents installed in the distro (`HEARTHBAY_WSL_DISTRO` picks one). This is the reliable interim path while the Zellij engine matures — one distro dependency, zero new terminal semantics.
+- **`tmux`** (default) — tmux-windows over ConPTY. Fine for plain shells; **crashes on Claude's TUI** (#102). Kept as the default only because it is also the correct default everywhere tmux actually works (Linux, macOS, inside WSL).
 
 **Keep the checkout in the WSL filesystem** (e.g. `~/hearthbay`), **not** under `/mnt/c/...`. node-pty's native addon and the file browser's I/O are dramatically faster on the ext4 side, and `/mnt/c` has POSIX-permission quirks that break the native build.
 
@@ -355,6 +363,9 @@ Copy `.env.example` to `.env` and adjust as needed. All values have sensible def
 |---|---|---|
 | `HEARTHBAY_PORT` | `7682` | Dashboard server port |
 | `HEARTHBAY_TERM` | `native` | Terminal backend: `native` (first-party xterm.js + node-pty WebSocket) or `ttyd` (legacy proxied-iframe fallback) |
+| `HEARTHBAY_ENGINE` | `tmux` | Multiplexer engine: `tmux` (default everywhere), `zellij` (native Windows — tmux-windows crashes on the Claude TUI, see [Native Windows engines](#native-windows-engines)), or `wsl` (native Windows server driving a real Linux tmux inside WSL2) |
+| `HEARTHBAY_ZELLIJ` | auto-detected | Path to the zellij binary (`HEARTHBAY_ENGINE=zellij` only) |
+| `HEARTHBAY_WSL_DISTRO` | WSL default | Distro for `HEARTHBAY_ENGINE=wsl` (e.g. `Ubuntu`) |
 | `TMUX_SESSIONS` | `claude-hub,claude-yolo-hub,gemini-hub,copilot-hub` | Comma-separated tmux session names to monitor |
 | `TTYD_PATH` | auto-detected | Path to ttyd binary (ttyd fallback only) |
 | `TTYD_PORT_RANGE_START` | `7690` | First port for per-session ttyd instances (ttyd fallback only) |
