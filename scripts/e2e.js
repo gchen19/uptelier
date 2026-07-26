@@ -715,6 +715,130 @@ async function main() {
     && !!document.getElementById('fb-ecadview-source'));
   assert(ecadOverlayPresent, '#fb-ecadview overlay (body + Source fallback button) present in the DOM');
 
+  // --- git review overlays (#45), in the real browser engine ---
+  // The endpoints are covered by runGitReviewTests() below; what has to be
+  // proven *here* is the rendering, because the two invariants that matter are
+  // client-side: diff content and filenames are agent-authored, so they must
+  // reach the DOM as text nodes and never as markup, and add/del must be
+  // distinguishable by more than colour.
+  const gitOverlays = await page.evaluate(() => ({
+    list: !!document.getElementById('fb-gitview') && !!document.getElementById('fb-gitview-body'),
+    diff: !!document.getElementById('fb-diffview') && !!document.getElementById('fb-diffview-body'),
+    button: !!document.getElementById('files-git'),
+    // Both must start hidden — a new overlay that leaked in visible would also
+    // shift the visual baselines.
+    hidden: document.getElementById('fb-gitview').hidden && document.getElementById('fb-diffview').hidden,
+    // The diff overlay comes after the list in document order, which is what
+    // stacks it above (both are z-index 30).
+    order: !!(document.getElementById('fb-gitview').compareDocumentPosition(
+      document.getElementById('fb-diffview')) & Node.DOCUMENT_POSITION_FOLLOWING),
+  }));
+  assert(gitOverlays.list && gitOverlays.diff, '#fb-gitview + #fb-diffview overlays present in the DOM');
+  assert(gitOverlays.button, 'files header has the git review button');
+  assert(gitOverlays.hidden, 'both git overlays start hidden');
+  assert(gitOverlays.order, '#fb-diffview follows #fb-gitview in the DOM (so it stacks above it)');
+
+  // renderDiff with hostile content: an added line that is a complete <img
+  // onerror> payload, and a filename carrying a tag. Nothing may be parsed as
+  // markup, and the line classes must still be right.
+  const diffRender = await page.evaluate(() => {
+    renderDiff({
+      insertions: 1, deletions: 1, truncated: false, binary: false,
+      hunks: [{
+        header: '@@ -1,2 +1,2 @@', section: 'function f() {', file: 'a.js',
+        lines: [
+          { t: 'ctx', oldNo: 1, newNo: 1, text: 'const ok = 1;' },
+          { t: 'del', oldNo: 2, newNo: null, text: '  -not a marker' },
+          { t: 'add', oldNo: null, newNo: 2, text: '<img src=x onerror="window.__pwned=1">' },
+          { t: 'nonl', oldNo: null, newNo: null, text: 'No newline at end of file' },
+        ],
+      }],
+    }, { path: '<b>tricky</b>.js', status: 'modified', oldPath: null });
+    const body = document.getElementById('fb-diffview-body');
+    const lines = [...body.querySelectorAll('.fb-diff-line')];
+    const out = {
+      injected: body.querySelectorAll('img, b, script').length,
+      pwned: !!window.__pwned,
+      classes: lines.map((l) => l.className),
+      addText: body.querySelector('.fb-diff-add .fb-diff-text').textContent,
+      delText: body.querySelector('.fb-diff-del .fb-diff-text').textContent,
+      // The marker is a separate node, so a line of code that itself starts
+      // with "-" is not mistaken for a deletion.
+      marks: lines.map((l) => l.querySelector('.fb-diff-mark').textContent),
+      gutter: lines.map((l) => l.querySelector('.fb-diff-no').textContent),
+      hunkHead: body.querySelector('.fb-diff-hunk-range').textContent,
+      summary: body.querySelector('.fb-diff-summary').textContent,
+    };
+    body.replaceChildren();
+    return out;
+  });
+  assert(diffRender.injected === 0 && diffRender.pwned === false,
+    `diff content cannot inject markup (found ${diffRender.injected} element(s), pwned=${diffRender.pwned})`);
+  assert(diffRender.addText === '<img src=x onerror="window.__pwned=1">',
+    `added line renders verbatim as text (got ${JSON.stringify(diffRender.addText)})`);
+  assert(diffRender.delText === '  -not a marker',
+    `the marker is stripped from the text, not left in it (got ${JSON.stringify(diffRender.delText)})`);
+  assert(
+    diffRender.classes.join('|') === 'fb-diff-line fb-diff-ctx|fb-diff-line fb-diff-del|fb-diff-line fb-diff-add|fb-diff-line fb-diff-nonl',
+    `each line gets its type class (got ${JSON.stringify(diffRender.classes)})`,
+  );
+  assert(diffRender.marks.join('') === ' -+\\', `markers are space/-/+/\\ (got ${JSON.stringify(diffRender.marks)})`);
+  assert(diffRender.gutter.join(',') === '1,2,2,', `gutter shows old-for-del, new-for-add (got ${diffRender.gutter})`);
+  assert(diffRender.hunkHead === '@@ -1,2 +1,2 @@', `hunk header rendered (got ${diffRender.hunkHead})`);
+  assert(diffRender.summary.includes('<b>tricky</b>.js'),
+    `filename shown as text, tags and all (got ${JSON.stringify(diffRender.summary)})`);
+
+  // renderGitList: same treatment for the changed-files list, plus the 44px
+  // touch-target floor (#55) on its rows, which is the one thing a synthetic
+  // payload can measure that the endpoint tests cannot.
+  const listRender = await page.evaluate(() => {
+    fbGitStatus = { repo: true, branch: 'feat/x', head: 'abc1234', truncated: false, files: [] };
+    fbGitFiles = [
+      { path: 'lib/a.js', oldPath: null, status: 'modified', insertions: 3, deletions: 1, binary: false, isDir: false, untracked: false },
+      { path: 'we"ird<img>.txt', oldPath: null, status: 'untracked', insertions: null, deletions: null, binary: false, isDir: false, untracked: true },
+      { path: 'new/name.js', oldPath: 'old/name.js', status: 'renamed', insertions: 0, deletions: 0, binary: false, isDir: false, untracked: false },
+      { path: 'img.png', oldPath: null, status: 'modified', insertions: null, deletions: null, binary: true, isDir: false, untracked: false },
+    ];
+    renderGitList();
+    document.getElementById('fb-gitview').hidden = false; // so a row can be measured
+    const body = document.getElementById('fb-gitview-body');
+    return {
+      rows: body.querySelectorAll('.git-row').length,
+      injected: body.querySelectorAll('img, script').length,
+      badges: [...body.querySelectorAll('.git-row .git-badge')].map((b) => b.textContent),
+      name: body.querySelectorAll('.git-file')[1].textContent,
+      // Per span, not the concatenated textContent: the gaps between them come
+      // from flex `gap`, so the text nodes sit flush against each other.
+      summary: [...body.querySelectorAll('.git-summary span')].map((s) => s.textContent).join(' '),
+      barName: document.getElementById('fb-gitview-name').textContent,
+      badge: document.getElementById('files-git-count').textContent,
+    };
+  });
+  assert(listRender.rows === 4, `changed-files list renders one row per file (got ${listRender.rows})`);
+  assert(listRender.injected === 0, 'a filename cannot inject markup into the list');
+  assert(listRender.name === 'we"ird<img>.txt', `filename with a quote and a tag renders as text (got ${JSON.stringify(listRender.name)})`);
+  assert(listRender.badges.join('') === 'M?RM', `status letter per row (got ${listRender.badges.join('')})`);
+  assert(listRender.summary === '4 files +3 -1', `summary totals insertions/deletions (got ${JSON.stringify(listRender.summary)})`);
+  assert(listRender.barName === 'Changes · feat/x', `overlay bar names the branch (got ${JSON.stringify(listRender.barName)})`);
+  const gitRowBox = await page.locator('#fb-gitview-body .git-row').first().boundingBox();
+  assert(!!gitRowBox && gitRowBox.height >= 44,
+    `changed-file row meets the 44px touch target (got ${gitRowBox && Math.round(gitRowBox.height)}px)`);
+  // The Wrap/Scroll toggle is a class flip, so pin that the class lands on the
+  // scrolling container. Cleans the page back up afterwards.
+  const wrapToggle = await page.evaluate(() => {
+    fbSetDiffWrap(false);
+    const off = document.getElementById('fb-diffview-body').classList.contains('fb-diff-nowrap');
+    fbSetDiffWrap(true);
+    const on = !document.getElementById('fb-diffview-body').classList.contains('fb-diff-nowrap');
+    document.getElementById('fb-gitview').hidden = true;
+    document.getElementById('fb-gitview-body').replaceChildren();
+    fbGitStatus = null;
+    fbGitFiles = [];
+    renderGitBadge();
+    return off && on;
+  });
+  assert(wrapToggle === true, 'Wrap/Scroll toggle drives .fb-diff-nowrap on the diff body');
+
   // --- text/hex viewer (sniff + hex render, in the real browser engine) ---
   // openCodeView() decides Text-vs-Hex from the bytes and renders both modes
   // itself, so the sniff + hex-dump helpers are the logic worth pinning. They're
@@ -773,6 +897,9 @@ async function main() {
 
   // --- file browser (throwaway tmux window rooted at a fixture dir) ---
   await runFileBrowserTests();
+
+  // --- git review (throwaway tmux window rooted at a fixture git repo) ---
+  await runGitReviewTests();
 
   if (failures) {
     console.error(`\n${failures} assertion(s) failed.`);
@@ -2664,6 +2791,280 @@ async function runFileBrowserTests() {
     console.log('  • skipped: manual mobile round-trip (lightbox pinch-zoom, save-to-Files) — out of band');
   } catch (err) {
     console.error(`  ✗ file-browser suite errored: ${err.message}`);
+    failures += 1;
+  } finally {
+    if (idx) {
+      await tmux('kill-window', '-t', `${KEY_TEST_SESSION}:${idx}`).catch(() => {});
+    }
+    if (fixtureDir) {
+      try { fs.rmSync(fixtureDir, { recursive: true, force: true }); } catch (_) {}
+    }
+  }
+}
+
+// Verifies the git review endpoints (#45) against a throwaway tmux window rooted
+// at a fixture git repo in a known dirty state. The interesting cases are the
+// ones a hand-test would never reach: a deleted file (no inode left to
+// realpath), a rename (git needs both pathspecs), an untracked file (no index
+// entry to diff against), a diff over the byte cap, and the jail/deny cases —
+// a `.git` path, traversal, a root outside the allowlist. Fixture + window are
+// always torn down.
+async function runGitReviewTests() {
+  console.log('\ngit review');
+  const winName = `e2e-gittest-${process.pid}-${Date.now()}`;
+  let idx = null;
+  let fixtureDir = null;
+
+  const git = async (dir, ...args) => pExecFile('git', ['-C', dir, ...args]);
+
+  try {
+    fixtureDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hb-gittest-'));
+    const realFixture = fs.realpathSync(fixtureDir);
+    const P = (...p) => path.join(fixtureDir, ...p);
+
+    // --- committed baseline ---
+    fs.mkdirSync(P('sub'));
+    fs.writeFileSync(P('tracked.txt'), 'one\ntwo\nthree\n');
+    fs.writeFileSync(P('gone.txt'), 'delete me\n');
+    fs.writeFileSync(P('torename.txt'), 'stable content\nsecond line\n');
+    fs.writeFileSync(P('sub', 'spa ced.txt'), 'a\nb\n');
+    fs.writeFileSync(P('bin.dat'), Buffer.from([0x00, 0x01, 0x02, 0x03]));
+    // A diff bigger than FILEBROWSER_DIFF_MAX (1 MiB default): ~40k lines
+    // rewritten is ~2.4 MiB of diff, so the response must come back clipped on a
+    // line boundary rather than as an error.
+    const bigLines = Array.from({ length: 40000 }, (_, i) => `line ${i} of a very long file`);
+    fs.writeFileSync(P('huge.txt'), bigLines.join('\n') + '\n');
+    try {
+      await git(fixtureDir, 'init', '-q', '-b', 'main');
+    } catch (err) {
+      console.log(`  • skipping — git unavailable: ${err.message.split('\n')[0]}`);
+      return;
+    }
+    await git(fixtureDir, 'config', 'user.email', 'e2e@example.com');
+    await git(fixtureDir, 'config', 'user.name', 'e2e');
+    await git(fixtureDir, 'config', 'commit.gpgsign', 'false');
+    await git(fixtureDir, 'add', '-A');
+    await git(fixtureDir, 'commit', '-qm', 'baseline');
+
+    // --- the dirty state under review ---
+    fs.writeFileSync(P('tracked.txt'), 'one\nTWO\nthree\nfour\n');       // 1 add, 1 del, 1 add
+    fs.unlinkSync(P('gone.txt'));                                        // deleted
+    await git(fixtureDir, 'mv', 'torename.txt', 'renamed.txt');          // pure rename (staged)
+    fs.writeFileSync(P('untracked.txt'), 'brand new\nsecond\n');         // untracked
+    fs.writeFileSync(P('sub', 'staged.txt'), 'staged add\n');
+    await git(fixtureDir, 'add', 'sub/staged.txt');                      // staged addition
+    fs.writeFileSync(P('bin.dat'), Buffer.from([0x00, 0xff, 0xfe, 0x09, 0x7f]));
+    fs.writeFileSync(P('huge.txt'), bigLines.map((l) => l.toUpperCase()).join('\n') + '\n');
+    // Secrets that git WILL report as changed but the deny-list must drop: "the
+    // .env changed" is itself a leak, and its diff would be the secret.
+    fs.writeFileSync(P('.env'), 'SECRET=should-never-be-served\n');
+    fs.writeFileSync(P('server.key'), 'PRIVATE KEY\n');
+    // A whole new directory — git collapses it, so it must arrive as one entry.
+    fs.mkdirSync(P('newdir'));
+    fs.writeFileSync(P('newdir', 'inside.txt'), 'x\n');
+    // An untracked symlink out of the jail: the diff endpoint reads untracked
+    // files off disk, so this is the path that must be refused.
+    try { fs.symlinkSync('/etc/passwd', P('evil-link')); } catch (_) { /* skipped below */ }
+
+    try {
+      await tmux('new-window', '-t', KEY_TEST_SESSION, '-n', winName, '-c', fixtureDir, '-d');
+    } catch (err) {
+      console.log(`  • skipping — could not create throwaway window in ${KEY_TEST_SESSION}: ${err.message.split('\n')[0]}`);
+      return;
+    }
+    const listing = await tmux('list-windows', '-t', KEY_TEST_SESSION, '-F', '#I #W');
+    const match = listing.split('\n').find((l) => l.endsWith(' ' + winName));
+    if (!match) throw new Error('throwaway window not found in list');
+    idx = match.split(' ')[0];
+    const statusUrl = `${URL}/api/git/status/${KEY_TEST_SESSION}/${idx}`;
+    const diffUrl = `${URL}/api/git/diff/${KEY_TEST_SESSION}/${idx}`;
+    const diffOf = (rel, extra) =>
+      fetch(`${diffUrl}?path=${encodeURIComponent(rel)}${extra || ''}`);
+    console.log(`  • throwaway window ${KEY_TEST_SESSION}:${idx} rooted at ${realFixture}`);
+    await new Promise((r) => setTimeout(r, 200));
+
+    // --- status ---
+    const stRes = await fetch(statusUrl);
+    assert(stRes.status === 200, `  status → 200 (got ${stRes.status})`);
+    const st = await stRes.json();
+    assert(st.repo === true, `  reports repo:true (got ${st.repo})`);
+    assert(st.root === realFixture, `  root is the window cwd (got ${st.root})`);
+    assert(st.branch === 'main', `  reports the branch (got ${JSON.stringify(st.branch)})`);
+    assert(typeof st.head === 'string' && st.head.length >= 4, `  reports a short HEAD (got ${JSON.stringify(st.head)})`);
+    const byPath = Object.fromEntries((st.files || []).map((f) => [f.path, f]));
+    assert(byPath['tracked.txt'] && byPath['tracked.txt'].status === 'modified', '  modified file listed as modified');
+    assert(byPath['tracked.txt'] && byPath['tracked.txt'].insertions === 2 && byPath['tracked.txt'].deletions === 1,
+      `  insertions/deletions counted (got ${JSON.stringify(byPath['tracked.txt'] && [byPath['tracked.txt'].insertions, byPath['tracked.txt'].deletions])})`);
+    assert(byPath['gone.txt'] && byPath['gone.txt'].status === 'deleted', '  deleted file listed as deleted');
+    assert(byPath['renamed.txt'] && byPath['renamed.txt'].status === 'renamed'
+      && byPath['renamed.txt'].oldPath === 'torename.txt',
+      `  rename listed with its origin (got ${JSON.stringify(byPath['renamed.txt'] && byPath['renamed.txt'].oldPath)})`);
+    assert(byPath['untracked.txt'] && byPath['untracked.txt'].untracked === true, '  untracked file flagged untracked');
+    assert(byPath['sub/staged.txt'] && byPath['sub/staged.txt'].staged === true, '  staged addition flagged staged');
+    assert(byPath['bin.dat'] && byPath['bin.dat'].binary === true, '  binary file flagged binary');
+    assert(byPath['newdir'] && byPath['newdir'].isDir === true, '  a whole new directory arrives as one collapsed entry');
+    assert(!byPath['torename.txt'], '  the rename origin is not also listed as its own row');
+
+    // --- deny-list: secrets never appear, even as a name ---
+    assert(!byPath['.env'], '  .env is not listed as changed (the name alone would leak)');
+    assert(!byPath['server.key'], '  *.key is not listed as changed');
+    const envDiff = await diffOf('.env');
+    assert(envDiff.status === 403, `  diff .env → 403 (got ${envDiff.status})`);
+    const keyDiff = await diffOf('server.key');
+    assert(keyDiff.status === 403, `  diff server.key → 403 (got ${keyDiff.status})`);
+
+    // --- .git is not traversable, even though this feature is about git ---
+    // The repository database is read by SHELLING OUT to git, never through the
+    // file-browser primitives, precisely because `.git` is deny-listed.
+    const gitDirDiff = await diffOf('.git/config');
+    assert(gitDirDiff.status === 403, `  diff .git/config → 403 (got ${gitDirDiff.status})`);
+    const gitHeadDiff = await diffOf('.git/HEAD');
+    assert(gitHeadDiff.status === 403, `  diff .git/HEAD → 403 (got ${gitHeadDiff.status})`);
+    const gitList = await fetch(`${URL}/api/files/${KEY_TEST_SESSION}/${idx}?path=.git`);
+    assert(gitList.status === 403, `  listing .git → 403 (unchanged by this feature; got ${gitList.status})`);
+
+    // --- diff: a modified file ---
+    const modRes = await diffOf('tracked.txt');
+    assert(modRes.status === 200, `  diff tracked.txt → 200 (got ${modRes.status})`);
+    const mod = await modRes.json();
+    assert(mod.insertions === 2 && mod.deletions === 1,
+      `  diff counts match (got +${mod.insertions} -${mod.deletions})`);
+    assert(mod.hunks.length === 1, `  one hunk (got ${mod.hunks.length})`);
+    assert(mod.hunks[0].header === '@@ -1,3 +1,4 @@',
+      `  hunk header is the expected range (got ${JSON.stringify(mod.hunks[0].header)})`);
+    assert(
+      JSON.stringify(mod.hunks[0].lines.map((l) => [l.t, l.text]))
+      === JSON.stringify([['ctx', 'one'], ['del', 'two'], ['add', 'TWO'], ['ctx', 'three'], ['add', 'four']]),
+      `  hunk lines are typed and marker-free (got ${JSON.stringify(mod.hunks[0].lines.map((l) => [l.t, l.text]))})`,
+    );
+    assert(mod.hunks[0].lines[1].oldNo === 2 && mod.hunks[0].lines[2].newNo === 2,
+      '  deleted lines carry oldNo, added lines carry newNo');
+
+    // --- diff: a deleted file (the case realpath jailing cannot serve) ---
+    const delRes = await diffOf('gone.txt');
+    assert(delRes.status === 200, `  diff a DELETED file → 200 (got ${delRes.status})`);
+    const del = await delRes.json();
+    assert(del.deletions === 1 && del.hunks.length === 1
+      && del.hunks[0].lines.every((l) => l.t === 'del'),
+      `  deleted file diffs as all deletions (got ${JSON.stringify(del.hunks[0] && del.hunks[0].lines)})`);
+
+    // --- diff: an untracked file goes through --no-index ---
+    const newRes = await diffOf('untracked.txt', '&untracked=1');
+    assert(newRes.status === 200, `  diff an UNTRACKED file → 200 (got ${newRes.status})`);
+    const fresh = await newRes.json();
+    assert(fresh.insertions === 2 && fresh.deletions === 0,
+      `  untracked file diffs as all additions (got +${fresh.insertions} -${fresh.deletions})`);
+    assert(
+      JSON.stringify(fresh.hunks[0].lines.map((l) => l.text)) === JSON.stringify(['brand new', 'second']),
+      `  untracked content round-trips (got ${JSON.stringify(fresh.hunks[0].lines.map((l) => l.text))})`,
+    );
+
+    // --- diff: a rename needs both pathspecs to pair ---
+    const renRes = await diffOf('renamed.txt', '&old=' + encodeURIComponent('torename.txt'));
+    assert(renRes.status === 200, `  diff a rename → 200 (got ${renRes.status})`);
+    const ren = await renRes.json();
+    assert(ren.insertions === 0 && ren.deletions === 0 && ren.hunks.length === 0,
+      `  a pure rename shows no line changes (got +${ren.insertions} -${ren.deletions}, ${ren.hunks.length} hunks)`);
+    assert(
+      (ren.files || []).some((f) => f.oldPath === 'torename.txt' && f.newPath === 'renamed.txt'),
+      `  the rename is reported as one old→new pair (got ${JSON.stringify(ren.files)})`,
+    );
+    // Without ?old, git has only the new name and reports a whole-file addition.
+    const renNoOld = await (await diffOf('renamed.txt')).json();
+    assert(renNoOld.insertions > 0,
+      `  without ?old the same file reads as an addition (got +${renNoOld.insertions}) — which is why ?old exists`);
+
+    // --- diff: a file with a space in its name (pathspec quoting) ---
+    fs.appendFileSync(P('sub', 'spa ced.txt'), 'c\n');
+    const spacedRes = await diffOf('sub/spa ced.txt');
+    assert(spacedRes.status === 200, `  diff "sub/spa ced.txt" → 200 (got ${spacedRes.status})`);
+    const spaced = await spacedRes.json();
+    assert(spaced.insertions === 1, `  a path with a space still matches exactly one file (got +${spaced.insertions})`);
+
+    // --- diff: binary ---
+    const binRes = await diffOf('bin.dat');
+    assert(binRes.status === 200, `  diff a binary file → 200 (got ${binRes.status})`);
+    const bin = await binRes.json();
+    assert(bin.binary === true && bin.hunks.length === 0,
+      `  binary diff is flagged, with no hunks (got binary=${bin.binary}, ${bin.hunks.length} hunks)`);
+
+    // --- diff: over the byte cap is truncated, not an error ---
+    const hugeRes = await diffOf('huge.txt');
+    assert(hugeRes.status === 200, `  an oversized diff → 200, not 413 (got ${hugeRes.status})`);
+    const huge = await hugeRes.json();
+    assert(huge.truncated === true, `  oversized diff is flagged truncated (got ${huge.truncated})`);
+    // A full rewrite emits every deletion before the first insertion, so the
+    // surviving prefix of a clipped diff can legitimately be all deletions.
+    assert(huge.hunks.length > 0 && (huge.insertions + huge.deletions) > 0,
+      `  oversized diff still returns the leading hunks (got ${huge.hunks.length} hunks, +${huge.insertions} -${huge.deletions})`);
+    const lastHunk = huge.hunks[huge.hunks.length - 1];
+    const lastLine = lastHunk.lines[lastHunk.lines.length - 1];
+    assert(
+      /^(line|LINE) \d+ of a very long file$/.test(lastLine.text),
+      `  truncation lands on a line boundary, never mid-line (got ${JSON.stringify(lastLine.text)})`,
+    );
+
+    // --- pathspec magic cannot widen the jail ---
+    // `:(top)…` would re-root a pathspec at the repository top, escaping a root
+    // that is a subdirectory; `*` would glob. Both are neutralised by :(literal),
+    // so they match nothing rather than something they shouldn't.
+    const magic = await diffOf(':(top)tracked.txt');
+    assert(magic.status === 200 && (await magic.json()).hunks.length === 0,
+      '  a :(top) pathspec matches nothing (magic is neutralised, not honoured)');
+    const glob = await diffOf('*.txt');
+    assert(glob.status === 200 && (await glob.json()).hunks.length === 0,
+      '  a glob pathspec matches nothing');
+
+    // --- jail: traversal + absolute paths ---
+    const travDiff = await diffOf('../../../../etc/passwd');
+    assert(travDiff.status === 403, `  diff ../../etc/passwd → 403 (got ${travDiff.status})`);
+    const absDiff = await diffOf('/etc/passwd');
+    assert(absDiff.status === 400, `  diff /etc/passwd (absolute) → 400 (got ${absDiff.status})`);
+    const noPath = await fetch(diffUrl);
+    assert(noPath.status === 400, `  diff with no ?path → 400 (got ${noPath.status})`);
+    const travOld = await diffOf('tracked.txt', '&old=' + encodeURIComponent('../../../etc/passwd'));
+    assert(travOld.status === 403, `  ?old is jailed the same way → 403 (got ${travOld.status})`);
+
+    // --- jail: an untracked symlink out of the tree is refused ---
+    // This is the one path where the diff endpoint touches the filesystem, so it
+    // gets the full realpath jail rather than the lexical one.
+    if (fs.existsSync(P('evil-link'))) {
+      const symDiff = await diffOf('evil-link', '&untracked=1');
+      assert(symDiff.status === 403,
+        `  diff an untracked symlink to /etc/passwd → 403 (got ${symDiff.status})`);
+    } else {
+      console.log('  • skipped: untracked symlink escape (could not create symlink)');
+    }
+
+    // --- root allowlist ---
+    const badRootStatus = await fetch(`${statusUrl}?root=${encodeURIComponent('/etc')}`);
+    assert(badRootStatus.status === 403, `  status with a root outside the allowlist → 403 (got ${badRootStatus.status})`);
+    const badRootDiff = await fetch(`${diffUrl}?path=tracked.txt&root=${encodeURIComponent('/etc')}`);
+    assert(badRootDiff.status === 403, `  diff with a root outside the allowlist → 403 (got ${badRootDiff.status})`);
+
+    // --- validation ---
+    const badSession = await fetch(`${URL}/api/git/status/totally-not-a-session/0`);
+    assert(badSession.status === 400, `  bad session → 400 (got ${badSession.status})`);
+    const badIndex = await fetch(`${URL}/api/git/status/${KEY_TEST_SESSION}/abc`);
+    assert(badIndex.status === 400, `  bad index → 400 (got ${badIndex.status})`);
+    const badSessionDiff = await fetch(`${URL}/api/git/diff/totally-not-a-session/0?path=x`);
+    assert(badSessionDiff.status === 400, `  bad session on diff → 400 (got ${badSessionDiff.status})`);
+
+    // --- read-only: nothing above may have touched the repo ---
+    // Rename detection collapses the pair, so the staged set is the new name
+    // plus the staged addition — exactly what the fixture put there, and nothing
+    // the endpoints could have added.
+    const { stdout: staged } = await pExecFile('git', ['-C', fixtureDir, 'diff', '--cached', '--name-only']);
+    assert(
+      staged.trim().split('\n').sort().join(',') === 'renamed.txt,sub/staged.txt',
+      `  the index is exactly as the fixture left it (got ${JSON.stringify(staged.trim().split('\n'))})`,
+    );
+    assert(fs.readFileSync(P('untracked.txt'), 'utf8') === 'brand new\nsecond\n',
+      '  the working tree is untouched');
+
+    console.log('  • skipped: manual mobile review pass (read a real branch on a phone) — out of band');
+  } catch (err) {
+    console.error(`  ✗ git review suite errored: ${err.message}`);
     failures += 1;
   } finally {
     if (idx) {

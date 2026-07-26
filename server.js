@@ -36,6 +36,7 @@ const { getBackend, PARK_WINDOW, SENTINEL_WINDOW } = require('./lib/terminal-bac
 const isHiddenWindow = (w) => w.name === PARK_WINDOW || w.name === SENTINEL_WINDOW;
 const filebrowser = require('./lib/filebrowser');
 const worktrees = require('./lib/worktrees');
+const gitreview = require('./lib/gitreview');
 const TtydManager = require('./lib/ttyd-manager');
 const NativeTermManager = require('./lib/native-term');
 const { WebSocketServer } = require('ws');
@@ -131,6 +132,15 @@ const fbDenyConfig = filebrowser.buildDenyConfig(FILEBROWSER_DENY);
 // throwaway worktree). Set FILEBROWSER_WORKTREES=0 to confine the browser to
 // the terminal's directory only.
 const FILEBROWSER_WORKTREES = (process.env.FILEBROWSER_WORKTREES || '1') !== '0';
+// Git review surface (#45): changed files + per-file diff for the selected root,
+// so a worktree can be reviewed from a phone. Read-only, like everything else
+// here. Set FILEBROWSER_GIT=0 to turn both endpoints off (503) — the client then
+// hides the entry point.
+const FILEBROWSER_GIT = (process.env.FILEBROWSER_GIT || '1') !== '0';
+// Byte cap on one file's diff. Over it, the diff is cut on a line boundary and
+// flagged `truncated` — a clipped diff still answers "what changed here", which
+// an error would not. 1 MiB matches the text-viewer cap.
+const FILEBROWSER_DIFF_MAX = parseInt(process.env.FILEBROWSER_DIFF_MAX || '1048576', 10);
 
 // Debug mode. Off by default; staging turns it on via HEARTHBAY_DEBUG=1 in .env.
 // Surfaced to the client through /api/hostname so debug-only UI (e.g. the
@@ -460,11 +470,17 @@ function paneCwd(session, index, cb) {
   backend.paneCwd(session, index).then((dir) => cb(null, dir), (err) => cb(err));
 }
 
-// Shared preamble for the file-browser routes: gate on FILEBROWSER_ENABLED,
-// validate session/index, derive the jail root from tmux, jail the ?path
-// query, then hand the safe absolute path + root to fn. Errors thrown by the
-// jail carry .status (400/403/404) and are mapped straight to the response.
-function withJail(req, res, fn) {
+// Shared preamble for the file-browser routes, part 1: gate on
+// FILEBROWSER_ENABLED, validate session/index, cap the ?path / ?root lengths,
+// derive the jail root from tmux, and validate a non-default ?root against the
+// freshly recomputed allowlist. Hands the trusted root to fn.
+//
+// Split out from withJail because the git-review routes (#45) need the root
+// gating but NOT the realpath jailing of ?path: the files a review most needs to
+// show — deleted and renamed-away ones — have no inode left to realpath. They
+// jail their path lexically instead (gitreview.checkRepoRelPath) and hand it to
+// git as a `:(literal)` pathspec, never to fs.
+function withJailRoot(req, res, fn) {
   if (!FILEBROWSER_ENABLED) {
     return res.status(503).json({ error: 'File browser disabled' });
   }
@@ -489,6 +505,15 @@ function withJail(req, res, fn) {
       }
       root = requestedRoot;
     }
+    fn(root, rel);
+  });
+}
+
+// Part 2: everything above, plus the realpath jail on ?path and the deny-list,
+// then hand the safe absolute path + root to fn. Errors thrown by the jail carry
+// .status (400/403/404) and are mapped straight to the response.
+function withJail(req, res, fn) {
+  withJailRoot(req, res, (root, rel) => {
     let abs;
     try {
       abs = filebrowser.resolveJailed(root, rel);
@@ -1141,6 +1166,117 @@ app.get('/api/files/:session/:index/raw', (req, res) => {
   });
 });
 
+// Git review (#45): what changed in the selected root, and the diff for one
+// file — so a worktree can be reviewed from a phone without dropping into the
+// terminal. Both routes reuse withJailRoot (same FILEBROWSER_ENABLED gate,
+// session/index validation, tmux-derived root and ?root allowlist as the file
+// routes) and are strictly read-only: see lib/gitreview.js for why nothing here
+// can write to the repo.
+function gitDisabled(res) {
+  return res.status(503).json({ error: 'Git review disabled' });
+}
+
+// Changed files for the pane's worktree (or the selected worktree root).
+// Not-a-repo is a 200 with repo:false, not an error — the client renders "not a
+// git repository" rather than a failure state.
+app.get('/api/git/status/:session/:index', (req, res) => {
+  if (!FILEBROWSER_GIT) return gitDisabled(res);
+  withJailRoot(req, res, (root) => {
+    let realRoot;
+    try { realRoot = fs.realpathSync(root); } catch (_) { return res.status(404).json({ error: 'Working directory not found' }); }
+    let out;
+    try {
+      out = gitreview.gitStatus(realRoot, {
+        max: FILEBROWSER_LIST_MAX,
+        // The deny-list decides which changed paths may be NAMED. `.git` is on
+        // it, so the repository database is never listed even though git could
+        // report it; a changed `.env` is dropped here, which also makes it
+        // un-diffable below (the diff route applies the same check).
+        isAllowed: (rel) => !filebrowser.isDenied(path.join(realRoot, rel), fbDenyConfig),
+      });
+    } catch (err) {
+      return res.status(500).json({ error: 'Could not read git status' });
+    }
+    res.set('Cache-Control', 'no-store');
+    res.json({ root: realRoot, ...out });
+  });
+});
+
+// Unified diff for ONE file, as structured JSON (hunks → typed lines) rather
+// than as text or pre-coloured HTML. The client styles by line type and puts the
+// text in DOM text nodes, so untrusted diff content never reaches markup.
+app.get('/api/git/diff/:session/:index', (req, res) => {
+  if (!FILEBROWSER_GIT) return gitDisabled(res);
+  withJailRoot(req, res, (root, rel) => {
+    // Lexical jail: a deleted or renamed-away file has no inode to realpath, so
+    // resolveJailed can't be used. The value only ever becomes a `:(literal)`
+    // pathspec for git, never an fs path — except in the untracked case below,
+    // which does realpath-jail it.
+    const bad = gitreview.checkRepoRelPath(rel);
+    if (bad) return res.status(bad.status).json({ error: bad.error });
+    let realRoot;
+    try { realRoot = fs.realpathSync(root); } catch (_) { return res.status(404).json({ error: 'Working directory not found' }); }
+    if (filebrowser.isDenied(path.join(realRoot, rel), fbDenyConfig)) {
+      return res.status(403).json({ error: 'Access denied' });
+    }
+    const oldRaw = req.query.old != null ? String(req.query.old) : '';
+    let oldPath = null;
+    if (oldRaw) {
+      if (oldRaw.length > 4096) return res.status(400).json({ error: 'Path too long' });
+      const badOld = gitreview.checkRepoRelPath(oldRaw);
+      if (badOld) return res.status(badOld.status).json({ error: badOld.error });
+      if (filebrowser.isDenied(path.join(realRoot, oldRaw), fbDenyConfig)) {
+        return res.status(403).json({ error: 'Access denied' });
+      }
+      oldPath = oldRaw;
+    }
+    // Untracked files have nothing in the index to diff against, so they go
+    // through `git diff --no-index`, which reads the file off disk. That read
+    // gets the full realpath jail (an untracked file does exist, so it can) —
+    // otherwise an untracked symlink pointing at /etc/passwd would be readable
+    // through the diff endpoint.
+    const untracked = req.query.untracked === '1';
+    if (untracked) {
+      let abs;
+      try {
+        abs = filebrowser.resolveJailed(realRoot, rel);
+      } catch (jailErr) {
+        return res.status(jailErr.status || 400).json({ error: jailErr.message });
+      }
+      if (filebrowser.isDenied(abs, fbDenyConfig)) return res.status(403).json({ error: 'Access denied' });
+      let st;
+      try { st = fs.lstatSync(abs); } catch (_) { return res.status(404).json({ error: 'Not found' }); }
+      if (!st.isFile()) return res.status(400).json({ error: 'Not a file' });
+    }
+    const ctxRaw = parseInt(req.query.context, 10);
+    let out;
+    try {
+      out = gitreview.gitFileDiff(realRoot, rel, {
+        maxBytes: FILEBROWSER_DIFF_MAX,
+        context: Number.isFinite(ctxRaw) ? ctxRaw : 3,
+        oldPath,
+        untracked,
+      });
+    } catch (err) {
+      return res.status(500).json({ error: 'Could not diff this file' });
+    }
+    if (!out.ok) return res.status(out.status || 500).json({ error: out.error || 'Could not diff this file' });
+    res.set('Cache-Control', 'no-store');
+    res.json({
+      root: realRoot,
+      path: rel,
+      oldPath,
+      untracked,
+      binary: out.binary,
+      truncated: out.truncated,
+      insertions: out.insertions,
+      deletions: out.deletions,
+      hunks: out.hunks,
+      files: out.files,
+    });
+  });
+});
+
 // Proxy HTTP requests to ttyd: /term/:port/* -> localhost:port/term/port/*
 // ttyd is started with -b /term/PORT so it expects the full path
 app.use('/term', (req, res) => {
@@ -1224,6 +1360,7 @@ server.listen(PORT, BIND_HOST, () => {
   }
   if (FILEBROWSER_ENABLED) {
     console.log(`File browser: enabled (inline max ${FILEBROWSER_INLINE_MAX}B, image max ${FILEBROWSER_IMAGE_MAX}B, model max ${FILEBROWSER_MODEL_MAX}B, ecad max ${FILEBROWSER_ECAD_MAX}B)`);
+    console.log(`Git review: ${FILEBROWSER_GIT ? `enabled (diff max ${FILEBROWSER_DIFF_MAX}B)` : 'disabled (set FILEBROWSER_GIT=1 to enable)'}`);
   } else {
     console.log('File browser: disabled (set FILEBROWSER_ENABLED=1 to enable)');
   }

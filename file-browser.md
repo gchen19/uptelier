@@ -49,7 +49,12 @@ the agent's *current working directory* — a streamlined, session-scoped view o
    - **anything else** (gcode/zip/office-docs/binaries): triggers a download so
      the phone's native "Save to Files / Open in…" sheet appears, with a
      "Downloading…" toast so the action isn't silent.
-4. The back arrow (←) walks **up one folder at a time**, mirroring the
+4. If the selected root is a git repository, a **branch button** appears in the
+   header carrying the number of changed files. Tapping it opens the
+   **changed-files list** (status letter, path, `+`/`−` counts); tapping a file
+   there opens its **colored diff**. That is the phone code-review path — see
+   [Git review](#git-review-changed-files--per-file-diff) below.
+5. The back arrow (←) walks **up one folder at a time**, mirroring the
    breadcrumb; from the root it returns to the live terminal (the session stays
    open underneath the whole time). The client drives this off the `parent`
    field the listing returns — `parent === null` means "at root → exit."
@@ -70,19 +75,27 @@ Routes, placed after the upload route and before the `/term` proxy mount
 GET /api/roots/:session/:index                      → selectable roots JSON
 GET /api/files/:session/:index?path=<rel>&root=<abs>          → directory listing JSON
 GET /api/files/:session/:index/raw?path=<rel>&root=<abs>&download=1  → stream one file
+GET /api/git/status/:session/:index?root=<abs>                → changed files JSON
+GET /api/git/diff/:session/:index?path=<rel>&root=<abs>&old=<rel>&untracked=1&context=N
+                                                              → one file's diff JSON
 ```
 
 The listing returns `{ root, path, parent, truncated, entries:[{name,type,size,
 mtime,kind}] }`; `parent === null` at the root enforces "confined to subtree."
 
-A shared `withJail(req, res, fn)` preamble does, in order: gate on
-`FILEBROWSER_ENABLED` → `validateSession`/`validateIndex` → `paneCwd` (read the
-window's live cwd via `tmux display-message -p '#{pane_current_path}'`) → if a
-non-default `?root` was supplied, verify it against the freshly recomputed
-allowlist (`worktrees.isAllowedRoot`) → `resolveJailed(root, ?path)` →
-`isDenied(abs)` → `fn(abs, root)`. Jail errors carry `.status` (400/403/404) and
-map straight to the response, the same convention the upload route's multer
-errors use.
+A shared `withJailRoot(req, res, fn)` preamble does, in order: gate on
+`FILEBROWSER_ENABLED` → `validateSession`/`validateIndex` → cap the `?path` /
+`?root` lengths at 4096 → `paneCwd` (read the window's live cwd via `tmux
+display-message -p '#{pane_current_path}'`) → if a non-default `?root` was
+supplied, verify it against the freshly recomputed allowlist
+(`worktrees.isAllowedRoot`) → `fn(root, rel)`.
+
+`withJail(req, res, fn)` wraps that with the path jail — `resolveJailed(root,
+?path)` → `isDenied(abs)` → `fn(abs, root)` — and is what the two file routes
+use. Jail errors carry `.status` (400/403/404) and map straight to the response,
+the same convention the upload route's multer errors use. The git routes take the
+root gating but jail their path differently (see below), which is the only reason
+the preamble is split in two.
 
 ### Worktree roots (`lib/worktrees.js`)
 
@@ -167,6 +180,179 @@ in-browser viewer can `fetch()` the bytes) and share one cap,
 (`application/pdf`, under `FILEBROWSER_INLINE_MAX`) so the iframe overlay can
 render it; everything not image/model/ecad/text/pdf stays `other` and is forced
 to download.
+
+## Git review (changed files + per-file diff)
+
+`lib/gitreview.js` + two routes, added in #45. The goal is narrow: read a
+worktree's changes on a phone over Tailscale without dropping into the terminal.
+Deliberately **not** in scope: staging, committing, discarding, or amending —
+there is no endpoint that could do any of them, which keeps the whole browser's
+read-only promise intact.
+
+```
+GET /api/git/status/:s/:i?root=<abs>
+  → { root, repo, branch, head, detached, truncated,
+      files: [{ path, oldPath, x, y, status, staged, unstaged, untracked,
+                unmerged, isDir, insertions, deletions, binary }] }
+
+GET /api/git/diff/:s/:i?path=<rel>&root=<abs>&old=<rel>&untracked=1&context=N
+  → { root, path, oldPath, untracked, binary, truncated,
+      insertions, deletions,
+      hunks: [{ header, section, oldStart, oldLines, newStart, newLines, file,
+                lines: [{ t:'add'|'del'|'ctx'|'nonl', oldNo, newNo, text }] }],
+      files: [{ oldPath, newPath, oldMode, newMode, binary, insertions,
+                deletions, hunkCount }] }
+```
+
+- `status` is `modified | added | deleted | renamed | copied | untracked |
+  unmerged | typechange`, collapsed from the porcelain `XY` pair with renames and
+  worktree deletions taking precedence (`RM` is reported as a rename — that is
+  what a reviewer needs to know; `RD` as a deletion, with the origin kept in
+  `oldPath`).
+- **Not a repo is not an error.** `{ repo:false, files:[] }` with a 200, so the
+  client just doesn't show the button. Same for git being absent.
+- `?old=` is the rename origin. git pairs a rename only when handed **both**
+  pathspecs, so without it a renamed file diffs as a whole-file addition. The
+  client fills it from the status listing; it is validated and deny-checked
+  exactly like `?path`.
+- `?untracked=1` switches to `git diff --no-index /dev/null <file>` — the only way
+  to see a new file's contents without staging it, and staging would be a
+  mutation.
+- `?context=N` (0–20, default 3) is the unified context size. No UI drives it yet.
+
+### Why it shells out to `git`
+
+**`.git` is in `DEFAULT_DENY`, and `isDenied` matches per path segment.** The
+file-browser primitives therefore cannot read the repository database at all —
+not `.git/HEAD`, not a loose object — and that is exactly the right default for a
+browser whose job is to serve file bytes to a phone. So this feature never goes
+through them: it asks the `git` binary, which is the only thing that should be
+parsing that directory. The deny-list keeps applying to the *paths* the endpoints
+name: a changed `.env` is dropped from the listing (its name alone is a leak) and
+403s from the diff route, and `?path=.git/config` 403s like any other denied path.
+
+Every invocation mirrors `gitWorktrees()` in `lib/worktrees.js`: `execFile`-style
+argv (never a shell), failures degrade to an empty result rather than throwing.
+Three additions specific to this module:
+
+- **`--no-optional-locks` on every call.** `git status` normally rewrites the
+  index to refresh its stat cache; a browse must not write to a repo an agent is
+  working in. `lib/gitreview.test.js` asserts `.git/index` is byte-identical
+  after repeated status + diff calls.
+- **Explicit `maxBuffer`** (`worktrees.js` sets none, which is fine for a
+  worktree list and not for a diff), plus deliberate truncation: over
+  `FILEBROWSER_DIFF_MAX` the diff is cut **on a line boundary** and flagged
+  `truncated`. A clipped diff still answers "what changed here"; a 413 would not.
+  If the output overshoots `maxBuffer` outright, the partial stdout is used and
+  the same flag is set.
+- **Config hardening** — `-c color.ui=never` + `--no-color` (a user's
+  `color.diff = always` would otherwise wrap the output in ANSI escapes and break
+  the parser), `--no-ext-diff` / `--no-textconv` (never run a diff driver or
+  textconv filter out of repo config), `-c diff.suppressBlankEmpty=false` (keep
+  the leading space on blank context lines).
+
+### The jail is the root, not the repo
+
+`git status` reports paths relative to the **repository top-level**, which sits
+*above* the jail root whenever a pane is cwd'd in a subdirectory. Reporting them
+raw would silently widen the browser to the whole repo. So:
+
+1. status runs with a `-- .` pathspec, scoping the walk to the root's subtree;
+2. every path is re-based onto the root via `toRootRelative(path, prefix)`, where
+   `prefix` comes from git's own `rev-parse --show-prefix`;
+3. anything that doesn't land inside the root is dropped (including the
+   `sub` vs `sub-evil` prefix trap).
+
+For the diff route the path cannot be `resolveJailed`'d: a **deleted or
+renamed-away file has no inode left to realpath**, and those are exactly the
+files a review needs. It is jailed lexically instead
+(`checkRepoRelPath`: reject empty, NUL, absolute, `C:`-drive, and any `..`
+segment on either separator) and then handed to git as a **`:(literal)`
+pathspec**. That last detail matters: pathspec magic is honoured even after `--`,
+so a bare path could carry `:(top)…` (re-roots at the repository top, escaping a
+subdirectory root) or `*` (globs into other files). `:(literal)` makes the value
+an exact, cwd-relative filename, so both attempts match *nothing* instead of
+something they shouldn't. The value only ever reaches `git`, never `fs` — with one
+exception: `?untracked=1` reads the file off disk, so that path *does* get the
+full `resolveJailed` + `isDenied` + "is a regular file" treatment, which is what
+stops an untracked symlink to `/etc/passwd` from being diffed.
+
+An empty repository (no `HEAD`) diffs against the canonical empty tree
+`4b825dc…` instead, so a first-ever file still renders rather than producing
+git's "ambiguous argument 'HEAD'".
+
+### Parsing
+
+Pure and unit-tested (`lib/gitreview.test.js`), following
+`parseWorktreePorcelain`'s precedent:
+
+- `parseStatusPorcelainZ` — `git status --porcelain=v1 -z`. **-z is the point:**
+  it is the only status format with no quoting, so a path with a space, a quote,
+  a newline, or non-ASCII bytes arrives verbatim and nothing has to be
+  un-escaped. Renames/copies spend a second NUL field on the origin; an untracked
+  *directory* arrives collapsed (`?? newdir/`) and stays one row — expanding it
+  could mean walking `node_modules`, and tapping it jumps the file browser into
+  the directory instead.
+- `parseNumstatZ` — one `git diff --numstat -z -M` call supplies `+`/`−` for the
+  whole subtree (binary reports `-\t-`; renames use the 3-field form). Untracked
+  files have no diff against HEAD, so their counts are `null` rather than paying a
+  per-file read.
+- `parseUnifiedDiff` — hunks → typed lines, with the `+`/`-`/space marker
+  **stripped into `t`** and the line numbers tracked per side. Tolerant by
+  design, since the input may be truncated mid-file. A pure rename has no
+  `---`/`+++` lines at all, so the paths also come from the `diff --git` header
+  and from `rename from`/`rename to`.
+
+### Untrusted diff content
+
+Diff bytes are agent-authored code, and a filename can hold anything the
+filesystem allows. Two consequences:
+
+- **The wire format is structure, not markup.** The server returns hunks of typed
+  lines, never pre-coloured HTML and never a raw patch the client has to re-parse.
+  A line of code that itself reads `@@ -999 +999 @@` or `diff --git a/evil b/evil`
+  arrives as *content* with a marker in front of it and cannot be promoted into a
+  header (unit-tested).
+- **The client builds DOM, not strings.** `renderDiff`/`renderGitList` assemble
+  every row with `createElement` + `textContent`; colour comes from the `t` value
+  choosing a CSS class. Nothing from the wire is interpolated into markup —
+  which matters here because `escapeHtml` does not escape quotes, so the
+  established rule in this codebase is that agent-controlled text never goes near
+  an attribute. e2e feeds `<img src=x onerror=…>` through both renderers and
+  asserts zero elements are created.
+
+### Client
+
+Two more `hidden`-toggled overlays inside `#files-view`, the same shape as the
+lightbox / model / code / PDF / ECAD viewers: `#fb-gitview` (changed files) and
+`#fb-diffview` (one diff). `#fb-diffview` **must** come after `#fb-gitview` in
+the DOM — both are `z-index: 30`, so document order is what stacks the diff above
+the list it was opened from. Both register with `pushOverlay` so Android Back
+unwinds them one level at a time (#53), and both carry a generation counter so a
+fetch that lands after a close is discarded.
+
+The status fetch fires on opening the browser and on switching roots — the change
+set belongs to the *root*, so picking the agent's worktree re-reads it (and hides
+the button when that root isn't a repo).
+
+Rendering notes: line numbers and the marker sit in their own non-selectable
+columns, so copying a block of diff yields the code and not a column of digits;
+the hunk header is `position: sticky` so "which lines am I looking at" survives a
+scroll; long lines **wrap** by default (a 390 px viewport makes horizontal
+scrolling per line worse than a wrapped line) with a Wrap/Scroll segmented
+control for when they shouldn't.
+
+Colours are derived tokens in `public/style.css` (`--diff-add-bg`,
+`--diff-del-bg`, `--diff-add-fg`, `--diff-del-fg`) built with `color-mix()` off
+the palette accents, so the diff re-skins with all six themes. They are picked to
+hold the #55 a11y floor: line **text** stays `--text` (already ≥4.5:1 on `--bg`
+in every theme) over a 10% accent tint that keeps it at ≥4.7:1 (Solarized is the
+tight one, 4.74:1), and the marker/gutter colours are mixed *toward* `--text`
+until they clear 4.5:1 themselves — bare `--danger` is only 3.0–4.6:1 as text
+depending on theme, so it is never used as text here. Add vs delete is carried by
+the marker glyph and a left border as well as the tint, so it never rests on
+colour alone. Rows are `--btn-tap` (44 px) tall; nothing animates, so the
+`prefers-reduced-motion` block has nothing to switch off.
 
 ## KiCad (ECAD) viewer
 
@@ -366,12 +552,21 @@ strictly **read-only**.
    (50 MiB), KiCad at `FILEBROWSER_ECAD_MAX` (20 MiB); over the cap the server
    returns 413 and the client falls back to Download. Listings are capped at `FILEBROWSER_LIST_MAX` (2000) entries,
    flagged via `truncated`.
-5. **No shell** — every subprocess (`tmux`, and `git worktree list` for root
-   discovery) is spawned via `execFile`/`execFileSync` with an argument array,
+5. **No shell** — every subprocess (`tmux`, and `git` for root discovery and the
+   review surface) is spawned via `execFile`/`spawnSync` with an argument array,
    never a shell string, so file/branch names can't inject. `git` only ever runs
-   read-only `worktree list`. `?path` and `?root` lengths are each capped at
-   4096; `?root` is additionally constrained to the server-computed allowlist
-   (see Worktree roots) — it is never used as a jail root on the client's word.
+   read-only subcommands (`worktree list`, `rev-parse`, `symbolic-ref`, `status`,
+   `diff`), always with `--no-optional-locks` so not even the index stat-cache is
+   rewritten. `?path` and `?root` lengths are each capped at 4096; `?root` is
+   additionally constrained to the server-computed allowlist (see Worktree roots)
+   — it is never used as a jail root on the client's word.
+6. **Git review specifics** (see [Git review](#git-review-changed-files--per-file-diff)):
+   `.git` stays deny-listed, so the repository database is read by `git` and never
+   through the file-browser primitives; the diff path is jailed lexically (no
+   `..`, never absolute) and passed as a `:(literal)` pathspec so pathspec magic
+   (`:(top)`, globs) cannot widen it; the one filesystem read it does perform
+   (`?untracked=1`) takes the full realpath jail; and denied paths are refused by
+   *both* endpoints, so a changed secret is never even named.
 
 ## Config knobs (env)
 
@@ -385,6 +580,8 @@ strictly **read-only**.
 | `FILEBROWSER_LIST_MAX` | `2000` | Max directory entries per listing |
 | `FILEBROWSER_DENY` | (empty) | Extra deny-list globs (CSV), merged with built-ins |
 | `FILEBROWSER_WORKTREES` | `1` | Offer the repo's git worktrees as extra roots; `0` confines to the terminal cwd |
+| `FILEBROWSER_GIT` | `1` | Git review surface; `0` makes `/api/git/*` return `503` and the client hides the button |
+| `FILEBROWSER_DIFF_MAX` | `1048576` (1 MiB) | Per-file diff byte cap; over it the diff is clipped on a line boundary and flagged `truncated` |
 
 ## Testing
 
@@ -425,11 +622,55 @@ symlink) and asserts:
 - **Size cap:** `big.txt` inline → 413, `&download=1` → 200.
 - **Validation:** bad session / bad index → 400.
 
+`scripts/e2e.js` → `runGitReviewTests()` does the same for the git surface,
+against a throwaway repo fixture in a known dirty state (modified, deleted,
+staged-renamed, staged-added, untracked, binary, a whole new directory, a path
+with a space, a ~2.4 MiB diff, plus `.env` / `*.key` / an escaping symlink) and
+asserts:
+
+- **Status:** `repo`/`branch`/`head`, the status word per file, `+`/`−` counts, the
+  rename's `oldPath` (and that the origin isn't *also* listed), `staged` /
+  `untracked` / `binary` / `isDir` flags.
+- **Deny-list:** `.env` and `server.key` are neither listed nor diffable (403) —
+  "it changed" would already be a leak.
+- **`.git`:** `?path=.git/config` and `.git/HEAD` → 403 on the diff route, and
+  listing `.git` is still 403.
+- **Diff:** the expected hunk header and typed, marker-free lines for a modified
+  file; a **deleted** file (the case realpath jailing cannot serve); an
+  **untracked** file via `--no-index`; a **rename** paired via `?old=` (and that
+  without `?old` the same file reads as an addition); a path with a space matching
+  exactly one file; a binary file flagged with no hunks.
+- **Oversized diff:** 200 (not 413) with `truncated: true`, leading hunks intact,
+  and the last line complete — truncation lands on a line boundary.
+- **Jail:** `:(top)…` and `*.txt` pathspecs match nothing, `../../etc/passwd` →
+  403, `/etc/passwd` → 400, missing `?path` → 400, `?old` jailed the same way,
+  an untracked symlink to `/etc/passwd` → 403, a `?root` outside the allowlist →
+  403 on both endpoints, bad session/index → 400.
+- **Read-only:** the index and working tree are exactly as the fixture left them
+  after the whole suite.
+- **Renderers (in the browser):** `renderDiff`/`renderGitList` fed
+  `<img src=x onerror=…>` diff text and a `we"ird<img>.txt` filename create zero
+  elements and no `window.__pwned`; line classes, markers and gutter numbers are
+  correct; rows meet the 44 px target; the Wrap/Scroll toggle flips
+  `.fb-diff-nowrap`; both overlays start hidden and the diff follows the list in
+  the DOM.
+
 **Unit (`npm test`, `lib/worktrees.test.js`):** `parseWorktreePorcelain` across
 main/linked/detached/bare/prunable records, and `isAllowed` — the realpath
 membership gate — confirming `..` that resolves *into* an allowed root passes
 while a name-prefix sibling (`/proj` vs `/proj-evil`) and non-existent paths are
 rejected.
+
+**Unit (`npm test`, `lib/gitreview.test.js`):** the porcelain/numstat/unified-diff
+parsers (renames and copies with their origin field, `RM` → renamed, `RD` →
+deleted, collapsed untracked dirs, unmerged states, verbatim paths with spaces /
+quotes / tabs / unicode, binary numstat, marker stripping, `\ No newline`, pure
+renames with no `---`/`+++`, multi-file streams, truncated input, and content that
+merely *looks* like a diff header); `truncateToLines` (byte-counted, line-aligned);
+`checkRepoRelPath` and `toRootRelative` (the lexical jail and the root re-basing,
+including the `sub` vs `sub-evil` trap); plus real-repo passes for subtree
+scoping, the deny-list drop, an empty repo, a non-repo, and the read-only
+guarantee (`.git/index` byte-identical after repeated calls).
 
 **Manual (out of band):** over Tailscale on a phone, confirm the lightbox renders
 and saves, an `.stl` and a `.glb` open in the 3D viewer and respond to
@@ -439,9 +680,14 @@ Download pulls the `.stl` into a MCAD app.
 
 ## Out of scope / future
 
-- **Git changed-files + per-file colored diff** for phone code review
-  (`/api/git/status` + `/api/git/diff`); the jailed-root helpers are designed to
-  accept it without rework.
+- **Git write operations** — staging, committing, discarding, amending, checking
+  out. Deliberately omitted: the review surface added in #45 is read-only, and no
+  endpoint exists that could mutate a repo (see
+  [Git review](#git-review-changed-files--per-file-diff)).
+- **Diff extras** — syntax highlighting inside a diff, side-by-side view,
+  word-level intra-line highlighting, commit history / `git show <sha>`, and
+  diffing against a branch other than `HEAD`. The structured hunk format the
+  endpoint returns is designed to accept all of these without a wire change.
 - **Compressed / multi-file glTF** — Draco, meshopt and KTX2 each need their own
   WASM decoder, and a `.gltf` with a sibling `.bin` needs `/raw` to serve a set of
   files rather than one. Both are refused with an explicit message today (see

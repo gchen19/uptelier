@@ -206,6 +206,23 @@
   --glass: color-mix(in srgb, var(--surface) 96%, transparent);
   --glass-light: color-mix(in srgb, var(--surface) 85%, transparent);
 
+  /* Diff colours (#45). Built so the a11y floor (#55) holds in all six themes:
+     - line TEXT is always --text, which every palette already guarantees at
+       ≥4.5:1 on --bg. The add/del signal is a 10% tint of the accent laid over
+       --bg; measured, that still keeps --text at ≥4.7:1 on the tint everywhere
+       (Solarized is the tight one, 4.74:1), so colouring a diff never costs
+       readability.
+     - the marker and gutter DO take colour, so they are mixed toward --text
+       until they clear 4.5:1 on both --bg and the tint. Bare --danger is only
+       3.0–4.6:1 as text depending on theme, which is why it is never used as
+       text here — the same reasoning that produced --accent-yolo-text.
+     Add and delete are additionally distinguished by the +/- marker and a left
+     border, so the state never rests on colour alone. */
+  --diff-add-bg: color-mix(in srgb, var(--accent-copilot) 10%, transparent);
+  --diff-del-bg: color-mix(in srgb, var(--danger) 10%, transparent);
+  --diff-add-fg: color-mix(in srgb, var(--accent-copilot) 60%, var(--text));
+  --diff-del-fg: color-mix(in srgb, var(--danger) 50%, var(--text));
+
   /* Typography. Swappable via variables; --ui-scale drives accessible text
      resizing (see the `html` rule below). */
   --font-sans: -apple-system, BlinkMacSystemFont, 'SF Pro', system-ui, sans-serif;
@@ -1968,6 +1985,238 @@ html, body {
   /* Was a one-off 0.7rem; this is the --fs-2xs rung (11px vs 11.2px). */
   font-size: var(--fs-2xs);
   white-space: pre;
+}
+
+/* ---------------------------------------------------------------------------
+   Git review (#45): the changed-files list and the per-file diff. Both are
+   .fb-overlay siblings of the other viewers, so they inherit the bar, the close
+   button and the safe-area handling; only the bodies are new. Nothing here
+   animates, so the prefers-reduced-motion block has nothing to switch off.
+   --------------------------------------------------------------------------- */
+
+/* Entry point in the files header. Icon plus a count, so "3 files changed" is
+   readable before tapping. */
+.files-git-btn {
+  flex-shrink: 0;
+  gap: 4px;
+  padding: 8px 10px;
+  font-size: 1.125rem;
+}
+.files-git-btn[hidden] { display: none; }
+.files-git-count {
+  font-size: 0.6875rem;
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.fb-git-body {
+  flex: 1;
+  min-height: 0;
+  padding: 8px;
+  padding-bottom: calc(8px + env(safe-area-inset-bottom));
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  background: var(--bg);
+}
+
+/* "4 files +30 -12" above the rows. */
+.git-summary {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  padding: 4px 6px 10px;
+  font-size: 0.8125rem;
+  color: var(--text-dim);
+  font-variant-numeric: tabular-nums;
+}
+
+.git-row {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  text-align: left;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  color: var(--text);
+  padding: 8px 12px;
+  margin-bottom: 6px;
+  cursor: pointer;
+  min-height: var(--btn-tap);
+}
+.git-row:active { background: var(--border); }
+
+/* One-letter status, monospace so every row's path starts at the same x. */
+.git-badge {
+  flex-shrink: 0;
+  width: 1.5rem;
+  text-align: center;
+  font-family: var(--font-mono);
+  font-size: 0.8125rem;
+  font-weight: 700;
+}
+.git-badge-mod { color: var(--accent-hub); }
+.git-badge-add { color: var(--diff-add-fg); }
+.git-badge-del { color: var(--diff-del-fg); }
+.git-badge-ren { color: var(--accent-gemini); }
+.git-badge-conflict { color: var(--accent-yolo-text); }
+
+/* The filename is the part that matters, so the DIRECTORY is what ellipsises:
+   two flex children, the dim dir shrinking first. */
+.git-path {
+  display: flex;
+  flex: 1;
+  min-width: 0;
+  font-family: var(--font-mono);
+  font-size: 0.8125rem;
+  white-space: nowrap;
+}
+.git-dir {
+  flex: 0 1 auto;
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  color: var(--text-dim);
+}
+.git-file {
+  flex: 0 1 auto;
+  min-width: 3rem;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+/* "← old/name" after a rename. Its gap has to be margin: flex items are
+   blockified, so a leading space in the text node would be stripped. */
+.git-was { margin-left: 0.5ch; }
+.git-stat {
+  flex-shrink: 0;
+  display: flex;
+  gap: 6px;
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  font-variant-numeric: tabular-nums;
+}
+.git-ins { color: var(--diff-add-fg); }
+.git-del { color: var(--diff-del-fg); }
+
+/* Diff body. Wrapping is the default: on a 390px-wide phone, horizontal
+   scrolling every long line is worse than a wrapped one, and the Scroll segment
+   is there for the times it isn't. */
+.fb-diff-body {
+  flex: 1;
+  min-height: 0;
+  overflow: auto;
+  -webkit-overflow-scrolling: touch;
+  padding-bottom: env(safe-area-inset-bottom);
+  background: var(--bg);
+  font-family: var(--font-mono);
+  font-size: 0.75rem;
+  line-height: 1.5;
+  tab-size: 2;
+}
+
+.fb-diff-summary {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  padding: 8px 10px;
+  border-bottom: 1px solid var(--border);
+  font-size: 0.75rem;
+  color: var(--text-dim);
+  word-break: break-all;
+}
+.fb-diff-summary .git-badge { width: auto; }
+
+/* Sub-header, only shown when one file's change arrives as more than one diff
+   (a rename git couldn't pair). */
+.fb-diff-file {
+  padding: 8px 10px 2px;
+  color: var(--text-dim);
+  font-size: 0.75rem;
+  word-break: break-all;
+}
+
+/* Hunk header. Sticky so "which lines am I looking at" survives a scroll —
+   --surface is opaque, which is what makes that legible over the rows. */
+.fb-diff-hunk {
+  position: sticky;
+  top: 0;
+  z-index: 1;
+  display: flex;
+  gap: 10px;
+  padding: 4px 10px;
+  background: var(--surface);
+  border-top: 1px solid var(--border);
+  border-bottom: 1px solid var(--border);
+  color: var(--accent-hub);
+  font-size: 0.6875rem;
+}
+.fb-diff-hunk-range { flex-shrink: 0; }
+.fb-diff-hunk-section {
+  min-width: 0;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  color: var(--text-dim);
+}
+
+.fb-diff-line {
+  display: flex;
+  align-items: flex-start;
+  border-left: 2px solid transparent;
+  padding-right: 6px;
+}
+/* Gutter + marker are chrome, not content: excluded from selection so copying a
+   block of diff yields the code, not a column of line numbers. */
+.fb-diff-no {
+  flex: 0 0 auto;
+  min-width: 3.5ch;
+  padding: 0 6px 0 4px;
+  text-align: right;
+  color: var(--text-dim);
+  user-select: none;
+  -webkit-user-select: none;
+}
+.fb-diff-mark {
+  flex: 0 0 1.5ch;
+  user-select: none;
+  -webkit-user-select: none;
+  font-weight: 700;
+}
+.fb-diff-text {
+  flex: 1;
+  min-width: 0;
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+
+.fb-diff-add { background: var(--diff-add-bg); border-left-color: var(--diff-add-fg); }
+.fb-diff-add .fb-diff-mark,
+.fb-diff-add .fb-diff-no { color: var(--diff-add-fg); }
+.fb-diff-del { background: var(--diff-del-bg); border-left-color: var(--diff-del-fg); }
+.fb-diff-del .fb-diff-mark,
+.fb-diff-del .fb-diff-no { color: var(--diff-del-fg); }
+.fb-diff-nonl { color: var(--text-dim); }
+
+/* Scroll mode: rows grow to their content and the body scrolls sideways;
+   min-width keeps the row tints spanning the full viewport width. */
+.fb-diff-body.fb-diff-nowrap .fb-diff-line {
+  width: max-content;
+  min-width: 100%;
+}
+.fb-diff-body.fb-diff-nowrap .fb-diff-text {
+  white-space: pre;
+  overflow-wrap: normal;
+}
+
+/* Inline notice (binary file / no textual changes / truncated). Deliberately not
+   .empty-state — that one is a 60px-padded centrepiece, which reads as "nothing
+   here" rather than "one thing to know about what is here". */
+.fb-diff-note {
+  padding: 12px 10px;
+  color: var(--text-dim);
+  font-size: 0.75rem;
+  line-height: 1.6;
 }
 
 /* Grab-text surface: a scrolling container of per-line divs with our OWN

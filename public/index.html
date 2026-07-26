@@ -244,6 +244,13 @@
       <button class="icon-btn btn-back" onclick="goBackInFiles()" aria-label="Back">&larr;</button>
       <select id="files-rootswitch" class="files-rootswitch" aria-label="Root directory" onchange="onRootChange(this.value)" hidden></select>
       <div id="files-breadcrumb" class="files-breadcrumb"></div>
+      <!-- Git review entry point (#45). Stays hidden until /api/git/status
+           confirms the selected root is a repository, so a plain directory looks
+           exactly as it did before. The badge is the changed-file count. -->
+      <button type="button" class="btn-header files-git-btn" id="files-git" onclick="openGitView()"
+              title="Changed files" aria-label="Changed files" hidden>
+        <span data-icon="git-branch"></span><span class="files-git-count" id="files-git-count"></span>
+      </button>
     </div>
     <div id="files-list" class="files-list">
       <div class="loading-state" role="status"><span class="loading-spinner" aria-hidden="true"></span><span>Loading&hellip;</span></div>
@@ -319,6 +326,38 @@
         <button type="button" class="icon-btn fb-overlay-btn" onclick="closePdfView()" title="Close" aria-label="Close">&times;</button>
       </div>
       <iframe id="fb-pdfview-frame" class="fb-pdf-body" title="PDF preview"></iframe>
+    </div>
+
+    <!-- Git changed-files list (#45). What the agent touched in the selected
+         root: one row per changed file with its status and +/− counts. Tapping a
+         row opens the diff overlay below; tapping a new *directory* jumps the
+         file browser into it (git reports those collapsed). -->
+    <div id="fb-gitview" class="fb-overlay" hidden>
+      <div class="fb-overlay-bar">
+        <span id="fb-gitview-name" class="fb-overlay-name"></span>
+        <button type="button" class="fb-overlay-btn" id="fb-gitview-refresh" title="Refresh" aria-label="Refresh">&#8635;</button>
+        <button type="button" class="fb-overlay-btn" onclick="closeGitView()" title="Close" aria-label="Close">&times;</button>
+      </div>
+      <div id="fb-gitview-body" class="fb-git-body"></div>
+    </div>
+
+    <!-- Per-file colored diff (#45). MUST come after #fb-gitview in the DOM:
+         both are z-index 30, so document order is what puts the diff above the
+         changed-files list it was opened from. Every hunk line is built as DOM
+         nodes with the text in a text node — diff content is agent-authored and
+         never reaches markup. -->
+    <div id="fb-diffview" class="fb-overlay" hidden>
+      <div class="fb-overlay-bar">
+        <span id="fb-diffview-name" class="fb-overlay-name"></span>
+        <span class="fb-seg" role="group" aria-label="Long line handling">
+          <button type="button" class="fb-seg-btn" id="fb-diffview-wrap" title="Wrap long lines">Wrap</button>
+          <button type="button" class="fb-seg-btn" id="fb-diffview-nowrap" title="Scroll long lines">Scroll</button>
+        </span>
+        <button type="button" class="fb-overlay-btn fb-overlay-btn-wide" id="fb-diffview-open" title="Open the whole file" aria-label="Open the whole file">File</button>
+        <button type="button" class="fb-overlay-btn" id="fb-diffview-path" title="Path options" aria-label="Path options">&#9112;</button>
+        <button type="button" class="fb-overlay-btn" onclick="closeDiffView()" title="Close" aria-label="Close">&times;</button>
+      </div>
+      <div id="fb-diffview-body" class="fb-diff-body"></div>
     </div>
   </div>
 
@@ -476,6 +515,11 @@
         + 'l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/>',
       pin: '<path d="M12 17v5"/><path d="M9.5 3h5l-1 6 2.5 2.5V14H8v-2.5L10.5 9z"/>',
       download: '<path d="M12 3v12"/><path d="M7 11l5 5 5-5"/><path d="M4 20h16"/>',
+      // Git review entry point (#45). The conventional branch glyph: a trunk, a
+      // branch point, and the arc between them — legible at 16px where a
+      // commit-graph metaphor would not be.
+      'git-branch': '<path d="M6 3v12"/><circle cx="18" cy="6" r="3"/><circle cx="6" cy="18" r="3"/>'
+        + '<path d="M18 9a9 9 0 0 1-9 9"/>',
       alert: '<circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.5M12 16.5h.01"/>',
     };
 
@@ -3384,6 +3428,9 @@
       fbRootPath = '';     // always start in the terminal's directory
       fbRoots = [];
       renderRootSwitcher(); // hide any stale switcher from a previous window
+      fbGitStatus = null;   // …and any stale change count from a previous window
+      fbGitFiles = [];
+      renderGitBadge();
       document.getElementById('files-view').classList.add('active');
       // One registry entry for the whole browser, whose close fn is the same
       // step function the ← button runs: Back walks up a directory, and only
@@ -3394,6 +3441,7 @@
       pushOverlay('files', goBackInFiles);
       loadFiles('');       // show the default root immediately…
       loadRoots();         // …and populate the switcher in the background
+      loadGitStatus();     // …and the changed-file count, if this is a repo (#45)
     }
 
     function closeFiles() {
@@ -3585,6 +3633,13 @@
     function onRootChange(val) {
       fbRootPath = val || '';
       loadFiles(''); // jump to the top of the newly selected tree
+      // The change set belongs to the root, not the window: switching to the
+      // agent's worktree must re-read it (and hide the button if that root is
+      // not a repo at all).
+      fbGitStatus = null;
+      fbGitFiles = [];
+      renderGitBadge();
+      loadGitStatus();
     }
 
     function renderBreadcrumb(rel) {
@@ -4190,6 +4245,313 @@
       const pre = document.getElementById('fb-codeview-pre');
       if (pre) { pre.textContent = ''; pre.classList.remove('fb-codeview-hex'); }
     }
+
+    // ---- Git review (#45) -------------------------------------------------
+    // "What did the agent change, and what does the change look like" for the
+    // selected root — reviewable from a phone without dropping into the
+    // terminal. Two overlays of the same shape as the other viewers: the
+    // changed-file list (#fb-gitview) and one file's diff (#fb-diffview).
+    //
+    // Read-only, like the rest of the browser: there is no staging, committing,
+    // or discarding here, and no endpoint that could do it.
+    //
+    // Diff text is UNTRUSTED — an agent wrote the code, and a filename can hold
+    // anything the filesystem allows. Every row below is therefore assembled from
+    // DOM nodes with the content in a text node; nothing is interpolated into
+    // markup, and colour comes from classes, never from bytes off the wire.
+    let fbGitStatus = null;   // last /api/git/status payload, null when not a repo
+    let fbGitFiles = [];      // rows reference this by INDEX, never by path
+    let fbGitGen = 0;         // invalidates in-flight status fetches
+    let fbDiffGen = 0;        // …and in-flight diff fetches
+    let fbDiffWrap = true;    // Wrap (default — phone) vs Scroll for long lines
+
+    // Status letter + colour class per git status. One letter, because a phone
+    // row has no space for a word and the colour is a redundant cue, not the
+    // only one.
+    const FB_GIT_BADGE = {
+      modified: ['M', 'mod'],
+      added: ['A', 'add'],
+      deleted: ['D', 'del'],
+      renamed: ['R', 'ren'],
+      copied: ['C', 'ren'],
+      untracked: ['?', 'add'],
+      unmerged: ['U', 'conflict'],
+      typechange: ['T', 'mod'],
+    };
+
+    function fbEl(tag, cls, text) {
+      const el = document.createElement(tag);
+      if (cls) el.className = cls;
+      if (text != null) el.textContent = text;
+      return el;
+    }
+
+    function fbGitUrl(kind, params) {
+      const q = new URLSearchParams(params || {});
+      if (fbRootPath) q.set('root', fbRootPath);
+      const s = q.toString();
+      return `/api/git/${kind}/${fbSession}/${fbIndex}${s ? '?' + s : ''}`;
+    }
+
+    // Fetch the change set for the selected root. Any failure — not a repo, git
+    // review disabled (503), server unreachable — leaves fbGitStatus null, which
+    // simply hides the entry point: a plain directory looks as it always did.
+    async function loadGitStatus() {
+      const gen = ++fbGitGen;
+      let data = null;
+      try {
+        const res = await fetch(fbGitUrl('status'));
+        if (gen !== fbGitGen) return null;
+        if (res.ok) data = await res.json();
+      } catch (_) { /* leave data null */ }
+      if (gen !== fbGitGen) return null;
+      fbGitStatus = (data && data.repo) ? data : null;
+      fbGitFiles = fbGitStatus && Array.isArray(fbGitStatus.files) ? fbGitStatus.files : [];
+      renderGitBadge();
+      return fbGitStatus;
+    }
+
+    function fbGitRef(st) {
+      if (!st) return '';
+      if (st.branch) return st.branch;
+      return st.head ? 'detached @ ' + st.head : '';
+    }
+
+    function renderGitBadge() {
+      const btn = document.getElementById('files-git');
+      const count = document.getElementById('files-git-count');
+      if (!btn || !count) return;
+      btn.hidden = !fbGitStatus;
+      const n = fbGitFiles.length;
+      count.textContent = n ? String(n) : '';
+      const label = n ? `${n} changed file${n === 1 ? '' : 's'}` : 'No changes';
+      const ref = fbGitRef(fbGitStatus);
+      btn.title = ref ? `${label} · ${ref}` : label;
+      btn.setAttribute('aria-label', btn.title);
+    }
+
+    function renderGitList() {
+      const body = document.getElementById('fb-gitview-body');
+      const nameEl = document.getElementById('fb-gitview-name');
+      if (!body) return;
+      const ref = fbGitRef(fbGitStatus);
+      if (nameEl) nameEl.textContent = ref ? 'Changes · ' + ref : 'Changes';
+      if (!fbGitStatus) { body.innerHTML = errorState('Not a git repository'); return; }
+      if (!fbGitFiles.length) {
+        body.innerHTML = '<div class="empty-state">No changes &mdash; this worktree is clean</div>';
+        return;
+      }
+      let ins = 0;
+      let del = 0;
+      for (const f of fbGitFiles) { ins += f.insertions || 0; del += f.deletions || 0; }
+      const frag = document.createDocumentFragment();
+      const summary = fbEl('div', 'git-summary');
+      summary.append(fbEl('span', null, `${fbGitFiles.length} file${fbGitFiles.length === 1 ? '' : 's'}`));
+      if (ins) summary.append(fbEl('span', 'git-ins', '+' + ins));
+      if (del) summary.append(fbEl('span', 'git-del', '-' + del));
+      frag.append(summary);
+
+      fbGitFiles.forEach((f, i) => {
+        const [letter, kind] = FB_GIT_BADGE[f.status] || ['M', 'mod'];
+        const row = fbEl('button', 'git-row');
+        row.type = 'button';
+        row.dataset.idx = String(i);
+        row.append(fbEl('span', 'git-badge git-badge-' + kind, letter));
+        // Directory + filename as separate spans so the path can dim its dirs
+        // and ellipsise from the LEFT, keeping the filename visible.
+        const p = fbEl('span', 'git-path');
+        const cut = f.path.lastIndexOf('/');
+        if (cut !== -1) p.append(fbEl('span', 'git-dir', f.path.slice(0, cut + 1)));
+        p.append(fbEl('span', 'git-file', f.path.slice(cut + 1) + (f.isDir ? '/' : '')));
+        // Flex items are blockified, so a leading space in the text would be
+        // stripped — the gap is CSS (.git-was), not a character.
+        if (f.oldPath) p.append(fbEl('span', 'git-dir git-was', '← ' + f.oldPath));
+        row.append(p);
+        const stat = fbEl('span', 'git-stat');
+        if (f.binary) {
+          stat.append(fbEl('span', 'git-dir', 'bin'));
+        } else if (f.insertions != null || f.deletions != null) {
+          if (f.insertions) stat.append(fbEl('span', 'git-ins', '+' + f.insertions));
+          if (f.deletions) stat.append(fbEl('span', 'git-del', '-' + f.deletions));
+        }
+        row.append(stat);
+        frag.append(row);
+      });
+      if (fbGitStatus.truncated) {
+        frag.append(fbEl('div', 'empty-state', 'Listing truncated — showing the first results'));
+      }
+      body.replaceChildren(frag);
+      body.scrollTop = 0;
+    }
+
+    function openGitView() {
+      const ov = document.getElementById('fb-gitview');
+      const body = document.getElementById('fb-gitview-body');
+      if (!ov || !body) return;
+      const refresh = document.getElementById('fb-gitview-refresh');
+      if (refresh) refresh.onclick = () => refreshGitView();
+      ov.hidden = false;
+      pushOverlay('gitview', closeGitView); // Android Back closes it (#53)
+      // Show what we already have (the badge fetch primed it on open), then
+      // re-read in the background — an agent may have committed since.
+      if (fbGitStatus) renderGitList(); else body.innerHTML = loadingState();
+      loadGitStatus().then(() => {
+        if (!document.getElementById('fb-gitview').hidden) renderGitList();
+      });
+    }
+
+    function refreshGitView() {
+      const body = document.getElementById('fb-gitview-body');
+      if (body) body.innerHTML = loadingState();
+      loadGitStatus().then(() => {
+        if (!document.getElementById('fb-gitview').hidden) renderGitList();
+      });
+    }
+
+    function closeGitView() {
+      popOverlay('gitview');
+      fbGitGen++; // invalidate any in-flight status fetch
+      const ov = document.getElementById('fb-gitview');
+      if (ov) ov.hidden = true;
+      const body = document.getElementById('fb-gitview-body');
+      if (body) body.replaceChildren();
+    }
+
+    function fbSetDiffWrap(wrap) {
+      fbDiffWrap = !!wrap;
+      const body = document.getElementById('fb-diffview-body');
+      const wBtn = document.getElementById('fb-diffview-wrap');
+      const sBtn = document.getElementById('fb-diffview-nowrap');
+      if (wBtn) wBtn.classList.toggle('active', fbDiffWrap);
+      if (sBtn) sBtn.classList.toggle('active', !fbDiffWrap);
+      if (body) body.classList.toggle('fb-diff-nowrap', !fbDiffWrap);
+    }
+
+    async function openDiffView(entry) {
+      const ov = document.getElementById('fb-diffview');
+      const body = document.getElementById('fb-diffview-body');
+      if (!ov || !body || !entry) return;
+      const gen = ++fbDiffGen;
+      const name = entry.path.split('/').pop() || entry.path;
+      document.getElementById('fb-diffview-name').textContent = name;
+      document.getElementById('fb-diffview-path').onclick = () => openPathActions(entry.path, name);
+      // A deleted file has no bytes left to open.
+      const openBtn = document.getElementById('fb-diffview-open');
+      openBtn.hidden = entry.status === 'deleted';
+      openBtn.onclick = () => { closeDiffView(); openCodeView(entry.path, name); };
+      fbSetDiffWrap(fbDiffWrap);
+      ov.hidden = false;
+      pushOverlay('diffview', closeDiffView); // Android Back returns to the list
+      body.innerHTML = loadingState();
+      try {
+        const params = { path: entry.path };
+        // The rename origin: git needs BOTH pathspecs to pair them, otherwise a
+        // renamed file diffs as a whole-file addition.
+        if (entry.oldPath) params.old = entry.oldPath;
+        if (entry.untracked) params.untracked = '1';
+        const res = await fetch(fbGitUrl('diff', params));
+        if (gen !== fbDiffGen) return; // closed or superseded mid-load
+        if (!res.ok) {
+          let msg = 'HTTP ' + res.status;
+          try { const j = await res.json(); if (j && j.error) msg = j.error; } catch (_) {}
+          if (gen !== fbDiffGen) return;
+          body.innerHTML = errorState(msg);
+          return;
+        }
+        const data = await res.json();
+        if (gen !== fbDiffGen) return;
+        renderDiff(data, entry);
+      } catch (err) {
+        if (gen !== fbDiffGen) return;
+        body.innerHTML = errorState(err.message || String(err));
+      }
+    }
+
+    function closeDiffView() {
+      popOverlay('diffview');
+      fbDiffGen++; // invalidate any in-flight diff fetch
+      const ov = document.getElementById('fb-diffview');
+      if (ov) ov.hidden = true;
+      const body = document.getElementById('fb-diffview-body');
+      if (body) body.replaceChildren();
+    }
+
+    // Build the diff as DOM rows: gutter line number, marker, text. `t` picks the
+    // class (and so the colour); `text` only ever goes through textContent.
+    function renderDiff(data, entry) {
+      const body = document.getElementById('fb-diffview-body');
+      if (!body) return;
+      const frag = document.createDocumentFragment();
+
+      const meta = fbEl('div', 'fb-diff-summary');
+      meta.append(fbEl('span', 'git-badge git-badge-' + (FB_GIT_BADGE[entry.status] || ['M', 'mod'])[1],
+        (FB_GIT_BADGE[entry.status] || ['M'])[0]));
+      meta.append(fbEl('span', null, entry.path));
+      if (entry.oldPath) meta.append(fbEl('span', 'git-dir', '← ' + entry.oldPath));
+      if (data.insertions) meta.append(fbEl('span', 'git-ins', '+' + data.insertions));
+      if (data.deletions) meta.append(fbEl('span', 'git-del', '-' + data.deletions));
+      frag.append(meta);
+
+      if (data.binary) {
+        frag.append(fbEl('div', 'fb-diff-note', 'Binary file — no text diff. Tap File to open it.'));
+      } else if (!data.hunks || !data.hunks.length) {
+        frag.append(fbEl('div', 'fb-diff-note', 'No textual changes'));
+      }
+
+      // More than one file diff happens when a rename is reported as a
+      // delete + add pair (similarity too low to pair them). Label each side
+      // rather than silently running the hunks together.
+      const names = new Set((data.hunks || []).map((h) => h.file));
+      const multi = names.size > 1;
+      let lastFile = null;
+      for (const h of (data.hunks || [])) {
+        if (multi && h.file !== lastFile) {
+          frag.append(fbEl('div', 'fb-diff-file', h.file || ''));
+          lastFile = h.file;
+        }
+        const head = fbEl('div', 'fb-diff-hunk');
+        head.append(fbEl('span', 'fb-diff-hunk-range', h.header));
+        if (h.section) head.append(fbEl('span', 'fb-diff-hunk-section', h.section));
+        frag.append(head);
+        for (const l of h.lines) {
+          const row = fbEl('div', 'fb-diff-line fb-diff-' + l.t);
+          const no = l.t === 'add' ? l.newNo : l.t === 'del' ? l.oldNo : l.newNo;
+          row.append(fbEl('span', 'fb-diff-no', no == null ? '' : String(no)));
+          row.append(fbEl('span', 'fb-diff-mark', l.t === 'add' ? '+' : l.t === 'del' ? '-' : l.t === 'nonl' ? '\\' : ' '));
+          row.append(fbEl('span', 'fb-diff-text', l.text));
+          frag.append(row);
+        }
+      }
+      if (data.truncated) {
+        frag.append(fbEl('div', 'fb-diff-note',
+          'Diff truncated — too large to show in full. Tap File to read the whole thing.'));
+      }
+      body.replaceChildren(frag);
+      body.scrollTop = 0;
+    }
+
+    // Delegated taps for the changed-file rows, plus the Wrap/Scroll toggle.
+    (function setupGitView() {
+      const body = document.getElementById('fb-gitview-body');
+      if (body) body.addEventListener('click', (e) => {
+        const row = e.target.closest('.git-row');
+        if (!row) return;
+        const entry = fbGitFiles[parseInt(row.dataset.idx, 10)];
+        if (!entry) return;
+        // git collapses a whole new directory into one entry, so there is no
+        // single diff to show — jump the file browser into it instead.
+        if (entry.isDir) {
+          closeGitView();
+          loadFiles(entry.path);
+          return;
+        }
+        openDiffView(entry);
+      });
+      const wBtn = document.getElementById('fb-diffview-wrap');
+      const sBtn = document.getElementById('fb-diffview-nowrap');
+      if (wBtn) wBtn.onclick = () => fbSetDiffWrap(true);
+      if (sBtn) sBtn.onclick = () => fbSetDiffWrap(false);
+    })();
 
     // ── Grab text ────────────────────────────────────────────────────────────
     // The terminal is a ttyd canvas inside an iframe, where touch selection has
