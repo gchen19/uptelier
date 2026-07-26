@@ -381,6 +381,7 @@ Copy `.env.example` to `.env` and adjust as needed. All values have sensible def
 | `HEARTHBAY_ZELLIJ` | auto-detected | Path to the zellij binary (`HEARTHBAY_ENGINE=zellij` only) |
 | `HEARTHBAY_ZELLIJ_SHELL` | engine default (`cmd.exe` on Windows) | Pane shell for zellij sessions, e.g. `powershell` or `pwsh` |
 | `HEARTHBAY_WSL_DISTRO` | WSL default | Distro for `HEARTHBAY_ENGINE=wsl` (e.g. `Ubuntu`) |
+| `HEARTHBAY_CONPTY_DLL` | `1` (Windows) | Use node-pty's bundled ConPTY (`conpty.dll` + `OpenConsole.exe`) instead of the system one. On by default because the system path forks a console-list helper that dies with `AttachConsole failed` on every PTY teardown (#106). Set to `0` to revert — harmless but noisy. Ignored off Windows |
 | `TMUX_SESSIONS` | `claude-hub,claude-yolo-hub,gemini-hub,copilot-hub` | Comma-separated hub session names to monitor (any engine) |
 | `TTYD_PATH` | auto-detected | Path to ttyd binary (ttyd fallback only) |
 | `TTYD_PORT_RANGE_START` | `7690` | First port for per-session ttyd instances (ttyd fallback only) |
