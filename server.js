@@ -114,7 +114,10 @@ const UPLOAD_ALLOWED_TYPES = (
 const FILEBROWSER_ENABLED = (process.env.FILEBROWSER_ENABLED || '1') !== '0';
 const FILEBROWSER_INLINE_MAX = parseInt(process.env.FILEBROWSER_INLINE_MAX || '1048576', 10); // 1 MiB text
 const FILEBROWSER_IMAGE_MAX = parseInt(process.env.FILEBROWSER_IMAGE_MAX || '26214400', 10); // 25 MiB image
-const FILEBROWSER_MODEL_MAX = parseInt(process.env.FILEBROWSER_MODEL_MAX || '52428800', 10); // 50 MiB STL
+// Every kind:'model' format shares this cap (.stl/.obj/.ply/.3mf/.glb/.gltf) —
+// the ceiling is what the phone can parse and hold in GPU memory, which doesn't
+// vary meaningfully by container.
+const FILEBROWSER_MODEL_MAX = parseInt(process.env.FILEBROWSER_MODEL_MAX || '52428800', 10); // 50 MiB 3D model
 // KiCad board/schematic/project handed to the in-browser viewer. Its own cap
 // rather than the 1 MiB text one: these are verbose s-expressions and a dense
 // multi-layer board clears 1 MiB easily, while still being far smaller than a
@@ -1090,9 +1093,10 @@ app.get('/api/files/:session/:index', (req, res) => {
   });
 });
 
-// File browser: stream one file. Inline for images (lightbox) and text (code
-// viewer, always text/plain so html/svg can't execute); everything else, and
-// ?download=1, is sent as an attachment so the phone's Save/Open sheet appears.
+// File browser: stream one file. Inline for images (lightbox), 3D models (the
+// three.js viewer), KiCad documents, PDFs and text (code viewer, always
+// text/plain so html/svg can't execute); everything else, and ?download=1, is
+// sent as an attachment so the phone's Save/Open sheet appears.
 app.get('/api/files/:session/:index/raw', (req, res) => {
   withJail(req, res, (abs) => {
     let st;

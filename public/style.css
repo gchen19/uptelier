@@ -1774,6 +1774,31 @@ html, body {
   width: 100%;
   height: 100%;
 }
+
+/* Placeholders inside the two viewer bodies (#47). Both boxes paint a fixed dark
+   background in BOTH themes — a render surface, not a themed panel — so the
+   shared loading/error states, which colour themselves with var(--text) and
+   var(--text-dim), come out dark-on-dark in the light theme. Pin them to light
+   ink here. The error state is load-bearing for the model viewer: a format it
+   can't render (a .gltf pointing at a separate .bin, a Draco-compressed .glb)
+   reports itself here instead of leaving a black canvas. */
+.fb-model-body > .error-state,
+.fb-model-body > .loading-state,
+.fb-ecad-body > .error-state,
+.fb-ecad-body > .loading-state {
+  color: #e7e7ee;
+}
+.fb-model-body > .loading-state,
+.fb-ecad-body > .loading-state {
+  color: #9a9aa8;
+}
+/* Vertically centred rather than pinned to the top: these fill an otherwise
+   empty full-screen box, and text hanging off the top edge of it reads as a
+   half-finished render. */
+.fb-model-body > .error-state,
+.fb-ecad-body > .error-state {
+  margin-top: 20vh;
+}
 /* Text label rather than a glyph, so it sizes to its text plus padding instead
    of sitting square. Keeps the --btn-tap floor (#55): the label happens to be
    wider than 44px, but a touch target must not depend on how long a word is. */

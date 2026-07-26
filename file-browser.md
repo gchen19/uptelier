@@ -30,10 +30,11 @@ the agent's *current working directory* — a streamlined, session-scoped view o
 3. Tap a folder to descend. Tap a file:
    - **image** (png/jpg/webp/gif/heic/…): opens a full-screen lightbox; a
      Download button saves it to the phone.
-   - **3D model** (`.stl`): opens an interactive WebGL viewer — 1-finger drag to
-     rotate, 2-finger pinch to zoom, 2-finger drag to pan (three.js
-     `OrbitControls`) — with a Download button to still pull the file into a
-     phone MCAD app. Rendered entirely on-device.
+   - **3D model** (`.stl` / `.obj` / `.ply` / `.3mf` / `.glb` / `.gltf`): opens
+     an interactive WebGL viewer — 1-finger drag to rotate, 2-finger pinch to
+     zoom, 2-finger drag to pan (three.js `OrbitControls`) — with a Download
+     button to still pull the file into a phone MCAD app, and a **Source** button
+     that drops to the text/hex viewer. Rendered entirely on-device.
    - **KiCad** (`.kicad_pcb` / `.kicad_sch` / `.kicad_pro`): opens an
      interactive board/schematic viewer — drag to pan, pinch to zoom, with a
      layer list and multi-sheet page switcher in a collapsed sidebar (vendored
@@ -159,8 +160,9 @@ nothing); if wanted later, vendor a single minified highlighter into `public/`
 rather than a CDN, to keep the offline/no-external-deps posture.
 
 `classify()` returns a `kind` of `image | model | ecad | text | pdf | other`.
-`.stl` is the sole `model` kind today; it is served **inline** (so the
-in-browser viewer can `fetch()` the bytes) and capped separately at
+`kind:'model'` is a per-extension mime map (`MODEL_MIME`) covering `.stl`,
+`.obj`, `.ply`, `.3mf`, `.glb` and `.gltf`; all are served **inline** (so the
+in-browser viewer can `fetch()` the bytes) and share one cap,
 `FILEBROWSER_MODEL_MAX`. `.pdf` is `kind:'pdf'` and also served inline
 (`application/pdf`, under `FILEBROWSER_INLINE_MAX`) so the iframe overlay can
 render it; everything not image/model/ecad/text/pdf stays `other` and is forced
@@ -171,7 +173,7 @@ to download.
 `kind:'ecad'` covers `.kicad_pcb`, `.kicad_sch`, and `.kicad_pro` — rendered
 on-device by a vendored [KiCanvas](https://github.com/theacodes/kicanvas)
 (MIT), the same "vendor it, lazy-import it, mount it in an overlay" shape as the
-three.js STL viewer. Capped at `FILEBROWSER_ECAD_MAX` (20 MiB) rather than the
+three.js 3D model viewer. Capped at `FILEBROWSER_ECAD_MAX` (20 MiB) rather than the
 1 MiB text cap: KiCad files are text, but a dense multi-layer board is verbose
 enough to clear 1 MiB.
 
@@ -244,18 +246,90 @@ overlay is hidden. The async `openModelView`/`openCodeView`/`openPdfView` fetche
 carry a generation counter (bumped on close) and no-op if the viewer was closed
 mid-load; `closePdfView` clears the iframe `src` to stop a half-loaded fetch.
 
-**3D viewer (`public/vendor/stlviewer.js` + vendored three.js).** three.js core
-(`three.module.min.js`, ~670 KB) plus `STLLoader` and `OrbitControls` addons are
-vendored under `public/vendor/three/` (pinned, not on a CDN — same offline /
-no-external-deps posture as everything else here). An importmap in `index.html`
-resolves the bare `three` / `three/addons/` specifiers. The viewer module is
-**dynamic-`import()`ed on first `.stl` tap**, so the core never weighs down the
-dashboard's initial load. `mount(container, arrayBuffer)` parses the STL,
-recentres it, frames the camera to the bounding sphere, and wires
-`OrbitControls`; it renders on demand (no idle `requestAnimationFrame`) and
-returns a `dispose()` that frees the WebGL context — `closeModelView()` must call
-it, since browsers cap live GL contexts at ~16. Over the cap the `/raw` 413 falls
-back to a native download, mirroring the lightbox.
+**3D viewer (`public/vendor/modelviewer.js` + vendored three.js).** three.js core
+(`three.module.min.js`, ~670 KB) plus `OrbitControls` and one loader per format
+are vendored under `public/vendor/three/` (pinned to **r160** / npm
+`three@0.160.0`, not on a CDN — same offline / no-external-deps posture as
+everything else here; `public/vendor/three/LICENSE.md` carries the provenance,
+per-file sha256s and the MIT notice). Addon APIs drift between three revisions,
+so a newly vendored loader must come from the same release as the core. An
+importmap in `index.html` resolves the bare `three` / `three/addons/` specifiers —
+its trailing-slash prefix means adding a loader needs the file and nothing else.
+
+The viewer module is **dynamic-`import()`ed on first model tap**, and each
+*loader* is `import()`ed inside it on first use of that format, so tapping a
+`.stl` never pays for `GLTFLoader` (106 KB) or the `fflate` ZIP reader (81 KB)
+`.3mf` needs.
+
+`mount(container, arrayBuffer, name)` is **async** (loaders are imported on
+demand and `GLTFLoader.parse()` is callback-based) and takes the filename,
+because the extension is what selects the loader — `/raw` carries the name in a
+query parameter, so the response cannot supply it. It parses, recentres on the
+origin, frames the camera to the bounding sphere, and wires `OrbitControls`;
+it renders on demand (no idle `requestAnimationFrame`) and returns
+`{ info, dispose }`. `dispose()` walks the object tree freeing geometries,
+materials **and textures** (glTF/3MF bring real ones) and drops the WebGL
+context — `closeModelView()` must call it, since browsers cap live GL contexts at
+~16. `parseModel(arrayBuffer, name)` is the same pipeline minus the renderer,
+exported so the tests can assert geometry without a GPU.
+
+### Supported 3D formats, and the ones deliberately refused
+
+| Format | Loader | Notes |
+|---|---|---|
+| `.stl` | `STLLoader` | Binary + ASCII, auto-detected |
+| `.obj` | `OBJLoader` | Geometry only — see the `.mtl` note below |
+| `.ply` | `PLYLoader` | ASCII + binary; a face-less PLY (a scan) renders as `THREE.Points`, not a mesh, since drawing its vertices as triangles would be garbage |
+| `.3mf` | `3MFLoader` + `fflate` | Self-contained zip/OPC container; its own materials and colour groups are kept |
+| `.glb` | `GLTFLoader` | Self-contained binary glTF; PBR materials and embedded textures kept |
+| `.gltf` | `GLTFLoader` | **Self-contained subset only** — see below |
+
+**`.glb` yes, `.gltf` mostly no.** A `.gltf` is JSON that *references* its
+geometry and textures, typically a sibling `.bin` plus image files. `/raw` serves
+exactly one file, so those references cannot be resolved, and letting
+`GLTFLoader` try would fire relative fetches at the dashboard origin and fail
+with a 404 nobody can interpret. `.glb` packs everything into one file, which is
+why it is the supported flavour. `.gltf` is still classified `model` because the
+self-contained subset is real — exporters can inline every buffer and image as a
+`data:` URI, and a geometry-only `.gltf` may reference nothing — and because
+being refused *by name* ("references separate files (`scene.bin`)… re-export as
+`.glb`") is far more useful than a silent download. The check is a pre-flight scan
+of `buffers[]`/`images[]` for a non-`data:` URI.
+
+**Compressed glTF is refused up front.** `KHR_draco_mesh_compression`,
+`EXT_meshopt_compression` and `KHR_texture_basisu` each need their own decoder (a
+WASM module, another WASM module, and a transcoder plus basis files). Vendoring
+three more binary decoders for the tail of the tail isn't worth the weight, so
+`extensionsRequired` is checked before parsing — for a `.glb` by pulling the JSON
+chunk out of the container — and the file is refused naming the extension.
+Without the pre-flight `GLTFLoader` dereferences the decoder it was never given
+and the user gets `Cannot read properties of null`.
+
+**`.obj` materials are not loaded.** An `.obj` names them in a sibling `.mtl`.
+Chasing it would mean a second jailed lookup from inside the viewer, and the
+payoff is a colour — the geometry, which is what you tap a model to check, is
+entirely in the `.obj`. So the mesh renders in the standard CAD grey and the
+viewer raises a **toast saying so**, rather than silently dropping half of what
+the file means. `.mtl` is in `TEXT_EXT`, so it opens in the `<pre>` viewer.
+
+**Not supported at all**, and left as `kind:'other'` → download, which is honest:
+`.step`/`.stp`/`.iges` (B-rep — no three.js loader handles them; they need a
+geometry kernel, not a parser), and `.amf`/`.dae`/`.fbx`/`.3ds` (another loader's
+weight each, for formats an agent is unlikely to emit).
+
+**Failure is shown, not swallowed.** A format problem — a `.gltf` with external
+references, a Draco `.glb`, corrupt bytes, a file with no renderable geometry —
+renders the shared `errorState()` inside the overlay with the viewer's own
+message, leaving Download and Source one tap away. Only the *size* failure (over
+`FILEBROWSER_MODEL_MAX` → `/raw` 413) closes the overlay and falls back to a
+native download, mirroring the lightbox: a download is the thing that actually
+helps when the file is simply too big to parse on a phone.
+
+**No `.obj`/`.ply` regression.** Those extensions were not in `TEXT_EXT` before
+this — they classified as `other` and could only be downloaded. Routing them to
+the 3D viewer is strictly more than they had, and the **Source** button (the same
+escape hatch the ECAD overlay carries) keeps the text/hex viewer one tap away for
+the ASCII formats and gives the binary ones a hex dump.
 
 ## Security
 
@@ -282,8 +356,10 @@ strictly **read-only**.
    served as `text/plain; charset=utf-8`, never `image/svg+xml` or `text/html`,
    so nothing executes in the dashboard origin. `X-Content-Type-Options:
    nosniff` is always sent; non-image, non-text, non-model files are forced to
-   `Content-Disposition: attachment`. STL is inline `model/stl` but is pure
-   binary geometry (vertices + facet normals) parsed in the WebGL sandbox — no
+   `Content-Disposition: attachment`. Models are inline under their own
+   `model/*` type, but none of those types are executable in a browsing context
+   and every one is parsed to vertex data by JS in the WebGL sandbox — no eval, no
+   markup, and (see the `.gltf` refusal) no fetches of their own — so there is no
    scripting surface, and `nosniff` blocks any reinterpretation.
 4. **Size caps** — text inline is capped at `FILEBROWSER_INLINE_MAX` (1 MiB),
    images at `FILEBROWSER_IMAGE_MAX` (25 MiB), models at `FILEBROWSER_MODEL_MAX`
@@ -304,7 +380,7 @@ strictly **read-only**.
 | `FILEBROWSER_ENABLED` | `1` | Set `0` to disable all `/api/files` routes (503) |
 | `FILEBROWSER_INLINE_MAX` | `1048576` (1 MiB) | Text inline-view cap; larger → 413 / download |
 | `FILEBROWSER_IMAGE_MAX` | `26214400` (25 MiB) | Image lightbox cap; larger → download only |
-| `FILEBROWSER_MODEL_MAX` | `52428800` (50 MiB) | 3D model (`.stl`) viewer cap; larger → download only |
+| `FILEBROWSER_MODEL_MAX` | `52428800` (50 MiB) | 3D model viewer cap (`.stl`/`.obj`/`.ply`/`.3mf`/`.glb`/`.gltf`); larger → download only |
 | `FILEBROWSER_ECAD_MAX` | `20971520` (20 MiB) | KiCad viewer cap (`.kicad_pcb`/`.kicad_sch`/`.kicad_pro`); larger → download only |
 | `FILEBROWSER_LIST_MAX` | `2000` | Max directory entries per listing |
 | `FILEBROWSER_DENY` | (empty) | Extra deny-list globs (CSV), merged with built-ins |
@@ -314,8 +390,9 @@ strictly **read-only**.
 
 `scripts/e2e.js` → `runFileBrowserTests()` creates a throwaway tmux window
 rooted at a fixture dir (with `a.txt`, `img.png`, `model.stl`, `icon.svg`,
-`big.txt`, a subdir, `.env`, `.ssh/id_rsa`, and an `evil → /etc` symlink) and
-asserts:
+`big.txt`, one generated model fixture per supported 3D format plus the
+unsupported-format probes, a subdir, `.env`, `.ssh/id_rsa`, and an `evil → /etc`
+symlink) and asserts:
 
 - **Listing:** correct kinds/types; `.env`, `.ssh`, and the escaping symlink are
   hidden; `parent === null` at root; `root` equals the window cwd.
@@ -325,12 +402,26 @@ asserts:
 - **Secret deny-list:** `?path=.env` and `?path=.ssh/id_rsa` → 403.
 - **Raw image:** `image/png` content-type + `nosniff`.
 - **SVG safety:** served as `text/plain`, never `image/svg+xml`.
-- **STL inline:** `model/stl`, not `attachment`, `nosniff`, bytes round-trip — so
-  the viewer can `fetch()` it; `&download=1` flips to `octet-stream` + attachment.
-- **STL viewer (browser):** the lazily imported `stlviewer.js` module loads and
-  exports `mount()` (proves the importmap resolves `three` + addons), and the
-  `#fb-modelview` overlay is present. GPU-free — no WebGL context is created, so
-  it stays stable in headless CI.
+- **Model inline (every format):** each of `.stl`/`.obj`/`.ply`/`.3mf`/`.glb`/
+  `.gltf` served under its own `model/*` type, not `attachment`, `nosniff`, bytes
+  round-trip — so the viewer can `fetch()` it; `&download=1` flips to
+  `octet-stream` + attachment. `?view=1` (the overlay's Source button) also serves
+  a model's bytes to the text/hex viewer. Classification is asserted from both
+  sides: `.mtl` stays `text`, and `.step`/`.iges`/`.amf`/`.fbx` stay `other`.
+- **3D viewer geometry (browser, per format):** the lazily imported
+  `modelviewer.js` loads and exports `mount()` + `parseModel()` (proves the
+  importmap resolves `three` + addons), advertises exactly the six formats
+  `MODEL_MIME` routes to it, and **parses a real generated unit-cube fixture per
+  format** — asserting a 1×1×1 bounding box and the expected vertex count, since
+  the failure that matters here is a canvas that silently comes up empty. The
+  fixtures are built in `scripts/e2e.js` (including a store-only ZIP writer for
+  the `.3mf` and a hand-assembled GLB container) rather than committed as
+  unreviewable binaries. The three refusals are asserted on their *messages*: an
+  external-reference `.gltf` names the `.bin`, a Draco `.glb` names Draco, and a
+  `.step` names the extension. The geometry assertions use `parseModel()` and are
+  GPU-free; a separate `mount()` assertion covers the renderer, the canvas and
+  `dispose()`, and reports a skip rather than a failure where headless has no
+  WebGL at all.
 - **Size cap:** `big.txt` inline → 413, `&download=1` → 200.
 - **Validation:** bad session / bad index → 400.
 
@@ -341,18 +432,25 @@ while a name-prefix sibling (`/proj` vs `/proj-evil`) and non-existent paths are
 rejected.
 
 **Manual (out of band):** over Tailscale on a phone, confirm the lightbox renders
-and saves, an `.stl` opens in the 3D viewer and responds to rotate/pinch/pan, a
-source file opens in the viewer with working Copy-path, and Download pulls the
-`.stl` into a MCAD app.
+and saves, an `.stl` and a `.glb` open in the 3D viewer and respond to
+rotate/pinch/pan (the `.glb` with its own materials), a source file opens in the
+viewer with working Copy-path, Source drops a `.obj` to the text viewer, and
+Download pulls the `.stl` into a MCAD app.
 
 ## Out of scope / future
 
 - **Git changed-files + per-file colored diff** for phone code review
   (`/api/git/status` + `/api/git/diff`); the jailed-root helpers are designed to
   accept it without rework.
-- **More 3D formats** (`.obj`, `.3mf`, `.ply`, glTF) in the model viewer — the
-  `model` kind + `stlviewer.js` are structured to accept more loaders; STL only
-  for now.
+- **Compressed / multi-file glTF** — Draco, meshopt and KTX2 each need their own
+  WASM decoder, and a `.gltf` with a sibling `.bin` needs `/raw` to serve a set of
+  files rather than one. Both are refused with an explicit message today (see
+  *Supported 3D formats*); supporting them means vendoring decoders or teaching
+  the viewer to resolve siblings the way the ECAD viewer already does.
+- **More 3D formats still** (`.amf`, `.dae`, `.fbx`, `.3ds`) — one more vendored
+  loader each; the per-format `FORMATS` table in `modelviewer.js` and `MODEL_MIME`
+  in `lib/filebrowser.js` are the only two places to touch. `.step`/`.iges` are a
+  different problem entirely: B-rep needs a geometry kernel, not a loader.
 - **Write operations** (rename/delete/upload-into-tree) — deliberately omitted;
   the browser is read-only.
 - **Optional Filebrowser.org escape hatch** (off-by-default, proxied like ttyd)

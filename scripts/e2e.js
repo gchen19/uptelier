@@ -542,21 +542,149 @@ async function main() {
     `breadcrumb segment meets the 44px touch target (got ${crumbBox && Math.round(crumbBox.height)}px)`,
   );
 
-  // STL viewer module loads: dynamic import() proves the importmap resolves
-  // `three` + `three/addons/` and the vendored module evaluates. GPU-free —
-  // importing creates no WebGL context (mount() would, and we don't call it), so
-  // this stays stable in headless CI.
-  const stlViewerExport = await page.evaluate(async () => {
+  // 3D model viewer module loads: dynamic import() proves the importmap resolves
+  // `three` + `three/addons/` and the vendored module evaluates.
+  const modelViewerExports = await page.evaluate(async () => {
     try {
-      const mod = await import('/vendor/stlviewer.js');
-      return typeof mod.mount;
+      const mod = await import('/vendor/modelviewer.js');
+      return { mount: typeof mod.mount, parse: typeof mod.parseModel, formats: mod.supportedFormats() };
     } catch (err) {
-      return 'error: ' + ((err && err.message) || String(err));
+      return { error: (err && err.message) || String(err) };
     }
   });
-  assert(stlViewerExport === 'function', `STL viewer module imports and exports mount() (got "${stlViewerExport}")`);
-  const modelOverlayPresent = await page.evaluate(() => !!document.getElementById('fb-modelview'));
-  assert(modelOverlayPresent, '#fb-modelview overlay present in the DOM');
+  assert(modelViewerExports.mount === 'function' && modelViewerExports.parse === 'function',
+    `3D viewer module imports and exports mount() + parseModel() (got ${JSON.stringify(modelViewerExports)})`);
+  // The advertised format list is what lib/filebrowser.js routes here (#47);
+  // a format in one and not the other means either a black canvas or a file that
+  // downloads when it should have opened.
+  assert(
+    JSON.stringify((modelViewerExports.formats || []).slice().sort())
+      === JSON.stringify(['3mf', 'glb', 'gltf', 'obj', 'ply', 'stl']),
+    `viewer advertises exactly stl/obj/ply/3mf/glb/gltf (got ${JSON.stringify(modelViewerExports.formats)})`,
+  );
+  const modelOverlayPresent = await page.evaluate(() => !!document.getElementById('fb-modelview')
+    && !!document.getElementById('fb-modelview-body')
+    && !!document.getElementById('fb-modelview-source'));
+  assert(modelOverlayPresent, '#fb-modelview overlay (body + Source fallback button) present in the DOM');
+
+  // The Source button hands the viewer's back-stack entry to the code viewer
+  // rather than closing and re-opening (#47). Asserted on the registry because
+  // the bug it fixes is invisible in the DOM until a stray popstate lands: as
+  // popOverlay + pushOverlay, the *depth* momentarily changed while a
+  // history.back() was in flight, and the late traversal closed the code viewer
+  // the instant it opened — which is how the ECAD Source button shipped in #123.
+  // replaceOverlay must therefore keep the depth constant, and a following
+  // pushOverlay of the same name must find it already registered. Seeded
+  // directly so no real history entry is created or consumed here.
+  const overlaySwap = await page.evaluate(() => {
+    const saved = backStack.slice();
+    backStack.length = 0;
+    backStack.push({ name: 'x-from', close: () => {} });
+    replaceOverlay('x-from', 'x-to', () => {});
+    const afterSwap = { depth: backStack.length, names: backStack.map((e) => e.name) };
+    pushOverlay('x-to', () => {}); // the open() that follows the swap
+    const afterReopen = backStack.length;
+    backStack.length = 0;
+    backStack.push(...saved);
+    return { afterSwap, afterReopen };
+  });
+  assert(
+    overlaySwap.afterSwap.depth === 1
+      && overlaySwap.afterSwap.names[0] === 'x-to'
+      && overlaySwap.afterReopen === 1,
+    `replaceOverlay() renames the top back-stack entry at constant depth (got ${JSON.stringify(overlaySwap)})`,
+  );
+
+  // --- Per-format geometry (#47) -------------------------------------------
+  // The failure that matters for a 3D viewer is a canvas that comes up blank:
+  // the module loaded, the overlay opened, and nothing is on screen. WebGL is
+  // unreliable headless, so instead of reading pixels we assert on what the
+  // viewer itself reports having parsed — parseModel() is exactly the seam
+  // mount() renders from, and it needs no GPU. Each fixture is the same unit
+  // cube, so every format must report a 1x1x1 bounding box and a real vertex
+  // count (36 where the loader hands back non-indexed triangles, 8 where it
+  // keeps the index).
+  const modelParse = await page.evaluate(async (files) => {
+    const mod = await import('/vendor/modelviewer.js');
+    const toBuffer = (b64) => Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)).buffer;
+    const out = {};
+    for (const [name, b64] of Object.entries(files)) {
+      try {
+        out[name] = { ok: true, info: (await mod.parseModel(toBuffer(b64), name)).info };
+      } catch (err) {
+        out[name] = { ok: false, message: (err && err.message) || String(err) };
+      }
+    }
+    // An adjacent-but-unsupported extension must be named, not silently retried
+    // as some other format. STEP is the realistic one: MCAD's lingua franca, and
+    // no three.js loader can touch it (it needs a geometry kernel).
+    try {
+      await mod.parseModel(toBuffer(files['cube.stl']), 'part.step');
+      out['part.step'] = { ok: true };
+    } catch (err) {
+      out['part.step'] = { ok: false, message: err.message };
+    }
+    return out;
+  }, Object.fromEntries(Object.entries(MODEL_FIXTURES).map(([k, v]) => [k, v.toString('base64')])));
+
+  const cubeBox = (info) => info && [info.size.x, info.size.y, info.size.z].every((n) => Math.abs(n - 1) < 1e-4);
+  for (const [name, expectVertices] of [
+    ['cube.stl', 36],        // STLLoader: non-indexed, one vertex per triangle corner
+    ['cube.obj', 36],        // OBJLoader: same
+    ['cube.ply', 8],         // PLYLoader keeps the face index, so vertices stay shared
+    ['cube-binary.ply', 8],  // …and the binary branch must agree with the ASCII one
+    ['cube.3mf', 8],
+    ['cube.glb', 8],
+    ['embedded.gltf', 8],
+  ]) {
+    const got = modelParse[name] || {};
+    assert(
+      got.ok && got.info.meshCount >= 1 && got.info.vertexCount === expectVertices && cubeBox(got.info),
+      `  ${name} parses to a 1x1x1 mesh with ${expectVertices} vertices (got ${JSON.stringify(got.ok ? got.info : got.message)})`,
+    );
+  }
+  assert(modelParse['cube.obj'] && /Materials \(\.mtl\)/.test((modelParse['cube.obj'].info || {}).note || ''),
+    '  cube.obj reports the unloaded-.mtl caveat (its geometry still renders)');
+
+  // The three refusals, each of which must say what is wrong rather than leave a
+  // black canvas — the whole point of routing these to `kind:'model'` at all.
+  const refusals = [
+    ['external.gltf', /references separate files \(cube\.bin\)/, 'names the external .bin and points at .glb'],
+    ['draco.glb', /Draco-compressed/, 'names Draco as the reason it cannot decode'],
+    ['part.step', /\.step isn't a 3D format/, 'names the unsupported extension'],
+  ];
+  for (const [name, pattern, what] of refusals) {
+    const got = modelParse[name] || {};
+    assert(got.ok === false && pattern.test(got.message || ''),
+      `  ${name} refused with a message that ${what} (got ${JSON.stringify(got.message)})`);
+  }
+
+  // Full mount(): the renderer, the canvas, and the dispose() that releases the
+  // WebGL context — the leak that silently wedges every later viewer once the
+  // browser's ~16-context cap is hit. Skipped rather than failed where headless
+  // has no GL at all, which is why the geometry assertions above avoid it.
+  const mountResult = await page.evaluate(async (b64) => {
+    const mod = await import('/vendor/modelviewer.js');
+    const host = document.createElement('div');
+    host.style.cssText = 'width:320px;height:400px';
+    document.body.appendChild(host);
+    try {
+      const handle = await mod.mount(host, Uint8Array.from(atob(b64), (c) => c.charCodeAt(0)).buffer, 'cube.glb');
+      const mounted = !!host.querySelector('canvas');
+      handle.dispose();
+      return { ok: true, mounted, cleared: !host.querySelector('canvas'), vertexCount: handle.info.vertexCount };
+    } catch (err) {
+      return { ok: false, message: (err && err.message) || String(err) };
+    } finally {
+      host.remove();
+    }
+  }, MODEL_FIXTURES['cube.glb'].toString('base64'));
+  if (!mountResult.ok && /WebGL|context/i.test(mountResult.message || '')) {
+    console.log(`  • skipped: mount() render path (no WebGL in this browser: ${mountResult.message})`);
+  } else {
+    assert(mountResult.ok && mountResult.mounted && mountResult.cleared && mountResult.vertexCount === 8,
+      `  mount() renders a .glb into a canvas and dispose() removes it (got ${JSON.stringify(mountResult)})`);
+  }
 
   // ECAD viewer module loads and the vendored KiCanvas bundle evaluates far
   // enough to register its custom elements. Importing the wrapper alone would
@@ -1937,6 +2065,306 @@ async function runUploadTests() {
   }
 }
 
+// ---- 3D model fixtures (#47) --------------------------------------------
+// One tiny hand-built model per format the viewer claims to support, plus the
+// two adjacent cases it must REFUSE legibly. Built here rather than committed as
+// binaries: a .glb or .3mf blob in the repo is unreviewable, whereas the JSON and
+// XML below say exactly what they are — and a generated fixture can't rot into a
+// stub that still "passes" while parsing to nothing.
+//
+// Every fixture is the same unit cube — 8 vertices, 12 triangles — so the
+// expected bounding box (1x1x1) and vertex counts are checkable by eye.
+
+// Vertices of the unit cube, then the 12 triangles that close it (vertex
+// indices, counter-clockwise seen from outside).
+const CUBE_VERTS = [
+  [0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0],
+  [0, 0, 1], [1, 0, 1], [1, 1, 1], [0, 1, 1],
+];
+const CUBE_TRIS = [
+  [0, 2, 1], [0, 3, 2], // z = 0
+  [4, 5, 6], [4, 6, 7], // z = 1
+  [0, 1, 5], [0, 5, 4], // y = 0
+  [1, 2, 6], [1, 6, 5], // x = 1
+  [2, 3, 7], [2, 7, 6], // y = 1
+  [3, 0, 4], [3, 4, 7], // x = 0
+];
+const CUBE_INDEX_COUNT = CUBE_TRIS.length * 3; // 36
+
+// ASCII STL. Zeroed facet normals on purpose — plenty of real exporters emit
+// them, and the viewer's flatShading is what makes that render correctly anyway.
+function buildAsciiStl() {
+  let out = 'solid cube\n';
+  for (const tri of CUBE_TRIS) {
+    out += '  facet normal 0 0 0\n    outer loop\n';
+    for (const i of tri) out += `      vertex ${CUBE_VERTS[i].join(' ')}\n`;
+    out += '    endloop\n  endfacet\n';
+  }
+  return Buffer.from(out + 'endsolid cube\n');
+}
+
+// Wavefront OBJ, carrying `mtllib` + `usemtl` deliberately: the viewer does not
+// fetch the .mtl, and the note it raises about that is asserted.
+function buildObj() {
+  let out = '# hearthbay e2e fixture: unit cube\nmtllib cube.mtl\no cube\n';
+  for (const v of CUBE_VERTS) out += `v ${v.join(' ')}\n`;
+  out += 'usemtl grey\n';
+  for (const tri of CUBE_TRIS) out += `f ${tri.map((i) => i + 1).join(' ')}\n`; // OBJ is 1-based
+  return Buffer.from(out);
+}
+
+function plyHeader(format) {
+  return 'ply\n'
+    + `format ${format} 1.0\n`
+    + 'comment hearthbay e2e fixture: unit cube\n'
+    + `element vertex ${CUBE_VERTS.length}\n`
+    + 'property float x\nproperty float y\nproperty float z\n'
+    + `element face ${CUBE_TRIS.length}\n`
+    + 'property list uchar int vertex_index\n'
+    + 'end_header\n';
+}
+
+function buildAsciiPly() {
+  let out = plyHeader('ascii');
+  for (const v of CUBE_VERTS) out += `${v.join(' ')}\n`;
+  for (const tri of CUBE_TRIS) out += `3 ${tri.join(' ')}\n`;
+  return Buffer.from(out);
+}
+
+// Binary little-endian PLY — a genuinely different branch of PLYLoader, and what
+// a 3D scanner actually emits. Vertices are 3 float32; each face is a uchar count
+// followed by 3 int32 indices.
+function buildBinaryPly() {
+  const header = Buffer.from(plyHeader('binary_little_endian'));
+  const verts = Buffer.alloc(CUBE_VERTS.length * 12);
+  CUBE_VERTS.forEach((v, i) => {
+    verts.writeFloatLE(v[0], i * 12);
+    verts.writeFloatLE(v[1], i * 12 + 4);
+    verts.writeFloatLE(v[2], i * 12 + 8);
+  });
+  const faces = Buffer.alloc(CUBE_TRIS.length * 13);
+  CUBE_TRIS.forEach((tri, i) => {
+    const off = i * 13;
+    faces.writeUInt8(3, off);
+    faces.writeInt32LE(tri[0], off + 1);
+    faces.writeInt32LE(tri[1], off + 5);
+    faces.writeInt32LE(tri[2], off + 9);
+  });
+  return Buffer.concat([header, verts, faces]);
+}
+
+// A .3mf is an OPC package, i.e. a zip, so building one needs a zip writer.
+// Store-only (no deflate): the payload is a few hundred bytes, and fflate's
+// unzipSync reads stored entries fine. Thirty lines here keeps the 3MF parts
+// below readable as XML instead of an opaque base64 literal.
+function crc32(buf) {
+  let crc = ~0;
+  for (let i = 0; i < buf.length; i++) {
+    crc ^= buf[i];
+    for (let bit = 0; bit < 8; bit++) crc = (crc >>> 1) ^ (0xedb88320 & -(crc & 1));
+  }
+  return (~crc) >>> 0;
+}
+
+function zipStore(entries) {
+  const locals = [];
+  const centrals = [];
+  let offset = 0;
+  for (const { name, data } of entries) {
+    const nameBuf = Buffer.from(name, 'utf8');
+    const crc = crc32(data);
+    const local = Buffer.alloc(30 + nameBuf.length);
+    local.writeUInt32LE(0x04034b50, 0);  // local file header signature
+    local.writeUInt16LE(20, 4);          // version needed
+    local.writeUInt16LE(0, 6);           // flags
+    local.writeUInt16LE(0, 8);           // method: store
+    local.writeUInt32LE(0, 10);          // mtime/mdate — zeroed, so builds are identical
+    local.writeUInt32LE(crc, 14);
+    local.writeUInt32LE(data.length, 18);
+    local.writeUInt32LE(data.length, 22);
+    local.writeUInt16LE(nameBuf.length, 26);
+    local.writeUInt16LE(0, 28);          // extra field length
+    nameBuf.copy(local, 30);
+    locals.push(local, data);
+
+    const central = Buffer.alloc(46 + nameBuf.length);
+    central.writeUInt32LE(0x02014b50, 0); // central directory signature
+    central.writeUInt16LE(20, 4);         // version made by
+    central.writeUInt16LE(20, 6);         // version needed
+    central.writeUInt32LE(crc, 16);
+    central.writeUInt32LE(data.length, 20);
+    central.writeUInt32LE(data.length, 24);
+    central.writeUInt16LE(nameBuf.length, 28);
+    central.writeUInt32LE(offset, 42);    // offset of this entry's local header
+    nameBuf.copy(central, 46);
+    centrals.push(central);
+
+    offset += local.length + data.length;
+  }
+  const centralBuf = Buffer.concat(centrals);
+  const end = Buffer.alloc(22);
+  end.writeUInt32LE(0x06054b50, 0);       // end of central directory
+  end.writeUInt16LE(entries.length, 8);
+  end.writeUInt16LE(entries.length, 10);
+  end.writeUInt32LE(centralBuf.length, 12);
+  end.writeUInt32LE(offset, 16);
+  return Buffer.concat([...locals, centralBuf, end]);
+}
+
+// 3MF: the three parts 3MFLoader looks for — the content types, the package
+// relationships (which is how it finds the model), and the model itself.
+function build3mf() {
+  const vertices = CUBE_VERTS.map((v) => `      <vertex x="${v[0]}" y="${v[1]}" z="${v[2]}"/>`).join('\n');
+  const triangles = CUBE_TRIS.map((t) => `      <triangle v1="${t[0]}" v2="${t[1]}" v3="${t[2]}"/>`).join('\n');
+  const model = '<?xml version="1.0" encoding="UTF-8"?>\n'
+    + '<model unit="millimeter" xml:lang="en-US" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02">\n'
+    + ' <resources>\n'
+    + '  <object id="1" type="model">\n'
+    + '   <mesh>\n'
+    + '    <vertices>\n' + vertices + '\n    </vertices>\n'
+    + '    <triangles>\n' + triangles + '\n    </triangles>\n'
+    + '   </mesh>\n'
+    + '  </object>\n'
+    + ' </resources>\n'
+    + ' <build><item objectid="1"/></build>\n'
+    + '</model>\n';
+  const contentTypes = '<?xml version="1.0" encoding="UTF-8"?>\n'
+    + '<Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types">\n'
+    + ' <Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/>\n'
+    + ' <Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/>\n'
+    + '</Types>\n';
+  const rels = '<?xml version="1.0" encoding="UTF-8"?>\n'
+    + '<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships">\n'
+    + ' <Relationship Id="rel0" Target="/3D/3dmodel.model"'
+    + ' Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/>\n'
+    + '</Relationships>\n';
+  return zipStore([
+    { name: '[Content_Types].xml', data: Buffer.from(contentTypes) },
+    { name: '_rels/.rels', data: Buffer.from(rels) },
+    { name: '3D/3dmodel.model', data: Buffer.from(model) },
+  ]);
+}
+
+// The cube as a glTF buffer: 8 VEC3 float positions (96 B) then 36 uint16 indices
+// (72 B). 168 B total, already 4-byte aligned.
+function gltfBuffer() {
+  const positions = Buffer.alloc(CUBE_VERTS.length * 12);
+  CUBE_VERTS.forEach((v, i) => {
+    positions.writeFloatLE(v[0], i * 12);
+    positions.writeFloatLE(v[1], i * 12 + 4);
+    positions.writeFloatLE(v[2], i * 12 + 8);
+  });
+  const indices = Buffer.alloc(CUBE_INDEX_COUNT * 2);
+  CUBE_TRIS.flat().forEach((idx, i) => indices.writeUInt16LE(idx, i * 2));
+  return {
+    buffer: Buffer.concat([positions, indices]),
+    positionsLength: positions.length,
+    indicesLength: indices.length,
+  };
+}
+
+// The shared glTF 2.0 document. `bufferUri` is what goes in buffers[0].uri:
+// undefined for a .glb (the payload is the GLB's own BIN chunk), a data: URI for
+// a self-contained .gltf, or a filename for the external-reference case the
+// viewer must refuse. Accessor min/max are required by spec for POSITION.
+function gltfJson(bufferUri, extra) {
+  const { buffer, positionsLength, indicesLength } = gltfBuffer();
+  const json = {
+    asset: { version: '2.0', generator: 'hearthbay-e2e' },
+    scene: 0,
+    scenes: [{ nodes: [0] }],
+    nodes: [{ mesh: 0, name: 'cube' }],
+    meshes: [{ name: 'cube', primitives: [{ attributes: { POSITION: 0 }, indices: 1 }] }],
+    accessors: [
+      { bufferView: 0, componentType: 5126, count: CUBE_VERTS.length, type: 'VEC3', min: [0, 0, 0], max: [1, 1, 1] },
+      { bufferView: 1, componentType: 5123, count: CUBE_INDEX_COUNT, type: 'SCALAR' },
+    ],
+    bufferViews: [
+      { buffer: 0, byteOffset: 0, byteLength: positionsLength, target: 34962 },
+      { buffer: 0, byteOffset: positionsLength, byteLength: indicesLength, target: 34963 },
+    ],
+    buffers: [{ byteLength: buffer.length }],
+  };
+  if (bufferUri) json.buffers[0].uri = bufferUri;
+  return { json: Object.assign(json, extra || {}), buffer };
+}
+
+// GLB container: 12-byte header, then the JSON chunk (space-padded to 4) and the
+// BIN chunk (zero-padded to 4). Self-containment is the whole reason .glb is the
+// glTF flavour the viewer supports.
+function buildGlb(extra) {
+  const { json, buffer } = gltfJson(undefined, extra);
+  let jsonBuf = Buffer.from(JSON.stringify(json), 'utf8');
+  if (jsonBuf.length % 4) jsonBuf = Buffer.concat([jsonBuf, Buffer.alloc(4 - (jsonBuf.length % 4), 0x20)]);
+  let binBuf = buffer;
+  if (binBuf.length % 4) binBuf = Buffer.concat([binBuf, Buffer.alloc(4 - (binBuf.length % 4), 0)]);
+
+  const header = Buffer.alloc(12);
+  header.write('glTF', 0, 'ascii');
+  header.writeUInt32LE(2, 4);
+  header.writeUInt32LE(12 + 8 + jsonBuf.length + 8 + binBuf.length, 8);
+  const jsonHeader = Buffer.alloc(8);
+  jsonHeader.writeUInt32LE(jsonBuf.length, 0);
+  jsonHeader.writeUInt32LE(0x4e4f534a, 4); // 'JSON'
+  const binHeader = Buffer.alloc(8);
+  binHeader.writeUInt32LE(binBuf.length, 0);
+  binHeader.writeUInt32LE(0x004e4942, 4);  // 'BIN\0'
+  return Buffer.concat([header, jsonHeader, jsonBuf, binHeader, binBuf]);
+}
+
+// .gltf with every byte inlined as a data: URI — the self-contained subset the
+// viewer does render.
+function buildEmbeddedGltf() {
+  const { buffer } = gltfBuffer();
+  const { json } = gltfJson('data:application/octet-stream;base64,' + buffer.toString('base64'));
+  return Buffer.from(JSON.stringify(json, null, 1) + '\n');
+}
+
+// .gltf pointing at a sibling .bin — the common case a one-file endpoint cannot
+// serve, which must be refused with a message naming the file it wanted.
+function buildExternalGltf() {
+  const { json } = gltfJson('cube.bin');
+  return Buffer.from(JSON.stringify(json, null, 1) + '\n');
+}
+
+// A .glb that *requires* Draco. The geometry is left uncompressed on purpose —
+// the point is the pre-flight refusal, which happens before any decoding, and
+// without it GLTFLoader dies on a null decoder with an unreadable TypeError.
+function buildDracoGlb() {
+  return buildGlb({
+    extensionsUsed: ['KHR_draco_mesh_compression'],
+    extensionsRequired: ['KHR_draco_mesh_compression'],
+  });
+}
+
+// Keyed by the filename the viewer sees, because the extension is what selects
+// the loader. Used twice: written into the file-browser fixture dir (classify +
+// /raw assertions) and handed to the in-browser parser (geometry assertions).
+const MODEL_FIXTURES = {
+  'cube.stl': buildAsciiStl(),
+  'cube.obj': buildObj(),
+  'cube.ply': buildAsciiPly(),
+  'cube-binary.ply': buildBinaryPly(),
+  'cube.3mf': build3mf(),
+  'cube.glb': buildGlb(),
+  'embedded.gltf': buildEmbeddedGltf(),
+  'external.gltf': buildExternalGltf(),
+  'draco.glb': buildDracoGlb(),
+};
+
+// Content-Type each fixture must be served as, per MODEL_MIME in lib/filebrowser.js.
+const MODEL_FIXTURE_MIME = {
+  'cube.stl': 'model/stl',
+  'cube.obj': 'model/obj',
+  'cube.ply': 'model/ply',
+  'cube-binary.ply': 'model/ply',
+  'cube.3mf': 'model/3mf',
+  'cube.glb': 'model/gltf-binary',
+  'embedded.gltf': 'model/gltf+json',
+  'external.gltf': 'model/gltf+json',
+  'draco.glb': 'model/gltf-binary',
+};
+
 // Verifies the file-browser endpoints against a throwaway tmux window rooted
 // at a fixture directory. The security cases (traversal, symlink escape, secret
 // deny-list) are the point of this suite — they assert the realpath jail and
@@ -1955,10 +2383,25 @@ async function runFileBrowserTests() {
       'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
       'base64',
     );
-    const STL_BYTES = Buffer.from('solid cube\nfacet normal 0 0 0\nendsolid cube\n');
+    const STL_BYTES = MODEL_FIXTURES['cube.stl'];
     fs.writeFileSync(path.join(fixtureDir, 'a.txt'), 'hello world');
     fs.writeFileSync(path.join(fixtureDir, 'img.png'), PNG_BYTES);
     fs.writeFileSync(path.join(fixtureDir, 'model.stl'), STL_BYTES);
+    // Every 3D format the viewer supports (#47), under the names the browser-side
+    // geometry assertions use, so classification and content type are checked
+    // against the same bytes that were proven to parse.
+    for (const [name, bytes] of Object.entries(MODEL_FIXTURES)) {
+      fs.writeFileSync(path.join(fixtureDir, name), bytes);
+    }
+    // The .obj's material library. Text, not model: the 3D viewer deliberately
+    // doesn't load it, so the <pre> viewer is the only place its contents show up.
+    fs.writeFileSync(path.join(fixtureDir, 'cube.mtl'), 'newmtl grey\nKd 0.6 0.64 0.7\n');
+    // Adjacent 3D formats with no loader. These must stay `other` — a download is
+    // honest, a viewer that opens them blank is not. STEP/IGES are B-rep and need
+    // a geometry kernel; AMF/DAE/FBX are simply not vendored.
+    for (const name of ['part.step', 'part.iges', 'part.amf', 'scene.fbx']) {
+      fs.writeFileSync(path.join(fixtureDir, name), 'not a supported 3D format\n');
+    }
     fs.writeFileSync(path.join(fixtureDir, 'icon.svg'), '<svg xmlns="http://www.w3.org/2000/svg"></svg>');
     fs.writeFileSync(path.join(fixtureDir, 'big.txt'), Buffer.alloc(2 * 1024 * 1024, 0x61)); // 2 MiB > 1 MiB inline cap
     // Verilog: human-readable text with an extension NOT in TEXT_EXT, so it
@@ -2034,6 +2477,19 @@ async function runFileBrowserTests() {
     assert(byName['a.txt'] && byName['a.txt'].kind === 'text', '  a.txt listed as text');
     assert(byName['img.png'] && byName['img.png'].kind === 'image', '  img.png listed as image');
     assert(byName['model.stl'] && byName['model.stl'].kind === 'model', '  model.stl listed as model');
+    // Every extension MODEL_MIME routes to the 3D viewer (#47) — including the two
+    // that will be refused *by the viewer* with an explanation, which is still a
+    // better outcome than a download for a file the phone can't open.
+    for (const name of Object.keys(MODEL_FIXTURES)) {
+      assert(byName[name] && byName[name].kind === 'model', `  ${name} listed as model`);
+    }
+    assert(byName['cube.mtl'] && byName['cube.mtl'].kind === 'text',
+      '  cube.mtl listed as text, NOT model (the viewer never loads it; the <pre> viewer does)');
+    // The boundary asserted from the other side: no loader means no `model` kind.
+    for (const name of ['part.step', 'part.iges', 'part.amf', 'scene.fbx']) {
+      assert(byName[name] && byName[name].kind === 'other',
+        `  ${name} listed as other, NOT model (no loader — a download beats a blank canvas)`);
+    }
     assert(byName['board.kicad_pcb'] && byName['board.kicad_pcb'].kind === 'ecad', '  board.kicad_pcb listed as ecad');
     assert(byName['board.kicad_sch'] && byName['board.kicad_sch'].kind === 'ecad', '  board.kicad_sch listed as ecad');
     assert(byName['board.kicad_pro'] && byName['board.kicad_pro'].kind === 'ecad', '  board.kicad_pro listed as ecad');
@@ -2101,6 +2557,45 @@ async function runFileBrowserTests() {
     assert((stlDl.headers.get('content-type') || '') === 'application/octet-stream', `  model.stl download served as octet-stream (got ${stlDl.headers.get('content-type')})`);
     assert(/attachment/.test(stlDl.headers.get('content-disposition') || ''), `  model.stl download forced to attachment (got ${stlDl.headers.get('content-disposition')})`);
     assert(Buffer.from(await stlDl.arrayBuffer()).equals(STL_BYTES), '  model.stl download bytes round-trip unchanged');
+
+    // --- Every other model format inline (#47) ---
+    // Same contract as STL, per extension: its own Content-Type from MODEL_MIME,
+    // inline (never an attachment), nosniff, and byte-identical. The binary
+    // containers (.glb, .3mf) are the ones worth pinning — a stream that mangles
+    // a byte turns into a parse error the user reads as "the file is broken".
+    for (const [name, bytes] of Object.entries(MODEL_FIXTURES)) {
+      if (name === 'cube.stl') continue; // covered above via model.stl
+      const res = await fetch(`${base}/raw?path=${encodeURIComponent(name)}`);
+      const type = res.headers.get('content-type') || '';
+      const back = res.ok ? Buffer.from(await res.arrayBuffer()) : Buffer.alloc(0);
+      assert(
+        res.status === 200
+          && type === MODEL_FIXTURE_MIME[name]
+          && !/attachment/.test(res.headers.get('content-disposition') || '')
+          && res.headers.get('x-content-type-options') === 'nosniff'
+          && back.equals(bytes),
+        `  ${name} served inline as ${MODEL_FIXTURE_MIME[name]} under nosniff, bytes unchanged`
+        + ` (status ${res.status}, type ${type}, ${back.length}/${bytes.length} B)`,
+      );
+    }
+
+    // The Download button works for the new formats too — the escape hatch when
+    // the viewer refuses (an external-reference .gltf, a Draco .glb) or renders
+    // something you'd rather open in a real MCAD app.
+    const glbDl = await fetch(`${base}/raw?path=cube.glb&download=1`);
+    assert(glbDl.status === 200 && /attachment/.test(glbDl.headers.get('content-disposition') || '')
+      && Buffer.from(await glbDl.arrayBuffer()).equals(MODEL_FIXTURES['cube.glb']),
+      '  cube.glb download forced to attachment, bytes unchanged');
+
+    // The Source button in the model overlay drops to the text/hex viewer, which
+    // fetches ?view=1. Must work for a model too: it is how an ASCII .obj/.ply/
+    // .gltf stays readable now that tapping one opens the 3D viewer instead of
+    // the <pre> viewer, and how a binary .glb can at least be inspected as hex.
+    const objView = await fetch(`${base}/raw?path=cube.obj&view=1`);
+    assert(objView.status === 200
+      && (objView.headers.get('content-type') || '') === 'application/octet-stream'
+      && Buffer.from(await objView.arrayBuffer()).equals(MODEL_FIXTURES['cube.obj']),
+      '  cube.obj view=1 (model overlay → Source) serves the bytes for the text viewer');
 
     // --- KiCad inline (the ECAD viewer fetches the text; byte-for-byte) ---
     // Served as text/plain under nosniff: these ARE text, and the combination
