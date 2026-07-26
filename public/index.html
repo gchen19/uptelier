@@ -43,7 +43,7 @@
       } catch (e) {}
     })();
   </script>
-  <link rel="stylesheet" href="style.css?v=16">
+  <link rel="stylesheet" href="style.css?v=17">
   <!-- Resolves the bare `three` / `three/addons/` specifiers used by the lazily
        imported 3D model viewer (public/vendor/modelviewer.js). Importmaps apply
        to dynamic import() too, so three.js itself loads only on the first model
@@ -78,28 +78,29 @@
     <div class="header">
       <h1>Hearthbay</h1>
       <div class="header-actions">
-        <button class="btn-header" onclick="openAppearanceDrawer()" title="Appearance" aria-label="Appearance">&#9681;</button>
-        <button class="btn-header" onclick="createSession()" title="New session">+</button>
-        <button class="btn-header" onclick="refresh()" title="Refresh">&#8635;</button>
+        <button class="icon-btn btn-header" onclick="openAppearanceDrawer()" title="Appearance" aria-label="Appearance">&#9681;</button>
+        <button class="icon-btn btn-header" onclick="createSession()" title="New session">+</button>
+        <button class="icon-btn btn-header" onclick="refresh()" title="Refresh">&#8635;</button>
       </div>
     </div>
     <div id="push-banner" class="push-banner" hidden>
       <span class="push-banner-text">Get notified when an agent needs you</span>
-      <button type="button" class="push-banner-enable" onclick="enablePush()">Enable</button>
-      <button type="button" class="push-banner-dismiss" onclick="dismissPushBanner()" aria-label="Dismiss">&times;</button>
+      <button type="button" class="btn-primary push-banner-enable" onclick="enablePush()">Enable</button>
+      <button type="button" class="btn-close push-banner-dismiss" onclick="dismissPushBanner()" aria-label="Dismiss">&times;</button>
     </div>
     <div id="window-list" class="window-list">
       <!-- Mirrors loadingState() — static markup can't call it (#57). -->
       <div class="loading-state" role="status"><span class="loading-spinner" aria-hidden="true"></span><span>Loading&hellip;</span></div>
     </div>
 
-    <!-- Appearance picker — theme + text size. Reuses the .settings-drawer
-         bottom-sheet shell. Body is populated by renderAppearance(). -->
-    <div id="appearance-drawer" class="settings-drawer" aria-hidden="true">
-      <div class="settings-content" role="dialog" aria-labelledby="appearance-title">
+    <!-- Appearance picker — theme + text size. Uses the shared .sheet /
+         .sheet-card bottom-sheet shell (#56), like every other overlay here;
+         .settings-* is the content styling. Body populated by renderAppearance(). -->
+    <div id="appearance-drawer" class="sheet settings-drawer" aria-hidden="true">
+      <div class="sheet-card sheet-card-scroll settings-content" role="dialog" aria-labelledby="appearance-title">
         <div class="settings-header">
           <h2 id="appearance-title">Appearance</h2>
-          <button type="button" class="settings-close-btn appearance-close" aria-label="Close appearance">&times;</button>
+          <button type="button" class="btn-close settings-close-btn appearance-close" aria-label="Close appearance">&times;</button>
         </div>
         <div class="settings-section">
           <h3>Theme</h3>
@@ -124,12 +125,12 @@
   <!-- Session View -->
   <div id="session-view" class="view">
     <div class="session-header">
-      <button class="btn-back" onclick="goBack()">&larr;</button>
+      <button class="icon-btn btn-back" onclick="goBack()">&larr;</button>
       <span id="session-title" class="session-title"></span>
       <div class="scroll-controls">
-        <button class="btn-scroll btn-grab" onclick="openGrab()" title="Grab / copy text" aria-label="Grab text">&#10697;</button>
-        <button class="btn-scroll btn-files" onclick="openFiles()" title="Browse files" aria-label="Browse files" data-icon="folder"></button>
-        <button class="btn-scroll btn-scrollmenu" id="scroll-menu-btn" title="Scroll controls" aria-label="Scroll controls" aria-haspopup="true" aria-expanded="false" onclick="toggleScrollMenu()">&#8942;</button>
+        <button class="icon-btn btn-scroll btn-grab" onclick="openGrab()" title="Grab / copy text" aria-label="Grab text">&#10697;</button>
+        <button class="icon-btn btn-scroll btn-files" onclick="openFiles()" title="Browse files" aria-label="Browse files" data-icon="folder"></button>
+        <button class="icon-btn btn-scroll btn-scrollmenu" id="scroll-menu-btn" title="Scroll controls" aria-label="Scroll controls" aria-haspopup="true" aria-expanded="false" onclick="toggleScrollMenu()">&#8942;</button>
         <!-- Scroll controls moved off the bar into this overflow. Swipe already
              scrolls coarsely; this keeps the precise hold-to-repeat + jump-to-live
              without crowding the header. -->
@@ -150,11 +151,11 @@
       </div>
       <div id="touch-overlay" class="touch-overlay"></div>
     </div>
-    <div id="settings-drawer" class="settings-drawer" aria-hidden="true">
-      <div class="settings-content" role="dialog" aria-labelledby="settings-title">
+    <div id="settings-drawer" class="sheet settings-drawer" aria-hidden="true">
+      <div class="sheet-card sheet-card-scroll settings-content" role="dialog" aria-labelledby="settings-title">
         <div class="settings-header">
           <h2 id="settings-title">Session settings</h2>
-          <button type="button" class="settings-close-btn" aria-label="Close settings">&times;</button>
+          <button type="button" class="btn-close settings-close-btn" aria-label="Close settings">&times;</button>
         </div>
         <p class="settings-hint">Hide or show keybar keys — saved <strong>per session</strong>, so each hub (claude / gemini / copilot) keeps its own layout. Long-press <span class="kbd">&times;</span> on the keybar to reopen this any time.</p>
         <div class="settings-body"><!-- populated by openSettingsDrawer() --></div>
@@ -174,9 +175,9 @@
     <div id="grab-overlay" class="fb-overlay" hidden>
       <div class="fb-overlay-bar">
         <span class="fb-overlay-name">Tap a line, drag handles · &infin; = all</span>
-        <button type="button" class="fb-overlay-btn" id="grab-loadall" title="Load full history" aria-label="Load full history">&infin;</button>
-        <button type="button" class="fb-overlay-btn" id="grab-copy" title="Copy (selection, or all)" aria-label="Copy selection or all">&#10697;</button>
-        <button type="button" class="fb-overlay-btn" id="grab-close" title="Close" aria-label="Close">&times;</button>
+        <button type="button" class="icon-btn fb-overlay-btn" id="grab-loadall" title="Load full history" aria-label="Load full history">&infin;</button>
+        <button type="button" class="icon-btn fb-overlay-btn" id="grab-copy" title="Copy (selection, or all)" aria-label="Copy selection or all">&#10697;</button>
+        <button type="button" class="icon-btn fb-overlay-btn" id="grab-close" title="Close" aria-label="Close">&times;</button>
       </div>
       <!-- Custom selection surface (NOT a textarea / native selection). iOS runs
            a data-detector scan when its native selection edit menu opens, which
@@ -192,7 +193,7 @@
         </div>
       </div>
       <div class="grab-footer">
-        <button type="button" class="grab-send-btn" id="grab-send">Send to session &rarr;</button>
+        <button type="button" class="btn-primary grab-send-btn" id="grab-send">Send to session &rarr;</button>
       </div>
     </div>
 
@@ -240,7 +241,7 @@
        to the window's pane_current_path subtree. See file-browser.md. -->
   <div id="files-view" class="view">
     <div class="files-header">
-      <button class="btn-back" onclick="goBackInFiles()" aria-label="Back">&larr;</button>
+      <button class="icon-btn btn-back" onclick="goBackInFiles()" aria-label="Back">&larr;</button>
       <select id="files-rootswitch" class="files-rootswitch" aria-label="Root directory" onchange="onRootChange(this.value)" hidden></select>
       <div id="files-breadcrumb" class="files-breadcrumb"></div>
     </div>
@@ -252,9 +253,9 @@
     <div id="fb-lightbox" class="fb-overlay" hidden>
       <div class="fb-overlay-bar">
         <span id="fb-lightbox-name" class="fb-overlay-name"></span>
-        <button type="button" class="fb-overlay-btn" id="fb-lightbox-path" title="Path options" aria-label="Path options">&#9112;</button>
-        <button type="button" class="fb-overlay-btn" id="fb-lightbox-download" title="Download" aria-label="Download" data-icon="download"></button>
-        <button type="button" class="fb-overlay-btn" onclick="closeLightbox()" title="Close" aria-label="Close">&times;</button>
+        <button type="button" class="icon-btn fb-overlay-btn" id="fb-lightbox-path" title="Path options" aria-label="Path options">&#9112;</button>
+        <button type="button" class="icon-btn fb-overlay-btn" id="fb-lightbox-download" title="Download" aria-label="Download" data-icon="download"></button>
+        <button type="button" class="icon-btn fb-overlay-btn" onclick="closeLightbox()" title="Close" aria-label="Close">&times;</button>
       </div>
       <div class="fb-lightbox-body"><img id="fb-lightbox-img" alt=""></div>
     </div>
@@ -268,10 +269,10 @@
     <div id="fb-modelview" class="fb-overlay" hidden>
       <div class="fb-overlay-bar">
         <span id="fb-modelview-name" class="fb-overlay-name"></span>
-        <button type="button" class="fb-overlay-btn fb-overlay-btn-wide" id="fb-modelview-source" title="View source" aria-label="View source">Source</button>
-        <button type="button" class="fb-overlay-btn" id="fb-modelview-path" title="Path options" aria-label="Path options">&#9112;</button>
-        <button type="button" class="fb-overlay-btn" id="fb-modelview-download" title="Download" aria-label="Download" data-icon="download"></button>
-        <button type="button" class="fb-overlay-btn" onclick="closeModelView()" title="Close" aria-label="Close">&times;</button>
+        <button type="button" class="icon-btn fb-overlay-btn fb-overlay-btn-wide" id="fb-modelview-source" title="View source" aria-label="View source">Source</button>
+        <button type="button" class="icon-btn fb-overlay-btn" id="fb-modelview-path" title="Path options" aria-label="Path options">&#9112;</button>
+        <button type="button" class="icon-btn fb-overlay-btn" id="fb-modelview-download" title="Download" aria-label="Download" data-icon="download"></button>
+        <button type="button" class="icon-btn fb-overlay-btn" onclick="closeModelView()" title="Close" aria-label="Close">&times;</button>
       </div>
       <div id="fb-modelview-body" class="fb-model-body"></div>
     </div>
@@ -284,10 +285,10 @@
     <div id="fb-ecadview" class="fb-overlay" hidden>
       <div class="fb-overlay-bar">
         <span id="fb-ecadview-name" class="fb-overlay-name"></span>
-        <button type="button" class="fb-overlay-btn fb-overlay-btn-wide" id="fb-ecadview-source" title="View source" aria-label="View source">Source</button>
-        <button type="button" class="fb-overlay-btn" id="fb-ecadview-path" title="Path options" aria-label="Path options">&#9112;</button>
-        <button type="button" class="fb-overlay-btn" id="fb-ecadview-download" title="Download" aria-label="Download" data-icon="download"></button>
-        <button type="button" class="fb-overlay-btn" onclick="closeEcadView()" title="Close" aria-label="Close">&times;</button>
+        <button type="button" class="icon-btn fb-overlay-btn fb-overlay-btn-wide" id="fb-ecadview-source" title="View source" aria-label="View source">Source</button>
+        <button type="button" class="icon-btn fb-overlay-btn" id="fb-ecadview-path" title="Path options" aria-label="Path options">&#9112;</button>
+        <button type="button" class="icon-btn fb-overlay-btn" id="fb-ecadview-download" title="Download" aria-label="Download" data-icon="download"></button>
+        <button type="button" class="icon-btn fb-overlay-btn" onclick="closeEcadView()" title="Close" aria-label="Close">&times;</button>
       </div>
       <div id="fb-ecadview-body" class="fb-ecad-body"></div>
     </div>
@@ -300,9 +301,9 @@
           <button type="button" class="fb-seg-btn" id="fb-codeview-text" title="Text view">Text</button>
           <button type="button" class="fb-seg-btn" id="fb-codeview-hex" title="Hex view">Hex</button>
         </span>
-        <button type="button" class="fb-overlay-btn" id="fb-codeview-copy" title="Path options" aria-label="Path options">&#9112;</button>
-        <button type="button" class="fb-overlay-btn" id="fb-codeview-download" title="Download" aria-label="Download" data-icon="download"></button>
-        <button type="button" class="fb-overlay-btn" onclick="closeCodeView()" title="Close" aria-label="Close">&times;</button>
+        <button type="button" class="icon-btn fb-overlay-btn" id="fb-codeview-copy" title="Path options" aria-label="Path options">&#9112;</button>
+        <button type="button" class="icon-btn fb-overlay-btn" id="fb-codeview-download" title="Download" aria-label="Download" data-icon="download"></button>
+        <button type="button" class="icon-btn fb-overlay-btn" onclick="closeCodeView()" title="Close" aria-label="Close">&times;</button>
       </div>
       <pre id="fb-codeview-pre" class="fb-codeview-pre"></pre>
     </div>
@@ -313,9 +314,9 @@
     <div id="fb-pdfview" class="fb-overlay" hidden>
       <div class="fb-overlay-bar">
         <span id="fb-pdfview-name" class="fb-overlay-name"></span>
-        <button type="button" class="fb-overlay-btn" id="fb-pdfview-path" title="Path options" aria-label="Path options">&#9112;</button>
-        <button type="button" class="fb-overlay-btn" id="fb-pdfview-download" title="Download" aria-label="Download" data-icon="download"></button>
-        <button type="button" class="fb-overlay-btn" onclick="closePdfView()" title="Close" aria-label="Close">&times;</button>
+        <button type="button" class="icon-btn fb-overlay-btn" id="fb-pdfview-path" title="Path options" aria-label="Path options">&#9112;</button>
+        <button type="button" class="icon-btn fb-overlay-btn" id="fb-pdfview-download" title="Download" aria-label="Download" data-icon="download"></button>
+        <button type="button" class="icon-btn fb-overlay-btn" onclick="closePdfView()" title="Close" aria-label="Close">&times;</button>
       </div>
       <iframe id="fb-pdfview-frame" class="fb-pdf-body" title="PDF preview"></iframe>
     </div>
@@ -324,11 +325,11 @@
   <!-- New-session modal. Lives at body root, not inside a view, so it works
        from list-view (where the + button lives). Replaces window.prompt()+
        confirm() which Brave on iOS blocks by default. -->
-  <div id="new-session-modal" class="new-session-modal" aria-hidden="true">
-    <div class="new-session-content" role="dialog" aria-labelledby="new-session-title">
+  <div id="new-session-modal" class="sheet new-session-modal" aria-hidden="true">
+    <div class="sheet-card new-session-content" role="dialog" aria-labelledby="new-session-title">
       <div class="new-session-header">
         <h2 id="new-session-title">New session</h2>
-        <button type="button" class="new-session-close-btn" aria-label="Cancel">&times;</button>
+        <button type="button" class="btn-close new-session-close-btn" aria-label="Cancel">&times;</button>
       </div>
       <input id="new-session-name-input" type="text" placeholder="Window name (optional)" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
       <!-- Tool picker. Populated from the server tool registry (/api/hostname
@@ -336,7 +337,7 @@
            never lands. -->
       <div class="new-session-actions new-session-tools" id="new-session-tools">
         <button type="button" class="new-session-btn" data-tool="shell">Shell</button>
-        <button type="button" class="new-session-btn new-session-btn-primary" data-tool="claude">Claude</button>
+        <button type="button" class="new-session-btn btn-primary new-session-btn-primary" data-tool="claude">Claude</button>
       </div>
     </div>
   </div>
@@ -344,8 +345,8 @@
   <!-- Generic confirm modal. Drives confirmDialog(message, confirmLabel) — a
        Promise-returning replacement for window.confirm(), which Brave on iOS
        blocks. Used for "Kill window?" and "Delete macro?". -->
-  <div id="confirm-modal" class="new-session-modal" aria-hidden="true">
-    <div class="new-session-content" role="alertdialog" aria-labelledby="confirm-modal-message">
+  <div id="confirm-modal" class="sheet new-session-modal" aria-hidden="true">
+    <div class="sheet-card new-session-content" role="alertdialog" aria-labelledby="confirm-modal-message">
       <p id="confirm-modal-message" class="confirm-modal-message"></p>
       <div class="new-session-actions">
         <button type="button" class="new-session-btn" data-confirm="no">Cancel</button>
@@ -357,16 +358,16 @@
   <!-- Generic input modal. Drives inputDialog({title, placeholder, maxLength})
        — a Promise-returning replacement for window.prompt(), which Brave on iOS
        blocks. Used for adding custom macros (label, then text). -->
-  <div id="input-modal" class="new-session-modal" aria-hidden="true">
-    <div class="new-session-content" role="dialog" aria-labelledby="input-modal-title">
+  <div id="input-modal" class="sheet new-session-modal" aria-hidden="true">
+    <div class="sheet-card new-session-content" role="dialog" aria-labelledby="input-modal-title">
       <div class="new-session-header">
         <h2 id="input-modal-title"></h2>
-        <button type="button" class="new-session-close-btn" data-input="cancel" aria-label="Cancel">&times;</button>
+        <button type="button" class="btn-close new-session-close-btn" data-input="cancel" aria-label="Cancel">&times;</button>
       </div>
       <input id="input-modal-input" type="text" autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false">
       <div class="new-session-actions">
         <button type="button" class="new-session-btn" data-input="cancel">Cancel</button>
-        <button type="button" class="new-session-btn new-session-btn-primary" data-input="ok">OK</button>
+        <button type="button" class="new-session-btn btn-primary new-session-btn-primary" data-input="ok">OK</button>
       </div>
     </div>
   </div>
@@ -376,15 +377,15 @@
        absolute path and either sends it straight into the terminal (tmux send-keys,
        no paste needed) or copies it to the clipboard. The path is set via
        textContent — filenames are agent-controlled. -->
-  <div id="path-actions-modal" class="new-session-modal" aria-hidden="true">
-    <div class="new-session-content" role="dialog" aria-labelledby="path-actions-title">
+  <div id="path-actions-modal" class="sheet new-session-modal" aria-hidden="true">
+    <div class="sheet-card new-session-content" role="dialog" aria-labelledby="path-actions-title">
       <div class="new-session-header">
         <h2 id="path-actions-title">File path</h2>
-        <button type="button" class="new-session-close-btn" data-path-act="cancel" aria-label="Cancel">&times;</button>
+        <button type="button" class="btn-close new-session-close-btn" data-path-act="cancel" aria-label="Cancel">&times;</button>
       </div>
       <div id="path-actions-path" class="path-actions-path"></div>
       <div class="new-session-actions">
-        <button type="button" class="new-session-btn new-session-btn-primary" data-path-act="send">Send to terminal</button>
+        <button type="button" class="new-session-btn btn-primary new-session-btn-primary" data-path-act="send">Send to terminal</button>
         <button type="button" class="new-session-btn" data-path-act="copy">Copy path</button>
       </div>
     </div>
@@ -394,11 +395,11 @@
        overlay: lists every window (GET /api/windows) so the user can paste the
        grabbed prompt into another pane via POST /api/paste, optionally pressing
        Enter to submit. Window names are agent-controlled → set via textContent. -->
-  <div id="grab-send-modal" class="new-session-modal" aria-hidden="true">
-    <div class="new-session-content" role="dialog" aria-labelledby="grab-send-title">
+  <div id="grab-send-modal" class="sheet new-session-modal" aria-hidden="true">
+    <div class="sheet-card new-session-content" role="dialog" aria-labelledby="grab-send-title">
       <div class="new-session-header">
         <h2 id="grab-send-title">Send to session</h2>
-        <button type="button" class="new-session-close-btn" data-grab-send="cancel" aria-label="Cancel">&times;</button>
+        <button type="button" class="btn-close new-session-close-btn" data-grab-send="cancel" aria-label="Cancel">&times;</button>
       </div>
       <!-- Don't be tempted to drop this as "superfluous": the destination is a
            DIFFERENT window than the one you're viewing, and the paste uses
@@ -1501,7 +1502,7 @@
       list.forEach((t, i) => {
         const btn = document.createElement('button');
         btn.type = 'button';
-        btn.className = 'new-session-btn' + (i === 0 ? ' new-session-btn-primary' : '');
+        btn.className = 'new-session-btn' + (i === 0 ? ' btn-primary new-session-btn-primary' : '');
         btn.dataset.tool = t.id;
         btn.textContent = t.label || t.id;
         container.appendChild(btn);
@@ -4302,7 +4303,7 @@
         // doesn't stack on the keybar HUD (top-left). Taps still snapshot.
         el.style.cssText = [
           'position:fixed', 'left:0', 'bottom:calc(72px + env(safe-area-inset-bottom))',
-          'z-index:99999', 'font:10px/1.35 ui-monospace,Menlo,monospace',
+          'z-index:var(--z-debug)', 'font:10px/1.35 ui-monospace,Menlo,monospace',
           'white-space:pre', 'text-align:left', 'color:#6cf',
           'background:rgba(0,0,0,.82)', 'padding:4px 6px', 'pointer-events:auto',
           'width:max-content', 'max-width:80vw', 'border-top-right-radius:6px',
@@ -5283,7 +5284,7 @@
           el = document.createElement('div');
           el.id = 'kb-hud';
           el.style.cssText = [
-            'position:fixed', 'top:0', 'left:0', 'z-index:99999',
+            'position:fixed', 'top:0', 'left:0', 'z-index:var(--z-debug)',
             'font:10px/1.35 ui-monospace,Menlo,monospace', 'white-space:pre',
             'color:#0f0', 'background:rgba(0,0,0,.82)', 'padding:4px 6px',
             // pointer-events:auto so a tap on the HUD copies state (Fixture 3).

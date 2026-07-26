@@ -16,10 +16,37 @@
    the theme-picker swatches preview themselves live, with zero duplicated colors.
 
    Contrast (#55): every palette value used as TEXT is picked to clear WCAG AA
-   (4.5:1) against both --bg and --surface of its own theme. --accent-yolo is the
-   exception: it stays vivid because it is also a fill (danger key / confirm
-   button), so the readable-as-text variant lives in --accent-yolo-text, which is
-   what the three text usages (.badge-yolo, .key-danger, .toast-error) reference.
+   (4.5:1) against both --bg and --surface of its own theme.
+
+   The accents are also fills (a pressed key, the locked modifier, the danger
+   confirm button), and the colour that reads as text on a surface is rarely the
+   colour that reads well when it IS the surface. So each accent now ships a
+   paired text variant, --accent-<name>-text: a fill keeps the vivid base, text
+   takes the variant (#55 introduced the yolo pair; #56 completes the set). A
+   variant is defined even where it equals its base, so a rule never has to know
+   which themes needed correcting.
+
+   The variants are calibrated against the hardest background each accent is
+   actually used as text on — not --surface, but the 20%-accent tint the badges
+   sit on (color-mix(accent 20%, transparent) over --surface), which is far
+   closer in luminance to the accent than the plain surface is. That tint is
+   exactly why the badges and the armed sticky-modifier key were the two contrast
+   items #55 could not fix by re-picking bases, and they are what reference the
+   variants today. Accent-as-text on a plain surface (the breadcrumb, the
+   selected-swatch check) already clears AA on its base and is deliberately left
+   on it rather than repainted for no accessibility gain — if such a usage ever
+   moves onto a tint, it takes the variant. Measured before → after on the badge
+   tint:
+       midnight  hub 4.11→4.53   gemini 2.97→4.50   (copilot 4.85, kept)
+       amoled    all ≥5.33, every variant equals its base
+       monokai   gemini 3.35→4.51                   (hub 4.99 / cop 5.18 kept)
+       nord      hub 3.50→4.52   gemini 2.72→4.50   copilot 3.43→4.50
+       solarized hub 3.57→4.52   gemini 3.61→4.75   copilot 3.61→4.55
+       paper     hub 3.89→4.53   gemini 4.22→4.75   copilot 3.78→4.53
+   The same gemini variant also fixes the armed sticky-modifier key, whose
+   violet-on-violet-tint label measured 2.89–4.01 (#55 deferred it to here
+   precisely because lightening the *base* would have made the filled locked
+   key worse — with a separate text token that trade-off disappears).
 
    Derived tints (badges, glassy bars, bell pulse) use color-mix() off the base
    colors so they re-skin automatically. color-mix is supported on iOS 16.4+,
@@ -35,10 +62,13 @@
   --text: #e0e0e0;
   --text-dim: #9a9a9a;
   --accent-hub: #4a9eff;
+  --accent-hub-text: #5aa7ff;
   --accent-yolo: #ff6b35;
   --accent-yolo-text: #ff7a4d;
   --accent-gemini: #8b5cf6;
+  --accent-gemini-text: #a987f8;
   --accent-copilot: #22c55e;
+  --accent-copilot-text: #22c55e;
   --bell: #ff3b3b;
   /* Swipe-action buttons (kill / mute). */
   --danger: #e03030;
@@ -55,10 +85,13 @@
   --text: #e6e6e6;
   --text-dim: #8a8a8a;
   --accent-hub: #4a9eff;
+  --accent-hub-text: #4a9eff;
   --accent-yolo: #ff6b35;
   --accent-yolo-text: #ff6b35;
   --accent-gemini: #a78bfa;
+  --accent-gemini-text: #a78bfa;
   --accent-copilot: #22c55e;
+  --accent-copilot-text: #22c55e;
   --bell: #ff3b3b;
   --danger: #e03030;
   --danger-active: #b32424;
@@ -74,10 +107,13 @@
   --text: #f8f8f2;
   --text-dim: #a19d8a;
   --accent-hub: #66d9ef;
+  --accent-hub-text: #66d9ef;
   --accent-yolo: #fd971f;
   --accent-yolo-text: #fdaa42;
   --accent-gemini: #ae81ff;
+  --accent-gemini-text: #c3a2ff;
   --accent-copilot: #a6e22e;
+  --accent-copilot-text: #a6e22e;
   --bell: #f92672;
   --danger: #f92672;
   --danger-active: #c71060;
@@ -93,10 +129,13 @@
   --text: #eceff4;
   --text-dim: #aab2c0;
   --accent-hub: #88c0d0;
+  --accent-hub-text: #b1d6e0;
   --accent-yolo: #d08770;
   --accent-yolo-text: #e7bfb2;
   --accent-gemini: #b48ead;
+  --accent-gemini-text: #d5c0d1;
   --accent-copilot: #a3be8c;
+  --accent-copilot-text: #c3d5b4;
   --bell: #bf616a;
   --danger: #bf616a;
   --danger-active: #a5505a;
@@ -116,10 +155,13 @@
   --text: #51686f;
   --text-dim: #5f6b6b;
   --accent-hub: #1d6ba2;
+  --accent-hub-text: #195b8a;
   --accent-yolo: #cb4b16;
   --accent-yolo-text: #993811;
   --accent-gemini: #5c60a7;
+  --accent-gemini-text: #4c4f8c;
   --accent-copilot: #5e6d00;
+  --accent-copilot-text: #505d00;
   --bell: #dc322f;
   --danger: #dc322f;
   --danger-active: #b51f1c;
@@ -135,10 +177,13 @@
   --text: #1f2024;
   --text-dim: #6b6f76;
   --accent-hub: #2563eb;
+  --accent-hub-text: #1556e5;
   --accent-yolo: #ea580c;
   --accent-yolo-text: #ad400a;
   --accent-gemini: #7c3aed;
+  --accent-gemini-text: #722bec;
   --accent-copilot: #11813a;
+  --accent-copilot-text: #0f7334;
   --bell: #dc2626;
   --danger: #dc2626;
   --danger-active: #b91c1c;
@@ -173,6 +218,114 @@
      exactly where it matters most (#55). 44 everywhere; vertical space is
      reclaimed from chrome padding instead. */
   --btn-tap: 44px;
+
+  /* -------------------------------------------------------------------------
+     Design tokens (#56). Every size, radius, elevation and stacking level used
+     to be a literal at its point of use, so near-duplicates drifted apart
+     (0.9 / 0.9375 / 0.95rem for the same kind of label; four shadow alphas for
+     three elevations) and nothing distinguished an intentional value from a
+     typo. Each ladder below is the COMPLETE set of values this UI uses for that
+     dimension — a value that is not on its ladder is a deliberate one-off and
+     stays a literal with a comment saying why.
+     ------------------------------------------------------------------------- */
+
+  /* Type scale. Every font-size here is a rem, so --ui-scale (accessible text
+     resizing, #55) moves the whole scale together; the px note is at scale 1. */
+  --fs-2xs: 0.6875rem;  /* 11 — badge + section caps, hex dump */
+  --fs-xs: 0.75rem;     /* 12 — meta text, code, sub-labels */
+  --fs-sm: 0.8125rem;   /* 13 — dense secondary text (toasts, file meta) */
+  --fs-md: 0.875rem;    /* 14 — secondary controls, breadcrumbs */
+  --fs-base: 0.9375rem; /* 15 — body copy and primary controls */
+  --fs-lg: 1rem;        /* 16 — list titles; also the iOS no-zoom input floor */
+  --fs-xl: 1.0625rem;   /* 17 — sheet titles */
+  --fs-2xl: 1.125rem;   /* 18 — view titles, header buttons */
+  /* Glyph rungs. These size an icon (inline SVG in a 1em box, #57) or a bare
+     × / + label, not prose — which is why they are a separate ladder from the
+     text scale rather than four more rungs on the end of it. */
+  --glyph-sm: 1.25rem;  /* 20 */
+  --glyph-md: 1.375rem; /* 22 */
+  --glyph-lg: 1.75rem;  /* 28 */
+  --glyph-xl: 2.5rem;   /* 40 — the rotate-prompt illustration */
+
+  /* Spacing rhythm, in 2px steps. Used for padding / margin / gap / edge
+     offsets. The measured size of a specific object (an 80px swipe button, a
+     48px FAB, a 12px status dot) is not spacing and stays a literal. */
+  --space-2: 2px;
+  --space-4: 4px;
+  --space-6: 6px;
+  --space-8: 8px;
+  --space-10: 10px;
+  --space-12: 12px;
+  --space-14: 14px;
+  --space-16: 16px;
+  --space-18: 18px;
+  --space-20: 20px;
+  --space-24: 24px;
+
+  /* Corner radii, by the size of the thing being rounded. */
+  --radius-xs: 3px;   /* a selected capture line */
+  --radius-sm: 4px;   /* badge, inline kbd */
+  --radius-md: 6px;   /* buttons, keys, segmented control */
+  --radius-lg: 8px;   /* cards, inputs, rows, toasts */
+  --radius-xl: 10px;  /* popover, theme swatch */
+  --radius-2xl: 14px; /* bottom-sheet top corners */
+
+  /* Elevation, named by role rather than depth: the sheet's shadow is cast
+     upward and the dragged key's is deliberately tighter and darker, so a
+     small/medium/large scale would imply an ordering that does not exist.
+     The two scrims live here too — each was the same literal in two places. */
+  --shadow-fab: 0 4px 12px rgba(0, 0, 0, 0.4);
+  --shadow-pop: 0 6px 20px rgba(0, 0, 0, 0.5);   /* popover + toast */
+  --shadow-drag: 0 6px 16px rgba(0, 0, 0, 0.6);  /* lifted macro key */
+  --shadow-sheet: 0 -6px 24px rgba(0, 0, 0, 0.6);
+  --scrim: rgba(0, 0, 0, 0.6);         /* behind a bottom sheet */
+  --scrim-viewer: rgba(0, 0, 0, 0.92); /* behind a full-screen file viewer */
+
+  /* Stacking order, low → high. This ladder was nine undocumented magic
+     numbers; the rungs and what may sit on each are now the map:
+       0   swipe-action buttons, parked *behind* the card that slides over them
+       1   the list card itself
+       3   grab selection drag handles, above the capture lines
+       5   the touch-gesture overlay, above the terminal it reads gestures for
+       6   the terminal connect spinner, above that overlay
+       10  a full-screen view (session) — and, in the keybar's own stacking
+           context, a macro key lifted by a drag (--z-lift; the keybar is
+           position:fixed + z-index, so the two 10s never meet)
+       15  the sticky session header, inside the session view
+       20  the keybar and the files view — both above a session
+       25  the scroll popover, anchored under the header button
+       30  file-viewer overlays (lightbox / code / model / pdf), above files
+       100 bottom-sheet scrims — above all app chrome
+       200 toasts, above every sheet so a copy/error is never covered
+       1000 the portrait-lock prompt, which must cover the whole app
+       99999 debug HUDs (also set inline in index.html), always last */
+  --z-swipe: 0;
+  --z-card: 1;
+  --z-grab-handle: 3;
+  --z-touch-overlay: 5;
+  --z-term-loading: 6;
+  --z-view: 10;
+  --z-lift: 10;
+  --z-session-header: 15;
+  --z-bar: 20;
+  --z-popover: 25;
+  --z-viewer: 30;
+  --z-sheet: 100;
+  --z-toast: 200;
+  --z-rotate: 1000;
+  --z-debug: 99999;
+
+  /* Text/glyph colour on a filled control, replacing the hardcoded white/#fff
+     and var(--bg) that were used interchangeably for the same job (#56).
+       --on-accent  every accent fill (hub / gemini / copilot / yolo). These
+                    accents are mid-tones, so the page background is the
+                    high-contrast pair in dark AND light themes: white on them
+                    measured 1.55–2.84:1 in the four dark themes, --bg 4.03–9.58.
+       --on-danger  the swipe Kill button's red is dark enough in every theme
+                    that white wins there instead (white 3.79–4.63 vs --bg
+                    3.05–4.63), so it keeps white — as a token, not a literal. */
+  --on-accent: var(--bg);
+  --on-danger: #fff;
 }
 
 /* Accessible text scaling: the root font-size is the anchor for every rem in
@@ -194,35 +347,34 @@ html, body {
   width: 100%;
 }
 
-/* List View */
+/* ---------------------------------------------------------------------------
+   Shared component shells (#56).
 
-.header {
-  display: flex;
-  align-items: center;
-  justify-content: space-between;
-  padding: 12px 16px;
-  padding-top: calc(12px + env(safe-area-inset-top));
-  background: var(--surface);
-  border-bottom: 1px solid var(--border);
-}
+   Four recipes here used to be written out once per place they appeared — the
+   bordered icon button four times (header / back / scroll / viewer bar), the
+   close "×" three times, and the bottom-sheet scrim + card twice, byte for byte.
+   They are single classes now, and the per-place classes *compose with* them: the
+   markup carries `class="icon-btn btn-header"` and .btn-header keeps only what
+   makes it a header button (its size). Composing rather than renaming keeps every
+   existing selector working — index.html hooks off .keybar-close /
+   .settings-close-btn / .new-session-btn, scripts/e2e.js off .btn-back and
+   .btn-header, scripts/visual.js off .settings-drawer / .new-session-modal — so
+   the shared shells land without weakening a single test assertion.
 
-.header h1 {
-  font-size: 1.125rem;
-  font-weight: 600;
-}
+   These sit at the top of the sheet because their consumers only override sizes,
+   which makes "primitive first, consumer last" the right cascade order.
+   .btn-primary is the exception and is declared next to the modal buttons; see
+   the note there.
+   --------------------------------------------------------------------------- */
 
-.header-actions {
-  display: flex;
-  gap: 8px;
-}
-
-.btn-header {
+/* Bordered, centred icon button. The default size is the 18px glyph the list
+   header and the file-viewer bar use; .btn-back / .btn-scroll re-size from it. */
+.icon-btn {
   background: none;
   border: 1px solid var(--border);
   color: var(--text);
-  padding: 8px 14px;
-  border-radius: 6px;
-  font-size: 1.125rem;
+  border-radius: var(--radius-md);
+  font-size: var(--fs-2xl);
   cursor: pointer;
   min-height: var(--btn-tap);
   min-width: var(--btn-tap);
@@ -230,13 +382,85 @@ html, body {
   align-items: center;
   justify-content: center;
 }
+.icon-btn:active { background: var(--border); }
 
-.btn-header:active {
-  background: var(--border);
+/* Borderless close "×" for a sheet header or a banner. */
+.btn-close {
+  background: none;
+  border: none;
+  color: var(--text-dim);
+  font-size: var(--glyph-lg);
+  line-height: 1;
+  cursor: pointer;
+  padding: var(--space-4) var(--space-10);
+  min-width: var(--btn-tap);
+  min-height: var(--btn-tap);
+}
+.btn-close:active { color: var(--text); }
+
+/* Bottom sheet: full-viewport scrim + a card docked to the bottom edge. Every
+   overlay in the app is one of these — the settings and appearance drawers and
+   the new-session / confirm / input / path-actions / grab-send modals. `.open`
+   toggles it; openDialog() in index.html adds the a11y wiring (#55). */
+.sheet {
+  position: fixed;
+  inset: 0;
+  background: var(--scrim);
+  z-index: var(--z-sheet);
+  display: none;
+  align-items: flex-end;
+  justify-content: center;
+  -webkit-backdrop-filter: blur(2px);
+  backdrop-filter: blur(2px);
+}
+.sheet.open { display: flex; }
+
+.sheet-card {
+  background: var(--surface);
+  width: 100%;
+  max-width: 480px;
+  border-radius: var(--radius-2xl) var(--radius-2xl) 0 0;
+  padding: var(--space-16) var(--space-18);
+  padding-bottom: calc(var(--space-16) + env(safe-area-inset-bottom));
+  border-top: 1px solid var(--border);
+  box-shadow: var(--shadow-sheet);
+}
+/* A drawer is long enough to need its own scroller; the modals are short and
+   size to their content. This was the only difference between the two shells. */
+.sheet-card-scroll {
+  max-height: 86vh;
+  overflow-y: auto;
+}
+
+/* List View */
+
+.header {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: var(--space-12) var(--space-16);
+  padding-top: calc(var(--space-12) + env(safe-area-inset-top));
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+}
+
+.header h1 {
+  font-size: var(--fs-2xl);
+  font-weight: 600;
+}
+
+.header-actions {
+  display: flex;
+  gap: var(--space-8);
+}
+
+/* Composes .icon-btn — only the padding is specific to the list header. */
+.btn-header {
+  padding: var(--space-8) var(--space-14);
 }
 
 .window-list {
-  padding: 8px;
+  padding: var(--space-8);
   padding-bottom: env(safe-area-inset-bottom);
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
@@ -247,13 +471,13 @@ html, body {
 .push-banner {
   display: flex;
   align-items: center;
-  gap: 8px;
-  margin: 8px;
-  padding: 10px 12px;
+  gap: var(--space-8);
+  margin: var(--space-8);
+  padding: var(--space-10) var(--space-12);
   background: var(--surface);
   border: 1px solid var(--accent-hub);
-  border-radius: 8px;
-  font-size: 0.875rem;
+  border-radius: var(--radius-lg);
+  font-size: var(--fs-md);
 }
 /* Required because `.push-banner` declares `display: flex` and author
    styles outrank the user-agent `[hidden] { display: none }` rule at
@@ -266,36 +490,24 @@ html, body {
   flex: 1;
   color: var(--text);
 }
+/* Composes .btn-primary (see the modal section) — banner-specific sizing only. */
 .push-banner-enable {
-  background: var(--accent-hub);
-  color: var(--bg);
   border: none;
-  padding: 6px 14px;
-  border-radius: 6px;
-  font-size: 0.875rem;
-  font-weight: 600;
-  cursor: pointer;
-  min-height: var(--btn-tap);
+  padding: var(--space-6) var(--space-14);
+  border-radius: var(--radius-md);
+  font-size: var(--fs-md);
 }
-.push-banner-enable:active { opacity: 0.8; }
+/* Composes .btn-close, one rung smaller than a sheet's × and tighter. */
 .push-banner-dismiss {
-  background: none;
-  border: none;
-  color: var(--text-dim);
-  font-size: 1.375rem;
-  line-height: 1;
-  cursor: pointer;
-  padding: 4px 8px;
-  min-width: var(--btn-tap);
-  min-height: var(--btn-tap);
+  font-size: var(--glyph-md);
+  padding: var(--space-4) var(--space-8);
 }
-.push-banner-dismiss:active { color: var(--text); }
 
 .swipe-container {
   position: relative;
   overflow: hidden;
-  margin-bottom: 6px;
-  border-radius: 8px;
+  margin-bottom: var(--space-6);
+  border-radius: var(--radius-lg);
 }
 
 .btn-kill {
@@ -305,12 +517,12 @@ html, body {
   bottom: 0;
   width: 80px;
   background: var(--danger);
-  color: white;
+  color: var(--on-danger);
   border: none;
-  font-size: 0.875rem;
+  font-size: var(--fs-md);
   font-weight: 600;
   cursor: pointer;
-  z-index: 0;
+  z-index: var(--z-swipe);
   visibility: hidden;
 }
 
@@ -329,7 +541,12 @@ html, body {
   bottom: 0;
   width: 80px;
   background: var(--mute);
-  color: white;
+  /* var(--text), not white (#56): --mute is a light warm grey in the two light
+     themes, where a white bell measured 1.35:1 (paper) and 1.54:1 (solarized) —
+     an invisible glyph. The theme's own text colour is 3.84:1 there (clearing
+     the 3:1 WCAG 1.4.11 bar for a 22px graphic) and 6.7–12.1:1 on the dark
+     themes' slate fill, so one token is right in both directions. */
+  color: var(--text);
   border: none;
   /* The glyph is now an inline SVG that sizes off font-size (#57); flex-centre
      it, since a replaced element does not centre on the button's line box the
@@ -337,9 +554,9 @@ html, body {
   display: flex;
   align-items: center;
   justify-content: center;
-  font-size: 1.375rem;
+  font-size: var(--glyph-md);
   cursor: pointer;
-  z-index: 0;
+  z-index: var(--z-swipe);
   visibility: hidden;
   -webkit-tap-highlight-color: transparent;
   -webkit-touch-callout: none;
@@ -358,18 +575,18 @@ html, body {
 
 .window-card {
   position: relative;
-  z-index: 1;
+  z-index: var(--z-card);
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 14px 16px;
+  gap: var(--space-12);
+  padding: var(--space-14) var(--space-16);
   background: var(--surface);
   /* Explicit so the card's text re-resolves under its own data-theme (tile
      theme preview). Without this, color is inherited from <body> as the chrome
      theme's value — e.g. white name text on a light-theme tile. */
   color: var(--text);
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   cursor: pointer;
   min-height: 56px;
   transition: background 0.15s;
@@ -412,18 +629,20 @@ html, body {
    needed; the existing .window-card styling picks up the re-scoped vars. */
 
 .badge {
-  font-size: 0.6875rem;
+  font-size: var(--fs-2xs);
   font-weight: 700;
   text-transform: uppercase;
+  /* Off-ladder on purpose: 3px keeps the pill's height down to the cap-height of
+     an 11px label, which the 2px rhythm's steps bracket without hitting. */
   padding: 3px 8px;
-  border-radius: 4px;
+  border-radius: var(--radius-sm);
   letter-spacing: 0.5px;
   flex-shrink: 0;
 }
 
 .badge-hub {
   background: color-mix(in srgb, var(--accent-hub) 20%, transparent);
-  color: var(--accent-hub);
+  color: var(--accent-hub-text);
 }
 
 .badge-yolo {
@@ -433,12 +652,12 @@ html, body {
 
 .badge-gemini {
   background: color-mix(in srgb, var(--accent-gemini) 20%, transparent);
-  color: var(--accent-gemini);
+  color: var(--accent-gemini-text);
 }
 
 .badge-copilot {
   background: color-mix(in srgb, var(--accent-copilot) 20%, transparent);
-  color: var(--accent-copilot);
+  color: var(--accent-copilot-text);
 }
 
 .window-info {
@@ -447,7 +666,7 @@ html, body {
 }
 
 .window-name {
-  font-size: 1rem;
+  font-size: var(--fs-lg);
   font-weight: 500;
   white-space: nowrap;
   overflow: hidden;
@@ -455,12 +674,12 @@ html, body {
 }
 
 .window-path {
-  font-size: 0.75rem;
+  font-size: var(--fs-xs);
   color: var(--text-dim);
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
-  margin-top: 2px;
+  margin-top: var(--space-2);
 }
 
 .bell-dot {
@@ -504,7 +723,7 @@ html, body {
 .mute-indicator {
   /* 1rem (was 0.875): the stroked SVG bell needs a touch more room than the
      emoji did to stay legible at this weight (#57). */
-  font-size: 1rem;
+  font-size: var(--fs-lg);
   line-height: 1;
   display: flex;
   align-items: center;
@@ -514,7 +733,7 @@ html, body {
 }
 
 .window-index {
-  font-size: 0.75rem;
+  font-size: var(--fs-xs);
   color: var(--text-dim);
   flex-shrink: 0;
 }
@@ -522,8 +741,10 @@ html, body {
 .empty-state {
   text-align: center;
   color: var(--text-dim);
-  padding: 60px 20px;
-  font-size: 0.9375rem;
+  /* 60px is off-ladder: an otherwise empty view wants more air above its one
+     line of text than any spacing rung provides. Same for .loading-state. */
+  padding: 60px var(--space-20);
+  font-size: var(--fs-base);
   line-height: 1.6;
 }
 
@@ -538,22 +759,22 @@ html, body {
 .error-state {
   display: flex;
   align-items: flex-start;
-  gap: 10px;
-  margin: 24px 16px;
-  padding: 14px 16px;
+  gap: var(--space-10);
+  margin: var(--space-24) var(--space-16);
+  padding: var(--space-14) var(--space-16);
   border: 1px solid var(--accent-yolo);
   border-left-width: 4px;
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   background: color-mix(in srgb, var(--accent-yolo) 10%, transparent);
   color: var(--text);
-  font-size: 0.9375rem;
+  font-size: var(--fs-base);
   line-height: 1.5;
   text-align: left;
   word-break: break-word;
 }
 .error-state-icon {
   color: var(--accent-yolo-text);
-  font-size: 1.25rem;
+  font-size: var(--glyph-sm);
   line-height: 1.2;
   flex-shrink: 0;
 }
@@ -567,10 +788,10 @@ html, body {
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 10px;
-  padding: 60px 20px;
+  gap: var(--space-10);
+  padding: 60px var(--space-20);
   color: var(--text-dim);
-  font-size: 0.9375rem;
+  font-size: var(--fs-base);
 }
 .loading-spinner {
   width: 18px;
@@ -600,37 +821,24 @@ html, body {
 .session-header {
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 8px 12px;
-  padding-top: calc(8px + env(safe-area-inset-top));
+  gap: var(--space-12);
+  padding: var(--space-8) var(--space-12);
+  padding-top: calc(var(--space-8) + env(safe-area-inset-top));
   background: var(--surface);
   border-bottom: 1px solid var(--border);
   position: sticky;
   top: env(safe-area-inset-top, 0);
-  z-index: 15;
+  z-index: var(--z-session-header);
 }
 
+/* Composes .icon-btn — a rung smaller than the header's glyph. */
 .btn-back {
-  background: none;
-  border: 1px solid var(--border);
-  color: var(--text);
-  padding: 8px 14px;
-  border-radius: 6px;
-  font-size: 1rem;
-  cursor: pointer;
-  min-height: var(--btn-tap);
-  min-width: var(--btn-tap);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.btn-back:active {
-  background: var(--border);
+  padding: var(--space-8) var(--space-14);
+  font-size: var(--fs-lg);
 }
 
 .session-title {
-  font-size: 0.9375rem;
+  font-size: var(--fs-base);
   font-weight: 500;
   white-space: nowrap;
   overflow: hidden;
@@ -640,7 +848,7 @@ html, body {
 
 .scroll-controls {
   display: flex;
-  gap: 6px;
+  gap: var(--space-6);
   flex-shrink: 0;
   position: relative; /* anchor for the ⋮ scroll-menu popover */
 }
@@ -649,33 +857,34 @@ html, body {
    off the header bar to make room for Grab/Files. Anchored under the ⋮ button. */
 .scroll-menu {
   position: absolute;
-  top: calc(100% + 6px);
+  top: calc(100% + var(--space-6));
   right: 0;
-  z-index: 25;
+  z-index: var(--z-popover);
   min-width: 168px;
-  padding: 6px;
+  padding: var(--space-6);
   display: flex;
   flex-direction: column;
-  gap: 4px;
+  gap: var(--space-4);
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 10px;
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.4);
+  border-radius: var(--radius-xl);
+  box-shadow: var(--shadow-pop);
 }
 .scroll-menu[hidden] { display: none; }
 .scroll-menu-item {
   display: flex;
   align-items: center;
-  gap: 10px;
+  gap: var(--space-10);
   width: 100%;
   text-align: left;
-  padding: 8px 10px;
+  padding: var(--space-8) var(--space-10);
   min-height: var(--btn-tap);
   background: none;
   border: none;
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   color: var(--text);
-  font-size: 0.9rem;
+  /* Was a one-off 0.9rem; this is the --fs-base rung (15px vs 14.4px). */
+  font-size: var(--fs-base);
   cursor: pointer;
 }
 .scroll-menu-item:active { background: var(--border); }
@@ -686,28 +895,12 @@ html, body {
   color: var(--text-dim);
 }
 
+/* Composes .icon-btn — the session header packs three of these plus a title,
+   so it is the compact rung. (.btn-scroll-exit went with the ttyd iframe: no
+   markup or script has referenced it since, so it is gone rather than ported.) */
 .btn-scroll {
-  background: none;
-  border: 1px solid var(--border);
-  color: var(--text);
-  padding: 6px 12px;
-  border-radius: 6px;
-  font-size: 0.875rem;
-  cursor: pointer;
-  min-height: var(--btn-tap);
-  min-width: var(--btn-tap);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-
-.btn-scroll:active {
-  background: var(--border);
-}
-
-.btn-scroll-exit {
-  font-size: 0.875rem;
-  letter-spacing: -1px;
+  padding: var(--space-6) var(--space-12);
+  font-size: var(--fs-md);
 }
 
 .terminal-wrapper {
@@ -728,7 +921,7 @@ html, body {
 .touch-overlay {
   position: absolute;
   inset: 0;
-  z-index: 5;
+  z-index: var(--z-touch-overlay);
   touch-action: none;
   -webkit-touch-callout: none;
   -webkit-user-select: none;
@@ -757,7 +950,7 @@ html, body {
 .terminal-native .xterm {
   width: 100%;
   height: 100%;
-  padding: 4px 6px;
+  padding: var(--space-4) var(--space-6);
   box-sizing: border-box;
 }
 .terminal-native .xterm .xterm-viewport {
@@ -769,7 +962,7 @@ html, body {
 .terminal-loading {
   position: absolute;
   inset: 0;
-  z-index: 6;
+  z-index: var(--z-term-loading);
   display: flex;
   align-items: center;
   justify-content: center;
@@ -802,27 +995,27 @@ html, body {
     display: flex;
     position: fixed;
     inset: 0;
-    z-index: 1000;
+    z-index: var(--z-rotate);
     align-items: center;
     justify-content: center;
     background: var(--bg);
     color: var(--text);
     text-align: center;
-    padding: 24px;
+    padding: var(--space-24);
   }
 }
 .rotate-prompt-icon {
-  font-size: 2.5rem;
-  margin-bottom: 12px;
+  font-size: var(--glyph-xl);
+  margin-bottom: var(--space-12);
   opacity: 0.85;
 }
 .rotate-prompt-title {
-  font-size: 1.125rem;
+  font-size: var(--fs-2xl);
   font-weight: 600;
 }
 .rotate-prompt-sub {
-  margin-top: 6px;
-  font-size: 0.875rem;
+  margin-top: var(--space-6);
+  font-size: var(--fs-md);
   color: var(--text-dim);
 }
 
@@ -834,7 +1027,7 @@ html, body {
  */
 .keybar {
   position: fixed;
-  z-index: 20;
+  z-index: var(--z-bar);
   transition: bottom 0.15s ease;
   pointer-events: none; /* let terminal taps through when collapsed */
 }
@@ -842,8 +1035,8 @@ html, body {
 
 /* Collapsed: only the FAB shows, parked bottom-right */
 .keybar:not(.expanded) {
-  right: 14px;
-  bottom: calc(14px + env(safe-area-inset-bottom));
+  right: var(--space-14);
+  bottom: calc(var(--space-14) + env(safe-area-inset-bottom));
 }
 .keybar:not(.expanded) .keybar-row { display: none; }
 
@@ -854,14 +1047,14 @@ html, body {
   background: var(--glass-light);
   border: 1px solid var(--border);
   color: var(--text);
-  font-size: 1.375rem;
+  font-size: var(--glyph-md);
   cursor: pointer;
   display: flex;
   align-items: center;
   justify-content: center;
   -webkit-backdrop-filter: blur(8px);
   backdrop-filter: blur(8px);
-  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.4);
+  box-shadow: var(--shadow-fab);
 }
 .keybar-fab:active { background: var(--border); }
 
@@ -879,9 +1072,9 @@ html, body {
 .keybar-rows {
   display: flex;
   flex-direction: column;
-  gap: 4px;
-  padding: 6px 8px;
-  padding-bottom: calc(6px + env(safe-area-inset-bottom));
+  gap: var(--space-4);
+  padding: var(--space-6) var(--space-8);
+  padding-bottom: calc(var(--space-6) + env(safe-area-inset-bottom));
   background: var(--glass);
   border-top: 1px solid var(--border);
   -webkit-backdrop-filter: blur(12px);
@@ -889,12 +1082,12 @@ html, body {
 }
 .keybar.expanded.kb-open .keybar-rows {
   /* keyboard already provides bottom inset visually */
-  padding-bottom: 6px;
+  padding-bottom: var(--space-6);
 }
 
 .keybar-row {
   display: flex;
-  gap: 4px;
+  gap: var(--space-4);
 }
 
 .key {
@@ -906,15 +1099,15 @@ html, body {
      rows up that is 8px, ~half a text line; the row gap/padding stay tight to
      keep it at that. See #55. */
   height: var(--btn-tap);
-  padding: 0 6px;
+  padding: 0 var(--space-6);
   display: flex;
   align-items: center;
   justify-content: center;
   background: var(--surface);
   border: 1px solid var(--border);
   color: var(--text);
-  border-radius: 6px;
-  font-size: 0.9375rem;
+  border-radius: var(--radius-md);
+  font-size: var(--fs-base);
   font-weight: 500;
   cursor: pointer;
   user-select: none;
@@ -926,11 +1119,11 @@ html, body {
 }
 .key:active {
   background: var(--accent-hub);
-  color: white;
+  color: var(--on-accent);
   border-color: var(--accent-hub);
 }
 .key-danger { color: var(--accent-yolo-text); }
-.key-danger:active { background: var(--accent-yolo); color: white; border-color: var(--accent-yolo); }
+.key-danger:active { background: var(--accent-yolo); color: var(--on-accent); border-color: var(--accent-yolo); }
 
 /* Modifier state visuals — sticky-keys (idle → armed → locked).
  * Armed: outlined accent; the modifier applies to one upcoming press.
@@ -938,12 +1131,13 @@ html, body {
 .key-mod[data-state="armed"] {
   background: color-mix(in srgb, var(--accent-gemini) 18%, transparent);
   border-color: var(--accent-gemini);
-  color: var(--accent-gemini);
+  /* Text on a tint of its own accent — the case the -text variants exist for. */
+  color: var(--accent-gemini-text);
 }
 .key-mod[data-state="locked"] {
   background: var(--accent-gemini);
   border-color: var(--accent-gemini);
-  color: white;
+  color: var(--on-accent);
 }
 /* Non-colour state cue (#54): a glyph after the label distinguishes armed
  * from locked without relying on colour alone. armed = hollow ring (applies
@@ -970,7 +1164,7 @@ html, body {
 
 /* Always-visible "pinned" badge: makes the manual keybar pin a reversible,
  * visible escape hatch (tap to unpin) instead of an invisible trap (#54). */
-.key-pin-badge { font-size: 1.0625rem; }
+.key-pin-badge { font-size: var(--fs-xl); }
 .key-pin-badge[hidden] { display: none; }
 
 /* Phase 3: edit-palette overflow toggle + third row visibility.
@@ -978,7 +1172,7 @@ html, body {
 .keybar-toggle[data-state="locked"] {
   background: var(--accent-hub);
   border-color: var(--accent-hub);
-  color: white;
+  color: var(--on-accent);
 }
 
 .keybar-row-edit, .keybar-row-macros { display: none; }
@@ -986,7 +1180,7 @@ html, body {
 .keybar.expanded.show-macros .keybar-row-macros { display: flex; }
 
 .key-macro {
-  font-size: 0.8125rem;
+  font-size: var(--fs-sm);
   font-weight: 500;
   white-space: nowrap;
   overflow: hidden;
@@ -995,7 +1189,7 @@ html, body {
 .key-macro:active {
   background: var(--accent-copilot);
   border-color: var(--accent-copilot);
-  color: white;
+  color: var(--on-accent);
 }
 
 /* Custom (user-saved) macros — subtle green tint hints they're personal,
@@ -1008,9 +1202,9 @@ html, body {
 /* Drag-and-drop visuals. JS sets transform inline (translate3d + scale)
  * so we can't put the lifted-scale here; opacity / shadow / z-index only. */
 .key-macro.picked-up {
-  box-shadow: 0 6px 16px rgba(0, 0, 0, 0.6);
+  box-shadow: var(--shadow-drag);
   opacity: 0.92;
-  z-index: 10;
+  z-index: var(--z-lift);
   transition: none;
 }
 
@@ -1028,24 +1222,27 @@ html, body {
 .key-macro-add {
   flex: 0 0 var(--btn-tap);
   min-width: var(--btn-tap);
-  font-size: 1.25rem;
+  font-size: var(--glyph-sm);
   font-weight: 600;
   color: var(--accent-copilot);
 }
 .key-macro-add:active {
   background: var(--accent-copilot);
   border-color: var(--accent-copilot);
-  color: white;
+  color: var(--on-accent);
 }
 
 /* Wrap the macros row when the user adds enough custom macros to overflow. */
 .keybar-row-macros {
   flex-wrap: wrap;
-  row-gap: 4px;
+  row-gap: var(--space-4);
 }
 
+/* The keybar's × is NOT a .btn-close: it sits in the key grid and has to match
+   its neighbours (filled key shell, key press feedback). It shares only the
+   dismiss-glyph rung. */
 .keybar-close {
-  font-size: 1.375rem;
+  font-size: var(--glyph-md);
   color: var(--text-dim);
 }
 .keybar-close:active { background: var(--border); }
@@ -1053,12 +1250,12 @@ html, body {
 /* Upload (paperclip) button — same size as other keys; font-size drives the
  * inline SVG's 1em box (#57). */
 .key-upload {
-  font-size: 1.125rem;
+  font-size: var(--fs-2xl);
 }
 .key-upload:active {
   background: var(--accent-gemini);
   border-color: var(--accent-gemini);
-  color: white;
+  color: var(--on-accent);
 }
 
 /* Landscape cap (#57). The expanded keybar can stack four rows (base, arrows,
@@ -1069,8 +1266,9 @@ html, body {
  * The fix caps the *stack*, not the keys: --btn-tap stays 44px here, every key
  * keeps its 44px height (that floor is #55's and it is not being traded away),
  * and the rows past the cap scroll into view instead of being shrunk or hidden.
- * The cap is two rows plus the gap and the container's own padding, so the
- * two rows a user can see are full-size, tappable rows.
+ * The cap is two rows plus the row gap (--space-4) and the container's own
+ * vertical padding (2 × --space-6), so the two rows a user can see are
+ * full-size, tappable rows.
  *
  * Scoped to coarse-pointer landscape at a short viewport — a laptop or a tablet
  * held landscape has the height to show the whole stack and never matches.
@@ -1085,13 +1283,14 @@ html, body {
  * survives; a deliberate vertical drag now scrolls instead. */
 @media (orientation: landscape) and (pointer: coarse) and (max-height: 700px) {
   .keybar.expanded .keybar-rows {
-    max-height: calc(2 * var(--btn-tap) + 4px + 12px + env(safe-area-inset-bottom));
+    max-height: calc(2 * var(--btn-tap) + var(--space-4) + 2 * var(--space-6)
+                     + env(safe-area-inset-bottom));
     overflow-y: auto;
     overscroll-behavior: contain;
     -webkit-overflow-scrolling: touch;
   }
   .keybar.expanded.kb-open .keybar-rows {
-    max-height: calc(2 * var(--btn-tap) + 4px + 12px);
+    max-height: calc(2 * var(--btn-tap) + var(--space-4) + 2 * var(--space-6));
   }
   /* A flex column shrinks its items to fit a max-height; without this the rows
      would compress and the keys would overflow their own row instead of the
@@ -1105,31 +1304,33 @@ html, body {
 }
 
 /* Toast notifications: stack at the top of the viewport above everything
- * (including the keybar / settings drawer / modals — all z-index ≤ 100).
+ * (including the keybar / sheets — everything below --z-toast on the ladder).
  * The container is a body-root node and position:fixed, so it is unaffected by
  * which `.view` is currently displayed and one node serves list / session /
  * files alike (#50). Tap-to-copy variant gets a subtle border accent so the
  * affordance reads. */
 .toast-container {
   position: fixed;
-  top: calc(8px + env(safe-area-inset-top));
+  top: calc(var(--space-8) + env(safe-area-inset-top));
   left: 50%;
   transform: translateX(-50%);
   width: min(92vw, 480px);
   display: flex;
   flex-direction: column;
-  gap: 6px;
-  z-index: 200;
+  gap: var(--space-6);
+  z-index: var(--z-toast);
   pointer-events: none;
 }
 
 /* Terminal-open profiler overlay (debug only — created by otRender() when
    debugEnabled). Fixed, non-interactive phase breakdown of the open path. */
+/* Debug surfaces are deliberately off the design ladders — they are not part of
+   the UI's visual language and are sized to cover as little of it as possible. */
 #open-timer {
   position: fixed;
   top: calc(54px + env(safe-area-inset-top));
-  left: 6px;
-  z-index: 99999;
+  left: var(--space-6);
+  z-index: var(--z-debug);
   padding: 5px 7px;
   border-radius: 5px;
   background: rgba(0, 0, 0, 0.78);
@@ -1166,12 +1367,12 @@ html, body {
   background: var(--glass);
   color: var(--text);
   border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 10px 14px;
-  font-size: 0.8125rem;
+  border-radius: var(--radius-lg);
+  padding: var(--space-10) var(--space-14);
+  font-size: var(--fs-sm);
   line-height: 1.4;
   word-break: break-all;
-  box-shadow: 0 6px 20px rgba(0, 0, 0, 0.5);
+  box-shadow: var(--shadow-pop);
   -webkit-backdrop-filter: blur(8px);
   backdrop-filter: blur(8px);
   animation: toast-in 0.15s ease-out;
@@ -1197,91 +1398,58 @@ html, body {
   to   { opacity: 0; }
 }
 
-/* Settings drawer — bottom sheet for customizing keybar layout. */
-.settings-drawer {
-  position: fixed;
-  inset: 0;
-  background: rgba(0, 0, 0, 0.6);
-  z-index: 100;
-  display: none;
-  align-items: flex-end;
-  justify-content: center;
-  -webkit-backdrop-filter: blur(2px);
-  backdrop-filter: blur(2px);
-}
-.settings-drawer.open { display: flex; }
-
-.settings-content {
-  background: var(--surface);
-  width: 100%;
-  max-width: 480px;
-  max-height: 86vh;
-  overflow-y: auto;
-  border-radius: 14px 14px 0 0;
-  padding: 16px 18px;
-  padding-bottom: calc(16px + env(safe-area-inset-bottom));
-  border-top: 1px solid var(--border);
-  box-shadow: 0 -6px 24px rgba(0, 0, 0, 0.6);
-}
+/* Settings drawer — the keybar-layout sheet. Shell comes from
+   .sheet / .sheet-card .sheet-card-scroll; .settings-* is the content inside it
+   and the hook index.html's click delegation uses. */
 
 .settings-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 4px;
+  margin-bottom: var(--space-4);
 }
 .settings-header h2 {
-  font-size: 1.0625rem;
+  font-size: var(--fs-xl);
   font-weight: 600;
   color: var(--text);
 }
-.settings-close-btn {
-  background: none;
-  border: none;
-  color: var(--text-dim);
-  font-size: 1.75rem;
-  line-height: 1;
-  cursor: pointer;
-  padding: 4px 10px;
-  min-width: var(--btn-tap);
-  min-height: var(--btn-tap);
-}
-.settings-close-btn:active { color: var(--text); }
+/* .settings-close-btn / .new-session-close-btn are the bare .btn-close; they
+   stay in the markup because index.html delegates clicks off them. */
 
 .settings-hint {
-  font-size: 0.8125rem;
+  font-size: var(--fs-sm);
   color: var(--text-dim);
-  margin-bottom: 14px;
+  margin-bottom: var(--space-14);
   line-height: 1.4;
 }
 .settings-hint .kbd {
   display: inline-block;
-  padding: 0 6px;
-  border-radius: 4px;
+  padding: 0 var(--space-6);
+  border-radius: var(--radius-sm);
   background: var(--border);
   color: var(--text);
   font-family: var(--font-mono);
 }
 
-.settings-section { margin-bottom: 16px; }
+.settings-section { margin-bottom: var(--space-16); }
 .settings-section h3 {
-  font-size: 0.6875rem;
+  font-size: var(--fs-2xs);
   font-weight: 600;
   color: var(--text-dim);
   text-transform: uppercase;
   letter-spacing: 0.6px;
-  margin-bottom: 6px;
+  margin-bottom: var(--space-6);
 }
 
 .settings-option {
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 10px;
-  border-radius: 8px;
+  gap: var(--space-12);
+  padding: var(--space-10);
+  border-radius: var(--radius-lg);
   cursor: pointer;
   min-height: var(--btn-tap);
-  font-size: 0.9375rem;
+  font-size: var(--fs-base);
   color: var(--text);
   user-select: none;
   -webkit-user-select: none;
@@ -1296,13 +1464,13 @@ html, body {
 
 .settings-reset {
   width: 100%;
-  margin-top: 8px;
-  padding: 12px;
+  margin-top: var(--space-8);
+  padding: var(--space-12);
   background: none;
   border: 1px solid var(--border);
   color: var(--text-dim);
-  border-radius: 8px;
-  font-size: 0.875rem;
+  border-radius: var(--radius-lg);
+  font-size: var(--fs-md);
   cursor: pointer;
   min-height: var(--btn-tap);
 }
@@ -1313,70 +1481,35 @@ html, body {
 
 .key-hidden { display: none !important; }
 
-/* New-session modal — same bottom-sheet shape as .settings-drawer.
-   Used instead of window.prompt()+confirm() because Brave on iOS
-   blocks both by default. */
-.new-session-modal {
-  position: fixed;
-  inset: 0;
-  background: rgba(0, 0, 0, 0.6);
-  z-index: 100;
-  display: none;
-  align-items: flex-end;
-  justify-content: center;
-  -webkit-backdrop-filter: blur(2px);
-  backdrop-filter: blur(2px);
-}
-.new-session-modal.open { display: flex; }
-
-.new-session-content {
-  background: var(--surface);
-  width: 100%;
-  max-width: 480px;
-  border-radius: 14px 14px 0 0;
-  padding: 16px 18px;
-  padding-bottom: calc(16px + env(safe-area-inset-bottom));
-  border-top: 1px solid var(--border);
-  box-shadow: 0 -6px 24px rgba(0, 0, 0, 0.6);
-}
+/* New-session modal — .sheet / .sheet-card, without the drawer's scroller.
+   Used instead of window.prompt()+confirm() because Brave on iOS blocks both by
+   default; the confirm / input / path-actions / grab-send sheets reuse it. */
 
 .new-session-header {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  margin-bottom: 12px;
+  margin-bottom: var(--space-12);
 }
 .new-session-header h2 {
-  font-size: 1.0625rem;
+  font-size: var(--fs-xl);
   font-weight: 600;
   color: var(--text);
 }
-.new-session-close-btn {
-  background: none;
-  border: none;
-  color: var(--text-dim);
-  font-size: 1.75rem;
-  line-height: 1;
-  cursor: pointer;
-  padding: 4px 10px;
-  min-width: var(--btn-tap);
-  min-height: var(--btn-tap);
-}
-.new-session-close-btn:active { color: var(--text); }
 
 #new-session-name-input,
 #input-modal-input {
   width: 100%;
   box-sizing: border-box;
-  padding: 12px;
-  margin-bottom: 14px;
-  border-radius: 8px;
+  padding: var(--space-12);
+  margin-bottom: var(--space-14);
+  border-radius: var(--radius-lg);
   border: 1px solid var(--border);
   background: var(--bg);
   color: var(--text);
   /* 16px floor avoids iOS Safari auto-zoom on focus — keep a hard 16px floor
      so a small --ui-scale (text size < 100%) can't drop us under it. */
-  font-size: max(16px, 1rem);
+  font-size: max(16px, var(--fs-lg));
   font-family: inherit;
 }
 /* Pointer/programmatic focus gets the accent border only; a keyboard focus also
@@ -1393,28 +1526,44 @@ html, body {
 
 .new-session-actions {
   display: flex;
-  gap: 10px;
+  gap: var(--space-10);
   justify-content: flex-end;
 }
 .new-session-btn {
-  padding: 10px 16px;
-  border-radius: 8px;
+  padding: var(--space-10) var(--space-16);
+  border-radius: var(--radius-lg);
   border: 1px solid var(--border);
   background: transparent;
   color: var(--text);
-  font-size: 0.9375rem;
+  font-size: var(--fs-base);
   cursor: pointer;
   min-height: var(--btn-tap);
   min-width: 100px;
 }
 .new-session-btn:active { background: var(--border); }
-.new-session-btn-primary {
+
+/* Filled primary action — the modal's confirm button, the push banner's Enable
+   and the grab overlay's Send. Deliberately declared HERE rather than with the
+   other shared shells at the top of the sheet: .new-session-btn above sets a
+   transparent fill on the same element, and a modifier can only outrank an
+   equally-specific rule by coming later. Consumers keep their own padding /
+   radius / font-size, which is all that differed between the three. */
+.btn-primary {
   background: var(--accent-hub);
-  border-color: var(--accent-hub);
-  color: var(--bg);
+  color: var(--on-accent);
   font-weight: 600;
+  cursor: pointer;
+  min-height: var(--btn-tap);
 }
-.new-session-btn-primary:active { opacity: 0.8; }
+/* One pressed-state convention for all three (Send used to dim via a
+   brightness() filter instead, which read differently on light themes). */
+.btn-primary:active { opacity: 0.8; }
+
+/* Composes .btn-primary; keeps the modal shell's border so the action row's two
+   buttons stay the same size. */
+.new-session-btn-primary {
+  border-color: var(--accent-hub);
+}
 
 /* Tool picker: a compact vertical list of full-width buttons, one per tool in
    the server registry. Streamlines the old two-button row into something that
@@ -1422,7 +1571,7 @@ html, body {
 .new-session-tools {
   flex-direction: column;
   align-items: stretch;
-  gap: 8px;
+  gap: var(--space-8);
 }
 .new-session-tools .new-session-btn {
   width: 100%;
@@ -1433,31 +1582,31 @@ html, body {
 .new-session-btn-danger {
   background: var(--accent-yolo);
   border-color: var(--accent-yolo);
-  color: var(--bg);
+  color: var(--on-accent);
   font-weight: 600;
 }
 .new-session-btn-danger:active { opacity: 0.8; }
 
 .confirm-modal-message {
-  font-size: 0.9375rem;
+  font-size: var(--fs-base);
   color: var(--text);
-  margin: 4px 0 16px;
+  margin: var(--space-4) 0 var(--space-16);
   line-height: 1.4;
   word-wrap: break-word;
 }
 
-/* Path-actions sheet — the abs path display reuses the modal shell. Monospace
+/* Path-actions sheet — the abs path display sits in the modal shell. Monospace
    + break-all so a long absolute path wraps instead of overflowing; user-select
    lets a desktop user grab it manually too. */
 .path-actions-path {
-  font-family: ui-monospace, SFMono-Regular, Menlo, monospace;
-  font-size: 0.8125rem;
+  font-family: var(--font-mono);
+  font-size: var(--fs-sm);
   color: var(--text);
   background: var(--bg);
   border: 1px solid var(--border);
-  border-radius: 8px;
-  padding: 10px 12px;
-  margin-bottom: 14px;
+  border-radius: var(--radius-lg);
+  padding: var(--space-10) var(--space-12);
+  margin-bottom: var(--space-14);
   word-break: break-all;
   -webkit-user-select: all;
   user-select: all;
@@ -1477,7 +1626,7 @@ html, body {
 #session-view.active {
   position: fixed;
   inset: 0;
-  z-index: 10;
+  z-index: var(--z-view);
   background: var(--bg);
 }
 
@@ -1504,10 +1653,10 @@ html, body {
      and refresh buttons inaccessible. The session view can pull up
      because its buttons are at the screen edges (clear of the banner). */
   .header {
-    padding: env(safe-area-inset-top) 14px 6px;
+    padding: env(safe-area-inset-top) var(--space-14) var(--space-6);
   }
   .header h1 {
-    font-size: 1rem;
+    font-size: var(--fs-lg);
   }
 
   /* Session view: 2-row grid. Buttons flank the island; title sits below. */
@@ -1518,16 +1667,16 @@ html, body {
     grid-template-areas:
       "back .     scroll"
       "title title title";
-    column-gap: 8px;
-    row-gap: 2px;
-    padding: max(6px, calc(env(safe-area-inset-top) - 36px)) 10px 6px;
+    column-gap: var(--space-8);
+    row-gap: var(--space-2);
+    padding: max(var(--space-6), calc(env(safe-area-inset-top) - 36px)) var(--space-10) var(--space-6);
     align-items: center;
   }
   .btn-back { grid-area: back; }
   .scroll-controls { grid-area: scroll; }
   .session-title {
     grid-area: title;
-    font-size: 0.75rem;
+    font-size: var(--fs-xs);
     color: var(--text-dim);
     text-align: center;
   }
@@ -1535,8 +1684,8 @@ html, body {
   .btn-header,
   .btn-back,
   .btn-scroll {
-    padding: 6px 12px;
-    font-size: 1rem;
+    padding: var(--space-6) var(--space-12);
+    font-size: var(--fs-lg);
   }
 }
 
@@ -1545,16 +1694,16 @@ html, body {
 #files-view.active {
   position: fixed;
   inset: 0;
-  z-index: 20;
+  z-index: var(--z-bar);
   background: var(--bg);
 }
 
 .files-header {
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 8px 12px;
-  padding-top: calc(8px + env(safe-area-inset-top));
+  gap: var(--space-12);
+  padding: var(--space-8) var(--space-12);
+  padding-top: calc(var(--space-8) + env(safe-area-inset-top));
   background: var(--surface);
   border-bottom: 1px solid var(--border);
   flex-shrink: 0;
@@ -1567,7 +1716,7 @@ html, body {
   overflow-x: auto;
   -webkit-overflow-scrolling: touch;
   white-space: nowrap;
-  font-size: 0.875rem;
+  font-size: var(--fs-md);
   min-width: 0;
 }
 
@@ -1580,8 +1729,8 @@ html, body {
   background: none;
   border: none;
   color: var(--accent-hub);
-  font-size: 0.875rem;
-  padding: 4px 6px;
+  font-size: var(--fs-md);
+  padding: var(--space-4) var(--space-6);
   cursor: pointer;
   flex-shrink: 0;
   display: inline-flex;
@@ -1589,7 +1738,7 @@ html, body {
   min-height: var(--btn-tap);
 }
 .crumb:last-child { color: var(--text); }
-.crumb-sep { color: var(--text-dim); padding: 0 2px; flex-shrink: 0; }
+.crumb-sep { color: var(--text-dim); padding: 0 var(--space-2); flex-shrink: 0; }
 
 .files-rootswitch {
   flex-shrink: 0;
@@ -1597,16 +1746,16 @@ html, body {
   background: var(--bg);
   color: var(--text);
   border: 1px solid var(--border);
-  border-radius: 6px;
-  font-size: 0.8125rem;
-  padding: 4px 6px;
+  border-radius: var(--radius-md);
+  font-size: var(--fs-sm);
+  padding: var(--space-4) var(--space-6);
   min-height: var(--btn-tap);
 }
 .files-rootswitch[hidden] { display: none; }
 
 .files-list {
-  padding: 8px;
-  padding-bottom: calc(8px + env(safe-area-inset-bottom));
+  padding: var(--space-8);
+  padding-bottom: calc(var(--space-8) + env(safe-area-inset-bottom));
   overflow-y: auto;
   -webkit-overflow-scrolling: touch;
   flex: 1;
@@ -1616,16 +1765,16 @@ html, body {
 .file-row {
   display: flex;
   align-items: center;
-  gap: 12px;
+  gap: var(--space-12);
   width: 100%;
   text-align: left;
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   color: var(--text);
-  padding: 12px 14px;
-  margin-bottom: 6px;
-  font-size: 0.9375rem;
+  padding: var(--space-12) var(--space-14);
+  margin-bottom: var(--space-6);
+  font-size: var(--fs-base);
   cursor: pointer;
   min-height: var(--btn-tap);
   /* A long-press opens the path chooser — don't let the hold start a text
@@ -1635,7 +1784,7 @@ html, body {
   -webkit-touch-callout: none;
 }
 .file-row:active { background: var(--border); }
-.file-icon { flex-shrink: 0; font-size: 1.125rem; }
+.file-icon { flex-shrink: 0; font-size: var(--fs-2xl); }
 .file-name {
   flex: 1;
   min-width: 0;
@@ -1643,29 +1792,29 @@ html, body {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
-.file-meta { flex-shrink: 0; color: var(--text-dim); font-size: 0.8125rem; }
+.file-meta { flex-shrink: 0; color: var(--text-dim); font-size: var(--fs-sm); }
 
 /* 1.25rem (was 1rem): the folder is now a stroked SVG sized off font-size, and
    at 1rem it read light next to the ⧉ / ⋮ glyphs beside it (#57). */
-.btn-files { font-size: 1.25rem; }
+.btn-files { font-size: var(--glyph-sm); }
 
 /* Lightbox / code viewer overlays — full-screen above the file list. */
 .fb-overlay {
   position: fixed;
   inset: 0;
-  z-index: 30;
+  z-index: var(--z-viewer);
   display: flex;
   flex-direction: column;
-  background: rgba(0, 0, 0, 0.92);
+  background: var(--scrim-viewer);
 }
 .fb-overlay[hidden] { display: none; }
 
 .fb-overlay-bar {
   display: flex;
   align-items: center;
-  gap: 8px;
-  padding: 8px 12px;
-  padding-top: calc(8px + env(safe-area-inset-top));
+  gap: var(--space-8);
+  padding: var(--space-8) var(--space-12);
+  padding-top: calc(var(--space-8) + env(safe-area-inset-top));
   background: var(--surface);
   border-bottom: 1px solid var(--border);
   flex-shrink: 0;
@@ -1676,23 +1825,12 @@ html, body {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 0.875rem;
+  font-size: var(--fs-md);
   color: var(--text);
 }
-.fb-overlay-btn {
-  background: none;
-  border: 1px solid var(--border);
-  color: var(--text);
-  border-radius: 6px;
-  font-size: 1.125rem;
-  cursor: pointer;
-  min-height: var(--btn-tap);
-  min-width: var(--btn-tap);
-  display: flex;
-  align-items: center;
-  justify-content: center;
-}
-.fb-overlay-btn:active { background: var(--border); }
+/* The viewer bar's buttons ARE the base .icon-btn (square, 18px glyph), so the
+   class carries no declarations of its own — it stays in the markup as the hook
+   the viewer scripts and .fb-overlay-btn-wide hang off. */
 
 /* Text/Hex segmented toggle in the viewer bar. Two buttons share a pill; the
    active one is filled. Kept compact so the name + path/download/close buttons
@@ -1701,7 +1839,7 @@ html, body {
   display: flex;
   flex-shrink: 0;
   border: 1px solid var(--border);
-  border-radius: 6px;
+  border-radius: var(--radius-md);
   overflow: hidden;
 }
 .fb-seg-btn {
@@ -1709,8 +1847,8 @@ html, body {
   border: none;
   color: var(--text);
   opacity: 0.55; /* inactive segment is dimmed; .active restores full weight */
-  font-size: 0.75rem;
-  padding: 0 10px;
+  font-size: var(--fs-xs);
+  padding: 0 var(--space-10);
   min-height: var(--btn-tap);
   cursor: pointer;
 }
@@ -1804,7 +1942,7 @@ html, body {
    wider than 44px, but a touch target must not depend on how long a word is. */
 .fb-overlay-btn-wide {
   padding: 0 0.5rem;
-  font-size: 0.8125rem;
+  font-size: var(--fs-sm);
   flex-shrink: 0;
 }
 
@@ -1812,14 +1950,14 @@ html, body {
   flex: 1;
   min-height: 0;
   margin: 0;
-  padding: 12px;
-  padding-bottom: calc(12px + env(safe-area-inset-bottom));
+  padding: var(--space-12);
+  padding-bottom: calc(var(--space-12) + env(safe-area-inset-bottom));
   overflow: auto;
   -webkit-overflow-scrolling: touch;
   background: var(--bg);
   color: var(--text);
   font-family: var(--font-mono);
-  font-size: 0.75rem;
+  font-size: var(--fs-xs);
   line-height: 1.5;
   white-space: pre;
   tab-size: 2;
@@ -1827,7 +1965,8 @@ html, body {
 /* Hex dump rows are ~75 cols wide; shrink a touch so more fits before the
    horizontal scroll kicks in, and never wrap a row. */
 .fb-codeview-pre.fb-codeview-hex {
-  font-size: 0.7rem;
+  /* Was a one-off 0.7rem; this is the --fs-2xs rung (11px vs 11.2px). */
+  font-size: var(--fs-2xs);
   white-space: pre;
 }
 
@@ -1841,8 +1980,8 @@ html, body {
   min-height: 0;
   width: 100%;
   margin: 0;
-  padding: 12px;
-  padding-bottom: calc(12px + env(safe-area-inset-bottom));
+  padding: var(--space-12);
+  padding-bottom: calc(var(--space-12) + env(safe-area-inset-bottom));
   box-sizing: border-box;
   border: none;
   overflow: auto;
@@ -1850,7 +1989,7 @@ html, body {
   background: var(--bg);
   color: var(--text);
   font-family: var(--font-mono);
-  font-size: 0.8125rem;
+  font-size: var(--fs-sm);
   line-height: 1.5;
   tab-size: 2;
   /* No native selection / callout → iOS never builds the edit menu, never scans. */
@@ -1870,7 +2009,7 @@ html, body {
   white-space: pre-wrap;
   overflow-wrap: anywhere;
   min-height: 1.5em;
-  border-radius: 3px;
+  border-radius: var(--radius-xs);
 }
 .grab-line.sel {
   background: rgba(74, 158, 255, 0.32); /* fallback if color-mix unsupported */
@@ -1887,7 +2026,7 @@ html, body {
   border-radius: 50%;
   background: var(--accent-hub);
   box-shadow: 0 0 0 2px var(--bg);
-  z-index: 3;
+  z-index: var(--z-grab-handle);
   touch-action: none;
 }
 .grab-handle::before {
@@ -1900,30 +2039,26 @@ html, body {
    native long-press bubble). Full-width + thumb-reachable at the bottom. */
 .grab-footer {
   flex-shrink: 0;
-  padding: 10px 12px;
-  padding-bottom: calc(10px + env(safe-area-inset-bottom));
+  padding: var(--space-10) var(--space-12);
+  padding-bottom: calc(var(--space-10) + env(safe-area-inset-bottom));
   background: var(--surface);
   border-top: 1px solid var(--border);
 }
+/* Composes .btn-primary — full-width footer sizing only. (0.95rem was a
+   one-off; it is the --fs-base rung now, 15px vs 15.2px.) */
 .grab-send-btn {
   width: 100%;
-  min-height: var(--btn-tap);
-  padding: 12px;
-  background: var(--accent-hub);
-  color: #fff;
+  padding: var(--space-12);
   border: none;
-  border-radius: 8px;
-  font-size: 0.95rem;
-  font-weight: 600;
-  cursor: pointer;
+  border-radius: var(--radius-lg);
+  font-size: var(--fs-base);
 }
-.grab-send-btn:active { filter: brightness(0.9); }
 
 /* Send-to-session picker list (inside the .new-session-modal sheet). */
 .grab-send-list {
   display: flex;
   flex-direction: column;
-  gap: 6px;
+  gap: var(--space-6);
   max-height: 50vh;
   overflow: auto;
   -webkit-overflow-scrolling: touch;
@@ -1931,14 +2066,14 @@ html, body {
 .grab-send-item {
   display: flex;
   align-items: baseline;
-  gap: 10px;
+  gap: var(--space-10);
   width: 100%;
   text-align: left;
-  padding: 10px 12px;
+  padding: var(--space-10) var(--space-12);
   min-height: var(--btn-tap);
   background: var(--bg);
   border: 1px solid var(--border);
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   color: var(--text);
   cursor: pointer;
 }
@@ -1947,7 +2082,7 @@ html, body {
 .grab-send-tag {
   flex-shrink: 0;
   font-family: var(--font-mono);
-  font-size: 0.8125rem;
+  font-size: var(--fs-sm);
   color: var(--accent-hub);
 }
 .grab-send-name {
@@ -1956,19 +2091,19 @@ html, body {
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
-  font-size: 0.875rem;
+  font-size: var(--fs-md);
 }
 .grab-send-empty {
-  padding: 12px;
+  padding: var(--space-12);
   color: var(--text-dim);
-  font-size: 0.875rem;
+  font-size: var(--fs-md);
 }
 .grab-send-submit {
   display: flex;
   align-items: center;
-  gap: 8px;
-  margin-bottom: 10px;
-  font-size: 0.875rem;
+  gap: var(--space-8);
+  margin-bottom: var(--space-10);
+  font-size: var(--fs-md);
   color: var(--text);
 }
 
@@ -1984,21 +2119,21 @@ html, body {
 }
 
 /* ---------------------------------------------------------------------------
-   Appearance picker — theme swatches + text-size control. Lives in a bottom
-   sheet that reuses .settings-drawer / .settings-content shell styles. Opened
-   from the list-view header. See index.html (appearance controller).
+   Appearance picker — theme swatches + text-size control. Lives in a
+   .sheet / .sheet-card bottom sheet, same as the settings drawer. Opened from
+   the list-view header. See index.html (appearance controller).
    --------------------------------------------------------------------------- */
 .theme-grid {
   display: grid;
   grid-template-columns: repeat(2, 1fr);
-  gap: 10px;
+  gap: var(--space-10);
 }
 .theme-swatch {
   display: flex;
   flex-direction: column;
-  gap: 10px;
-  padding: 12px;
-  border-radius: 10px;
+  gap: var(--space-10);
+  padding: var(--space-12);
+  border-radius: var(--radius-xl);
   border: 2px solid var(--border);
   /* Each swatch carries its own data-theme, so these vars resolve to THAT
      theme's palette — the card previews itself live. */
@@ -2020,20 +2155,20 @@ html, body {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  font-size: 0.9375rem;
+  font-size: var(--fs-base);
   font-weight: 600;
 }
 .theme-swatch-check {
   color: var(--accent-hub);
-  font-size: 0.875rem;
+  font-size: var(--fs-md);
 }
 .theme-swatch-sub {
-  font-size: 0.75rem;
+  font-size: var(--fs-xs);
   color: var(--text-dim);
 }
 .theme-swatch-dots {
   display: flex;
-  gap: 6px;
+  gap: var(--space-6);
 }
 .theme-swatch-dot {
   width: 18px;
@@ -2056,7 +2191,7 @@ html, body {
 
 .textsize-row {
   display: flex;
-  gap: 8px;
+  gap: var(--space-8);
 }
 .textsize-btn {
   flex: 1;
@@ -2067,7 +2202,7 @@ html, body {
   border: 2px solid var(--border);
   background: var(--surface);
   color: var(--text);
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   cursor: pointer;
   font-weight: 600;
   line-height: 1;
@@ -2082,43 +2217,43 @@ html, body {
 
 /* Terminal palette selectors — Default + per-agent <select> rows. Independent
    of the chrome theme; resolution is per-agent > default > match. */
-.termtheme-list { display: flex; flex-direction: column; gap: 8px; }
+.termtheme-list { display: flex; flex-direction: column; gap: var(--space-8); }
 .termtheme-row {
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 12px;
+  gap: var(--space-12);
   min-height: var(--btn-tap);
 }
-.termtheme-label { font-size: 0.9375rem; color: var(--text); }
+.termtheme-label { font-size: var(--fs-base); color: var(--text); }
 .termtheme-select {
   flex: 0 0 auto;
   min-width: 9.5rem;
-  padding: 8px 10px;
-  border-radius: 8px;
+  padding: var(--space-8) var(--space-10);
+  border-radius: var(--radius-lg);
   border: 1px solid var(--border);
   background: var(--surface);
   color: var(--text);
   font-family: inherit;
   /* 16px floor avoids iOS auto-zoom when the select focuses. */
-  font-size: max(16px, 0.9375rem);
+  font-size: max(16px, var(--fs-base));
 }
 /* In the session drawer the palette select stands alone — let it fill the row. */
 .term-win-select { width: 100%; min-width: 0; }
 
 /* Terminal-accent mode toggle (Match theme / By agent). */
-.termmode-row { display: flex; gap: 8px; }
+.termmode-row { display: flex; gap: var(--space-8); }
 .termmode-btn {
   flex: 1;
   display: flex;
   flex-direction: column;
-  gap: 2px;
-  padding: 8px 10px;
+  gap: var(--space-2);
+  padding: var(--space-8) var(--space-10);
   min-height: var(--btn-tap);
   border: 2px solid var(--border);
   background: var(--surface);
   color: var(--text);
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   cursor: pointer;
   text-align: left;
   -webkit-user-select: none;
@@ -2126,8 +2261,8 @@ html, body {
 }
 .termmode-btn:active { background: var(--border); }
 .termmode-btn[aria-pressed="true"] { border-color: var(--accent-hub); }
-.termmode-label { font-size: 0.9375rem; font-weight: 600; }
-.termmode-sub { font-size: 0.75rem; color: var(--text-dim); }
+.termmode-label { font-size: var(--fs-base); font-weight: 600; }
+.termmode-sub { font-size: var(--fs-xs); color: var(--text-dim); }
 
 /* ---------------------------------------------------------------------------
    Per-terminal recognition accent (Phase 2). When colour-by-agent is on (or a
@@ -2145,15 +2280,15 @@ html, body {
 
 /* Per-window terminal-accent picker (Phase 3), shown in the session settings
    drawer. Default / By agent pills + a row of preset colour swatches. */
-.term-color-options { display: flex; flex-direction: column; gap: 10px; }
-.term-pills { display: flex; gap: 8px; }
+.term-color-options { display: flex; flex-direction: column; gap: var(--space-10); }
+.term-pills { display: flex; gap: var(--space-8); }
 .term-pill {
   flex: 1;
   min-height: var(--btn-tap);
   border: 2px solid var(--border);
   background: var(--surface);
   color: var(--text);
-  border-radius: 8px;
+  border-radius: var(--radius-lg);
   font: inherit;
   font-weight: 600;
   cursor: pointer;
@@ -2165,7 +2300,7 @@ html, body {
 .term-swatch-picks {
   display: flex;
   flex-wrap: wrap;
-  gap: 10px;
+  gap: var(--space-10);
 }
 .term-swatch-pick {
   width: 36px;
@@ -2204,8 +2339,7 @@ iframe:focus-visible,
 /* The scrim panels take programmatic focus when a dialog opens (see
    openDialog() in index.html). That focus is not a keyboard interaction, so the
    ring would be noise — the panel is already the only thing on screen. */
-.new-session-content:focus-visible,
-.settings-content:focus-visible {
+.sheet-card:focus-visible {
   outline: none;
 }
 
