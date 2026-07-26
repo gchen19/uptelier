@@ -58,6 +58,12 @@ the agent's *current working directory* — a streamlined, session-scoped view o
    breadcrumb; from the root it returns to the live terminal (the session stays
    open underneath the whole time). The client drives this off the `parent`
    field the listing returns — `parent === null` means "at root → exit."
+6. **Any of those viewers may be turned sideways** (#124), including the diff in
+   step 4. The rest of the app is portrait-locked on phones, but that lock exists
+   for the terminal — soft keyboard plus keybar leave it no usable rows in a
+   ~390px-tall viewport — and none of it is on screen behind a viewer. A PCB is a
+   rectangle and a schematic sheet is landscape A4, so portrait was letterboxing
+   the content the viewer exists to show. See *Landscape* below.
 
 ## Architecture
 
@@ -517,6 +523,65 @@ the 3D viewer is strictly more than they had, and the **Source** button (the sam
 escape hatch the ECAD overlay carries) keeps the text/hex viewer one tap away for
 the ASCII formats and gives the binary ones a hex dump.
 
+## Landscape (#124)
+
+The seven file-browser overlays — image lightbox, 3D model, KiCad, PDF, text/hex,
+changed-file list and diff — are the only surfaces in Hearthbay that may be used
+sideways on a phone. Everything else stays portrait.
+
+**Why they're exempt.** The portrait lock is a *terminal* accommodation: soft
+keyboard + keybar leave no usable rows in a ~390px-tall viewport. A viewer has no
+keyboard, no keybar and no text entry — just content that is often wider than it
+is tall. A board rendered into a portrait phone is a letterboxed strip with dead
+space above and below.
+
+**Opt-in is declarative.** An overlay carries `data-landscape` in the markup;
+`setupViewerLandscape()` watches those elements' `hidden` attribute with a
+`MutationObserver` and toggles `body.viewer-landscape`. Watching the attribute
+rather than hooking the open/close functions is deliberate — the viewers are
+closed from six paths (× button, Escape, scrim, Android Back via the #53
+back-stack, **Source** swapping one viewer for another, and a failed open's
+teardown), and a missed call would leave the app rotatable with a terminal on
+screen. The attribute is the one thing every path already touches. A new overlay
+opts in by adding the attribute; nothing else.
+
+**Why the changed-file list opts in and not just the diff.** The diff opens *on
+top of* the list rather than replacing it, so closing the diff uncovers the list
+— another overlay, still with no keybar behind it. Exempting only the diff would
+drop the rotate cover onto a surface that is still open.
+
+**Two mechanisms, because the platforms block in opposite directions:**
+
+| | what blocks landscape | what lifts it |
+|---|---|---|
+| iOS (Safari / PWA) | only our CSS cover — the manifest's `orientation` and `screen.orientation.lock()` are both ignored | `body.viewer-landscape .rotate-prompt { display: none }` inside the existing landscape media query |
+| Android (installed PWA) | the manifest field, which is honoured and which no page code can lift | manifest relaxed to `"orientation": "any"`; portrait re-imposed at startup with `screen.orientation.lock('portrait')`, and `unlock()`ed while a viewer is open |
+
+Every orientation call is best-effort: `lock()` rejects with `NotSupportedError`
+on iOS and desktop and can throw `SecurityError` outside an installed PWA, so
+both are feature-detected and their rejections swallowed. **A refusal is not a
+failure state** — it leaves the device freely rotatable, and the CSS cover then
+catches landscape exactly as it did before, so the terminal is never left
+usable-but-cramped on either platform.
+
+**Two behaviours worth knowing:**
+
+- Rotating back to portrait with a viewer open needs no handling — the cover's
+  media query only matches in landscape.
+- Closing a viewer *while still sideways* lands on the cover. That is correct:
+  what's behind the viewer is the terminal.
+
+Safe-area insets on the left/right (the notch on a sideways phone) are applied to
+the overlay bar and the text viewer's `<pre>`, the two places whose contents
+can't be panned out from under a cutout. They resolve to `0` in portrait, so
+portrait rendering is byte-identical.
+
+**Not verified on-device.** The iOS half is exercised by the e2e suite; the
+Android half — whether `screen.orientation.lock()` is honoured in an installed
+standalone PWA — is asserted structurally only and wants a real-device check.
+The failure mode if it isn't honoured is the pre-existing cover, not a broken
+app.
+
 ## Security
 
 There is no auth (single-user, Tailscale-only — same posture as upload). The new
@@ -654,6 +719,17 @@ asserts:
   correct; rows meet the 44 px target; the Wrap/Scroll toggle flips
   `.fb-diff-nowrap`; both overlays start hidden and the diff follows the list in
   the DOM.
+
+`runViewerLandscapeTests()` covers the landscape exemption (#124): all seven
+overlays carry `data-landscape` and nothing else does (the grab overlay shares the
+`.fb-overlay` shell but is a terminal surface), the body class tracks `hidden` in
+both directions **including a Source viewer→viewer swap**, and — in an 844×390
+viewport — an open viewer takes the rotate cover's computed `display` from `flex`
+to `none` and closing restores it. Where the run can't emulate
+`(pointer: coarse)` it asserts the rule source instead, the same fallback the
+keybar-cap test uses. The manifest's `orientation: "any"` and the
+lock/unlock pairing are asserted structurally, since `screen.orientation.lock()`
+does not exist in the harness browser.
 
 **Unit (`npm test`, `lib/worktrees.test.js`):** `parseWorktreePorcelain` across
 main/linked/detached/bare/prunable records, and `isAllowed` — the realpath

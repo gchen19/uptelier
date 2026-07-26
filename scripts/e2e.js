@@ -269,6 +269,10 @@ async function main() {
     assert(manifest.name === 'Hearthbay', `manifest.name === "Hearthbay" (got "${manifest.name}")`);
     assert(manifest.start_url === '/', `manifest.start_url === "/"`);
     assert(manifest.display === 'standalone', `manifest.display === "standalone"`);
+    // "any", not "portrait" (#124): the manifest field is a hard lock Android
+    // honours and no viewer overlay could lift, so portrait is re-imposed at
+    // runtime instead — see the screen.orientation assertions below.
+    assert(manifest.orientation === 'any', `manifest.orientation === "any" (got "${manifest.orientation}")`);
     assert(
       (manifest.icons || []).some((i) => i.sizes === '192x192'),
       'manifest has a 192x192 icon',
@@ -303,6 +307,9 @@ async function main() {
 
   // --- UI polish (#57) ---
   await runPolishTests(page);
+
+  // --- landscape for viewer overlays (#124) ---
+  await runViewerLandscapeTests(page);
 
   const cardCount = await page.locator('.swipe-container').count();
   console.log(`  • ${cardCount} session card(s) visible`);
@@ -1537,6 +1544,131 @@ async function runPolishTests(page) {
     await dbg.close();
   } catch (err) {
     console.error(`  ✗ debug HUD off-switch errored: ${err.message}`);
+    failures += 1;
+  }
+}
+
+// Landscape for file-browser viewer overlays (#124).
+//
+// The portrait lock is a terminal accommodation (soft keyboard + keybar), and
+// none of it is on screen behind a viewer — so a board, schematic, model, image,
+// PDF, diff or source file may be read sideways. Four things have to hold:
+//
+//   1. every viewer overlay opts in with data-landscape, and nothing else does
+//      (the grab overlay shares the .fb-overlay shell but IS a terminal surface);
+//   2. the body class tracks the overlays' `hidden` attribute in both directions,
+//      including a viewer→viewer swap and a diff closing onto its still-open
+//      changed-file list, neither of which may drop the class;
+//   3. the rotate cover is actually suppressed while the class is set;
+//   4. the runtime portrait lock (the Android half) is wired to lock/unlock.
+async function runViewerLandscapeTests(page) {
+  console.log('\nlandscape viewer overlays (#124)');
+
+  const OPT_IN = [
+    'fb-lightbox', 'fb-modelview', 'fb-ecadview', 'fb-codeview', 'fb-pdfview',
+    'fb-gitview', 'fb-diffview', // #45's review surface — same rationale
+  ];
+  const portraitViewport = page.viewportSize();
+
+  // Flip an overlay's `hidden` and let the MutationObserver's microtask settle.
+  const setHidden = (ids, hidden) => page.evaluate(async ({ ids, hidden }) => {
+    for (const id of ids) document.getElementById(id).hidden = hidden;
+    await new Promise((r) => requestAnimationFrame(() => r()));
+    return document.body.classList.contains('viewer-landscape');
+  }, { ids, hidden });
+
+  try {
+    const marks = await page.evaluate((optIn) => ({
+      optIn: optIn.filter((id) => {
+        const el = document.getElementById(id);
+        return el && el.hasAttribute('data-landscape');
+      }),
+      all: Array.from(document.querySelectorAll('.fb-overlay[data-landscape]')).map((el) => el.id),
+      grab: document.getElementById('grab-overlay').hasAttribute('data-landscape'),
+      klass: document.body.classList.contains('viewer-landscape'),
+    }), OPT_IN);
+    assert(
+      marks.optIn.length === OPT_IN.length,
+      `all ${OPT_IN.length} viewer overlays carry data-landscape (got ${marks.optIn.length}: ${marks.optIn.join(', ')})`,
+    );
+    assert(marks.all.length === OPT_IN.length, `nothing else opts in (found ${marks.all.join(', ')})`);
+    assert(!marks.grab, 'the grab overlay does NOT opt in — it is a terminal surface, not a viewer');
+    assert(!marks.klass, 'no .viewer-landscape on the body with every overlay closed');
+
+    assert(await setHidden(['fb-ecadview'], false), 'opening the ECAD viewer sets body.viewer-landscape');
+    // Source: ECAD → code viewer. The class must survive the handover; a
+    // per-viewer counter that decremented on close would drop it here.
+    await setHidden(['fb-codeview'], false);
+    const swapped = await setHidden(['fb-ecadview'], true);
+    assert(swapped, 'a viewer→viewer swap (Source) keeps the class while the second is open');
+    assert(!(await setHidden(['fb-codeview'], true)), 'closing the last viewer clears the class');
+
+    // Nesting, not swapping: the diff opens on top of the changed-file list, so
+    // closing it uncovers the list — still an overlay, still no keybar. This is
+    // why the list opts in too; exempting only the diff would drop the cover
+    // onto a surface that is still open.
+    await setHidden(['fb-gitview'], false);
+    await setHidden(['fb-diffview'], false);
+    assert(await setHidden(['fb-diffview'], true), 'closing a diff onto its still-open changed-file list keeps the class');
+    assert(!(await setHidden(['fb-gitview'], true)), 'closing the list too clears the class');
+  } catch (err) {
+    console.error(`  ✗ data-landscape wiring errored: ${err.message}`);
+    failures += 1;
+    await page.evaluate((ids) => {
+      for (const id of ids) document.getElementById(id).hidden = true;
+    }, OPT_IN).catch(() => {});
+  }
+
+  // The cover itself, in a phone-landscape viewport.
+  try {
+    await page.setViewportSize({ width: 844, height: 390 });
+    await page.waitForTimeout(60);
+    const cover = await page.evaluate(async () => {
+      const el = document.getElementById('rotate-prompt');
+      const read = () => getComputedStyle(el).display;
+      const coarse = matchMedia('(pointer: coarse) and (max-height: 500px) and (orientation: landscape)').matches;
+      const closed = read();
+      document.getElementById('fb-ecadview').hidden = false;
+      await new Promise((r) => requestAnimationFrame(() => r()));
+      const open = read();
+      document.getElementById('fb-ecadview').hidden = true;
+      await new Promise((r) => requestAnimationFrame(() => r()));
+      return { coarse, closed, open, restored: read() };
+    });
+    if (!cover.coarse) {
+      // Same limitation as the keybar cap test: the query is scoped to touch
+      // devices and a fine-pointer run can't match it. Assert the rule source.
+      console.log('  • (pointer: coarse) not emulated — asserting the rule source instead');
+      const css = await page.evaluate(async () => (await fetch('/style.css')).text());
+      assert(
+        /@media \(orientation: landscape\)[^{]*\{[\s\S]*?body\.viewer-landscape \.rotate-prompt\s*\{\s*display:\s*none/.test(css),
+        'style.css suppresses .rotate-prompt for body.viewer-landscape inside the landscape query',
+      );
+    } else {
+      assert(cover.closed === 'flex', `the cover shows in phone landscape with no viewer open (display: ${cover.closed})`);
+      assert(cover.open === 'none', `an open viewer suppresses the cover (display: ${cover.open})`);
+      assert(cover.restored === 'flex', `closing the viewer restores the cover (display: ${cover.restored})`);
+    }
+  } catch (err) {
+    console.error(`  ✗ rotate-cover suppression errored: ${err.message}`);
+    failures += 1;
+  } finally {
+    if (portraitViewport) await page.setViewportSize(portraitViewport).catch(() => {});
+    await page.waitForTimeout(60);
+  }
+
+  // The Android half. screen.orientation.lock() is absent in this Chromium (and
+  // on iOS), so the calls can only be asserted structurally — that they exist,
+  // are paired with the overlay state, and are wrapped so a rejection from an
+  // unsupported platform can't surface as an unhandled rejection.
+  try {
+    const src = await page.evaluate(async () => (await fetch('/')).text());
+    assert(/screen\.orientation[\s\S]{0,200}?\.lock\('portrait'\)/.test(src), "the app locks 'portrait' at runtime");
+    assert(/typeof so\.lock !== 'function'/.test(src), 'lock() is feature-detected before use');
+    assert(/so\.lock\('portrait'\);[\s\S]{0,60}?catch\(\(\) => \{\}\)/.test(src), "lock()'s promise rejection is swallowed");
+    assert(/if \(any\) unlockPortrait\(\); else lockPortrait\(\);/.test(src), 'an open viewer unlocks, the last close re-locks');
+  } catch (err) {
+    console.error(`  ✗ orientation-lock wiring errored: ${err.message}`);
     failures += 1;
   }
 }

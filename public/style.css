@@ -1020,6 +1020,14 @@ html, body {
     text-align: center;
     padding: var(--space-24);
   }
+  /* …except while a file-browser viewer is open (#124). --z-viewer (30) sits far
+   * below --z-rotate (1000), so without this the cover would hide the very
+   * board/schematic/model the user turned the phone sideways to read. The
+   * body class is set by setupViewerLandscape() off the overlays' `hidden`
+   * attribute; the extra `body` in the selector is what wins over the rule
+   * above. Suppressing rather than restacking is deliberate: the terminal is
+   * still unusable back there, so nothing should be visible behind the viewer. */
+  body.viewer-landscape .rotate-prompt { display: none; }
 }
 .rotate-prompt-icon {
   font-size: var(--glyph-xl);
@@ -1826,12 +1834,19 @@ html, body {
 }
 .fb-overlay[hidden] { display: none; }
 
+/* The side insets matter now that these overlays are allowed to sit in landscape
+ * (#124): a sideways phone puts its notch/cutout on the left or right edge, and
+ * this bar is the only part of a viewer whose contents MUST stay reachable —
+ * a Close button under the notch is a trapped user. They resolve to 0 in
+ * portrait, so the portrait rendering is unchanged. */
 .fb-overlay-bar {
   display: flex;
   align-items: center;
   gap: var(--space-8);
   padding: var(--space-8) var(--space-12);
   padding-top: calc(var(--space-8) + env(safe-area-inset-top));
+  padding-left: calc(var(--space-12) + env(safe-area-inset-left));
+  padding-right: calc(var(--space-12) + env(safe-area-inset-right));
   background: var(--surface);
   border-bottom: 1px solid var(--border);
   flex-shrink: 0;
@@ -1969,6 +1984,10 @@ html, body {
   margin: 0;
   padding: var(--space-12);
   padding-bottom: calc(var(--space-12) + env(safe-area-inset-bottom));
+  /* Same reason as the overlay bar (#124) — text, unlike a pannable canvas, has
+     no way to be moved out from under a landscape notch. 0 in portrait. */
+  padding-left: calc(var(--space-12) + env(safe-area-inset-left));
+  padding-right: calc(var(--space-12) + env(safe-area-inset-right));
   overflow: auto;
   -webkit-overflow-scrolling: touch;
   background: var(--bg);

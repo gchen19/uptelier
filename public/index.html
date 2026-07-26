@@ -43,7 +43,7 @@
       } catch (e) {}
     })();
   </script>
-  <link rel="stylesheet" href="style.css?v=17">
+  <link rel="stylesheet" href="style.css?v=18">
   <!-- Resolves the bare `three` / `three/addons/` specifiers used by the lazily
        imported 3D model viewer (public/vendor/modelviewer.js). Importmaps apply
        to dynamic import() too, so three.js itself loads only on the first model
@@ -60,11 +60,19 @@
 </head>
 <body>
 
-  <!-- Portrait lock. The manifest's orientation:portrait is honored by Android
-       but ignored by iOS Safari/PWA, and there's no web orientation-lock API on
-       iOS. So on a phone in landscape (coarse pointer + short viewport) we cover
-       the app with this prompt — keyboard + keybar leave no room for the terminal
-       there. Desktop/tablet landscape (tall viewport / fine pointer) never see it. -->
+  <!-- Portrait lock. The lock is a *terminal* accommodation: keyboard + keybar
+       leave no room for the terminal on a sideways phone. So on a phone in
+       landscape (coarse pointer + short viewport) we cover the app with this
+       prompt. Desktop/tablet landscape (tall viewport / fine pointer) never see it.
+       File-browser viewer overlays are exempt — see setupViewerLandscape() (#124).
+
+       Two mechanisms, because the platforms fail in opposite directions. iOS
+       ignores the manifest's orientation and has no orientation-lock API, so this
+       CSS cover is the only lock it gets. Android honours both, so the manifest
+       stays "any" and portrait is re-imposed at runtime by screen.orientation
+       .lock() — which lets a viewer .unlock() it. If lock() is unsupported or
+       refused, the device rotates freely and this cover catches it, so the
+       terminal is never left usable-but-cramped on either platform. -->
   <div id="rotate-prompt" class="rotate-prompt" aria-hidden="true">
     <div class="rotate-prompt-inner">
       <div class="rotate-prompt-icon">↻</div>
@@ -257,7 +265,7 @@
     </div>
 
     <!-- Image lightbox -->
-    <div id="fb-lightbox" class="fb-overlay" hidden>
+    <div id="fb-lightbox" class="fb-overlay" data-landscape hidden>
       <div class="fb-overlay-bar">
         <span id="fb-lightbox-name" class="fb-overlay-name"></span>
         <button type="button" class="icon-btn fb-overlay-btn" id="fb-lightbox-path" title="Path options" aria-label="Path options">&#9112;</button>
@@ -273,7 +281,7 @@
          escape hatch for a mesh that renders wrong or empty, and the only way to
          read the ASCII formats (.obj/.ply/.gltf) now that they open here rather
          than in the <pre> viewer. -->
-    <div id="fb-modelview" class="fb-overlay" hidden>
+    <div id="fb-modelview" class="fb-overlay" data-landscape hidden>
       <div class="fb-overlay-bar">
         <span id="fb-modelview-name" class="fb-overlay-name"></span>
         <button type="button" class="icon-btn fb-overlay-btn fb-overlay-btn-wide" id="fb-modelview-source" title="View source" aria-label="View source">Source</button>
@@ -289,7 +297,7 @@
          chrome are created by ecadviewer.js. "Source" drops to the plain
          text/hex viewer, which is the fallback for anything KiCanvas can't
          parse (notably legacy KiCad <=5 files). -->
-    <div id="fb-ecadview" class="fb-overlay" hidden>
+    <div id="fb-ecadview" class="fb-overlay" data-landscape hidden>
       <div class="fb-overlay-bar">
         <span id="fb-ecadview-name" class="fb-overlay-name"></span>
         <button type="button" class="icon-btn fb-overlay-btn fb-overlay-btn-wide" id="fb-ecadview-source" title="View source" aria-label="View source">Source</button>
@@ -301,7 +309,7 @@
     </div>
 
     <!-- Text / hex viewer -->
-    <div id="fb-codeview" class="fb-overlay" hidden>
+    <div id="fb-codeview" class="fb-overlay" data-landscape hidden>
       <div class="fb-overlay-bar">
         <span id="fb-codeview-name" class="fb-overlay-name"></span>
         <span class="fb-seg" role="group" aria-label="View mode">
@@ -318,7 +326,7 @@
     <!-- PDF viewer. Rendered inline in a sandboxed <iframe> overlay so iOS PWA
          users keep our close button instead of getting stranded in Quick Look.
          The iframe src points at the same /raw bytes the other viewers use. -->
-    <div id="fb-pdfview" class="fb-overlay" hidden>
+    <div id="fb-pdfview" class="fb-overlay" data-landscape hidden>
       <div class="fb-overlay-bar">
         <span id="fb-pdfview-name" class="fb-overlay-name"></span>
         <button type="button" class="icon-btn fb-overlay-btn" id="fb-pdfview-path" title="Path options" aria-label="Path options">&#9112;</button>
@@ -332,7 +340,7 @@
          root: one row per changed file with its status and +/− counts. Tapping a
          row opens the diff overlay below; tapping a new *directory* jumps the
          file browser into it (git reports those collapsed). -->
-    <div id="fb-gitview" class="fb-overlay" hidden>
+    <div id="fb-gitview" class="fb-overlay" data-landscape hidden>
       <div class="fb-overlay-bar">
         <span id="fb-gitview-name" class="fb-overlay-name"></span>
         <button type="button" class="fb-overlay-btn" id="fb-gitview-refresh" title="Refresh" aria-label="Refresh">&#8635;</button>
@@ -346,7 +354,7 @@
          changed-files list it was opened from. Every hunk line is built as DOM
          nodes with the text in a text node — diff content is agent-authored and
          never reaches markup. -->
-    <div id="fb-diffview" class="fb-overlay" hidden>
+    <div id="fb-diffview" class="fb-overlay" data-landscape hidden>
       <div class="fb-overlay-bar">
         <span id="fb-diffview-name" class="fb-overlay-name"></span>
         <span class="fb-seg" role="group" aria-label="Long line handling">
@@ -2175,13 +2183,73 @@
 
     // When a phone rotates into landscape the portrait-lock cover (CSS) appears;
     // drop the keyboard so it isn't left open behind it (and the keybar collapses
-    // back to a clean state for when the user rotates upright again).
+    // back to a clean state for when the user rotates upright again). Harmless
+    // while a viewer overlay is exempting the cover (#124): no viewer takes text
+    // input, so there is no keyboard to lose — and if the terminal was left
+    // focused underneath, blurring it is what we'd want anyway.
     (function setupPortraitLock() {
       if (!window.matchMedia) return;
       const mq = window.matchMedia('(orientation: landscape) and (pointer: coarse) and (max-height: 500px)');
       const onChange = (e) => { if (e.matches) blurTerminal(); };
       if (mq.addEventListener) mq.addEventListener('change', onChange);
       else if (mq.addListener) mq.addListener(onChange); // older WebKit
+    })();
+
+    // Screen Orientation lock (#124). The manifest asks for "any" so that Android
+    // *can* rotate for a viewer; portrait is re-imposed here instead, which is the
+    // only form of the guarantee a viewer can lift for the duration of one
+    // overlay. Every call is best-effort: lock() rejects with NotSupportedError on
+    // iOS and on desktop, and can throw SecurityError outside an installed PWA.
+    // A refusal is not a failure state — it lands us back on the CSS cover, which
+    // is the same lock by other means.
+    function lockPortrait() {
+      const so = window.screen && screen.orientation;
+      if (!so || typeof so.lock !== 'function') return;
+      // 'portrait' (not 'portrait-primary') so an upside-down phone still counts.
+      try { const p = so.lock('portrait'); if (p && p.catch) p.catch(() => {}); } catch (_) {}
+    }
+    function unlockPortrait() {
+      const so = window.screen && screen.orientation;
+      if (!so || typeof so.unlock !== 'function') return;
+      try { so.unlock(); } catch (_) {}
+    }
+
+    // Landscape for viewer overlays (#124). A PCB is a rectangle and a schematic
+    // sheet is landscape A4; letterboxing either into a portrait phone wastes most
+    // of the screen. The portrait lock exists for the terminal — soft keyboard plus
+    // keybar — and none of that is on screen behind a viewer, so the lock is lifted
+    // for as long as one is open.
+    //
+    // Driven off the `hidden` attribute of the overlays that opt in with
+    // data-landscape, not off their open/close functions: the viewers are closed
+    // from six different paths (× button, Escape, scrim, Android Back via the
+    // back-stack, Source swapping one viewer for another, and the teardown a failed
+    // open runs), and a missed call would strand the app rotatable with a terminal
+    // on screen. The attribute is the one thing every path already touches.
+    //
+    // Rotating back to portrait with a viewer open needs no handling: the cover's
+    // media query only matches in landscape. Closing a viewer *while* sideways does
+    // land on the cover — correct, since what's behind it is the terminal.
+    //
+    // The git list opts in alongside the diff (#45) for that last reason: closing a
+    // diff uncovers the changed-file list, not the terminal, so exempting only the
+    // diff would drop the cover onto a surface that is still open.
+    (function setupViewerLandscape() {
+      const viewers = Array.from(document.querySelectorAll('.fb-overlay[data-landscape]'));
+      if (!viewers.length) return;
+      let open = null;
+      const sync = () => {
+        const any = viewers.some((el) => !el.hidden);
+        if (any === open) return; // don't re-issue an orientation call per mutation
+        open = any;
+        document.body.classList.toggle('viewer-landscape', any);
+        if (any) unlockPortrait(); else lockPortrait();
+      };
+      if (window.MutationObserver) {
+        const obs = new MutationObserver(sync);
+        for (const el of viewers) obs.observe(el, { attributes: true, attributeFilter: ['hidden'] });
+      }
+      sync(); // also the initial lock: nothing is open at load
     })();
 
     // Identifies the in-flight open. Bumped by every openSession() and by

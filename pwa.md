@@ -45,7 +45,7 @@ New file `public/manifest.webmanifest`:
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
-  "orientation": "portrait",
+  "orientation": "any",
   "background_color": "#000000",
   "theme_color": "#000000",
   "icons": [
@@ -58,8 +58,18 @@ New file `public/manifest.webmanifest`:
 ```
 
 `display: standalone` (not `fullscreen`) keeps the OS status bar visible —
-we want the clock and battery. `orientation: portrait` matches how the app
-is actually used; landscape isn't broken, just not the default hint.
+we want the clock and battery.
+
+`orientation` shipped as `portrait` and is now **`any`** (#124). The field is a
+hard lock: Android honours it, and nothing in the page can lift it for one
+screen. Portrait is still the app's posture — it is just imposed a layer down,
+by `screen.orientation.lock('portrait')` at startup, so a file-browser viewer
+overlay (board, schematic, 3D model, image, PDF, source) can `unlock()` for as
+long as it is open and give ECAD content the wide aspect it is drawn for. iOS
+ignores both the manifest field and the lock API, so there the posture rests
+entirely on the CSS "Rotate to portrait" cover, which the same viewers suppress.
+If `lock()` is refused (unsupported, or not an installed PWA) the device simply
+rotates and lands on that cover — the same lock by other means.
 
 ### Service worker
 
