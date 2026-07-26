@@ -965,8 +965,11 @@ html, body {
 }
 
 /* Toast notifications: stack at the top of the viewport above everything
- * (including the keybar / settings drawer). Tap-to-copy variant gets a
- * subtle border accent so the affordance reads. */
+ * (including the keybar / settings drawer / modals — all z-index ≤ 100).
+ * The container is a body-root node and position:fixed, so it is unaffected by
+ * which `.view` is currently displayed and one node serves list / session /
+ * files alike (#50). Tap-to-copy variant gets a subtle border accent so the
+ * affordance reads. */
 .toast-container {
   position: fixed;
   top: calc(8px + env(safe-area-inset-top));

@@ -296,6 +296,104 @@ async function main() {
     return;
   }
 
+  // --- action feedback (#50) ---
+  // Two silent-failure regressions:
+  //  1. #toast-container used to live inside #session-view, which `.view`
+  //     display-toggles — so every toast raised from the list view mounted into
+  //     a hidden node and was never seen. It must be a body-root child, and a
+  //     toast raised while the list is showing must actually have a box.
+  //  2. killWindow() used to fire-and-forget its DELETE. Here the DELETE is
+  //     failed at the network layer (no real window is killed), so this asserts
+  //     the *feedback*, not the kill.
+  console.log('\naction-feedback');
+  try {
+    const containerPlacement = await page.evaluate(() => {
+      const el = document.getElementById('toast-container');
+      if (!el) return { present: false };
+      return {
+        present: true,
+        atBodyRoot: el.parentElement === document.body,
+        inAView: !!el.closest('.view'),
+        display: getComputedStyle(el).display,
+      };
+    });
+    assert(containerPlacement.present, '#toast-container exists');
+    assert(containerPlacement.atBodyRoot, 'toast container is a direct child of <body>');
+    assert(!containerPlacement.inAView, 'toast container is not nested inside a display-toggled .view');
+    assert(
+      containerPlacement.display !== 'none',
+      `toast container is displayed while the list view is active (got "${containerPlacement.display}")`,
+    );
+
+    await page.evaluate(() => showToast('e2e list-view toast', { ttl: 8000 }));
+    const listToast = page.locator('#toast-container .toast', { hasText: 'e2e list-view toast' });
+    await listToast.waitFor({ state: 'visible', timeout: 2000 });
+    const toastBox = await listToast.boundingBox();
+    assert(
+      toastBox && toastBox.width > 0 && toastBox.height > 0,
+      `toast raised from list-view context is on screen (box ${JSON.stringify(toastBox)})`,
+    );
+    await page.evaluate(() => { document.getElementById('toast-container').innerHTML = ''; });
+
+    // Force the kill DELETE to fail and assert the user is told.
+    await page.route('**/api/session/**', (route) => {
+      if (route.request().method() === 'DELETE') {
+        return route.fulfill({
+          status: 500,
+          contentType: 'application/json',
+          body: JSON.stringify({ error: 'e2e forced kill failure' }),
+        });
+      }
+      return route.continue();
+    });
+    try {
+      const victim = page.locator('.swipe-container').first();
+      const victimKey = await victim.evaluate((container) => {
+        const card = container.querySelector('.window-card');
+        card.style.transition = 'none';
+        card.style.transform = 'translateX(-80px)';
+        container.classList.add('swiped-kill');
+        return `${container.dataset.session}:${container.dataset.index}`;
+      });
+      await page.waitForTimeout(100);
+      await victim.locator('.btn-kill').click();
+      const confirmModal = page.locator('#confirm-modal');
+      await confirmModal.waitFor({ state: 'visible', timeout: 2000 });
+      await page.locator('#confirm-modal [data-confirm="yes"]').click();
+
+      const errToast = page.locator('#toast-container .toast-error');
+      await errToast.waitFor({ state: 'visible', timeout: 3000 });
+      const errText = await errToast.textContent();
+      assert(
+        /e2e forced kill failure/.test(errText || ''),
+        `failed kill surfaces an error toast with the server reason (got "${errText}")`,
+      );
+
+      // The card must survive a failed kill (optimistic removal is success-only).
+      await page.waitForTimeout(300);
+      const stillListed = await page.evaluate(
+        (key) => Array.from(document.querySelectorAll('.swipe-container'))
+          .some((c) => `${c.dataset.session}:${c.dataset.index}` === key),
+        victimKey,
+      );
+      assert(stillListed, `card ${victimKey} still listed after a failed kill`);
+    } finally {
+      await page.unroute('**/api/session/**');
+      // Clear the toast + any swipe state so the tests below start clean.
+      await page.evaluate(() => {
+        document.getElementById('toast-container').innerHTML = '';
+        document.querySelectorAll('.swipe-container.swiped-kill').forEach((c) => {
+          c.classList.remove('swiped-kill');
+          const card = c.querySelector('.window-card');
+          if (card) card.style.transform = '';
+        });
+      });
+    }
+  } catch (err) {
+    console.error(`  ✗ action-feedback errored: ${err.message}`);
+    failures += 1;
+  }
+
   // --- swipe-to-delete ---
   console.log('\nswipe-to-delete');
   const first = page.locator('.swipe-container').first();

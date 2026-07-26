@@ -182,7 +182,6 @@
       </div>
     </div>
 
-    <div id="toast-container" class="toast-container" aria-live="polite"></div>
     <div id="keybar" class="keybar">
       <button class="keybar-fab" aria-label="Show keys" ontouchstart="event.preventDefault(); toggleKeybar(true)" onclick="toggleKeybar(true)">⌨</button>
       <div class="keybar-rows">
@@ -377,6 +376,14 @@
       <div id="grab-send-list" class="grab-send-list"></div>
     </div>
   </div>
+
+  <!-- Toasts. MUST live at body root, not inside a view: `.view` toggles
+       `display`, so while it sat inside #session-view every toast raised from
+       list-view context (create-session failure, mute errors, kill failures)
+       mounted into a hidden container and was never seen — and the aria-live
+       announcement was lost with it (#50). It's position:fixed with a z-index
+       above the views/modals/keybar, so one node serves every view. -->
+  <div id="toast-container" class="toast-container" aria-live="polite"></div>
 
   <script>
     // One-time localStorage migration: project renamed from claude-dash → hearthbay.
@@ -1212,8 +1219,27 @@
 
     async function killWindow(session, index) {
       if (!(await confirmDialog(`Kill ${session}:${index}?`, 'Kill'))) return;
-      await fetch(`/api/session/${session}/${index}`, { method: 'DELETE' });
-      refresh();
+      // The DELETE used to be fire-and-forget: a failed kill was indistinguishable
+      // from a slow one (the card silently came back on the next 3s poll). Check
+      // the response, drop the card immediately on success, and say so on failure
+      // (#50). Matched by dataset rather than a selector because session names are
+      // agent-controlled and must never be spliced into a query string.
+      const card = Array.from(document.querySelectorAll('.swipe-container')).find(
+        c => c.dataset.session === session && c.dataset.index === String(index));
+      try {
+        const res = await fetch(`/api/session/${session}/${index}`, { method: 'DELETE' });
+        if (!res.ok) {
+          const body = await res.json().catch(() => ({}));
+          showToast(`Couldn't kill ${session}:${index} — ${(body && body.error) || 'HTTP ' + res.status}`,
+                    { type: 'error' });
+          return;
+        }
+        if (card) card.remove(); // optimistic: don't make the user wait for the poll
+      } catch (err) {
+        showToast(`Couldn't kill ${session}:${index} — ${(err && err.message) || err}`, { type: 'error' });
+      } finally {
+        refresh();
+      }
     }
 
     function initSwipeActions() {
@@ -1425,14 +1451,18 @@
     // The proxy 502s until ttyd binds its port; ttyd is usually ready in ~50ms,
     // so this replaces the old hardcoded 500ms with a tight adaptive poll. The
     // fetch resolves on response headers, so we don't download the page twice.
+    // Returns true once it serves, false if it never does — the caller MUST
+    // check: swallowing the timeout used to hand back a port that 502s, so the
+    // iframe loaded nothing and the user sat on a blank terminal (#50).
     async function waitForTtyd(base, tries = 40, interval = 60) {
       for (let i = 0; i < tries; i++) {
         try {
           const r = await fetch(base, { cache: 'no-store' });
-          if (r.ok) return;
+          if (r.ok) return true;
         } catch (_) {}
         await new Promise(r => setTimeout(r, interval));
       }
+      return false;
     }
 
     // ── Terminal-open profiler (debug only) ──────────────────────────────────
@@ -1469,6 +1499,12 @@
       term: null, fit: null, webgl: null, ws: null,
       resizeObs: null, session: null, index: null,
     };
+
+    // Upper bound on the PTY WebSocket handshake before openSession() gives up
+    // and bounces back to the list with an error. Generous — a cold xterm load
+    // over a phone tunnel is slow — but finite, so a wedged connect can never
+    // leave the user on an endless spinner (#50).
+    const NATIVE_CONNECT_TIMEOUT_MS = 20000;
 
     // Lazy-load the vendored xterm assets once, on first native open, so the
     // ttyd path never pays for them. Mirrors the on-demand three.js load.
@@ -1578,25 +1614,51 @@
       ws.onmessage = (e) => {
         term.write(typeof e.data === 'string' ? e.data : new Uint8Array(e.data));
       };
-      ws.onopen = () => {
-        otMark('xterm');
-        document.getElementById('terminal-loading').hidden = true;
-        fitNativeTerminal();
-        focusNativeTerminal();
-      };
-      ws.onclose = () => { /* tmux client gone; goBack()/reopen handles teardown */ };
+      // Resolve only once the PTY socket is actually live, and reject when the
+      // connect fails / the socket closes before it ever opened / it never
+      // answers. Without this the returned promise settled the instant the
+      // WebSocket was *constructed*, so a failed bring-up left the user staring
+      // at the loading spinner forever with no error (#50). A close AFTER open
+      // is the normal "tmux client gone" case and stays a no-op.
+      let settled = false;
+      const connected = new Promise((resolve, reject) => {
+        const finish = (fn, arg) => {
+          if (settled) return;
+          settled = true;
+          clearTimeout(connectTimer);
+          fn(arg);
+        };
+        const connectTimer = setTimeout(
+          () => finish(reject, new Error('Terminal timed out connecting')),
+          NATIVE_CONNECT_TIMEOUT_MS,
+        );
+        ws.onopen = () => {
+          if (settled) return; // timed out already; don't un-hide a dead terminal
+          otMark('xterm');
+          document.getElementById('terminal-loading').hidden = true;
+          fitNativeTerminal();
+          focusNativeTerminal();
+          finish(resolve);
+        };
+        ws.onerror = () => finish(reject, new Error('Terminal connection failed'));
+        ws.onclose = () => finish(reject, new Error('Terminal connection closed'));
+      });
 
       // Reflow the grid when the wrapper resizes (keyboard inset, rotation).
       if (typeof ResizeObserver === 'function') {
         nativeTerm.resizeObs = new ResizeObserver(() => fitNativeTerminal());
         nativeTerm.resizeObs.observe(container);
       }
+
+      return connected;
     }
 
     function closeNativeTerminal() {
       if (nativeTerm.resizeObs) { try { nativeTerm.resizeObs.disconnect(); } catch (_) {} nativeTerm.resizeObs = null; }
       if (nativeTerm.ws) {
-        try { nativeTerm.ws.onclose = null; nativeTerm.ws.close(); } catch (_) {}
+        // Drop onclose/onerror first: this teardown is deliberate, so it must
+        // not reject an in-flight openNativeTerminal() and toast an error.
+        try { nativeTerm.ws.onclose = null; nativeTerm.ws.onerror = null; nativeTerm.ws.close(); } catch (_) {}
         nativeTerm.ws = null;
       }
       if (nativeTerm.webgl) { try { nativeTerm.webgl.dispose(); } catch (_) {} nativeTerm.webgl = null; }
@@ -1639,7 +1701,36 @@
       else if (mq.addListener) mq.addListener(onChange); // older WebKit
     })();
 
+    // Identifies the in-flight open. Bumped by every openSession() and by
+    // goBack(), so a late failure from an abandoned/superseded open can't yank
+    // the user out of the session they're actually looking at. `openInFlight`
+    // is the double-tap guard: a card tap during bring-up used to spawn a
+    // second terminal on top of the first (#50).
+    let openSeq = 0;
+    let openInFlight = false;
+
+    // Any failure while opening: say what went wrong, tear down the half-built
+    // terminal, and put the user back on a live list — never strand them on an
+    // empty session view or a blank iframe (#50).
+    function failSessionOpen(err) {
+      console.error('session open failed:', err);
+      closeNativeTerminal();
+      const frame = document.getElementById('terminal-frame');
+      if (frame) frame.src = 'about:blank';
+      document.getElementById('terminal-loading').hidden = true;
+      document.getElementById('session-view').classList.remove('active');
+      document.getElementById('list-view').classList.add('active');
+      currentSession = null;
+      currentIndex = null;
+      // Server-supplied reason; showToast writes textContent, never HTML.
+      showToast((err && err.message) || 'Terminal failed to start', { type: 'error' });
+      startPolling();
+    }
+
     async function openSession(session, index, name) {
+      if (openInFlight) return; // double-tap guard while a bring-up is running
+      const seq = ++openSeq;
+      openInFlight = true;
       otStart();
       stopPolling();
       currentSession = session;
@@ -1660,52 +1751,83 @@
       document.getElementById('list-view').classList.remove('active');
       document.getElementById('session-view').classList.add('active');
 
-      if (termBackend === 'native') {
-        // First-party path: no ttyd port, no iframe.
-        frame.hidden = true;
-        nativeEl.hidden = false;
-        try {
+      try {
+        if (termBackend === 'native') {
+          // First-party path: no ttyd port, no iframe. Resolves when the PTY
+          // socket is open; rejects on a failed/timed-out connect.
+          frame.hidden = true;
+          nativeEl.hidden = false;
           await openNativeTerminal(session, index);
-        } catch (err) {
-          loading.hidden = true;
-          showToast('Terminal failed to start', { type: 'error' });
-          console.error('native terminal open failed:', err);
+        } else {
+          // Legacy ttyd path.
+          nativeEl.hidden = true;
+          frame.hidden = false;
+          const res = await fetch(`/api/terminal/${session}/${index}`, { method: 'POST' });
+          const data = await res.json().catch(() => ({}));
+          otMark('post');
+          // ttyd failed to start (e.g. a libwebsockets/ttyd version skew).
+          // Surface the server's reason instead of loading a blank iframe.
+          if (!res.ok) throw new Error(data.error || 'Terminal failed to start');
+
+          // Wait for ttyd to actually be serveable rather than a blind 500ms.
+          if (!(await waitForTtyd(`/term/${data.port}/`))) {
+            throw new Error('Terminal did not come up');
+          }
+          otMark('ttyd');
+          await loadTtydFrame(frame, `/term/${data.port}/?_=${Date.now()}`);
         }
-        return;
+        if (seq !== openSeq) return; // superseded (or the user already went back)
+        loading.hidden = true;
+      } catch (err) {
+        if (seq === openSeq) failSessionOpen(err);
+      } finally {
+        if (seq === openSeq) openInFlight = false;
       }
+    }
 
-      // Legacy ttyd path (default).
-      nativeEl.hidden = true;
-      frame.hidden = false;
-      const res = await fetch(`/api/terminal/${session}/${index}`, { method: 'POST' });
-      const data = await res.json();
-      otMark('post');
+    // Point the ttyd iframe at `src` and resolve on load. Rejects if the frame
+    // never loads, so openSession() can bail instead of leaving the user on a
+    // spinner over a blank iframe (#50).
+    function loadTtydFrame(frame, src, timeout = 15000) {
+      return new Promise((resolve, reject) => {
+        let done = false;
+        const finish = (fn, arg) => {
+          if (done) return;
+          done = true;
+          clearTimeout(timer);
+          frame.onload = null;
+          frame.onerror = null;
+          fn(arg);
+        };
+        const timer = setTimeout(() => finish(reject, new Error('Terminal did not load')), timeout);
+        frame.onload = () => { otMark('iframe'); finish(resolve); };
+        frame.onerror = () => finish(reject, new Error('Terminal failed to load'));
+        otMark('src');
+        frame.src = src;
+      });
+    }
 
-      // ttyd failed to start (e.g. a libwebsockets/ttyd version skew). Surface
-      // the server's reason instead of loading a blank terminal iframe, and
-      // bail back to the list so the user isn't stuck on an empty screen.
-      if (!res.ok) {
-        showToast(data.error || 'Terminal failed to start', { type: 'error' });
-        document.getElementById('session-view').classList.remove('active');
-        document.getElementById('list-view').classList.add('active');
-        currentSession = null;
-        currentIndex = null;
-        startPolling();
-        return;
-      }
-
-      // Wait for ttyd to actually be serveable rather than a blind 500ms.
-      await waitForTtyd(`/term/${data.port}/`);
-      otMark('ttyd');
-
-      frame.onload = () => { otMark('iframe'); loading.hidden = true; };
-      otMark('src');
-      frame.src = `/term/${data.port}/?_=${Date.now()}`;
+    // sendAction() fires on every keybar tap AND on every tick of hold-to-repeat
+    // scrolling, so a session that has gone away could stack dozens of toasts.
+    // Report at most one failure per window; the rest go to the console (#50).
+    let lastActionErrorAt = 0;
+    const ACTION_ERROR_TOAST_MS = 5000;
+    function reportActionFailure(action, detail) {
+      console.error(`action ${action} failed: ${detail}`);
+      const now = Date.now();
+      if (now - lastActionErrorAt < ACTION_ERROR_TOAST_MS) return;
+      lastActionErrorAt = now;
+      showToast('Key send failed — the session may have exited', { type: 'error' });
     }
 
     async function sendAction(action) {
       if (currentSession === null) return;
-      await fetch(`/api/action/${currentSession}/${currentIndex}/${action}`, { method: 'POST' });
+      try {
+        const res = await fetch(`/api/action/${currentSession}/${currentIndex}/${action}`, { method: 'POST' });
+        if (!res.ok) reportActionFailure(action, `HTTP ${res.status}`);
+      } catch (err) {
+        reportActionFailure(action, (err && err.message) || err);
+      }
     }
 
     // Scroll controls — shared by the ⋮ scroll menu and the swipe overlay.
@@ -1905,6 +2027,10 @@
     })();
 
     async function goBack() {
+      // Invalidate any bring-up still in flight: leaving is not a failure, so
+      // its rejection must not toast an error or fight us over the view (#50).
+      openSeq++;
+      openInFlight = false;
       document.getElementById('terminal-loading').hidden = true;
       if (termBackend === 'native') {
         // Closing the WebSocket kills the PTY (detaches the tmux client); there's
