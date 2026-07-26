@@ -25,7 +25,8 @@
 
 .PARAMETER Native
   Run Hearthbay natively on Windows instead of inside WSL2. Requires node and
-  tmux.exe on PATH.
+  the engine binary resolvable (zellij.exe / tmux.exe on PATH, or the
+    HEARTHBAY_ZELLIJ / HEARTHBAY_TMUX variables).
 
 .PARAMETER Distro
   WSL distro name (e.g. Ubuntu). Default: the system default distro (wsl -l -v).
@@ -163,40 +164,62 @@ if ($Native) {
   $nodeExe = $nodeCmd.Source
   Write-Host "node:        $nodeExe"
 
-  # Resolve the tmux binary the server will drive. The backend takes it from
-  # HEARTHBAY_TMUX or falls back to a bare `tmux` (lib/terminal-backend.js), so
-  # tmux need not be on PATH if HEARTHBAY_TMUX names it. Resolve in that order:
-  #   1. HEARTHBAY_TMUX in this shell's environment,
-  #   2. HEARTHBAY_TMUX in the checkout's .env (what the running server will read),
-  #   3. `tmux` on PATH.
-  # Whichever wins, we still pin its directory onto run.cmd's PATH below, so the
+  # Resolve the multiplexer the server will drive, following the engine the
+  # server itself will pick (lib/terminal-backend.js getBackend): explicit
+  # env var first, then the checkout's .env, then the engine's binary on PATH.
+  #   tmux (default) -> HEARTHBAY_TMUX / .env / `tmux` on PATH
+  #   zellij         -> HEARTHBAY_ZELLIJ / .env / `zellij` on PATH
+  #   wsl            -> wsl.exe (ships with Windows; tmux lives in the distro)
+  # Whichever wins, its directory is pinned onto run.cmd's PATH below, so the
   # task does not depend on the ambient logon environment.
-  $tmuxPath = $env:HEARTHBAY_TMUX
-  if (-not $tmuxPath) {
-    $envFile = Join-Path $repoAbs '.env'
-    if (Test-Path -LiteralPath $envFile) {
-      $m = Select-String -LiteralPath $envFile -Pattern '^\s*HEARTHBAY_TMUX\s*=\s*(.+?)\s*$' |
-        Select-Object -First 1
-      if ($m) { $tmuxPath = $m.Matches[0].Groups[1].Value.Trim('"').Trim("'") }
-    }
-  }
-  if ($tmuxPath) {
-    if (-not (Test-Path -LiteralPath $tmuxPath)) {
-      throw "HEARTHBAY_TMUX points at '$tmuxPath', which does not exist."
-    }
-    $tmuxExe = (Resolve-Path -LiteralPath $tmuxPath).Path
-  } else {
-    $tmuxCmd = Get-Command tmux -CommandType Application -ErrorAction SilentlyContinue |
+  $envFile = Join-Path $repoAbs '.env'
+  function Read-HearthbayDotEnv([string]$key) {
+    if (-not (Test-Path -LiteralPath $envFile)) { return $null }
+    $m = Select-String -LiteralPath $envFile -Pattern "^\s*$key\s*=\s*(.+?)\s*$" |
       Select-Object -First 1
-    if (-not $tmuxCmd) {
-      throw "tmux not found. The native backend drives real tmux on Windows; either " +
-            "install it (winget install arndawg.tmux-windows) so it is on PATH, " +
-            "or set HEARTHBAY_TMUX=<path\to\tmux.exe> in the checkout's .env."
-    }
-    $tmuxExe = $tmuxCmd.Source
+    if ($m) { return $m.Matches[0].Groups[1].Value.Trim('"').Trim("'") }
+    return $null
   }
-  $tmuxDir = Split-Path -Parent $tmuxExe
-  Write-Host "tmux:        $tmuxExe"
+  function Resolve-HearthbayMux([string]$envKey, [string]$binName, [string]$installHint) {
+    $p = [Environment]::GetEnvironmentVariable($envKey)
+    if (-not $p) { $p = Read-HearthbayDotEnv $envKey }
+    if ($p) {
+      if (-not (Test-Path -LiteralPath $p)) {
+        throw "$envKey points at '$p', which does not exist."
+      }
+      return (Resolve-Path -LiteralPath $p).Path
+    }
+    $c = Get-Command $binName -CommandType Application -ErrorAction SilentlyContinue |
+      Select-Object -First 1
+    if (-not $c) {
+      throw "$binName not found. $installHint, or set $envKey=<path\to\$binName.exe> in the checkout's .env."
+    }
+    return $c.Source
+  }
+
+  $engine = $env:HEARTHBAY_ENGINE
+  if (-not $engine) { $engine = Read-HearthbayDotEnv 'HEARTHBAY_ENGINE' }
+  if (-not $engine) { $engine = 'tmux' }
+  $engine = $engine.ToLower()
+
+  switch ($engine) {
+    'zellij' {
+      $muxExe = Resolve-HearthbayMux 'HEARTHBAY_ZELLIJ' 'zellij' `
+        'HEARTHBAY_ENGINE=zellij drives the native Zellij build; install it (winget install Zellij.Zellij)'
+    }
+    { $_ -in 'wsl', 'wsl-tmux' } {
+      $muxExe = Join-Path $env:WINDIR 'System32\wsl.exe'
+      if (-not (Test-Path -LiteralPath $muxExe)) {
+        throw 'wsl.exe not found; HEARTHBAY_ENGINE=wsl needs WSL2 installed (wsl --install).'
+      }
+    }
+    default {
+      $muxExe = Resolve-HearthbayMux 'HEARTHBAY_TMUX' 'tmux' `
+        'The tmux engine drives tmux-windows; install it (winget install arndawg.tmux-windows)'
+    }
+  }
+  $tmuxDir = Split-Path -Parent $muxExe
+  Write-Host "engine:      $engine ($muxExe)"
 
   # --- write run.cmd ----------------------------------------------------------
   # Absolute, quoted paths throughout so it is space-safe, and PATH is pinned so

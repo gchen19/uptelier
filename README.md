@@ -31,7 +31,7 @@ The name also signals what Hearthbay is not: it's not an AI assistant, not affil
 - **Mobile-optimized** — large touch targets, dark theme, pinch/zoom disabled
 - **Scroll buttons** — hold-to-repeat up/down buttons in the header as a fallback
 - **Install as a PWA** — Safari's *Add to Home Screen* turns Hearthbay into a standalone app (no URL bar, themed status bar, own icon) — see [Install on iPhone as a PWA](#install-on-iphone-as-a-pwa-optional)
-- **Cross-platform** — macOS (launchctl), Linux (systemd), and Windows via WSL2 (logon Scheduled Task) — see [Windows (WSL2)](#windows-wsl2)
+- **Cross-platform** — macOS (launchctl), Linux (systemd), and Windows (logon Scheduled Task) either natively on the Zellij engine or via WSL2 — see [Windows](#windows)
 
 ## Architecture
 
@@ -54,7 +54,7 @@ The name also signals what Hearthbay is not: it's not an AI assistant, not affil
 └─────────────────────────────────────────┘
 ```
 
-- **Native backend (default)** — the dashboard opens a WebSocket to `/ws/term/:session/:index`; the server bridges it to a `node-pty` running `tmux attach-session`, and a first-party xterm.js client renders it in-page. No iframe, no ttyd, no per-session ports
+- **Native backend (default)** — the dashboard opens a WebSocket to `/ws/term/:session/:index`; the server bridges it to a `node-pty` running the engine's attach client (`tmux attach-session`, or `zellij attach` under `HEARTHBAY_ENGINE=zellij`), and a first-party xterm.js client renders it in-page. No iframe, no ttyd, no per-session ports
 - **ttyd fallback** (`HEARTHBAY_TERM=ttyd`) — per-session ttyd instances are spawned on demand (ports 7690+) and proxied through the main server in an iframe — single port exposure
 - Touch overlay on the dashboard intercepts swipe gestures and sends scroll commands via the tmux API
 - The keybar routes taps to one of three endpoints: `/api/action/:s/:i/key-*` (single keys, allowlisted), `/api/key/:s/:i` (chord sequences like `S-Tab`, `C-r`, `Escape Escape` — token-allowlisted), or `/api/macro/:s/:i` (literal text via `tmux send-keys -l`, length-capped, control chars rejected)
@@ -62,9 +62,9 @@ The name also signals what Hearthbay is not: it's not an AI assistant, not affil
 
 ## Requirements
 
-- macOS, Linux (Ubuntu/Debian), or Windows via **WSL2** (the server runs *inside* the Linux distro — see [Windows (WSL2)](#windows-wsl2))
+- macOS, Linux (Ubuntu/Debian), or Windows — natively or via **WSL2** (see [Windows](#windows))
 - [Node.js](https://nodejs.org/) 18+ (plus `make`/`g++`/`python` so `npm ci` can build node-pty's native addon)
-- [tmux](https://github.com/tmux/tmux)
+- A multiplexer engine: [tmux](https://github.com/tmux/tmux) on macOS/Linux/WSL, [Zellij](https://zellij.dev) 0.44.3+ on native Windows (see [Native Windows engines](#native-windows-engines))
 - [Tailscale](https://tailscale.com/) (for remote/phone access)
 - [ttyd](https://github.com/nicedining/ttyd) — **optional**, only for the `HEARTHBAY_TERM=ttyd` fallback backend
 
@@ -85,7 +85,9 @@ curl -fsSL https://tailscale.com/install.sh | sh
 sudo apt install ttyd   # optional — only for the ttyd fallback backend
 ```
 
-**Windows (WSL2):** Hearthbay has no native-Windows build — the whole app is built on tmux, which has no working Windows port. Instead you run it *inside* a WSL2 Linux distro, where it runs unchanged, and Tailscale runs on the Windows host. Install WSL2 (`wsl --install` in an elevated PowerShell, then reboot), open your distro, and follow the **Ubuntu/Debian** steps above *inside WSL*. Then see [Windows (WSL2)](#windows-wsl2) for host-side auto-start and networking.
+**Windows:** two supported paths — see [Windows](#windows) for the full picture.
+- *Native* (what the reference Windows deployment runs): install Node (`winget install OpenJS.NodeJS.LTS`), Git, and Zellij (`winget install Zellij.Zellij`), set `HEARTHBAY_ENGINE=zellij` in the checkout's `.env`, and install the service with `scripts\install-service.ps1 -Native`.
+- *WSL2*: run the whole app unchanged *inside* a WSL2 Linux distro (install WSL2 with `wsl --install` in an elevated PowerShell, then follow the **Ubuntu/Debian** steps above inside the distro) while Tailscale runs on the Windows host.
 
 ### Setting up Tailscale
 
@@ -120,7 +122,7 @@ cd hearthbay
 npm run setup
 ```
 
-This installs dependencies and installs a service for auto-start on login (LaunchAgent on macOS, systemd user service on Linux). On **Windows/WSL2**, run this inside WSL for the in-distro service, then run the PowerShell installer on the host for logon auto-start — see [Windows (WSL2)](#windows-wsl2).
+This installs dependencies and installs a service for auto-start on login (LaunchAgent on macOS, systemd user service on Linux). On **Windows**, use `scripts\install-service.ps1` instead — natively with `-Native`, or run setup inside WSL first for the in-distro path — see [Windows](#windows).
 
 Or step by step:
 
@@ -141,7 +143,7 @@ launchctl load ~/Library/LaunchAgents/com.hearthbay.plist
 systemctl --user start hearthbay
 ```
 
-**Windows (WSL2):** from PowerShell on the host —
+**Windows (native or WSL2):** from PowerShell on the host —
 ```powershell
 Start-ScheduledTask -TaskName Hearthbay
 ```
@@ -162,31 +164,43 @@ See [`bashrc.example`](bashrc.example) for a complete set of shell functions tha
 
 ### PowerShell helpers (native Windows)
 
-[`profile.example.ps1`](profile.example.ps1) is the Windows-native counterpart: it wraps `claude`, `claude-yolo`, `gemini`, and `copilot` so that starting one from your PowerShell prompt runs it inside the same tmux hub the dashboard monitors — so a session you launch locally shows up on your phone. It also provides `hearth-start`/`hearth-stop`/`hearth-restart`. Dot-source it from your `$PROFILE`:
+[`profile.example.ps1`](profile.example.ps1) is the Windows-native counterpart: it wraps `claude`, `claude-yolo`, `gemini`, and `copilot` so that starting one from your PowerShell prompt runs it inside the same hub the dashboard monitors — so a session you launch locally shows up on your phone. It also provides `hearth-start`/`hearth-stop`/`hearth-restart`. Dot-source it from your `$PROFILE` (sourcing the deploy-managed live checkout keeps it current):
 
 ```powershell
-. "$HOME\hearthbay\profile.example.ps1"
+. "$HOME\hearthbay-live\profile.example.ps1"
 ```
 
-You don't need this for the dashboard itself — tapping **+** in the web app creates and launches agents server-side regardless. It only matters for surfacing agents you start from your own terminal. For those to appear, the shell's `tmux` must be the **same binary and socket** the service uses: set `HEARTHBAY_TMUX` to the same `tmux.exe` in both your `$PROFILE` and the service's `.env` (or just make sure the `tmux` on your PATH is the one the service runs).
+The wrappers follow the dashboard's engine (`HEARTHBAY_ENGINE`, or the live checkout's `.env`). On the **zellij** engine each agent gets a cwd-named tab that closes when the agent exits, your terminal attaches to it, and **Ctrl+q detaches** (the agent keeps running in the hub — the wrapper attaches with its own client config, since the server's embedded config deliberately has no keybinds at all). On the **tmux** engine the shell's `tmux` must be the **same binary and socket** the service uses: set `HEARTHBAY_TMUX` to the same `tmux.exe` in both your `$PROFILE` and the service's `.env`.
 
-## Windows (WSL2)
+You don't need this for the dashboard itself — tapping **+** in the web app creates and launches agents server-side regardless. It only matters for surfacing agents you start from your own terminal.
 
-Hearthbay's entire model is tmux sessions, so the **recommended** Windows path is to run the whole app **inside a WSL2 Linux distro**, where it runs unchanged, and let **Tailscale run on the Windows host**. Everything below describes that path.
+## Windows
 
-Running natively on Windows also works and is what the `deploy-win` CI job deploys. Use it when you'd rather not keep a WSL distro alive; see [Windows runner (`deploy-win`)](#windows-runner-deploy-win) for the install and [Native Windows engines](#native-windows-engines) for the multiplexer choice — the default tmux-windows engine cannot render the Claude TUI, so a native install should set `HEARTHBAY_ENGINE=zellij` (or `wsl`). WSL2 stays the better-worn path.
+Windows has two supported paths; both end with Tailscale serving the dashboard from the host:
+
+- **Native** — `node server.js` runs directly on Windows, driving sessions on the [Zellij](https://zellij.dev) engine. No WSL distro to keep alive; agents run as ordinary Windows processes (PowerShell panes via `HEARTHBAY_ZELLIJ_SHELL=powershell`). This is what the `deploy-win` CI job deploys and what the reference Windows deployment runs. See [Native Windows engines](#native-windows-engines) below and [Windows runner (`deploy-win`)](#windows-runner-deploy-win) for a full walkthrough; the short version:
+  ```powershell
+  winget install OpenJS.NodeJS.LTS Zellij.Zellij Git.Git
+  git clone git@github.com:gchen19/hearthbay.git $env:USERPROFILE\hearthbay
+  cd $env:USERPROFILE\hearthbay; npm ci
+  Add-Content .env "HEARTHBAY_ENGINE=zellij"     # + port/host/gate, see Configuration
+  powershell -ExecutionPolicy Bypass -File scripts\install-service.ps1 -Native
+  ```
+- **WSL2** — the whole app runs unchanged *inside* a Linux distro (real tmux, the longest-soaked configuration), auto-started from the host by the same installer. See [Windows via WSL2](#windows-via-wsl2) below.
+
+Either way the service is the `Hearthbay` logon Scheduled Task; `install-service.ps1` registers it and `-Native` picks which flavor (they replace each other, so a host runs one or the other).
 
 ### Native Windows engines
 
 The server's whole terminal layer sits behind one seam (`HEARTHBAY_ENGINE`), so a native-Windows install can pick its multiplexer:
 
-- **`zellij`** — runs sessions on [Zellij](https://zellij.dev)'s native Windows build (0.44.3+). This is the engine that actually renders the Claude TUI natively: every published [tmux-windows](https://github.com/arndawg/tmux-windows) build crashes its server the instant Claude paints (#102), while Zellij survives it. Install Zellij (`winget install zellij` or drop `zellij.exe` on PATH / point `HEARTHBAY_ZELLIJ` at it) and set `HEARTHBAY_ENGINE=zellij`. Sessions map to Zellij sessions, windows to tabs (addressed by stable tab id), bells to Zellij's per-tab bell notifications, and the file browser gets live pane cwds (better than tmux-windows, which reports none). Validate a host with `node scripts/win-spike-zellij.js`. Prototype-grade caveats: Zellij sessions die on server restart if the host reboots (Zellij offers resurrection on attach; Hearthbay starts fresh), and scroll gestures drive Zellij's viewport scrolling rather than tmux copy-mode.
-- **`wsl`** — the server stays native on Windows, but every tmux command runs inside your WSL2 distro (`wsl -e tmux …`), i.e. a real Linux tmux with months of soak. Claude runs on the Linux side; paths are translated at the boundary (`C:\…` ↔ `/mnt/c/…`, distro paths surface as `\\wsl.localhost\…`), so the file browser and worktree attribution keep working. Needs tmux + your agents installed in the distro (`HEARTHBAY_WSL_DISTRO` picks one). This is the reliable interim path while the Zellij engine matures — one distro dependency, zero new terminal semantics.
-- **`tmux`** (default) — tmux-windows over ConPTY. Fine for plain shells; **crashes on Claude's TUI** (#102). Kept as the default only because it is also the correct default everywhere tmux actually works (Linux, macOS, inside WSL).
+- **`zellij`** (recommended on native Windows) — runs sessions on [Zellij](https://zellij.dev)'s native Windows build (0.44.3+). This is the engine that actually renders the Claude TUI natively: every published [tmux-windows](https://github.com/arndawg/tmux-windows) build crashes its server the instant Claude paints (#102), while Zellij survives it. Install Zellij (`winget install Zellij.Zellij`, or point `HEARTHBAY_ZELLIJ` at the exe) and set `HEARTHBAY_ENGINE=zellij`. Sessions map to Zellij sessions, windows to tabs (addressed by stable tab id), bells to Zellij's per-tab bell notifications, and the file browser gets live pane cwds (better than tmux-windows, which reports none). Hearthbay runs every Zellij process under a generated embedded config (`~/.hearthbay/zellij/`): bare one-pane layout, no startup-tips popup, and **all Zellij keybinds cleared** — keys pass straight through to the agent, and every control goes through the dashboard (or the Ctrl+q-detach wrapper config used by [`profile.example.ps1`](profile.example.ps1)). `HEARTHBAY_ZELLIJ_SHELL=powershell` makes panes PowerShell instead of cmd.exe. Validate a host with `node scripts/win-spike-zellij.js`. Caveats: Zellij sessions don't survive a host reboot (Hearthbay starts fresh), and scroll gestures drive Zellij's viewport scrolling rather than tmux copy-mode.
+- **`wsl`** — the server stays native on Windows, but every tmux command runs inside your WSL2 distro (`wsl -e tmux …`), i.e. a real Linux tmux. Claude runs on the Linux side; paths are translated at the boundary (`C:\…` ↔ `/mnt/c/…`, distro paths surface as `\\wsl.localhost\…`), so the file browser and worktree attribution keep working. Needs tmux + your agents installed in the distro (`HEARTHBAY_WSL_DISTRO` picks one). A middle ground when you want a native server but tmux semantics.
+- **`tmux`** (default) — tmux-windows over ConPTY. Fine for plain shells; **crashes on Claude's TUI** (#102), so don't pick it for agent work on native Windows. It stays the default only because tmux is the correct default everywhere tmux actually works (Linux, macOS, inside WSL) — a native Windows `.env` should set `HEARTHBAY_ENGINE` explicitly.
+
+### Windows via WSL2
 
 **Keep the checkout in the WSL filesystem** (e.g. `~/hearthbay`), **not** under `/mnt/c/...`. node-pty's native addon and the file browser's I/O are dramatically faster on the ext4 side, and `/mnt/c` has POSIX-permission quirks that break the native build.
-
-### Install
 
 1. **Install WSL2** (once), from an elevated PowerShell, then reboot:
    ```powershell
@@ -205,7 +219,7 @@ The server's whole terminal layer sits behind one seam (`HEARTHBAY_ENGINE`), so 
    ```
    Flags: `-Distro <name>` (defaults to your default distro), `-User <name>`, `-RepoPath <wsl-path>` (default `~/hearthbay`), `-Port <n>`, `-NoStart`, and `-Uninstall` to remove it. The installer writes an inspectable `~/.hearthbay/run.sh` inside WSL and points the task at it (restart-on-failure, mirroring systemd/launchd). Logs land at `~/.hearthbay/logs/hearthbay.log`.
 
-   Add `-Native` to run the server directly on Windows instead of inside WSL (requires `tmux.exe` on PATH). Both modes register the same `Hearthbay` task, so installing one replaces the other.
+   Add `-Native` to run the server directly on Windows instead of inside WSL (requires the engine binary for the checkout's `HEARTHBAY_ENGINE` — see [Native Windows engines](#native-windows-engines)). Both modes register the same `Hearthbay` task, so installing one replaces the other.
 
 Control the host task from PowerShell:
 ```powershell
@@ -367,7 +381,7 @@ Copy `.env.example` to `.env` and adjust as needed. All values have sensible def
 | `HEARTHBAY_ZELLIJ` | auto-detected | Path to the zellij binary (`HEARTHBAY_ENGINE=zellij` only) |
 | `HEARTHBAY_ZELLIJ_SHELL` | engine default (`cmd.exe` on Windows) | Pane shell for zellij sessions, e.g. `powershell` or `pwsh` |
 | `HEARTHBAY_WSL_DISTRO` | WSL default | Distro for `HEARTHBAY_ENGINE=wsl` (e.g. `Ubuntu`) |
-| `TMUX_SESSIONS` | `claude-hub,claude-yolo-hub,gemini-hub,copilot-hub` | Comma-separated tmux session names to monitor |
+| `TMUX_SESSIONS` | `claude-hub,claude-yolo-hub,gemini-hub,copilot-hub` | Comma-separated hub session names to monitor (any engine) |
 | `TTYD_PATH` | auto-detected | Path to ttyd binary (ttyd fallback only) |
 | `TTYD_PORT_RANGE_START` | `7690` | First port for per-session ttyd instances (ttyd fallback only) |
 | `TTYD_FONT_SIZE` | `14` | Terminal font size, tune for your phone (ttyd fallback only) |
@@ -439,11 +453,11 @@ Windows has neither `systemctl` nor `launchctl`, so it gets its own job on a run
 
 > **Restart the service with `scripts/restart-service.ps1`, never a bare `Stop-ScheduledTask`.** The task's process is `cmd.exe`, and node is its *child* — so stopping the task reaps the shell and leaves the server running. The orphan holds the port (a health check would pass against the stale process, so a deploy looks successful while changing nothing) and holds the log file open, which makes the relaunched instance die on its own redirect with nothing logged. The script stops the task, reaps whatever still holds the port, restarts, and waits for a real response.
 
-This deploys the **native** Windows backend — `node server.js` on Windows driving `tmux.exe` — not the WSL2 path from [Windows (WSL2)](#windows-wsl2). One script installs both; `-Native` picks the Windows one. They register the same task name, so a host runs one or the other, not both.
+This deploys the **native** Windows backend — `node server.js` on Windows driving the engine in the live checkout's `.env` (zellij on the reference host) — not the WSL2 path from [Windows](#windows). One script installs both; `-Native` picks the Windows one. They register the same task name, so a host runs one or the other, not both.
 
 To run your own:
 
-1. Install the prereqs on the host: Git, Node.js 20+, and tmux — `winget install arndawg.tmux-windows`. The installer needs to find `tmux` either **on PATH** or via `HEARTHBAY_TMUX=<path\to\tmux.exe>` in the checkout's `.env` (the same variable the server reads to locate it); it refuses to register the task if neither resolves. If you rely on PATH, note winget adds it to your user PATH but **already-open shells keep their old environment** — start a fresh terminal first, or the tmux check fails even though tmux is installed. Confirm with `tmux -V` (expect `tmux 3.6a-win32`).
+1. Install the prereqs on the host: Git, Node.js 20+, and the multiplexer for your engine — `winget install Zellij.Zellij` for `HEARTHBAY_ENGINE=zellij` (recommended, see [Native Windows engines](#native-windows-engines)), or `winget install arndawg.tmux-windows` for the tmux engine. The installer resolves the engine from `HEARTHBAY_ENGINE` (env or the checkout's `.env`) and needs its binary either **on PATH** or named by `HEARTHBAY_ZELLIJ`/`HEARTHBAY_TMUX`; it refuses to register the task if neither resolves. If you rely on PATH, note winget adds it to your user PATH but **already-open shells keep their old environment** — start a fresh terminal first, or the check fails even though the binary is installed.
 2. Register a self-hosted runner labeled `hearthbay-win` — **without** `--runasservice` (see the caveat below). Grab a token from Settings → Actions → Runners, or straight from the CLI so it never touches your clipboard:
    ```powershell
    $tok = gh api -X POST repos/<owner>/hearthbay/actions/runners/registration-token --jq .token
