@@ -15,6 +15,12 @@
    attribute on ANY element re-scopes the variables for that subtree — that's how
    the theme-picker swatches preview themselves live, with zero duplicated colors.
 
+   Contrast (#55): every palette value used as TEXT is picked to clear WCAG AA
+   (4.5:1) against both --bg and --surface of its own theme. --accent-yolo is the
+   exception: it stays vivid because it is also a fill (danger key / confirm
+   button), so the readable-as-text variant lives in --accent-yolo-text, which is
+   what the three text usages (.badge-yolo, .key-danger, .toast-error) reference.
+
    Derived tints (badges, glassy bars, bell pulse) use color-mix() off the base
    colors so they re-skin automatically. color-mix is supported on iOS 16.4+,
    which is well within this PWA's target. Pure scrims/shadows (rgba(0,0,0,…))
@@ -27,9 +33,10 @@
   --surface: #16213e;
   --border: #0f3460;
   --text: #e0e0e0;
-  --text-dim: #888;
+  --text-dim: #9a9a9a;
   --accent-hub: #4a9eff;
   --accent-yolo: #ff6b35;
+  --accent-yolo-text: #ff7a4d;
   --accent-gemini: #8b5cf6;
   --accent-copilot: #22c55e;
   --bell: #ff3b3b;
@@ -46,9 +53,10 @@
   --surface: #0c0c10;
   --border: #26262e;
   --text: #e6e6e6;
-  --text-dim: #7a7a7a;
+  --text-dim: #8a8a8a;
   --accent-hub: #4a9eff;
   --accent-yolo: #ff6b35;
+  --accent-yolo-text: #ff6b35;
   --accent-gemini: #a78bfa;
   --accent-copilot: #22c55e;
   --bell: #ff3b3b;
@@ -64,9 +72,10 @@
   --surface: #31322b;
   --border: #49483e;
   --text: #f8f8f2;
-  --text-dim: #88846f;
+  --text-dim: #a19d8a;
   --accent-hub: #66d9ef;
   --accent-yolo: #fd971f;
+  --accent-yolo-text: #fdaa42;
   --accent-gemini: #ae81ff;
   --accent-copilot: #a6e22e;
   --bell: #f92672;
@@ -82,9 +91,10 @@
   --surface: #3b4252;
   --border: #4c566a;
   --text: #eceff4;
-  --text-dim: #8a93a5;
+  --text-dim: #aab2c0;
   --accent-hub: #88c0d0;
   --accent-yolo: #d08770;
+  --accent-yolo-text: #e7bfb2;
   --accent-gemini: #b48ead;
   --accent-copilot: #a3be8c;
   --bell: #bf616a;
@@ -94,17 +104,22 @@
   --mute-active: #3b4252;
 }
 
+/* Solarized's canonical accents are tuned for *terminal* use, where they sit on
+   base03/base3 at full width; as UI text on the cream base2 surface they land
+   between 2.6:1 and 3.8:1. Each one is darkened just far enough to clear 4.5:1
+   on both surfaces (#55) — same hues, one notch deeper. */
 [data-theme="solarized"] {
   color-scheme: light;
   --bg: #fdf6e3;
   --surface: #eee8d5;
   --border: #d8d0bb;
-  --text: #586e75;
-  --text-dim: #93a1a1;
-  --accent-hub: #268bd2;
+  --text: #51686f;
+  --text-dim: #5f6b6b;
+  --accent-hub: #1d6ba2;
   --accent-yolo: #cb4b16;
-  --accent-gemini: #6c71c4;
-  --accent-copilot: #859900;
+  --accent-yolo-text: #993811;
+  --accent-gemini: #5c60a7;
+  --accent-copilot: #5e6d00;
   --bell: #dc322f;
   --danger: #dc322f;
   --danger-active: #b51f1c;
@@ -121,8 +136,9 @@
   --text-dim: #6b6f76;
   --accent-hub: #2563eb;
   --accent-yolo: #ea580c;
+  --accent-yolo-text: #ad400a;
   --accent-gemini: #7c3aed;
-  --accent-copilot: #16a34a;
+  --accent-copilot: #11813a;
   --bell: #dc2626;
   --danger: #dc2626;
   --danger-active: #b91c1c;
@@ -151,8 +167,11 @@
   --font-mono: ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
   --ui-scale: 1;
 
-  /* Minimum touch target floor; iOS HIG is 44, in standalone we relax to
-     40 to reclaim a few pixels per row. */
+  /* Minimum touch target floor — the iOS HIG / WCAG 2.2 target-size minimum.
+     It used to drop to 40 in standalone to reclaim a few pixels per row, but
+     standalone is the *primary* usage mode, so that traded away the floor
+     exactly where it matters most (#55). 44 everywhere; vertical space is
+     reclaimed from chrome padding instead. */
   --btn-tap: 44px;
 }
 
@@ -256,7 +275,7 @@ html, body {
   font-size: 0.875rem;
   font-weight: 600;
   cursor: pointer;
-  min-height: 36px;
+  min-height: var(--btn-tap);
 }
 .push-banner-enable:active { opacity: 0.8; }
 .push-banner-dismiss {
@@ -267,8 +286,8 @@ html, body {
   line-height: 1;
   cursor: pointer;
   padding: 4px 8px;
-  min-width: 32px;
-  min-height: 32px;
+  min-width: var(--btn-tap);
+  min-height: var(--btn-tap);
 }
 .push-banner-dismiss:active { color: var(--text); }
 
@@ -403,7 +422,7 @@ html, body {
 
 .badge-yolo {
   background: color-mix(in srgb, var(--accent-yolo) 20%, transparent);
-  color: var(--accent-yolo);
+  color: var(--accent-yolo-text);
 }
 
 .badge-gemini {
@@ -466,11 +485,6 @@ html, body {
 
 @keyframes run-spin {
   to { transform: rotate(360deg); }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  .window-card.is-running { animation: none; }
-  .run-spinner { animation-duration: 2s; }
 }
 
 .window-card.is-muted {
@@ -808,7 +822,12 @@ html, body {
 .key {
   flex: 1;
   min-width: 0;
-  height: 40px;
+  /* 44 (was a fixed 40): these are the app's most-tapped controls and they sit
+     right above the soft keyboard, where a mis-tap costs a wrong keystroke into
+     a live agent. The cost is 4px per visible row off the terminal — with two
+     rows up that is 8px, ~half a text line; the row gap/padding stay tight to
+     keep it at that. See #55. */
+  height: var(--btn-tap);
   padding: 0 6px;
   display: flex;
   align-items: center;
@@ -832,7 +851,7 @@ html, body {
   color: white;
   border-color: var(--accent-hub);
 }
-.key-danger { color: var(--accent-yolo); }
+.key-danger { color: var(--accent-yolo-text); }
 .key-danger:active { background: var(--accent-yolo); color: white; border-color: var(--accent-yolo); }
 
 /* Modifier state visuals — sticky-keys (idle → armed → locked).
@@ -1021,7 +1040,7 @@ html, body {
 }
 .toast-error {
   border-color: var(--accent-yolo);
-  color: var(--accent-yolo);
+  color: var(--accent-yolo-text);
 }
 .toast-out {
   animation: toast-out 0.2s ease-in forwards;
@@ -1217,9 +1236,15 @@ html, body {
   font-size: max(16px, 1rem);
   font-family: inherit;
 }
+/* Pointer/programmatic focus gets the accent border only; a keyboard focus also
+   keeps the global :focus-visible ring (#55 — this rule used to kill the outline
+   unconditionally, and it is the id-specificity one, so it would have won). */
+#new-session-name-input:focus:not(:focus-visible),
+#input-modal-input:focus:not(:focus-visible) {
+  outline: none;
+}
 #new-session-name-input:focus,
 #input-modal-input:focus {
-  outline: none;
   border-color: var(--accent-hub);
 }
 
@@ -1322,9 +1347,8 @@ html, body {
    it doesn't fight the island for center space. Layout adapts to safe-area
    automatically — no JS, no device-specific overrides. */
 @media (display-mode: standalone) {
-  :root {
-    --btn-tap: 40px;
-  }
+  /* NOTE: --btn-tap is deliberately NOT shrunk here (#55) — see its definition.
+     The pixels standalone reclaims come from the header padding rules below. */
   .header,
   .session-header {
     background: var(--bg);
@@ -1404,14 +1428,22 @@ html, body {
   min-width: 0;
 }
 
+/* Breadcrumb segments are the primary "go up a level" control of the file
+   browser, and at 4px padding around 0.875rem text they were ~22px tall (#55).
+   The row is a flex line, so min-height alone would not centre the label —
+   hence inline-flex + align-items. Horizontal padding stays tight so a deep
+   path still fits the scroller. */
 .crumb {
   background: none;
   border: none;
   color: var(--accent-hub);
   font-size: 0.875rem;
-  padding: 4px 2px;
+  padding: 4px 6px;
   cursor: pointer;
   flex-shrink: 0;
+  display: inline-flex;
+  align-items: center;
+  min-height: var(--btn-tap);
 }
 .crumb:last-child { color: var(--text); }
 .crumb-sep { color: var(--text-dim); padding: 0 2px; flex-shrink: 0; }
@@ -1425,6 +1457,7 @@ html, body {
   border-radius: 6px;
   font-size: 0.8125rem;
   padding: 4px 6px;
+  min-height: var(--btn-tap);
 }
 .files-rootswitch[hidden] { display: none; }
 
@@ -1950,4 +1983,65 @@ html, body {
 .term-swatch-pick[aria-pressed="true"] {
   border-color: var(--text);
   box-shadow: 0 0 0 2px var(--text);
+}
+
+/* ---------------------------------------------------------------------------
+   Keyboard focus (#55). Nothing in this stylesheet used to paint a focus ring,
+   so keyboard/AT users had no idea where they were. `:focus-visible` (not
+   `:focus`) means touch and mouse presses stay clean — the ring appears only
+   for keyboard/AT focus. The outline colour is an accent, so it re-skins with
+   the theme, and the offset keeps it legible over a filled :active state.
+   Kept at a plain element/class specificity so a component can still opt out.
+   --------------------------------------------------------------------------- */
+a:focus-visible,
+button:focus-visible,
+input:focus-visible,
+select:focus-visible,
+textarea:focus-visible,
+iframe:focus-visible,
+[tabindex]:focus-visible,
+.window-card:focus-visible,
+.settings-option:focus-visible {
+  outline: 2px solid var(--accent-hub);
+  outline-offset: 2px;
+}
+/* The scrim panels take programmatic focus when a dialog opens (see
+   openDialog() in index.html). That focus is not a keyboard interaction, so the
+   ring would be noise — the panel is already the only thing on screen. */
+.new-session-content:focus-visible,
+.settings-content:focus-visible {
+  outline: none;
+}
+
+/* ---------------------------------------------------------------------------
+   Reduced motion (#55). Placed last so it wins over the animation declarations
+   above without !important. The three infinite loops (bell-pulse, running-pulse,
+   dot-pulse) are background/opacity flashes — pure decoration next to the colour
+   + border-left + dot that already encode the state, so they stop outright. The
+   two spinners keep turning but at 2s: they are the only cue that something is
+   in flight, and a frozen spinner reads as "hung"; a slow, small rotation is the
+   compromise. Enter/exit animations become instantaneous rather than removed, so
+   the toast still appears and disappears at the same moments.
+   --------------------------------------------------------------------------- */
+@media (prefers-reduced-motion: reduce) {
+  .window-card.has-bell,
+  .window-card.is-running,
+  .bell-dot,
+  .key-mod.mod-reject,
+  .toast {
+    animation: none;
+  }
+  .run-spinner,
+  .terminal-loading-spinner {
+    animation-duration: 2s;
+  }
+  /* .toast-out drives removal via `forwards`; keep the end state, drop the fade. */
+  .toast-out {
+    animation-duration: 0.01ms;
+  }
+  /* Card press-tint and the keybar's slide onto the keyboard: snap instead. */
+  .window-card,
+  .keybar {
+    transition-duration: 0.01ms;
+  }
 }

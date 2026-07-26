@@ -283,6 +283,9 @@ async function main() {
     failures += 1;
   }
 
+  // --- accessibility (#55) ---
+  await runA11yTests(page);
+
   const cardCount = await page.locator('.swipe-container').count();
   console.log(`  • ${cardCount} session card(s) visible`);
 
@@ -495,6 +498,12 @@ async function main() {
   assert(filesRendered, 'files-list rendered rows or an empty/error state');
   const crumbCount = await page.locator('#files-breadcrumb .crumb').count();
   assert(crumbCount >= 1, `breadcrumb shows at least the root segment (got ${crumbCount})`);
+  // #55: the crumbs are the primary "go up a level" control and were ~22px tall.
+  const crumbBox = await page.locator('#files-breadcrumb .crumb').first().boundingBox();
+  assert(
+    !!crumbBox && crumbBox.height >= 44,
+    `breadcrumb segment meets the 44px touch target (got ${crumbBox && Math.round(crumbBox.height)}px)`,
+  );
 
   // STL viewer module loads: dynamic import() proves the importmap resolves
   // `three` + `three/addons/` and the vendored module evaluates. GPU-free —
@@ -567,6 +576,268 @@ async function main() {
     process.exit(1);
   }
   console.log('\nAll assertions passed.');
+}
+
+// Accessibility fence (#55). Everything here regressed silently before, and
+// each item is a one-line CSS/JS change away from regressing again:
+//   * an open dialog exposes aria-modal, pulls focus in, hands it back on close,
+//     and leaves NOTHING focusable behind the scrim (you could tab through an
+//     open Kill confirmation into the list underneath);
+//   * keyboard focus paints a ring — including on the new-session input, whose
+//     :focus rule used to hard-disable the outline;
+//   * the touch-target floor is 44px and stays 44px in PWA-standalone, which is
+//     the primary usage mode and used to shrink it to 40;
+//   * prefers-reduced-motion actually stops the infinite loops;
+//   * <meta theme-color> tracks the active theme's --bg for every theme.
+async function runA11yTests(page) {
+  console.log('\na11y (#55)');
+
+  const FOCUSABLE = 'a[href],button:not([disabled]),input:not([disabled]),' +
+    'select:not([disabled]),textarea:not([disabled]),[tabindex]:not([tabindex="-1"])';
+
+  // Focusables that are visible, outside the given panel, and not covered by an
+  // inert ancestor (or the aria-hidden fallback) — i.e. what a Tab key could
+  // still reach while a modal is up. Must be empty.
+  const leakedBehind = (panelSel) => page.evaluate(([sel, focusable]) => {
+    const panel = document.querySelector(sel);
+    return Array.from(document.querySelectorAll(focusable))
+      .filter((el) => !panel.contains(el))
+      .filter((el) => el.getClientRects().length > 0)
+      .filter((el) => !el.closest('[inert]') && el.getAttribute('aria-hidden') !== 'true')
+      .map((el) => el.id || el.className || el.tagName)
+      .slice(0, 8);
+  }, [panelSel, FOCUSABLE]);
+
+  // --- 1. drawer: aria-modal + focus move + inert background + focus restore
+  try {
+    const opener = page.locator('button.btn-header[title="Appearance"]');
+    await opener.click();
+    await page.waitForTimeout(80);
+    const drawer = await page.evaluate(() => {
+      const d = document.getElementById('appearance-drawer');
+      const panel = d.querySelector('[role="dialog"], [role="alertdialog"]');
+      return {
+        ariaModal: panel.getAttribute('aria-modal'),
+        ariaHidden: d.getAttribute('aria-hidden'),
+        focusInside: panel.contains(document.activeElement),
+        backgroundInert: !!document.getElementById('window-list').closest('[inert]'),
+      };
+    });
+    assert(drawer.ariaModal === 'true', `appearance drawer exposes aria-modal="true" (got ${drawer.ariaModal})`);
+    assert(drawer.ariaHidden === 'false', 'appearance drawer clears aria-hidden while open');
+    assert(drawer.focusInside, 'focus moves into the drawer on open');
+    assert(drawer.backgroundInert, 'list behind the drawer is inert');
+    const leaked = await leakedBehind('#appearance-drawer [role="dialog"]');
+    assert(leaked.length === 0, `nothing focusable behind the open drawer (leaked: ${JSON.stringify(leaked)})`);
+
+    await page.locator('#appearance-drawer .appearance-close').click();
+    await page.waitForTimeout(80);
+    const afterClose = await page.evaluate(() => ({
+      restored: document.activeElement === document.querySelector('button.btn-header[title="Appearance"]'),
+      released: !document.getElementById('window-list').closest('[inert]'),
+      ariaHidden: document.getElementById('appearance-drawer').getAttribute('aria-hidden'),
+    }));
+    assert(afterClose.restored, 'focus returns to the opening button on close');
+    assert(afterClose.released, 'background inert is released on close');
+    assert(afterClose.ariaHidden === 'true', 'drawer is aria-hidden again after close');
+  } catch (err) {
+    console.error(`  ✗ dialog semantics errored: ${err.message}`);
+    failures += 1;
+  }
+
+  // --- 2. destructive confirm: same guarantees, plus a safe initial focus
+  try {
+    await page.evaluate(() => { window.__e2eConfirm = confirmDialog('e2e a11y probe?', 'Kill'); });
+    await page.waitForTimeout(80);
+    const confirmState = await page.evaluate(() => {
+      const m = document.getElementById('confirm-modal');
+      const panel = m.querySelector('[role="alertdialog"]');
+      return {
+        ariaModal: panel.getAttribute('aria-modal'),
+        onCancel: document.activeElement === m.querySelector('[data-confirm="no"]'),
+        listInert: !!document.getElementById('window-list').closest('[inert]'),
+      };
+    });
+    assert(confirmState.ariaModal === 'true', 'Kill confirm exposes aria-modal="true"');
+    assert(confirmState.onCancel, 'Kill confirm focuses Cancel, not the danger button');
+    assert(confirmState.listInert, 'session list is inert behind the Kill confirm');
+    const leaked = await leakedBehind('#confirm-modal [role="alertdialog"]');
+    assert(leaked.length === 0, `nothing focusable behind the Kill confirm (leaked: ${JSON.stringify(leaked)})`);
+
+    await page.locator('#confirm-modal [data-confirm="no"]').click();
+    const resolved = await page.evaluate(() => window.__e2eConfirm);
+    assert(resolved === false, 'Cancel resolves confirmDialog() to false');
+    const released = await page.evaluate(() =>
+      !document.getElementById('window-list').closest('[inert]'));
+    assert(released, 'inert released after the confirm closes');
+  } catch (err) {
+    console.error(`  ✗ confirm-dialog a11y errored: ${err.message}`);
+    failures += 1;
+  }
+
+  // --- 3. :focus-visible paints a ring (keyboard focus, not pointer)
+  try {
+    await page.evaluate(() => document.body.focus());
+    await page.keyboard.press('Tab');
+    const ring = await page.evaluate(() => {
+      const el = document.activeElement;
+      const cs = getComputedStyle(el);
+      return {
+        tag: el.tagName,
+        matches: el.matches(':focus-visible'),
+        width: cs.outlineWidth,
+        style: cs.outlineStyle,
+      };
+    });
+    assert(ring.matches, `first Tab lands on a :focus-visible element (${ring.tag})`);
+    assert(
+      ring.style !== 'none' && parseFloat(ring.width) >= 2,
+      `keyboard focus paints an outline (got ${ring.style} ${ring.width})`,
+    );
+    // The new-session input's own :focus rule used to set outline:none outright,
+    // and at id specificity it beat any global ring. Drive the focus from the
+    // keyboard (Tab out and back) so :focus-visible really engages.
+    await page.locator('button.btn-header[title="New session"]').click();
+    await page.locator('#new-session-modal').waitFor({ state: 'visible', timeout: 2000 });
+    await page.waitForTimeout(80);
+    await page.keyboard.press('Tab');
+    await page.keyboard.press('Shift+Tab');
+    const inputRing = await page.evaluate(() => {
+      const i = document.getElementById('new-session-name-input');
+      const cs = getComputedStyle(i);
+      return {
+        focused: document.activeElement === i,
+        visible: i.matches(':focus-visible'),
+        style: cs.outlineStyle,
+        width: cs.outlineWidth,
+      };
+    });
+    assert(inputRing.focused && inputRing.visible,
+      `#new-session-name-input takes keyboard focus-visible (focused=${inputRing.focused}, visible=${inputRing.visible})`);
+    assert(
+      inputRing.style !== 'none' && parseFloat(inputRing.width) >= 2,
+      `#new-session-name-input keeps a focus ring when focus-visible (got ${inputRing.style} ${inputRing.width})`,
+    );
+    await page.locator('#new-session-modal .new-session-close-btn').click();
+    await page.locator('#new-session-modal').waitFor({ state: 'hidden', timeout: 2000 });
+  } catch (err) {
+    console.error(`  ✗ focus-visible errored: ${err.message}`);
+    failures += 1;
+  }
+
+  // --- 4. touch-target floor, including PWA-standalone
+  try {
+    const tap = await page.evaluate(() =>
+      getComputedStyle(document.documentElement).getPropertyValue('--btn-tap').trim());
+    assert(parseFloat(tap) >= 44, `--btn-tap floor is >= 44px (got ${tap})`);
+
+    // The keybar lives in the (hidden) session view, so probe the rule itself:
+    // .key sets an explicit height, which computes without a flex parent.
+    const keyHeight = await page.evaluate(() => {
+      const el = document.createElement('div');
+      el.className = 'key';
+      document.body.appendChild(el);
+      const h = getComputedStyle(el).height;
+      el.remove();
+      return h;
+    });
+    assert(parseFloat(keyHeight) >= 44, `.key height is >= 44px (got ${keyHeight})`);
+
+    // `(display-mode: standalone)` is the primary usage mode and it used to
+    // shrink the floor to 40px. Neither Playwright nor CDP can emulate that
+    // media feature (Emulation.setEmulatedMedia ignores it), so pin it at the
+    // source: the standalone block must not redefine --btn-tap at all.
+    const standaloneBlock = await page.evaluate(async () => {
+      const css = await (await fetch('/style.css')).text();
+      const i = css.indexOf('@media (display-mode: standalone)');
+      if (i < 0) return null;
+      // Walk braces from the block's opening { to its matching }.
+      let depth = 0;
+      let end = i;
+      for (let j = css.indexOf('{', i); j < css.length; j++) {
+        if (css[j] === '{') depth += 1;
+        else if (css[j] === '}') { depth -= 1; if (depth === 0) { end = j; break; } }
+      }
+      return css.slice(i, end + 1);
+    });
+    assert(standaloneBlock !== null, 'style.css has a (display-mode: standalone) block');
+    assert(
+      standaloneBlock !== null && !/--btn-tap\s*:/.test(standaloneBlock),
+      'PWA-standalone does not shrink --btn-tap below the 44px floor',
+    );
+  } catch (err) {
+    console.error(`  ✗ touch-target floor errored: ${err.message}`);
+    failures += 1;
+  }
+
+  // --- 5. prefers-reduced-motion stops the infinite loops
+  try {
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    const motion = await page.evaluate(() => {
+      // The bell/running indicators only exist on a card in that state, so probe
+      // the rules with throwaway nodes rather than waiting for a real bell.
+      const probes = {
+        bellCard: 'window-card has-bell',
+        runCard: 'window-card is-running',
+        dot: 'bell-dot',
+        toast: 'toast',
+      };
+      const out = {};
+      for (const [k, cls] of Object.entries(probes)) {
+        const el = document.createElement('div');
+        el.className = cls;
+        document.body.appendChild(el);
+        out[k] = getComputedStyle(el).animationName;
+        el.remove();
+      }
+      return out;
+    });
+    for (const [k, name] of Object.entries(motion)) {
+      assert(name === 'none', `reduced-motion: ${k} animation disabled (got "${name}")`);
+    }
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+    const restored = await page.evaluate(() => {
+      const el = document.createElement('div');
+      el.className = 'bell-dot';
+      document.body.appendChild(el);
+      const n = getComputedStyle(el).animationName;
+      el.remove();
+      return n;
+    });
+    assert(restored === 'dot-pulse', `the pulse comes back without the preference (got "${restored}")`);
+  } catch (err) {
+    console.error(`  ✗ reduced-motion errored: ${err.message}`);
+    failures += 1;
+    await page.emulateMedia({ reducedMotion: 'no-preference' }).catch(() => {});
+  }
+
+  // --- 6. <meta theme-color> follows the theme (it was pinned to Midnight)
+  try {
+    const themes = await page.evaluate(() =>
+      (typeof THEMES !== 'undefined' ? THEMES : []).map((t) => t.id));
+    const original = await page.evaluate(() =>
+      (typeof getThemePref === 'function' ? getThemePref() : 'midnight'));
+    for (const id of themes) {
+      const res = await page.evaluate((theme) => {
+        setTheme(theme);
+        const bg = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim();
+        const meta = document.querySelector('meta[name="theme-color"]');
+        return { bg, meta: meta && meta.getAttribute('content') };
+      }, id);
+      assert(
+        !!res.meta && res.meta.toLowerCase() === res.bg.toLowerCase(),
+        `theme-color matches --bg for "${id}" (meta ${res.meta} vs --bg ${res.bg})`,
+      );
+    }
+    await page.evaluate((t) => setTheme(t), original);
+  } catch (err) {
+    console.error(`  ✗ theme-color errored: ${err.message}`);
+    failures += 1;
+  }
+
+  // --- 7. the terminal iframe is labelled
+  const frameTitle = await page.locator('#terminal-frame').getAttribute('title');
+  assert(!!frameTitle, `#terminal-frame has a title (got "${frameTitle}")`);
 }
 
 // Phase 4 regression fence (epic #49): kb-open ⇔ keybar pinned.

@@ -135,8 +135,12 @@ async function shoot(page) {
 async function captureTheme(page, theme) {
   await setTheme(page, theme);
 
-  // 1. list-view (close any leftover overlay first).
+  // 1. list-view (close any leftover overlay first). Overlays are closed through
+  // the app's own close paths: since #55 an open dialog marks the background
+  // `inert`, so yanking `.open` off by hand would strand the page unclickable.
   await page.evaluate(() => {
+    if (typeof closeAppearanceDrawer === 'function') closeAppearanceDrawer();
+    if (typeof closeNewSessionModal === 'function') closeNewSessionModal();
     document.querySelectorAll('.settings-drawer.open, .new-session-modal.open')
       .forEach((el) => el.classList.remove('open'));
   });
@@ -150,9 +154,10 @@ async function captureTheme(page, theme) {
   });
   await page.waitForTimeout(150);
   compare(`appearance-drawer.${theme}`, await shoot(page));
-  await page.evaluate(() =>
-    document.getElementById('appearance-drawer').classList.remove('open'),
-  );
+  await page.evaluate(() => {
+    if (typeof closeAppearanceDrawer === 'function') closeAppearanceDrawer();
+    else document.getElementById('appearance-drawer').classList.remove('open');
+  });
   await page.waitForTimeout(80);
 
   // 3. new-session modal.
@@ -163,9 +168,10 @@ async function captureTheme(page, theme) {
   });
   await page.waitForTimeout(150);
   compare(`new-session-modal.${theme}`, await shoot(page));
-  await page.evaluate(() =>
-    document.getElementById('new-session-modal').classList.remove('open'),
-  );
+  await page.evaluate(() => {
+    if (typeof closeNewSessionModal === 'function') closeNewSessionModal();
+    else document.getElementById('new-session-modal').classList.remove('open');
+  });
   await page.waitForTimeout(80);
 }
 

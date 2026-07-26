@@ -29,10 +29,21 @@
         document.documentElement.setAttribute('data-theme', resolved);
         var scale = localStorage.getItem('hearthbay:text-scale');
         if (scale) document.documentElement.style.setProperty('--ui-scale', scale);
+        // theme-color drives the iOS status bar / Android address bar, and it is
+        // read at first paint — before the stylesheet loads, so --bg cannot be
+        // computed yet. The map mirrors each theme's --bg in style.css; keep the
+        // two in step. applyAppearance() re-derives it from the live --bg once
+        // the stylesheet is up, so a drift here self-corrects after load (#55).
+        var THEME_BG = {
+          midnight: '#1a1a2e', amoled: '#000000', monokai: '#272822',
+          nord: '#2e3440', solarized: '#fdf6e3', paper: '#faf7f2',
+        };
+        var meta = document.querySelector('meta[name="theme-color"]');
+        if (meta && THEME_BG[resolved]) meta.setAttribute('content', THEME_BG[resolved]);
       } catch (e) {}
     })();
   </script>
-  <link rel="stylesheet" href="style.css?v=12">
+  <link rel="stylesheet" href="style.css?v=13">
   <!-- Resolves the bare `three` / `three/addons/` specifiers used by the lazily
        imported STL viewer (public/vendor/stlviewer.js). Importmaps apply to
        dynamic import() too, so three.js itself loads only on first .stl tap. -->
@@ -127,7 +138,7 @@
       </div>
     </div>
     <div id="terminal-wrapper" class="terminal-wrapper">
-      <iframe id="terminal-frame" class="terminal-frame"></iframe>
+      <iframe id="terminal-frame" class="terminal-frame" title="Terminal"></iframe>
       <!-- First-party xterm.js mount (HEARTHBAY_TERM=native). Hidden unless the
            native backend is active; the iframe above is hidden in that case. -->
       <div id="terminal-native" class="terminal-native" hidden></div>
@@ -405,6 +416,135 @@
         }
       } catch (_) {}
     })();
+
+    // ---------------------------------------------------------------------
+    // Dialog accessibility (#55).
+    //
+    // Every overlay here is a plain scrim <div> + panel that used to toggle
+    // nothing but `.open` and `aria-hidden`. That leaves the page behind it
+    // focusable and readable: you could tab straight through an open Kill
+    // confirmation into the list underneath and activate a control you can't
+    // see. openDialog()/closeDialog() add the three missing pieces —
+    //   * role + aria-modal on the panel, so AT announces a modal boundary;
+    //   * focus moved into the panel on open, restored to the opener on close;
+    //   * `inert` on every ancestor-sibling of the overlay, which takes the
+    //     background out of the tab order AND the a11y tree in one attribute.
+    // `inert` is Safari 15.5+ / Chrome 102+ — older than anything this PWA
+    // supports — but where it's missing we fall back to aria-hidden on the same
+    // elements, and the Tab handler below contains focus either way.
+    // Nesting is ref-counted: a confirm opened from an open drawer inerts the
+    // drawer too, and only un-inerts it when the confirm closes.
+    // ---------------------------------------------------------------------
+    const DIALOG_FOCUSABLE = [
+      'a[href]', 'button:not([disabled])', 'input:not([disabled])',
+      'select:not([disabled])', 'textarea:not([disabled])',
+      '[tabindex]:not([tabindex="-1"])',
+    ].join(',');
+    const SUPPORTS_INERT = 'inert' in HTMLElement.prototype;
+    const openDialogs = [];
+
+    function dialogPanel(overlay) {
+      return overlay.querySelector('[role="dialog"], [role="alertdialog"]') || overlay;
+    }
+    function dialogFocusables(panel) {
+      return Array.from(panel.querySelectorAll(DIALOG_FOCUSABLE))
+        .filter((el) => el.getClientRects().length > 0);
+    }
+
+    // Ref-counted inert. The aria-hidden fallback remembers any pre-existing
+    // value (#rotate-prompt / #terminal-loading ship with one) so releasing it
+    // doesn't make a hidden element visible to AT.
+    function setInert(el, on) {
+      const depth = Number(el.dataset.inertDepth || 0) + (on ? 1 : -1);
+      if (on && depth === 1) {
+        if (SUPPORTS_INERT) el.inert = true;
+        else {
+          el.dataset.inertAria = el.getAttribute('aria-hidden') || '';
+          el.setAttribute('aria-hidden', 'true');
+        }
+      } else if (!on && depth <= 0) {
+        if (SUPPORTS_INERT) el.inert = false;
+        else {
+          const prev = el.dataset.inertAria;
+          if (prev) el.setAttribute('aria-hidden', prev);
+          else el.removeAttribute('aria-hidden');
+          delete el.dataset.inertAria;
+        }
+      }
+      if (depth > 0) el.dataset.inertDepth = String(depth);
+      else delete el.dataset.inertDepth;
+    }
+
+    // Walk overlay → <body>, inerting each ancestor's *other* children. Walking
+    // matters: #appearance-drawer lives inside #list-view, so sweeping only
+    // body's children would leave that entire view live behind the sheet.
+    function setBackgroundInert(overlay, on) {
+      let node = overlay;
+      while (node !== document.body && node.parentElement) {
+        for (const sib of node.parentElement.children) {
+          if (sib !== node && sib.tagName !== 'SCRIPT') setInert(sib, on);
+        }
+        node = node.parentElement;
+      }
+    }
+
+    function openDialog(overlay, opts = {}) {
+      if (!overlay || overlay.dataset.dialogOpen === '1') return;
+      const panel = dialogPanel(overlay);
+      if (!panel.hasAttribute('role')) panel.setAttribute('role', 'dialog');
+      panel.setAttribute('aria-modal', 'true');
+      if (!panel.hasAttribute('tabindex')) panel.setAttribute('tabindex', '-1');
+      overlay.setAttribute('aria-hidden', 'false');
+      overlay.dataset.dialogOpen = '1';
+      setBackgroundInert(overlay, true);
+      openDialogs.push({ overlay, panel, restore: document.activeElement });
+      // Deferred: iOS only raises the soft keyboard for a focus() that lands
+      // after the tap's turn of the event loop, and some panels are still being
+      // populated when they open (grab-send fetches its list).
+      setTimeout(() => {
+        if (overlay.dataset.dialogOpen !== '1') return;
+        const target = (opts.focus && opts.focus.isConnected)
+          ? opts.focus
+          : (dialogFocusables(panel)[0] || panel);
+        try { target.focus(); } catch (_) {}
+      }, 0);
+    }
+
+    function closeDialog(overlay) {
+      if (!overlay || overlay.dataset.dialogOpen !== '1') return;
+      const i = openDialogs.findIndex((d) => d.overlay === overlay);
+      const rec = i >= 0 ? openDialogs.splice(i, 1)[0] : null;
+      delete overlay.dataset.dialogOpen;
+      overlay.setAttribute('aria-hidden', 'true');
+      dialogPanel(overlay).removeAttribute('aria-modal');
+      setBackgroundInert(overlay, false);
+      // Hand focus back to whatever opened it, when that's still in the DOM —
+      // a list re-render can have replaced the card that was tapped.
+      const back = rec && rec.restore;
+      if (back && back.isConnected && typeof back.focus === 'function') {
+        try { back.focus({ preventScroll: true }); } catch (_) {}
+      }
+    }
+
+    // Focus containment. `inert` already does this in every browser we target;
+    // this keeps the no-inert fallback honest and stops Tab from escaping into
+    // the terminal iframe (a separate document the sweep above can't mark).
+    document.addEventListener('keydown', (e) => {
+      if (e.key !== 'Tab' || !openDialogs.length) return;
+      const { panel } = openDialogs[openDialogs.length - 1];
+      const items = dialogFocusables(panel);
+      if (!items.length) { e.preventDefault(); panel.focus(); return; }
+      const active = document.activeElement;
+      const first = items[0];
+      const last = items[items.length - 1];
+      if (e.shiftKey && (active === first || !panel.contains(active))) {
+        e.preventDefault();
+        last.focus();
+      } else if (!e.shiftKey && (active === last || !panel.contains(active))) {
+        e.preventDefault();
+        first.focus();
+      }
+    });
 
     // ---------------------------------------------------------------------
     // Appearance controller — theme + accessible text size.
@@ -795,14 +935,14 @@
       if (!d) return;
       renderAppearance();
       d.classList.add('open');
-      d.setAttribute('aria-hidden', 'false');
+      openDialog(d);
       buzz();
     }
     function closeAppearanceDrawer() {
       const d = document.getElementById('appearance-drawer');
       if (!d) return;
       d.classList.remove('open');
-      d.setAttribute('aria-hidden', 'true');
+      closeDialog(d);
     }
 
     // Event delegation: swatch tap, text-size tap, close button, backdrop tap.
@@ -1044,16 +1184,16 @@
       modal.dataset.targetSession = session;
       input.value = '';
       modal.classList.add('open');
-      modal.setAttribute('aria-hidden', 'false');
-      // Defer focus so iOS lifts the keyboard reliably.
-      setTimeout(() => input.focus(), 0);
+      // openDialog defers the focus() itself, which is what iOS needs to lift
+      // the keyboard reliably.
+      openDialog(modal, { focus: input });
     }
 
     function closeNewSessionModal() {
       const modal = document.getElementById('new-session-modal');
       if (!modal) return;
       modal.classList.remove('open');
-      modal.setAttribute('aria-hidden', 'true');
+      closeDialog(modal);
       delete modal.dataset.targetSession;
     }
 
@@ -1150,11 +1290,13 @@
         msgEl.textContent = message;
         yesBtn.textContent = confirmLabel;
         modal.classList.add('open');
-        modal.setAttribute('aria-hidden', 'false');
+        // Focus Cancel, not the danger button: the safe default for a
+        // destructive confirmation is the one a stray Enter can't hurt.
+        openDialog(modal, { focus: noBtn });
 
         function cleanup(result) {
           modal.classList.remove('open');
-          modal.setAttribute('aria-hidden', 'true');
+          closeDialog(modal);
           modal.removeEventListener('click', onClick);
           document.removeEventListener('keydown', onKey);
           resolve(result);
@@ -1192,13 +1334,11 @@
         if (maxLength > 0) input.setAttribute('maxlength', String(maxLength));
         else input.removeAttribute('maxlength');
         modal.classList.add('open');
-        modal.setAttribute('aria-hidden', 'false');
-        // Defer focus so iOS lifts the keyboard reliably.
-        setTimeout(() => input.focus(), 0);
+        openDialog(modal, { focus: input });
 
         function cleanup(result) {
           modal.classList.remove('open');
-          modal.setAttribute('aria-hidden', 'true');
+          closeDialog(modal);
           modal.removeEventListener('click', onClick);
           input.removeEventListener('keydown', onKey);
           resolve(result);
@@ -2725,7 +2865,7 @@
         </div>`;
       body.innerHTML = sectionsHtml + termPaletteHtml + termHtml + pinHtml;
       drawer.classList.add('open');
-      drawer.setAttribute('aria-hidden', 'false');
+      openDialog(drawer);
       buzz();
     }
 
@@ -2733,7 +2873,7 @@
       const drawer = document.getElementById('settings-drawer');
       if (!drawer) return;
       drawer.classList.remove('open');
-      drawer.setAttribute('aria-hidden', 'true');
+      closeDialog(drawer);
     }
 
     // Drawer event delegation: checkbox changes + close + reset + backdrop tap.
@@ -3041,11 +3181,11 @@
       pathEl.textContent = abs;
       if (titleEl) titleEl.textContent = name || 'File path';
       modal.classList.add('open');
-      modal.setAttribute('aria-hidden', 'false');
+      openDialog(modal);
 
       function cleanup() {
         modal.classList.remove('open');
-        modal.setAttribute('aria-hidden', 'true');
+        closeDialog(modal);
         modal.removeEventListener('click', onClick);
         document.removeEventListener('keydown', onKey);
       }
@@ -4006,7 +4146,7 @@
       loading.textContent = 'Loading windows…';
       list.replaceChildren(loading);
       modal.classList.add('open');
-      modal.setAttribute('aria-hidden', 'false');
+      openDialog(modal);
 
       let windows = [];
       try {
@@ -4047,7 +4187,7 @@
 
       function cleanup() {
         modal.classList.remove('open');
-        modal.setAttribute('aria-hidden', 'true');
+        closeDialog(modal);
         modal.removeEventListener('click', onClick);
         document.removeEventListener('keydown', onKey);
       }

@@ -10,7 +10,7 @@
       --bg: #1a1a2e;
       --surface: #16213e;
       --text: #e0e0e0;
-      --text-dim: #888;
+      --text-dim: #9a9a9a;
       --accent: #4a9eff;
     }
     html, body { margin: 0; padding: 0; background: var(--bg); color: var(--text); height: 100%; }
@@ -42,6 +42,43 @@
     }
     button:active { opacity: 0.8; }
   </style>
+  <!-- The offline shell is a standalone document — it can't read style.css (the
+       app may not be cached at all), so it carries its own palette. Without this
+       it always painted Midnight, theme-color included, which is a jarring flash
+       for a Paper/Solarized user whose only symptom is that the server is down
+       (#55). Values mirror --bg / --surface / --text / --text-dim / --accent-hub
+       of each theme block in style.css; only the ones this page uses are copied.
+       Falls back to the Midnight :root values above if anything throws. -->
+  <script>
+    (function () {
+      var T = {
+        midnight:  ['#1a1a2e', '#16213e', '#e0e0e0', '#9a9a9a', '#4a9eff'],
+        amoled:    ['#000000', '#0c0c10', '#e6e6e6', '#8a8a8a', '#4a9eff'],
+        monokai:   ['#272822', '#31322b', '#f8f8f2', '#a19d8a', '#66d9ef'],
+        nord:      ['#2e3440', '#3b4252', '#eceff4', '#aab2c0', '#88c0d0'],
+        solarized: ['#fdf6e3', '#eee8d5', '#51686f', '#5f6b6b', '#1d6ba2'],
+        paper:     ['#faf7f2', '#ffffff', '#1f2024', '#6b6f76', '#2563eb'],
+      };
+      try {
+        var pref = localStorage.getItem('hearthbay:theme') || 'midnight';
+        if (pref === 'auto') {
+          pref = (window.matchMedia &&
+            window.matchMedia('(prefers-color-scheme: dark)').matches) ? 'midnight' : 'paper';
+        }
+        var c = T[pref];
+        if (!c) return;
+        var s = document.documentElement.style;
+        s.setProperty('--bg', c[0]);
+        s.setProperty('--surface', c[1]);
+        s.setProperty('--text', c[2]);
+        s.setProperty('--text-dim', c[3]);
+        s.setProperty('--accent', c[4]);
+        s.setProperty('color-scheme', (pref === 'solarized' || pref === 'paper') ? 'light' : 'dark');
+        var meta = document.querySelector('meta[name="theme-color"]');
+        if (meta) meta.setAttribute('content', c[0]);
+      } catch (e) {}
+    })();
+  </script>
 </head>
 <body>
   <h1>Can't reach hearthbay</h1>
