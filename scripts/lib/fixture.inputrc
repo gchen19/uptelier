@@ -1,0 +1,12 @@
+# readline config for the e2e fixture shell (#125). See fixture-shell.sh.
+#
+# disable-completion is the load-bearing line: with it, TAB, S-Tab (\e[Z) and
+# ESC-ESC self-insert or do nothing instead of consulting a 2528-entry candidate
+# list, which is what makes readline 5.2 (macOS bash 3.2) and readline 8.x
+# (Linux bash 5) behave identically here. Whether a given \e[Z is bound to
+# menu-complete-backward stops mattering when nothing completes at all.
+set disable-completion on
+
+# The pane is scraped, not watched: a visible bell adds nothing and a flash is
+# one more thing that can land in a capture.
+set bell-style none

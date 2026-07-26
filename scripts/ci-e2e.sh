@@ -20,14 +20,18 @@
 #     also identity-checked (see below) so a hijack can never pass unnoticed.
 #   - UPLOAD_DIR is a temp dir; push is disabled.
 #
-# Two details keep the e2e's upload assertions (which check the uploaded path
+# Three details keep the e2e's upload assertions (which check the uploaded path
 # appears on the pane's last line) from failing on wrapping in the default
 # 80-col pane — note tmux's `window-size manual` is NOT an option here, it
 # crashes the server on any window op in the bell-watcher's *grouped* session:
+#   - every window runs scripts/lib/fixture-shell.sh, whose PS1 is two
+#     characters. This is what actually bounds the line. Inferring a short prompt
+#     from a short cwd held on Linux but not on macOS, where /etc/bashrc's
+#     default PS1 renders the hostname and spends 41 columns before the path is
+#     printed at all (#125).
 #   - WORK lives directly under /tmp with a short name, keeping UPLOAD_DIR short.
 #   - the e2e process is launched from $HOME, so the throwaway windows it creates
-#     (which inherit the launching process's cwd) get a short "~" prompt instead
-#     of the deep runner-checkout path.
+#     (which inherit the launching process's cwd) start somewhere short.
 #
 # A single bootstrap shell window lets the test exercise the session-view /
 # terminal / key-endpoint / upload paths instead of soft-skipping them. The
@@ -75,7 +79,8 @@ trap cleanup EXIT
 echo "→ isolated test: socket $SOCK"
 
 # Bootstrap one harmless shell window so the list/session-view tests have a card.
-tmux -S "$SOCK" new-session -d -c "$HOME" -s claude-hub -n hbshell
+# The fixture shell, not the developer's login shell — see its header (#125).
+tmux -S "$SOCK" new-session -d -c "$HOME" -s claude-hub -n hbshell "$REPO_DIR/scripts/lib/fixture-shell.sh"
 
 # Safety assertion: the isolated server must contain only our bootstrap session,
 # proving we are not pointed at the live server (which has many windows).

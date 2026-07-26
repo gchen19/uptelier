@@ -30,6 +30,21 @@ async function tmux(...args) {
   return stdout.trim();
 }
 
+// Every throwaway window runs the fixture shell instead of whatever login shell
+// the developer happens to have (#125): an explicit two-character prompt so a
+// captured line can't wrap at 80 columns, and completion disabled so a chord
+// can't leave readline sitting at a "Display all 2528 possibilities?" prompt
+// that eats the next assertion's keys. See scripts/lib/fixture-shell.sh — the
+// pane IS the assertion surface here, so it has to be the same pane everywhere.
+const FIXTURE_SHELL = path.join(__dirname, 'lib', 'fixture-shell.sh');
+
+async function newFixtureWindow(session, name, cwd) {
+  const args = ['new-window', '-t', session, '-n', name, '-d'];
+  if (cwd) args.push('-c', cwd);
+  args.push(FIXTURE_SHELL);
+  return tmux(...args);
+}
+
 let failures = 0;
 function assert(cond, msg) {
   if (cond) {
@@ -1768,7 +1783,7 @@ async function runNativeInteractionTests(page) {
     const pasteWin = `e2e-paste-${process.pid}-${Date.now()}`;
     let pasteIdx = null;
     try {
-      await tmux('new-window', '-t', sess.s, '-n', pasteWin, '-d');
+      await newFixtureWindow(sess.s, pasteWin);
       const listing = await tmux('list-windows', '-t', sess.s, '-F', '#I #W');
       const m = listing.split('\n').find((l) => l.endsWith(' ' + pasteWin));
       pasteIdx = m ? m.split(' ')[0] : null;
@@ -1854,7 +1869,7 @@ async function runKeyEndpointTests() {
   let idx = null;
 
   try {
-    await tmux('new-window', '-t', KEY_TEST_SESSION, '-n', winName, '-d');
+    await newFixtureWindow(KEY_TEST_SESSION, winName);
   } catch (err) {
     console.log(`  • skipping — could not create throwaway window in ${KEY_TEST_SESSION}: ${err.message.split('\n')[0]}`);
     return;
@@ -1884,16 +1899,29 @@ async function runKeyEndpointTests() {
     const bogus = await fetch(`${URL}/api/action/${KEY_TEST_SESSION}/${idx}/key-bogus`, { method: 'POST' });
     assert(bogus.status === 400, 'POST key-bogus → 400 (allowlist guard)');
 
-    // Round-trip: type something, fire Ctrl+C via the API, verify ^C in pane.
-    await tmux('send-keys', '-t', target, 'echo wired-up-correctly');
-    await new Promise((r) => setTimeout(r, 150));
+    // Round-trip: interrupt a running foreground command via the API.
+    //
+    // Fired at a *running* `sleep` rather than at an idle prompt, because at an
+    // idle prompt the "^C" echo is readline's, not the tty's — readline 6.3+
+    // (Linux bash 5) prints it via rl_echo_signal_char(), readline 5.2 (macOS
+    // bash 3.2) silently abandons the line, so the assertion was really testing
+    // which bash the developer had (#125). With a foreground child the tty is in
+    // canonical mode and ECHOCTL echoes the ^C itself, so both platforms agree —
+    // and the interrupt's actual effect (the child dies, the shell takes the pane
+    // back) becomes assertable, which is the property that matters anyway.
+    await tmux('send-keys', '-t', target, 'sleep 30', 'Enter');
+    await new Promise((r) => setTimeout(r, 500));
+    const during = await tmux('display-message', '-p', '-t', target, '#{pane_current_command}');
+    assert(during === 'sleep', `  a foreground command is running before the interrupt (got "${during}")`);
     await fetch(`${URL}/api/action/${KEY_TEST_SESSION}/${idx}/key-ctrl-c`, { method: 'POST' });
-    await new Promise((r) => setTimeout(r, 300));
+    await new Promise((r) => setTimeout(r, 400));
     const captured = await tmux('capture-pane', '-t', target, '-p', '-S', '-20');
+    const afterIntr = await tmux('display-message', '-p', '-t', target, '#{pane_current_command}');
     assert(
       captured.includes('^C'),
       `Ctrl+C round-trip leaves ^C in pane (last line: "${captured.trim().split('\n').pop()}")`,
     );
+    assert(afterIntr !== 'sleep', `  Ctrl+C actually interrupted the command (pane now runs "${afterIntr}")`);
 
     // --- Phase 2: chord endpoint ---
     console.log('\n  chord endpoint (Phase 2)');
@@ -2016,7 +2044,7 @@ async function runUploadTests() {
   let idx = null;
 
   try {
-    await tmux('new-window', '-t', KEY_TEST_SESSION, '-n', winName, '-d');
+    await newFixtureWindow(KEY_TEST_SESSION, winName);
   } catch (err) {
     console.log(`  • skipping — could not create throwaway window in ${KEY_TEST_SESSION}: ${err.message.split('\n')[0]}`);
     return;
@@ -2501,11 +2529,19 @@ async function runFileBrowserTests() {
   const winName = `e2e-fbtest-${process.pid}-${Date.now()}`;
   let idx = null;
   let fixtureDir = null;
+  let outsideDir = null;   // a sibling of the jail root, for the traversal case
+  let outsideRel = null;   // ../<sibling>/outside.txt, as the client would send it
 
   try {
     // Fixtures first, so the window's cwd already contains them when listed.
     fixtureDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hb-fbtest-'));
     const realFixture = fs.realpathSync(fixtureDir);
+    // A sibling of the jail root, holding a file that exists. This is the
+    // traversal target that can assert a hard 403 on every platform — see the
+    // path-traversal block below for why /etc/passwd cannot (#125).
+    outsideDir = fs.mkdtempSync(path.join(os.tmpdir(), 'hb-fboutside-'));
+    fs.writeFileSync(path.join(outsideDir, 'outside.txt'), 'must never be served');
+    outsideRel = path.join('..', path.basename(fs.realpathSync(outsideDir)), 'outside.txt');
     const PNG_BYTES = Buffer.from(
       'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNkYAAAAAYAAjCB0C8AAAAASUVORK5CYII=',
       'base64',
@@ -2581,7 +2617,7 @@ async function runFileBrowserTests() {
     try { fs.symlinkSync('/etc', path.join(fixtureDir, 'evil')); } catch (_) { /* symlink test will be skipped */ }
 
     try {
-      await tmux('new-window', '-t', KEY_TEST_SESSION, '-n', winName, '-c', fixtureDir, '-d');
+      await newFixtureWindow(KEY_TEST_SESSION, winName, fixtureDir);
     } catch (err) {
       console.log(`  • skipping — could not create throwaway window in ${KEY_TEST_SESSION}: ${err.message.split('\n')[0]}`);
       return;
@@ -2633,12 +2669,34 @@ async function runFileBrowserTests() {
     assert(!byName['evil'], '  escaping symlink hidden from listing');
 
     // --- Path traversal (security-critical) ---
+    //
+    // The escape that pins 403 is the one aimed at the SIBLING dir, because that
+    // target provably exists on every platform: realpathSync resolves it, so the
+    // request is rejected by the prefix check — the jail proper — and the code is
+    // deterministic. `../../../../etc/passwd` cannot pin one, and used to make
+    // the suite fail on macOS for a reason that had nothing to do with the jail
+    // (#125): resolveJailed rejects either by realpathSync throwing (404) or by
+    // the prefix check (403), and which one fires depends on how deep the temp
+    // dir sits. Linux mkdtemp gives /tmp/hb-fbtest-X, so ../../../../etc/passwd
+    // lands on the real /etc/passwd → exists → 403; macOS gives
+    // /private/var/folders/…/T/hb-fbtest-X, so it lands on a path that does not
+    // exist → ENOENT → 404. The file is not served either way, which is the
+    // property under test, so that case now asserts the property.
+    const travSibling = await fetch(`${base}/raw?path=${encodeURIComponent(outsideRel)}`);
+    assert(travSibling.status === 403, `  raw ${outsideRel} (existing dir outside the root) → 403 (got ${travSibling.status})`);
     const travRel = await fetch(`${base}/raw?path=${encodeURIComponent('../../../../etc/passwd')}`);
-    assert(travRel.status === 403, `  raw ../../etc/passwd → 403 (got ${travRel.status})`);
+    const travRelBody = await travRel.text();
+    assert(
+      travRel.status === 403 || travRel.status === 404,
+      `  raw ../../etc/passwd rejected (403 outside the jail, 404 when it resolves to nothing; got ${travRel.status})`,
+    );
+    assert(!/root:/.test(travRelBody), '  raw ../../etc/passwd serves no file content');
     const travAbs = await fetch(`${base}/raw?path=${encodeURIComponent('/etc/passwd')}`);
     assert(travAbs.status === 400, `  raw /etc/passwd (absolute) → 400 (got ${travAbs.status})`);
     const travList = await fetch(`${base}?path=${encodeURIComponent('../../..')}`);
     assert(travList.status === 403, `  list ../../.. → 403 (got ${travList.status})`);
+    const listSibling = await fetch(`${base}?path=${encodeURIComponent(path.dirname(outsideRel))}`);
+    assert(listSibling.status === 403, `  list the sibling dir → 403 (got ${listSibling.status})`);
 
     // --- Symlink escape ---
     if (fs.existsSync(path.join(fixtureDir, 'evil'))) {
@@ -2779,7 +2837,9 @@ async function runFileBrowserTests() {
     // The jail + secret deny-list run before view mode — ?view=1 can't bypass them.
     const envView = await fetch(`${base}/raw?path=${encodeURIComponent('.env')}&view=1`);
     assert(envView.status === 403, `  .env view → 403 (deny-list still applies; got ${envView.status})`);
-    const travView = await fetch(`${base}/raw?path=${encodeURIComponent('../../../../etc/passwd')}&view=1`);
+    // Same sibling-dir target as the traversal block above, for the same reason:
+    // it exists on every platform, so the prefix check is what rejects it (#125).
+    const travView = await fetch(`${base}/raw?path=${encodeURIComponent(outsideRel)}&view=1`);
     assert(travView.status === 403, `  traversal view → 403 (jail still applies; got ${travView.status})`);
 
     // --- Validation ---
@@ -2795,6 +2855,9 @@ async function runFileBrowserTests() {
   } finally {
     if (idx) {
       await tmux('kill-window', '-t', `${KEY_TEST_SESSION}:${idx}`).catch(() => {});
+    }
+    if (outsideDir) {
+      try { fs.rmSync(outsideDir, { recursive: true, force: true }); } catch (_) {}
     }
     if (fixtureDir) {
       try { fs.rmSync(fixtureDir, { recursive: true, force: true }); } catch (_) {}
@@ -2867,7 +2930,7 @@ async function runGitReviewTests() {
     try { fs.symlinkSync('/etc/passwd', P('evil-link')); } catch (_) { /* skipped below */ }
 
     try {
-      await tmux('new-window', '-t', KEY_TEST_SESSION, '-n', winName, '-c', fixtureDir, '-d');
+      await newFixtureWindow(KEY_TEST_SESSION, winName, fixtureDir);
     } catch (err) {
       console.log(`  • skipping — could not create throwaway window in ${KEY_TEST_SESSION}: ${err.message.split('\n')[0]}`);
       return;
