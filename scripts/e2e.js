@@ -625,6 +625,89 @@ async function runNativeInteractionTests(page) {
       console.log('  • clipboard read unavailable over http (copy verified via toast)');
     }
 
+    // --- edge auto-scroll: hold the start handle at the top edge (#41) ---
+    // Regression guard for the stalled-drag bug: the auto-scroll used to run
+    // inline in the pointermove handler, so a finger held still in the top edge
+    // zone (which emits NO further pointermove) nudged the container exactly
+    // once and the selection stopped growing. We therefore dispatch pointerdown
+    // + ONE pointermove into the zone and then deliberately send nothing more —
+    // any further scrolling/extension can only come from the rAF loop.
+    try {
+      const setup = await page.evaluate(() => {
+        const host = document.getElementById('grab-text');
+        const els = Array.from(document.querySelectorAll('#grab-lines .grab-line'));
+        if (!host || !els.length) return null;
+        const r = host.getBoundingClientRect();
+        // Last fully-visible line: selecting it leaves the whole capture above
+        // the start handle to extend into.
+        let pick = null;
+        for (const el of els) {
+          const lr = el.getBoundingClientRect();
+          if (lr.top >= r.top && lr.bottom <= r.bottom) pick = parseInt(el.dataset.i, 10);
+        }
+        if (pick === null || isNaN(pick)) return null;
+        grabSetSelection(pick, pick);
+        return { pick, scrollTop: host.scrollTop, overflow: host.scrollHeight - host.clientHeight };
+      });
+      if (!setup || setup.scrollTop < 200) {
+        console.log(`  • skipping edge auto-scroll — capture not tall enough (${JSON.stringify(setup)})`);
+      } else {
+        assert(setup.overflow > 200, `grab capture is taller than the overlay viewport (${setup.overflow}px of overflow)`);
+        // Start the drag and make the single move into the top edge zone. The
+        // state is read back synchronously, i.e. before any animation frame can
+        // run — so this snapshot is the "one pointermove" baseline for both the
+        // old inline behaviour and the new loop.
+        const afterMove = await page.evaluate(() => {
+          const host = document.getElementById('grab-text');
+          const hs = document.getElementById('grab-handle-start');
+          const r = host.getBoundingClientRect();
+          const hr = hs.getBoundingClientRect();
+          const base = { bubbles: true, cancelable: true, pointerId: 1, pointerType: 'touch', isPrimary: true };
+          hs.dispatchEvent(new PointerEvent('pointerdown', {
+            ...base, clientX: hr.left + hr.width / 2, clientY: hr.top + hr.height / 2,
+          }));
+          document.dispatchEvent(new PointerEvent('pointermove', {
+            ...base, clientX: r.left + 40, clientY: r.top + 8, // inside the top edge zone
+          }));
+          return { scrollTop: host.scrollTop, start: grabSel.start, dragging: grabDrag };
+        });
+        assert(afterMove.dragging === 'start', 'pointerdown on the start handle begins a drag');
+        // Now hold: no further pointer events at all.
+        await page
+          .waitForFunction(() => document.getElementById('grab-text').scrollTop === 0, { timeout: 6000 })
+          .catch(() => {});
+        const afterHold = await page.evaluate(() => ({
+          scrollTop: document.getElementById('grab-text').scrollTop,
+          start: grabSel.start,
+        }));
+        assert(
+          afterHold.scrollTop < afterMove.scrollTop - 100,
+          `holding the start handle at the top edge keeps auto-scrolling up (scrollTop ${afterMove.scrollTop} → ${afterHold.scrollTop})`,
+        );
+        assert(
+          afterHold.start < afterMove.start,
+          `holding the start handle keeps extending the selection upward (start line ${afterMove.start} → ${afterHold.start})`,
+        );
+        // Release, and confirm the loop lets go of the container.
+        await page.evaluate(() => {
+          document.dispatchEvent(new PointerEvent('pointerup', { bubbles: true, pointerId: 1 }));
+        });
+        const settled = await page.evaluate(async () => {
+          const host = document.getElementById('grab-text');
+          host.scrollTop = 200;
+          await new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(r)));
+          return { scrollTop: host.scrollTop, dragging: grabDrag };
+        });
+        assert(
+          settled.dragging === null && settled.scrollTop === 200,
+          `pointerup ends the drag and stops the auto-scroll loop (${JSON.stringify(settled)})`,
+        );
+      }
+    } catch (err) {
+      console.error(`  ✗ edge auto-scroll check errored: ${err.message}`);
+      failures += 1;
+    }
+
     // --- paste round-trip: grabSendTo → POST /api/paste → lands in a pane ---
     // This is the "insert, don't paste" path the mobile UX depends on.
     const pasteWin = `e2e-paste-${process.pid}-${Date.now()}`;

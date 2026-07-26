@@ -3692,31 +3692,57 @@
       grabSetSelection(i, i);
     }
 
-    function grabHandlePointerDown(e) {
-      const h = e.target.closest && e.target.closest('.grab-handle');
-      if (!h || grabSel.start === null) return;
-      grabDrag = h.dataset.handle;
-      grabDiagMark('handle-down');
-      e.preventDefault();
-      try { h.setPointerCapture(e.pointerId); } catch (_) {}
+    // ── Handle drag: one rAF loop doing both jobs ────────────────────────────
+    // A pointermove only records the coordinates and asks for a frame, so the
+    // costly part (hit-test + class flips + handle repositioning) runs at most
+    // once per frame however fast the events arrive — rapid moves coalesce.
+    // The same tick drives the edge auto-scroll: a finger held still inside an
+    // edge zone fires no further pointermove, so scrolling used to stall after
+    // one nudge and the range couldn't grow past the visible area. The tick
+    // re-arms itself while the container is actually still scrolling, so the
+    // selection keeps extending with no new events. It stops when the pointer
+    // leaves the zone or the container hits its bound (never a rAF spinning
+    // forever at scrollTop 0), and on pointerup/pointercancel.
+    const GRAB_EDGE_PX = 48;   // depth of the auto-scroll zone at each edge
+    const GRAB_EDGE_SLOW = 6;  // px/frame at the inner lip of the zone
+    const GRAB_EDGE_FAST = 24; // px/frame at (or past) the very edge
+    let grabDragPt = null;     // last known pointer {x,y} of the active drag
+    let grabDragRaf = 0;       // pending drag-tick rAF id, 0 when idle
+
+    // Scroll step for a pointer at clientY within the host rect: 0 outside the
+    // edge zones, otherwise proportional to how deep in it sits (at/past the
+    // edge → fastest). Negative scrolls up.
+    function grabEdgeStep(y, r) {
+      const ramp = (d) => Math.round(
+        GRAB_EDGE_SLOW + (GRAB_EDGE_FAST - GRAB_EDGE_SLOW)
+          * Math.min(1, Math.max(0, 1 - d / GRAB_EDGE_PX)),
+      );
+      if (y < r.top + GRAB_EDGE_PX) return -ramp(y - r.top);
+      if (y > r.bottom - GRAB_EDGE_PX) return ramp(r.bottom - y);
+      return 0;
     }
-    function grabHandlePointerMove(e) {
-      if (!grabDrag) return;
-      e.preventDefault();
-      const host = document.getElementById('grab-text');
-      if (!host) return;
-      const r = host.getBoundingClientRect();
-      // Edge auto-scroll so the range can extend past the visible area.
-      if (e.clientY < r.top + 48) host.scrollTop -= 14;
-      else if (e.clientY > r.bottom - 48) host.scrollTop += 14;
-      // Find the line under the pointer; hide handles from hit-testing first so
-      // the handle itself doesn't shadow the line beneath it.
+
+    function grabDragRequest() {
+      if (grabDragRaf || !grabDrag) return;
+      grabDragRaf = requestAnimationFrame(grabDragTick);
+    }
+    function grabDragStop() {
+      if (grabDragRaf) cancelAnimationFrame(grabDragRaf);
+      grabDragRaf = 0;
+      grabDragPt = null;
+    }
+
+    // Move the dragged end of the range to the line under the last known
+    // pointer position. Handles are hidden from hit-testing first so the handle
+    // being dragged doesn't shadow the line beneath it.
+    function grabDragHitTest(r) {
       const hs = document.getElementById('grab-handle-start');
       const he = document.getElementById('grab-handle-end');
+      if (!hs || !he) return;
       const peHs = hs.style.pointerEvents, peHe = he.style.pointerEvents;
       hs.style.pointerEvents = 'none'; he.style.pointerEvents = 'none';
-      const x = Math.min(Math.max(e.clientX, r.left + 4), r.right - 4);
-      const y = Math.min(Math.max(e.clientY, r.top + 1), r.bottom - 1);
+      const x = Math.min(Math.max(grabDragPt.x, r.left + 4), r.right - 4);
+      const y = Math.min(Math.max(grabDragPt.y, r.top + 1), r.bottom - 1);
       const el = document.elementFromPoint(x, y);
       hs.style.pointerEvents = peHs; he.style.pointerEvents = peHe;
       const line = el && el.closest ? el.closest('.grab-line') : null;
@@ -3728,9 +3754,46 @@
       else grabSel.end = grabClampLine(Math.max(i, grabSel.start));
       grabApplySelection();
     }
+
+    function grabDragTick() {
+      grabDragRaf = 0;
+      if (!grabDrag || !grabDragPt) return;
+      const host = document.getElementById('grab-text');
+      if (!host) return;
+      const r = host.getBoundingClientRect();
+      const step = grabEdgeStep(grabDragPt.y, r);
+      let scrolled = false;
+      if (step) {
+        const before = host.scrollTop;
+        host.scrollTop = before + step;
+        scrolled = host.scrollTop !== before;
+      }
+      grabDragHitTest(r);
+      // Only keep the loop alive while the scroll is still making progress:
+      // outside the zones (step 0) or against a bound there is nothing more to
+      // reveal, so go idle until the next pointermove.
+      if (scrolled) grabDragRequest();
+    }
+
+    function grabHandlePointerDown(e) {
+      const h = e.target.closest && e.target.closest('.grab-handle');
+      if (!h || grabSel.start === null) return;
+      grabDrag = h.dataset.handle;
+      grabDragPt = { x: e.clientX, y: e.clientY };
+      grabDiagMark('handle-down');
+      e.preventDefault();
+      try { h.setPointerCapture(e.pointerId); } catch (_) {}
+    }
+    function grabHandlePointerMove(e) {
+      if (!grabDrag) return;
+      e.preventDefault();
+      grabDragPt = { x: e.clientX, y: e.clientY };
+      grabDragRequest();
+    }
     function grabHandlePointerUp() {
       if (!grabDrag) return;
       grabDrag = null;
+      grabDragStop();
       grabDiagMark('handle-up');
     }
 
@@ -3790,6 +3853,7 @@
       grabGen++; // invalidate any in-flight openGrab
       grabDiagTeardown();
       grabDrag = null;
+      grabDragStop();
       const ov = document.getElementById('grab-overlay');
       if (ov) ov.hidden = true;
       grabLines = [];
