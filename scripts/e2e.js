@@ -299,6 +299,37 @@ async function main() {
     return;
   }
 
+  // --- Back from a list-view overlay (#53) ---
+  // The issue's headline case, at the shallowest possible depth: one drawer open
+  // over the list. Back has to close the drawer; before the back-stack it walked
+  // straight out of the PWA.
+  console.log('\nback-navigation (list view)');
+  try {
+    await page.evaluate(() => { window.__hbBackMarker = 'alive'; });
+    await page.locator('button.btn-header[title="Appearance"]').click();
+    await page.waitForFunction(
+      () => document.getElementById('appearance-drawer').classList.contains('open'),
+      { timeout: 3000 },
+    );
+    assert(
+      await page.evaluate(() => backStack.length === 1 && backStack[0].name === 'appearance'),
+      'the appearance drawer registers a back-stack entry when opened',
+    );
+    await page.goBack();
+    await page.waitForFunction(
+      () => !document.getElementById('appearance-drawer').classList.contains('open'),
+      { timeout: 3000 },
+    );
+    assert(true, 'Back closes the appearance drawer instead of leaving the app');
+    assert(await page.evaluate(() => window.__hbBackMarker === 'alive'),
+      'the document was not navigated — the PWA was not exited');
+    assert(await page.evaluate(() => backStack.length === 0),
+      'the drawer unregistered itself, leaving the list view at back-stack depth 0');
+  } catch (err) {
+    console.error(`  ✗ list-view back-navigation errored: ${err.message}`);
+    failures += 1;
+  }
+
   // --- action feedback (#50) ---
   // Two silent-failure regressions:
   //  1. #toast-container used to live inside #session-view, which `.view`
@@ -550,6 +581,12 @@ async function main() {
     `fbRenderHex: formats offset/hex/ascii row (got "${JSON.stringify(hexDump)}")`,
   );
 
+  // --- Android hardware Back / history back-stack (#53) ---
+  // Runs here because the session view + file browser are both open: that is
+  // the nested state the back-stack has to unwind one level at a time. Leaves
+  // the browser open again so the ← assertions below are unaffected.
+  await runBackNavigationTests(page);
+
   await page.locator('#files-view .btn-back').click();
   await page.waitForFunction(
     () => !document.querySelector('#files-view').classList.contains('active'),
@@ -559,6 +596,9 @@ async function main() {
 
   // Phase 4 fence: with the session still open, verify the soft-keyboard pin.
   await runKeyboardFenceTests(page, backend);
+
+  // Back from the session view itself must land on the list, not exit the app.
+  await runSessionBackTest(page);
 
   await browser.close();
 
@@ -838,6 +878,163 @@ async function runA11yTests(page) {
   // --- 7. the terminal iframe is labelled
   const frameTitle = await page.locator('#terminal-frame').getAttribute('title');
   assert(!!frameTitle, `#terminal-frame has a title (got "${frameTitle}")`);
+}
+
+// Android hardware/gesture Back (#53).
+//
+// Before the back-stack registry no overlay pushed a history entry, so Back from
+// any of them exited the whole PWA. These assertions pin the three properties
+// that fix depends on:
+//
+//   1. Back closes the top overlay and *stays in the app* — proven by a marker
+//      set on window: a real document navigation would wipe it, so its survival
+//      (plus an unchanged URL) is the difference between "closed the overlay"
+//      and "left the page".
+//   2. Nested overlays unwind exactly one level per press (files → path-actions
+//      here: the first Back must leave the file browser standing).
+//   3. A programmatic close (the sheet's × button) consumes its own history
+//      entry, so history.length doesn't creep and the *next* Back closes the
+//      surface below rather than firing at a stale entry or exiting the app.
+//
+// Entry state: session view open with the file browser on top of it. Exit state:
+// the same, so the caller's remaining files-view assertions are unaffected.
+async function runBackNavigationTests(page) {
+  console.log('\nback-navigation (#53)');
+  // backStack is a top-level `const` in index.html's classic script — a lexical
+  // global reachable by bare name in page context (same trick as nativeTerm),
+  // not a property of window.
+  const stackNames = () => page.evaluate(() => backStack.map((e) => e.name));
+  const depth = () => page.evaluate(() => (history.state && history.state.hbDepth) || 0);
+  const alive = () => page.evaluate(() => window.__hbBackMarker === 'alive');
+  const eq = (a, b) => JSON.stringify(a) === JSON.stringify(b);
+
+  try {
+    await page.evaluate(() => { window.__hbBackMarker = 'alive'; });
+    const urlBefore = page.url();
+
+    const base = await stackNames();
+    assert(eq(base, ['session', 'files']),
+      `session + file browser each register one back-stack entry (got ${JSON.stringify(base)})`);
+    assert((await depth()) === 2, `history state records the stack depth (got ${await depth()})`);
+
+    // --- nested: files → path-actions sheet, one level per Back ---
+    await page.evaluate(() => openPathActions('', 'e2e-back'));
+    await page.waitForSelector('#path-actions-modal.open', { timeout: 3000 });
+    const nested = await stackNames();
+    assert(eq(nested, ['session', 'files', 'pathactions']),
+      `a sheet opened over the file browser stacks a third entry (got ${JSON.stringify(nested)})`);
+
+    await page.goBack();
+    await page.waitForFunction(
+      () => !document.getElementById('path-actions-modal').classList.contains('open'),
+      { timeout: 3000 },
+    );
+    assert(true, 'Back closes the path-actions sheet');
+    const filesStillOpen = await page.evaluate(() =>
+      document.getElementById('files-view').classList.contains('active'));
+    assert(filesStillOpen, 'the same Back leaves the file browser underneath open (one level per press)');
+    assert(eq(await stackNames(), ['session', 'files']),
+      'the back-stack shed exactly one entry');
+    assert(page.url() === urlBefore, `Back did not navigate the document (url still ${page.url()})`);
+    assert(await alive(), 'Back closed the overlay in-page — the app was not exited');
+
+    // --- directory depth: Back walks up a level, it doesn't leave the browser ---
+    // Directory depth deliberately gets no history entry of its own; instead the
+    // files entry's close fn is the same step function the ← button runs, and it
+    // re-arms itself while a parent directory remains. The browser is sitting at
+    // its jail root here, so fake the parent a row tap would have set.
+    await page.evaluate(() => { fbParent = ''; });
+    await page.goBack();
+    await page.waitForFunction(
+      () => {
+        const el = document.querySelector('#files-list');
+        return el && !el.textContent.includes('Loading');
+      },
+      { timeout: 8000 },
+    );
+    assert(
+      await page.evaluate(() => document.getElementById('files-view').classList.contains('active')),
+      'Back from a subdirectory walks up a level instead of closing the file browser',
+    );
+    assert(eq(await stackNames(), ['session', 'files']),
+      'the file browser stays registered after walking up (its entry is re-armed)');
+    assert((await depth()) === 2, `the re-armed entry restores the stack depth (got ${await depth()})`);
+
+    // --- programmatic close (×) keeps history in sync ---
+    const lenBefore = await page.evaluate(() => history.length);
+    await page.evaluate(() => openPathActions('', 'e2e-back-x'));
+    await page.waitForSelector('#path-actions-modal.open', { timeout: 3000 });
+    await page.locator('#path-actions-modal [data-path-act="cancel"]').click();
+    await page.waitForFunction(
+      () => !document.getElementById('path-actions-modal').classList.contains('open'),
+      { timeout: 3000 },
+    );
+    // The × consumes the entry it pushed, so we settle back at depth 2.
+    await page.waitForFunction(
+      () => (history.state && history.state.hbDepth) === 2,
+      { timeout: 3000 },
+    );
+    const lenAfter = await page.evaluate(() => history.length);
+    assert(lenAfter <= lenBefore + 1,
+      `closing via × doesn't grow history (${lenBefore} → ${lenAfter})`);
+    assert(eq(await stackNames(), ['session', 'files']),
+      'closing via × unregisters the sheet from the back-stack');
+
+    // The next Back must act on the surface below (the file browser) — not be
+    // swallowed by a stale entry, and not exit the app.
+    await page.goBack();
+    await page.waitForFunction(
+      () => !document.getElementById('files-view').classList.contains('active'),
+      { timeout: 3000 },
+    );
+    assert(true, 'after an × close, the next Back closes the file browser');
+    const sessionStillOpen = await page.evaluate(() =>
+      document.getElementById('session-view').classList.contains('active'));
+    assert(sessionStillOpen, 'that Back stopped at the session view rather than unwinding further');
+    assert(await alive(), 'no Back press in this sequence navigated away from the app');
+    assert(eq(await stackNames(), ['session']),
+      `only the session entry is left registered (got ${JSON.stringify(await stackNames())})`);
+  } catch (err) {
+    console.error(`  ✗ back-navigation errored: ${err.message}`);
+    failures += 1;
+  }
+
+  // Restore the entry state (session + file browser open) for the caller.
+  const filesOpen = await page.evaluate(() =>
+    document.getElementById('files-view').classList.contains('active'));
+  if (!filesOpen) {
+    await page.locator('.btn-files').click();
+    await page.waitForSelector('#files-view.active', { timeout: 5000 });
+    await page.waitForFunction(
+      () => {
+        const el = document.querySelector('#files-list');
+        return el && !el.textContent.includes('Loading');
+      },
+      { timeout: 8000 },
+    );
+  }
+}
+
+// Back from the session view returns to the list instead of exiting the PWA
+// (#53). Run last in the browser phase: it tears the terminal down.
+async function runSessionBackTest(page) {
+  console.log('\nback-navigation (session view)');
+  try {
+    await page.evaluate(() => { window.__hbBackMarker = 'alive'; });
+    const names = await page.evaluate(() => backStack.map((e) => e.name));
+    assert(JSON.stringify(names) === JSON.stringify(['session']),
+      `only the session view is registered before the final Back (got ${JSON.stringify(names)})`);
+    await page.goBack();
+    await page.waitForSelector('#list-view.active', { timeout: 8000 });
+    assert(true, 'Back from the session view returns to the window list');
+    assert(await page.evaluate(() => window.__hbBackMarker === 'alive'),
+      'Back from the session view did not exit the app');
+    assert(await page.evaluate(() => backStack.length === 0),
+      'the back-stack is empty on the list view — a further Back is the browser\'s to handle');
+  } catch (err) {
+    console.error(`  ✗ session back-navigation errored: ${err.message}`);
+    failures += 1;
+  }
 }
 
 // Phase 4 regression fence (epic #49): kb-open ⇔ keybar pinned.

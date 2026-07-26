@@ -546,6 +546,78 @@
       }
     });
 
+    // Back-stack registry — Android hardware/gesture Back closes the topmost
+    // overlay instead of exiting the whole PWA (#53).
+    //
+    // Every dismissible surface (drawer, modal, sheet, viewer overlay, and the
+    // session view itself) registers with pushOverlay(name, close) as it opens
+    // and calls popOverlay(name) as it closes. One history entry is pushed per
+    // registered surface, so a Back press lands one level down and the popstate
+    // handler closes exactly the surfaces history left behind — nested overlays
+    // unwind one level per press.
+    //
+    // Keeping the two stacks in lockstep rests on two rules:
+    //   • popstate removes the entry from backStack BEFORE running its close
+    //     fn, so the close fn's own popOverlay() call finds nothing and no-ops.
+    //     That is what prevents the classic double-pop loop, and it lets every
+    //     dismisser funnel through one code path — including the three
+    //     closure-scoped cleanup()s (confirm, path actions, grab-send) that
+    //     aren't callable from outside: the registry holds the closure.
+    //   • a programmatic close (× button, scrim tap, Escape, a flow completing)
+    //     consumes its own history entry with history.back().
+    //
+    // Reconciliation is depth-based rather than a count of self-issued backs:
+    // each pushed state records how deep the stack was, and popstate closes
+    // until the stack matches where history landed. That makes the handler
+    // idempotent, so a coalesced or duplicated traversal can never close the
+    // wrong surface. Inert on iOS/desktop — no close button, scrim or Escape
+    // path changes behaviour; only Back gains meaning.
+    // ---------------------------------------------------------------------
+    const backStack = [];      // [{ name, close }] — innermost surface last
+    const BACK_KEEP = 'keep';  // close fn handled one level; stay registered
+
+    function backPushState() {
+      try { history.pushState({ hbDepth: backStack.length }, ''); } catch (_) {}
+    }
+
+    // Register an open surface. Re-opening one that's already registered (e.g.
+    // openGrab('all') reloading the grab overlay in place) just refreshes its
+    // close fn — it must not stack a second history entry.
+    function pushOverlay(name, close) {
+      const existing = backStack.find((e) => e.name === name);
+      if (existing) { existing.close = close; return; }
+      backStack.push({ name, close });
+      backPushState();
+    }
+
+    // Called by every close path. A no-op when the surface isn't registered,
+    // which is exactly the case for a popstate-driven close (history has
+    // already unwound, and the entry was removed before close() ran).
+    function popOverlay(name) {
+      const i = backStack.findIndex((e) => e.name === name);
+      if (i === -1) return;
+      backStack.splice(i, 1);
+      try { history.back(); } catch (_) {}
+    }
+
+    window.addEventListener('popstate', (e) => {
+      const depth = (e.state && typeof e.state.hbDepth === 'number') ? e.state.hbDepth : 0;
+      // Close from the top down until the stack matches where history landed.
+      // Bounded so a foreign/malformed state can't spin the loop.
+      for (let guard = 0; backStack.length > depth && guard < 32; guard++) {
+        const top = backStack.pop();
+        let keep = false;
+        try { keep = top.close() === BACK_KEEP; } catch (err) { console.error(err); }
+        // BACK_KEEP: the surface consumed the press internally (files walking
+        // up one directory) and stays open — re-arm it with a fresh entry.
+        if (keep) { backStack.push(top); backPushState(); break; }
+      }
+    });
+
+    // A reload while an overlay was open restores history's depth marker but
+    // not the stack; re-base so the restored page counts as depth 0.
+    try { history.replaceState({ hbDepth: 0 }, ''); } catch (_) {}
+
     // ---------------------------------------------------------------------
     // Appearance controller — theme + accessible text size.
     //
@@ -936,11 +1008,13 @@
       renderAppearance();
       d.classList.add('open');
       openDialog(d);
+      pushOverlay('appearance', closeAppearanceDrawer); // Android Back closes it (#53)
       buzz();
     }
     function closeAppearanceDrawer() {
       const d = document.getElementById('appearance-drawer');
       if (!d) return;
+      popOverlay('appearance');
       d.classList.remove('open');
       closeDialog(d);
     }
@@ -1187,11 +1261,13 @@
       // openDialog defers the focus() itself, which is what iOS needs to lift
       // the keyboard reliably.
       openDialog(modal, { focus: input });
+      pushOverlay('newsession', closeNewSessionModal); // Android Back closes it (#53)
     }
 
     function closeNewSessionModal() {
       const modal = document.getElementById('new-session-modal');
       if (!modal) return;
+      popOverlay('newsession');
       modal.classList.remove('open');
       closeDialog(modal);
       delete modal.dataset.targetSession;
@@ -1293,8 +1369,10 @@
         // Focus Cancel, not the danger button: the safe default for a
         // destructive confirmation is the one a stray Enter can't hurt.
         openDialog(modal, { focus: noBtn });
+        pushOverlay('confirm', () => cleanup(false));
 
         function cleanup(result) {
+          popOverlay('confirm');
           modal.classList.remove('open');
           closeDialog(modal);
           modal.removeEventListener('click', onClick);
@@ -1335,8 +1413,10 @@
         else input.removeAttribute('maxlength');
         modal.classList.add('open');
         openDialog(modal, { focus: input });
+        pushOverlay('input', () => cleanup(null)); // Back cancels (#53)
 
         function cleanup(result) {
+          popOverlay('input');
           modal.classList.remove('open');
           closeDialog(modal);
           modal.removeEventListener('click', onClick);
@@ -1854,6 +1934,7 @@
     // empty session view or a blank iframe (#50).
     function failSessionOpen(err) {
       console.error('session open failed:', err);
+      popOverlay('session'); // bailing to the list must give back the entry (#53)
       closeNativeTerminal();
       const frame = document.getElementById('terminal-frame');
       if (frame) frame.src = 'about:blank';
@@ -1890,6 +1971,9 @@
       loading.hidden = false;
       document.getElementById('list-view').classList.remove('active');
       document.getElementById('session-view').classList.add('active');
+      // Back from a session returns to the list instead of exiting the app;
+      // overlays opened on top of it stack above this entry (#53).
+      pushOverlay('session', goBack);
 
       try {
         if (termBackend === 'native') {
@@ -2171,6 +2255,7 @@
       // its rejection must not toast an error or fight us over the view (#50).
       openSeq++;
       openInFlight = false;
+      popOverlay('session');
       document.getElementById('terminal-loading').hidden = true;
       if (termBackend === 'native') {
         // Closing the WebSocket kills the PTY (detaches the tmux client); there's
@@ -2866,12 +2951,14 @@
       body.innerHTML = sectionsHtml + termPaletteHtml + termHtml + pinHtml;
       drawer.classList.add('open');
       openDialog(drawer);
+      pushOverlay('settings', closeSettingsDrawer); // Android Back closes it (#53)
       buzz();
     }
 
     function closeSettingsDrawer() {
       const drawer = document.getElementById('settings-drawer');
       if (!drawer) return;
+      popOverlay('settings');
       drawer.classList.remove('open');
       closeDialog(drawer);
     }
@@ -3079,11 +3166,19 @@
       fbRoots = [];
       renderRootSwitcher(); // hide any stale switcher from a previous window
       document.getElementById('files-view').classList.add('active');
+      // One registry entry for the whole browser, whose close fn is the same
+      // step function the ← button runs: Back walks up a directory, and only
+      // leaves the browser from the jail root. Directory depth deliberately
+      // does NOT get its own history entry — goBackInFiles() returns BACK_KEEP
+      // while it still has parents, which re-arms this entry so each ascent
+      // costs exactly one Back press (#53).
+      pushOverlay('files', goBackInFiles);
       loadFiles('');       // show the default root immediately…
       loadRoots();         // …and populate the switcher in the background
     }
 
     function closeFiles() {
+      popOverlay('files');
       // Hiding files-view reveals the still-active session view underneath.
       document.getElementById('files-view').classList.remove('active');
     }
@@ -3097,6 +3192,9 @@
         return;
       }
       loadFiles(fbParent);
+      // Tell the back-stack this press was consumed in-place, so the browser
+      // stays open (and stays armed) after walking up a level (#53).
+      return BACK_KEEP;
     }
 
     async function loadFiles(rel) {
@@ -3182,8 +3280,10 @@
       if (titleEl) titleEl.textContent = name || 'File path';
       modal.classList.add('open');
       openDialog(modal);
+      pushOverlay('pathactions', cleanup);
 
       function cleanup() {
+        popOverlay('pathactions');
         modal.classList.remove('open');
         closeDialog(modal);
         modal.removeEventListener('click', onClick);
@@ -3390,10 +3490,12 @@
       document.getElementById('fb-lightbox-path').onclick = () => openPathActions(rel, name);
       document.getElementById('fb-lightbox-download').onclick = () => downloadFile(rel);
       ov.hidden = false;
+      pushOverlay('lightbox', closeLightbox); // Android Back closes it (#53)
       fbZoomInit();
     }
 
     function closeLightbox() {
+      popOverlay('lightbox');
       const ov = document.getElementById('fb-lightbox');
       if (ov) ov.hidden = true;
       const img = document.getElementById('fb-lightbox-img');
@@ -3557,6 +3659,7 @@
       document.getElementById('fb-modelview-path').onclick = () => openPathActions(rel, name);
       document.getElementById('fb-modelview-download').onclick = () => downloadFile(rel);
       ov.hidden = false;
+      pushOverlay('modelview', closeModelView); // Android Back closes it (#53)
       try {
         // Fetch bytes + viewer module in parallel. fetch() ignores the inline
         // Content-Type/Disposition, so the same /raw bytes feed the parser.
@@ -3582,6 +3685,7 @@
     }
 
     function closeModelView() {
+      popOverlay('modelview');
       fbModelGen++; // invalidate any in-flight openModelView
       if (fbModelHandle) { try { fbModelHandle.dispose(); } catch (_) {} fbModelHandle = null; }
       const body = document.getElementById('fb-modelview-body');
@@ -3667,6 +3771,7 @@
       pre.classList.remove('fb-codeview-hex');
       pre.textContent = 'Loading…';
       ov.hidden = false;
+      pushOverlay('codeview', closeCodeView); // Android Back closes it (#53)
       try {
         const res = await fetch(fbRawUrl(rel, false, true));
         if (gen !== fbCodeGen) return; // closed or superseded mid-load
@@ -3689,6 +3794,7 @@
     }
 
     function closeCodeView() {
+      popOverlay('codeview');
       fbCodeGen++; // invalidate any in-flight openCodeView
       fbViewBytes = null;
       const ov = document.getElementById('fb-codeview');
@@ -4072,6 +4178,9 @@
       const D = debugEnabled ? grabDiagBegin(scrollback) : null;
       grabRender('Loading…');
       ov.hidden = false;
+      // Re-entrant: the ∞ button re-opens with full history while the overlay
+      // is already up. pushOverlay dedupes by name, so that costs no entry (#53).
+      pushOverlay('grab', closeGrab);
       const url = `/api/capture/${currentSession}/${currentIndex}`
         + (scrollback ? `?scrollback=${scrollback}` : '');
       try {
@@ -4116,6 +4225,7 @@
     }
 
     function closeGrab() {
+      popOverlay('grab');
       grabGen++; // invalidate any in-flight openGrab
       grabDiagTeardown();
       grabDrag = null;
@@ -4147,6 +4257,7 @@
       list.replaceChildren(loading);
       modal.classList.add('open');
       openDialog(modal);
+      pushOverlay('grabsend', cleanup);
 
       let windows = [];
       try {
@@ -4186,6 +4297,7 @@
       }
 
       function cleanup() {
+        popOverlay('grabsend');
         modal.classList.remove('open');
         closeDialog(modal);
         modal.removeEventListener('click', onClick);
@@ -4263,6 +4375,10 @@
       const show = force === undefined ? menu.hidden : force;
       menu.hidden = !show;
       if (btn) btn.setAttribute('aria-expanded', String(show));
+      // Popover, but still a dismissible surface: Back should close it rather
+      // than leave the app (#53). Idempotent — a redundant close is a no-op.
+      if (show) pushOverlay('scrollmenu', closeScrollMenu);
+      else popOverlay('scrollmenu');
     }
     function closeScrollMenu() { toggleScrollMenu(false); }
     // Tap anywhere outside closes it.
@@ -4289,6 +4405,7 @@
       document.getElementById('fb-pdfview-download').onclick = () => downloadFile(rel);
       frame.src = 'about:blank';
       ov.hidden = false;
+      pushOverlay('pdfview', closePdfView); // Android Back closes it (#53)
       try {
         // HEAD is cheap and lets us detect the 413 cap without streaming the
         // whole PDF twice (the iframe re-fetches the bytes itself on success).
@@ -4311,6 +4428,7 @@
     }
 
     function closePdfView() {
+      popOverlay('pdfview');
       document.getElementById('fb-pdfview').hidden = true;
       // Clear the src so a still-loading PDF stops fetching and the next open
       // doesn't briefly flash the previous document.
