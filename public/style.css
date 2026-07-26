@@ -1757,6 +1757,32 @@ html, body {
   height: 100%;
 }
 
+/* KiCad viewer body. Same deal as .fb-model-body — touch-action:none hands every
+   pan/pinch to KiCanvas instead of letting the page try to scroll or zoom first.
+   KiCanvas paints its own dark background and lays itself out to fill the host,
+   so the only job here is to give it a correctly-sized flex box to fill. */
+.fb-ecad-body {
+  flex: 1;
+  min-height: 0;
+  position: relative;
+  overflow: hidden;
+  background: #131218;
+  touch-action: none;
+}
+.fb-ecad-body kicanvas-embed {
+  display: block;
+  width: 100%;
+  height: 100%;
+}
+/* Text label rather than a glyph, so it sizes to its text plus padding instead
+   of sitting square. Keeps the --btn-tap floor (#55): the label happens to be
+   wider than 44px, but a touch target must not depend on how long a word is. */
+.fb-overlay-btn-wide {
+  padding: 0 0.5rem;
+  font-size: 0.8125rem;
+  flex-shrink: 0;
+}
+
 .fb-codeview-pre {
   flex: 1;
   min-height: 0;

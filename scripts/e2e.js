@@ -558,6 +558,35 @@ async function main() {
   const modelOverlayPresent = await page.evaluate(() => !!document.getElementById('fb-modelview'));
   assert(modelOverlayPresent, '#fb-modelview overlay present in the DOM');
 
+  // ECAD viewer module loads and the vendored KiCanvas bundle evaluates far
+  // enough to register its custom elements. Importing the wrapper alone would
+  // only prove the wrapper parses (it defers the bundle until mount()), so we
+  // drive loadKicanvas()'s import path directly. Still GPU-free: defining a
+  // custom element creates no WebGL context — only mounting one would.
+  const ecadViewerExport = await page.evaluate(async () => {
+    try {
+      const mod = await import('/vendor/ecadviewer.js');
+      return typeof mod.mount;
+    } catch (err) {
+      return 'error: ' + ((err && err.message) || String(err));
+    }
+  });
+  assert(ecadViewerExport === 'function', `ECAD viewer module imports and exports mount() (got "${ecadViewerExport}")`);
+  const kicanvasDefined = await page.evaluate(async () => {
+    try {
+      await import('/vendor/kicanvas/kicanvas.js');
+      await customElements.whenDefined('kicanvas-embed');
+      return !!customElements.get('kicanvas-embed') && !!customElements.get('kicanvas-source');
+    } catch (err) {
+      return 'error: ' + ((err && err.message) || String(err));
+    }
+  });
+  assert(kicanvasDefined === true, `vendored KiCanvas registers <kicanvas-embed> + <kicanvas-source> (got ${JSON.stringify(kicanvasDefined)})`);
+  const ecadOverlayPresent = await page.evaluate(() => !!document.getElementById('fb-ecadview')
+    && !!document.getElementById('fb-ecadview-body')
+    && !!document.getElementById('fb-ecadview-source'));
+  assert(ecadOverlayPresent, '#fb-ecadview overlay (body + Source fallback button) present in the DOM');
+
   // --- text/hex viewer (sniff + hex render, in the real browser engine) ---
   // openCodeView() decides Text-vs-Hex from the bytes and renders both modes
   // itself, so the sniff + hex-dump helpers are the logic worth pinning. They're
@@ -1941,6 +1970,36 @@ async function runFileBrowserTests() {
     // serve the bytes inline (the viewer defaults it to Hex client-side).
     const BIN_BYTES = Buffer.from([0x00, 0x01, 0x02, 0xff, 0xfe, 0x7f, 0x00, 0x42]);
     fs.writeFileSync(path.join(fixtureDir, 'blob.bin'), BIN_BYTES);
+    // KiCad. A board + its schematic + project file: the three extensions the
+    // vendored KiCanvas viewer can render, so they must classify as 'ecad' and
+    // stream inline for it to fetch. Real (if tiny) s-expressions rather than
+    // stubs, so the classification test can't drift away from parseable input.
+    const KICAD_PCB_BYTES = Buffer.from(
+      '(kicad_pcb (version 20221018) (generator hearthbay-e2e)\n'
+      + '  (general (thickness 1.6))\n'
+      + '  (paper "A4")\n'
+      + '  (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (44 "Edge.Cuts" user))\n'
+      + '  (net 0 "")\n'
+      + '  (gr_line (start 100 100) (end 150 100) (layer "Edge.Cuts") (width 0.05))\n'
+      + ')\n',
+    );
+    const KICAD_SCH_BYTES = Buffer.from(
+      '(kicad_sch (version 20230121) (generator hearthbay-e2e)\n'
+      + '  (paper "A4")\n'
+      + '  (lib_symbols)\n'
+      + ')\n',
+    );
+    fs.writeFileSync(path.join(fixtureDir, 'board.kicad_pcb'), KICAD_PCB_BYTES);
+    fs.writeFileSync(path.join(fixtureDir, 'board.kicad_sch'), KICAD_SCH_BYTES);
+    fs.writeFileSync(path.join(fixtureDir, 'board.kicad_pro'), '{"meta":{"version":1}}\n');
+    // Legacy KiCad (<=5). Text, so it must still open in the code viewer — but
+    // NOT 'ecad', because KiCanvas is KiCad 6+ only and would render it blank.
+    // This asymmetry is the whole reason legacy extensions sit in TEXT_EXT.
+    fs.writeFileSync(path.join(fixtureDir, 'legacy.sch'), 'EESchema Schematic File Version 4\n$EndSCHEMATC\n');
+    fs.writeFileSync(path.join(fixtureDir, 'legacy.pro'), '[general]\nversion=1\n');
+    // Footprint/symbol libs are KiCad text the viewer can't render standalone.
+    fs.writeFileSync(path.join(fixtureDir, 'lib.kicad_mod'), '(footprint "x" (layer "F.Cu"))\n');
+
     // A quote in the name would break an HTML attribute if the client ever put
     // filenames in attributes — guard that the server lists it cleanly.
     const trickyName = 'we"ird.txt';
@@ -1975,6 +2034,13 @@ async function runFileBrowserTests() {
     assert(byName['a.txt'] && byName['a.txt'].kind === 'text', '  a.txt listed as text');
     assert(byName['img.png'] && byName['img.png'].kind === 'image', '  img.png listed as image');
     assert(byName['model.stl'] && byName['model.stl'].kind === 'model', '  model.stl listed as model');
+    assert(byName['board.kicad_pcb'] && byName['board.kicad_pcb'].kind === 'ecad', '  board.kicad_pcb listed as ecad');
+    assert(byName['board.kicad_sch'] && byName['board.kicad_sch'].kind === 'ecad', '  board.kicad_sch listed as ecad');
+    assert(byName['board.kicad_pro'] && byName['board.kicad_pro'].kind === 'ecad', '  board.kicad_pro listed as ecad');
+    // The KiCad-6+-only boundary, asserted from both sides.
+    assert(byName['legacy.sch'] && byName['legacy.sch'].kind === 'text', '  legacy.sch listed as text, NOT ecad (KiCanvas cannot parse KiCad <=5)');
+    assert(byName['legacy.pro'] && byName['legacy.pro'].kind === 'text', '  legacy.pro listed as text, NOT ecad');
+    assert(byName['lib.kicad_mod'] && byName['lib.kicad_mod'].kind === 'text', '  lib.kicad_mod listed as text (viewer renders board/sch/project only)');
     assert(byName['tt_um_i2c.v'] && byName['tt_um_i2c.v'].kind === 'other', '  tt_um_i2c.v listed (kind other — previews via sniffing, not the allowlist)');
     assert(byName['blob.bin'] && byName['blob.bin'].kind === 'other', '  blob.bin listed as other');
     assert(byName['sub'] && byName['sub'].type === 'dir', '  sub listed as dir');
@@ -2035,6 +2101,32 @@ async function runFileBrowserTests() {
     assert((stlDl.headers.get('content-type') || '') === 'application/octet-stream', `  model.stl download served as octet-stream (got ${stlDl.headers.get('content-type')})`);
     assert(/attachment/.test(stlDl.headers.get('content-disposition') || ''), `  model.stl download forced to attachment (got ${stlDl.headers.get('content-disposition')})`);
     assert(Buffer.from(await stlDl.arrayBuffer()).equals(STL_BYTES), '  model.stl download bytes round-trip unchanged');
+
+    // --- KiCad inline (the ECAD viewer fetches the text; byte-for-byte) ---
+    // Served as text/plain under nosniff: these ARE text, and the combination
+    // means the browser treats them as inert data no matter what is inside.
+    // Parsing happens in JS inside KiCanvas, never via the HTML/script path.
+    const pcbRes = await fetch(`${base}/raw?path=board.kicad_pcb`);
+    assert(pcbRes.status === 200, `  raw board.kicad_pcb → 200 (got ${pcbRes.status})`);
+    assert(/^text\/plain/.test(pcbRes.headers.get('content-type') || ''), `  board.kicad_pcb served inline as text/plain (got ${pcbRes.headers.get('content-type')})`);
+    assert(!/attachment/.test(pcbRes.headers.get('content-disposition') || ''), `  board.kicad_pcb served inline, not attachment (got ${pcbRes.headers.get('content-disposition')})`);
+    assert(pcbRes.headers.get('x-content-type-options') === 'nosniff', '  board.kicad_pcb has nosniff header');
+    const pcbBack = Buffer.from(await pcbRes.arrayBuffer());
+    assert(pcbBack.equals(KICAD_PCB_BYTES), `  board.kicad_pcb bytes round-trip unchanged (${pcbBack.length} vs ${KICAD_PCB_BYTES.length})`);
+
+    // Sibling fetch: opening a .kicad_sch also pulls sibling schematics so
+    // hierarchical sub-sheets resolve. Same endpoint, so this just confirms the
+    // second file streams identically.
+    const schRes = await fetch(`${base}/raw?path=board.kicad_sch`);
+    assert(schRes.status === 200, `  raw board.kicad_sch → 200 (got ${schRes.status})`);
+    assert(Buffer.from(await schRes.arrayBuffer()).equals(KICAD_SCH_BYTES), '  board.kicad_sch bytes round-trip unchanged');
+
+    // --- KiCad download fallback (Download button / over-cap path) ---
+    const pcbDl = await fetch(`${base}/raw?path=board.kicad_pcb&download=1`);
+    assert(pcbDl.status === 200, `  board.kicad_pcb download → 200 (got ${pcbDl.status})`);
+    assert((pcbDl.headers.get('content-type') || '') === 'application/octet-stream', `  board.kicad_pcb download served as octet-stream (got ${pcbDl.headers.get('content-type')})`);
+    assert(/attachment/.test(pcbDl.headers.get('content-disposition') || ''), `  board.kicad_pcb download forced to attachment (got ${pcbDl.headers.get('content-disposition')})`);
+    assert(Buffer.from(await pcbDl.arrayBuffer()).equals(KICAD_PCB_BYTES), '  board.kicad_pcb download bytes round-trip unchanged');
 
     // --- Inline size cap (text over cap → 413, download still works) ---
     const bigInline = await fetch(`${base}/raw?path=big.txt`);

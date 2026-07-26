@@ -34,6 +34,11 @@ the agent's *current working directory* — a streamlined, session-scoped view o
      rotate, 2-finger pinch to zoom, 2-finger drag to pan (three.js
      `OrbitControls`) — with a Download button to still pull the file into a
      phone MCAD app. Rendered entirely on-device.
+   - **KiCad** (`.kicad_pcb` / `.kicad_sch` / `.kicad_pro`): opens an
+     interactive board/schematic viewer — drag to pan, pinch to zoom, with a
+     layer list and multi-sheet page switcher in a collapsed sidebar (vendored
+     KiCanvas). Rendered entirely on-device. A **Source** button drops to the
+     text viewer for anything it can't parse — notably legacy KiCad ≤5 files.
    - **text/code** (js/py/md/json/scad/…): opens a monospace viewer with
      Copy-path (tap-to-copy, like the upload toast) and Download.
    - **pdf**: opens in an in-app overlay (an `<iframe>` with its own × and
@@ -153,12 +158,72 @@ highlighting in v1 (a monospace `<pre>` is readable on a phone and ships
 nothing); if wanted later, vendor a single minified highlighter into `public/`
 rather than a CDN, to keep the offline/no-external-deps posture.
 
-`classify()` returns a `kind` of `image | model | text | pdf | other`. `.stl` is
-the sole `model` kind today; it is served **inline** (so the in-browser viewer
-can `fetch()` the bytes) and capped separately at `FILEBROWSER_MODEL_MAX`. `.pdf`
-is `kind:'pdf'` and also served inline (`application/pdf`, under
-`FILEBROWSER_INLINE_MAX`) so the iframe overlay can render it; everything not
-image/model/text/pdf stays `other` and is forced to download.
+`classify()` returns a `kind` of `image | model | ecad | text | pdf | other`.
+`.stl` is the sole `model` kind today; it is served **inline** (so the
+in-browser viewer can `fetch()` the bytes) and capped separately at
+`FILEBROWSER_MODEL_MAX`. `.pdf` is `kind:'pdf'` and also served inline
+(`application/pdf`, under `FILEBROWSER_INLINE_MAX`) so the iframe overlay can
+render it; everything not image/model/ecad/text/pdf stays `other` and is forced
+to download.
+
+## KiCad (ECAD) viewer
+
+`kind:'ecad'` covers `.kicad_pcb`, `.kicad_sch`, and `.kicad_pro` — rendered
+on-device by a vendored [KiCanvas](https://github.com/theacodes/kicanvas)
+(MIT), the same "vendor it, lazy-import it, mount it in an overlay" shape as the
+three.js STL viewer. Capped at `FILEBROWSER_ECAD_MAX` (20 MiB) rather than the
+1 MiB text cap: KiCad files are text, but a dense multi-layer board is verbose
+enough to clear 1 MiB.
+
+**Exactly those three extensions**, because those are the three KiCanvas's
+virtual filesystem admits. Every other KiCad format is text and sits in
+`TEXT_EXT` instead, so it opens in the `<pre>` viewer rather than a viewer that
+would render it blank: `.kicad_mod`/`.kicad_sym` (libraries — KiCanvas renders
+boards/schematics/projects, not standalone footprints), `.kicad_prl`,
+`.kicad_dru`, `.net`, and the legacy KiCad ≤5 `.sch`/`.pro`/`.brd`.
+
+**KiCad 6+ only.** KiCanvas cannot parse KiCad 5 files. That is why the legacy
+extensions are classified `text` and why the ECAD overlay carries a **Source**
+button that drops to the text/hex viewer — the escape hatch for anything the
+renderer gets wrong, which matters while KiCanvas is still self-described alpha.
+
+**Files are passed inline, not by URL.** `<kicanvas-source>` accepts either a
+`src` URL or inline content. URLs are unusable here: KiCanvas names a fetched
+file with `basename(url.pathname)`, and the raw route carries the filename in a
+query parameter (`/api/files/:s/:i/raw?path=…`), so every file would be named
+`raw`, fail KiCanvas's extension check, and render an **empty canvas with no
+error**. Inline sources take an explicit `name`, so the client fetches the bytes
+through the ordinary jailed endpoint (exactly as the STL viewer does) and hands
+them over already named.
+
+**Sibling loading.** KiCanvas resolves a schematic's sub-sheets *by filename*
+through its VFS, and a `.kicad_pro` carries only project metadata with no
+drawable page of its own. Both are therefore useless without their neighbours,
+so `openEcadView()` also loads sibling files from the directory listing already
+on screen — `.kicad_sch` siblings for a schematic, schematics and boards for a
+project, and nothing for a board (self-contained). Verified both ways: with the
+sibling present the sub-sheet resolves, and without it KiCanvas logs
+`file "sub.kicad_sch" is not existed, skip it` and silently drops the sheet.
+
+The set is scoped by what was tapped on purpose — hand KiCanvas a board *and* a
+schematic together and it opens on the schematic, which would make tapping a
+`.kicad_pcb` look like it opened the wrong file. Siblings are capped at 24 and
+come from the current listing, so this needs no extra directory read and can
+only ever name files the jail has already vetted.
+
+**Provenance.** `public/vendor/kicanvas/kicanvas.js` is built from upstream
+commit `b031159` (`npm ci && npm run build`); the build is reproducible and the
+result is byte-identical to the bundle published at kicanvas.org
+(sha256 `ca910f25…65ab7`). `public/vendor/kicanvas/LICENSE.md` carries the
+provenance header, the MIT notice upstream requires distributions to include,
+and its own third-party notices. The minified bundle has no banner of its own.
+
+**Known rough edges** (upstream, worth knowing before filing bugs): the initial
+view fits the whole drawing sheet rather than the board, so content starts small
+on a phone and needs a pinch-zoom — KiCanvas's `zoom` attribute is documented
+but not yet implemented. Upstream also never calls `WEBGL_lose_context`, so the
+wrapper's `dispose()` walks the shadow roots and drops the contexts itself;
+without that, repeated opens would exhaust the browser's ~16-context budget.
 
 ### Client (`public/index.html` + `public/style.css`)
 
@@ -222,8 +287,8 @@ strictly **read-only**.
    scripting surface, and `nosniff` blocks any reinterpretation.
 4. **Size caps** — text inline is capped at `FILEBROWSER_INLINE_MAX` (1 MiB),
    images at `FILEBROWSER_IMAGE_MAX` (25 MiB), models at `FILEBROWSER_MODEL_MAX`
-   (50 MiB); over the cap the server returns 413 and the client falls back to
-   Download. Listings are capped at `FILEBROWSER_LIST_MAX` (2000) entries,
+   (50 MiB), KiCad at `FILEBROWSER_ECAD_MAX` (20 MiB); over the cap the server
+   returns 413 and the client falls back to Download. Listings are capped at `FILEBROWSER_LIST_MAX` (2000) entries,
    flagged via `truncated`.
 5. **No shell** — every subprocess (`tmux`, and `git worktree list` for root
    discovery) is spawned via `execFile`/`execFileSync` with an argument array,
@@ -240,6 +305,7 @@ strictly **read-only**.
 | `FILEBROWSER_INLINE_MAX` | `1048576` (1 MiB) | Text inline-view cap; larger → 413 / download |
 | `FILEBROWSER_IMAGE_MAX` | `26214400` (25 MiB) | Image lightbox cap; larger → download only |
 | `FILEBROWSER_MODEL_MAX` | `52428800` (50 MiB) | 3D model (`.stl`) viewer cap; larger → download only |
+| `FILEBROWSER_ECAD_MAX` | `20971520` (20 MiB) | KiCad viewer cap (`.kicad_pcb`/`.kicad_sch`/`.kicad_pro`); larger → download only |
 | `FILEBROWSER_LIST_MAX` | `2000` | Max directory entries per listing |
 | `FILEBROWSER_DENY` | (empty) | Extra deny-list globs (CSV), merged with built-ins |
 | `FILEBROWSER_WORKTREES` | `1` | Offer the repo's git worktrees as extra roots; `0` confines to the terminal cwd |

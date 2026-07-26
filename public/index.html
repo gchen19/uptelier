@@ -43,7 +43,7 @@
       } catch (e) {}
     })();
   </script>
-  <link rel="stylesheet" href="style.css?v=14">
+  <link rel="stylesheet" href="style.css?v=15">
   <!-- Resolves the bare `three` / `three/addons/` specifiers used by the lazily
        imported STL viewer (public/vendor/stlviewer.js). Importmaps apply to
        dynamic import() too, so three.js itself loads only on first .stl tap. -->
@@ -269,6 +269,22 @@
       <div id="fb-modelview-body" class="fb-model-body"></div>
     </div>
 
+    <!-- KiCad viewer (.kicad_pcb / .kicad_sch / .kicad_pro). Vendored KiCanvas
+         renders the board/schematic on-device in WebGL; the canvas and its
+         chrome are created by ecadviewer.js. "Source" drops to the plain
+         text/hex viewer, which is the fallback for anything KiCanvas can't
+         parse (notably legacy KiCad <=5 files). -->
+    <div id="fb-ecadview" class="fb-overlay" hidden>
+      <div class="fb-overlay-bar">
+        <span id="fb-ecadview-name" class="fb-overlay-name"></span>
+        <button type="button" class="fb-overlay-btn fb-overlay-btn-wide" id="fb-ecadview-source" title="View source" aria-label="View source">Source</button>
+        <button type="button" class="fb-overlay-btn" id="fb-ecadview-path" title="Path options" aria-label="Path options">&#9112;</button>
+        <button type="button" class="fb-overlay-btn" id="fb-ecadview-download" title="Download" aria-label="Download" data-icon="download"></button>
+        <button type="button" class="fb-overlay-btn" onclick="closeEcadView()" title="Close" aria-label="Close">&times;</button>
+      </div>
+      <div id="fb-ecadview-body" class="fb-ecad-body"></div>
+    </div>
+
     <!-- Text / hex viewer -->
     <div id="fb-codeview" class="fb-overlay" hidden>
       <div class="fb-overlay-bar">
@@ -442,6 +458,10 @@
       'file-pdf': '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>'
         + '<path d="M14 2v6h6"/>'
         + '<rect x="7.5" y="13" width="9" height="6" rx="1" fill="currentColor" stroke="none"/>',
+      // KiCad board/schematic. A chip body with legs — the one shape that reads
+      // as "circuit" at 16px, where traces or a board outline turn to mush.
+      circuit: '<rect x="8" y="8" width="8" height="8" rx="1"/>'
+        + '<path d="M10 8V5M14 8V5M10 19v-3M14 19v-3M8 10H5M8 14H5M19 10h-3M19 14h-3"/>',
       keyboard: '<rect x="2" y="6" width="20" height="12" rx="2"/>'
         + '<path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/>',
       paperclip: '<path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66'
@@ -3394,6 +3414,7 @@
       if (kind === 'dir') return icon('folder');
       if (kind === 'image') return icon('image');
       if (kind === 'model') return icon('cube');
+      if (kind === 'ecad') return icon('circuit');
       if (kind === 'text') return icon('file');
       if (kind === 'pdf') return icon('file-pdf');
       return icon('file'); // unknown/binary — still opens the text/hex viewer on tap
@@ -3593,6 +3614,7 @@
           if (entry.type === 'dir') { loadFiles(rel); return; }
           if (entry.kind === 'image') openLightbox(rel, entry.name);
           else if (entry.kind === 'model') openModelView(rel, entry.name);
+          else if (entry.kind === 'ecad') openEcadView(rel, entry.name);
           else if (entry.kind === 'pdf') openPdfView(rel, entry.name);
           // Everything else — code, plain text, and opaque binaries alike — opens
           // the text/hex viewer. It sniffs the bytes to pick Text or Hex as the
@@ -3866,6 +3888,121 @@
       const body = document.getElementById('fb-modelview-body');
       if (body) body.innerHTML = '';
       const ov = document.getElementById('fb-modelview');
+      if (ov) ov.hidden = true;
+    }
+
+    // ---- KiCad (ECAD) viewer -------------------------------------------
+    // Same lifecycle as the model viewer: cached dynamic import, generation
+    // token so a slow load into a closed overlay no-ops, dispose() on close.
+    let fbEcadViewerPromise = null;
+    let fbEcadHandle = null;
+    let fbEcadGen = 0;
+    // Ceiling on sibling files pulled in alongside the tapped one. A KiCad
+    // project is a handful of files; a directory holding hundreds of schematics
+    // is not a project, and fetching all of them on one tap would be a stall
+    // with nothing to show for it.
+    const FB_ECAD_MAX_SIBLINGS = 24;
+
+    function loadEcadViewer() {
+      if (!fbEcadViewerPromise) fbEcadViewerPromise = import('/vendor/ecadviewer.js?v=1');
+      return fbEcadViewerPromise;
+    }
+
+    // Which files besides the tapped one the viewer needs. KiCanvas resolves a
+    // schematic's sub-sheets by filename through its virtual filesystem, so a
+    // hierarchical design renders as a single sheet — or not at all — unless its
+    // siblings are supplied up front. And a .kicad_pro carries only project
+    // metadata (no drawable page of its own), so opening one is only meaningful
+    // together with the board/schematic it describes.
+    //
+    // Scoped by what was tapped, deliberately: hand KiCanvas a board AND a
+    // schematic and it opens on the schematic, which would make tapping a
+    // .kicad_pcb appear to open the wrong file.
+    function fbEcadSiblingExts(ext) {
+      if (ext === 'kicad_sch') return ['kicad_sch'];
+      if (ext === 'kicad_pro') return ['kicad_sch', 'kicad_pcb'];
+      return []; // .kicad_pcb — a board is self-contained
+    }
+
+    function fbExtOf(name) {
+      const base = String(name);
+      const dot = base.lastIndexOf('.');
+      return dot <= 0 ? '' : base.slice(dot + 1).toLowerCase();
+    }
+
+    async function openEcadView(rel, name) {
+      const ov = document.getElementById('fb-ecadview');
+      const body = document.getElementById('fb-ecadview-body');
+      if (!ov || !body) return;
+      const gen = ++fbEcadGen;
+      document.getElementById('fb-ecadview-name').textContent = name;
+      document.getElementById('fb-ecadview-path').onclick = () => openPathActions(rel, name);
+      document.getElementById('fb-ecadview-download').onclick = () => downloadFile(rel);
+      // Escape hatch: KiCanvas is KiCad 6+ only and still alpha, so there has to
+      // be a way to read the file when the render is wrong or empty.
+      document.getElementById('fb-ecadview-source').onclick = () => {
+        closeEcadView();
+        openCodeView(rel, name);
+      };
+      ov.hidden = false;
+      pushOverlay('ecadview', closeEcadView); // Android Back closes it (#53)
+      body.innerHTML = loadingState();
+
+      try {
+        // The tapped file first — its failure is fatal, siblings' are not.
+        const [res, mod] = await Promise.all([fetch(fbRawUrl(rel, false)), loadEcadViewer()]);
+        if (gen !== fbEcadGen) return; // closed or superseded mid-load
+        if (!res.ok) {
+          closeEcadView();
+          showToast(res.status === 413 ? 'Too large to preview — downloading' : ('HTTP ' + res.status), { ttl: 4000 });
+          if (res.status === 413) downloadFile(rel);
+          return;
+        }
+        const files = [{ name, text: await res.text() }];
+
+        // Siblings come from the listing already on screen, so this never needs
+        // another directory read — and it can only ever name files in the
+        // current directory, which the jail has already vetted.
+        const wanted = fbEcadSiblingExts(fbExtOf(name));
+        if (wanted.length) {
+          const siblings = fbEntries
+            .filter((e) => e.type === 'file' && e.name !== name && wanted.includes(fbExtOf(e.name)))
+            .slice(0, FB_ECAD_MAX_SIBLINGS);
+          const loaded = await Promise.all(siblings.map(async (e) => {
+            const sibRel = fbPath ? fbPath + '/' + e.name : e.name;
+            try {
+              const r = await fetch(fbRawUrl(sibRel, false));
+              if (!r.ok) return null; // over the cap or gone — render without it
+              return { name: e.name, text: await r.text() };
+            } catch (_) { return null; }
+          }));
+          for (const f of loaded) if (f) files.push(f);
+        }
+        if (gen !== fbEcadGen || ov.hidden) return; // user closed it mid-load
+
+        body.innerHTML = '';
+        fbEcadHandle = await mod.mount(body, files);
+        if (gen !== fbEcadGen) { // closed while the viewer was mounting
+          try { fbEcadHandle.dispose(); } catch (_) {}
+          fbEcadHandle = null;
+        }
+      } catch (err) {
+        if (gen !== fbEcadGen) return;
+        closeEcadView();
+        // Legacy KiCad (<=5) files land here — they are text, so the code viewer
+        // can still show them, which beats a download the phone can't open.
+        showToast('Could not render — opening source', { ttl: 4000 });
+        openCodeView(rel, name);
+      }
+    }
+
+    function closeEcadView() {
+      popOverlay('ecadview');
+      fbEcadGen++; // invalidate any in-flight openEcadView
+      if (fbEcadHandle) { try { fbEcadHandle.dispose(); } catch (_) {} fbEcadHandle = null; }
+      const body = document.getElementById('fb-ecadview-body');
+      if (body) body.innerHTML = '';
+      const ov = document.getElementById('fb-ecadview');
       if (ov) ov.hidden = true;
     }
 

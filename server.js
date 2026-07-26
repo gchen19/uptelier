@@ -115,6 +115,11 @@ const FILEBROWSER_ENABLED = (process.env.FILEBROWSER_ENABLED || '1') !== '0';
 const FILEBROWSER_INLINE_MAX = parseInt(process.env.FILEBROWSER_INLINE_MAX || '1048576', 10); // 1 MiB text
 const FILEBROWSER_IMAGE_MAX = parseInt(process.env.FILEBROWSER_IMAGE_MAX || '26214400', 10); // 25 MiB image
 const FILEBROWSER_MODEL_MAX = parseInt(process.env.FILEBROWSER_MODEL_MAX || '52428800', 10); // 50 MiB STL
+// KiCad board/schematic/project handed to the in-browser viewer. Its own cap
+// rather than the 1 MiB text one: these are verbose s-expressions and a dense
+// multi-layer board clears 1 MiB easily, while still being far smaller than a
+// mesh — a filled copper pour is text, not geometry.
+const FILEBROWSER_ECAD_MAX = parseInt(process.env.FILEBROWSER_ECAD_MAX || '20971520', 10); // 20 MiB KiCad
 const FILEBROWSER_LIST_MAX = parseInt(process.env.FILEBROWSER_LIST_MAX || '2000', 10);
 const FILEBROWSER_DENY = (process.env.FILEBROWSER_DENY || '')
   .split(',').map((s) => s.trim()).filter(Boolean);
@@ -1109,6 +1114,7 @@ app.get('/api/files/:session/:index/raw', (req, res) => {
     } else if (!wantDownload) {
       const cap = info.kind === 'image' ? FILEBROWSER_IMAGE_MAX
         : info.kind === 'model' ? FILEBROWSER_MODEL_MAX
+        : info.kind === 'ecad' ? FILEBROWSER_ECAD_MAX
         : FILEBROWSER_INLINE_MAX;
       if (st.size > cap) return res.status(413).json({ error: 'Too large to preview' });
     }
@@ -1213,7 +1219,7 @@ server.listen(PORT, BIND_HOST, () => {
     console.log('Uploads: disabled (UPLOAD_DIR not writable)');
   }
   if (FILEBROWSER_ENABLED) {
-    console.log(`File browser: enabled (inline max ${FILEBROWSER_INLINE_MAX}B, image max ${FILEBROWSER_IMAGE_MAX}B, model max ${FILEBROWSER_MODEL_MAX}B)`);
+    console.log(`File browser: enabled (inline max ${FILEBROWSER_INLINE_MAX}B, image max ${FILEBROWSER_IMAGE_MAX}B, model max ${FILEBROWSER_MODEL_MAX}B, ecad max ${FILEBROWSER_ECAD_MAX}B)`);
   } else {
     console.log('File browser: disabled (set FILEBROWSER_ENABLED=1 to enable)');
   }
