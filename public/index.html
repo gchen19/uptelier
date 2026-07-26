@@ -43,7 +43,7 @@
       } catch (e) {}
     })();
   </script>
-  <link rel="stylesheet" href="style.css?v=13">
+  <link rel="stylesheet" href="style.css?v=14">
   <!-- Resolves the bare `three` / `three/addons/` specifiers used by the lazily
        imported STL viewer (public/vendor/stlviewer.js). Importmaps apply to
        dynamic import() too, so three.js itself loads only on first .stl tap. -->
@@ -87,7 +87,8 @@
       <button type="button" class="push-banner-dismiss" onclick="dismissPushBanner()" aria-label="Dismiss">&times;</button>
     </div>
     <div id="window-list" class="window-list">
-      <div class="empty-state">Loading...</div>
+      <!-- Mirrors loadingState() — static markup can't call it (#57). -->
+      <div class="loading-state" role="status"><span class="loading-spinner" aria-hidden="true"></span><span>Loading&hellip;</span></div>
     </div>
 
     <!-- Appearance picker — theme + text size. Reuses the .settings-drawer
@@ -125,7 +126,7 @@
       <span id="session-title" class="session-title"></span>
       <div class="scroll-controls">
         <button class="btn-scroll btn-grab" onclick="openGrab()" title="Grab / copy text" aria-label="Grab text">&#10697;</button>
-        <button class="btn-scroll btn-files" onclick="openFiles()" title="Browse files" aria-label="Browse files">&#128193;</button>
+        <button class="btn-scroll btn-files" onclick="openFiles()" title="Browse files" aria-label="Browse files" data-icon="folder"></button>
         <button class="btn-scroll btn-scrollmenu" id="scroll-menu-btn" title="Scroll controls" aria-label="Scroll controls" aria-haspopup="true" aria-expanded="false" onclick="toggleScrollMenu()">&#8942;</button>
         <!-- Scroll controls moved off the bar into this overflow. Swipe already
              scrolls coarsely; this keeps the precise hold-to-repeat + jump-to-live
@@ -194,7 +195,7 @@
     </div>
 
     <div id="keybar" class="keybar">
-      <button class="keybar-fab" aria-label="Show keys" ontouchstart="event.preventDefault(); toggleKeybar(true)" onclick="toggleKeybar(true)">⌨</button>
+      <button class="keybar-fab" aria-label="Show keys" data-icon="keyboard" ontouchstart="event.preventDefault(); toggleKeybar(true)" onclick="toggleKeybar(true)"></button>
       <div class="keybar-rows">
         <div class="keybar-row">
           <button class="key" data-key="esc">Esc</button>
@@ -212,8 +213,8 @@
           <button class="key key-danger" data-key="ctrl-c">^C</button>
           <button class="key keybar-toggle" data-toggle="edit" data-state="idle" title="Text editing keys">⋯</button>
           <button class="key keybar-toggle" data-toggle="macros" data-state="idle" title="Macros / slash commands">/</button>
-          <button type="button" class="key key-upload" data-action="upload" aria-label="Attach image" title="Upload image" onclick="triggerImageUpload()">📎</button>
-          <button class="key key-pin-badge" data-pin-clear title="Keybar pinned above keyboard — tap to unpin" aria-label="Unpin keybar" hidden>📌</button>
+          <button type="button" class="key key-upload" data-action="upload" data-icon="paperclip" aria-label="Attach image" title="Upload image" onclick="triggerImageUpload()"></button>
+          <button class="key key-pin-badge" data-pin-clear data-icon="pin" title="Keybar pinned above keyboard — tap to unpin" aria-label="Unpin keybar" hidden></button>
           <button class="key keybar-close" aria-label="Hide keys">×</button>
         </div>
         <div class="keybar-row keybar-row-edit">
@@ -242,7 +243,7 @@
       <div id="files-breadcrumb" class="files-breadcrumb"></div>
     </div>
     <div id="files-list" class="files-list">
-      <div class="empty-state">Loading…</div>
+      <div class="loading-state" role="status"><span class="loading-spinner" aria-hidden="true"></span><span>Loading&hellip;</span></div>
     </div>
 
     <!-- Image lightbox -->
@@ -250,7 +251,7 @@
       <div class="fb-overlay-bar">
         <span id="fb-lightbox-name" class="fb-overlay-name"></span>
         <button type="button" class="fb-overlay-btn" id="fb-lightbox-path" title="Path options" aria-label="Path options">&#9112;</button>
-        <button type="button" class="fb-overlay-btn" id="fb-lightbox-download" title="Download" aria-label="Download">&#11015;</button>
+        <button type="button" class="fb-overlay-btn" id="fb-lightbox-download" title="Download" aria-label="Download" data-icon="download"></button>
         <button type="button" class="fb-overlay-btn" onclick="closeLightbox()" title="Close" aria-label="Close">&times;</button>
       </div>
       <div class="fb-lightbox-body"><img id="fb-lightbox-img" alt=""></div>
@@ -262,7 +263,7 @@
       <div class="fb-overlay-bar">
         <span id="fb-modelview-name" class="fb-overlay-name"></span>
         <button type="button" class="fb-overlay-btn" id="fb-modelview-path" title="Path options" aria-label="Path options">&#9112;</button>
-        <button type="button" class="fb-overlay-btn" id="fb-modelview-download" title="Download" aria-label="Download">&#11015;</button>
+        <button type="button" class="fb-overlay-btn" id="fb-modelview-download" title="Download" aria-label="Download" data-icon="download"></button>
         <button type="button" class="fb-overlay-btn" onclick="closeModelView()" title="Close" aria-label="Close">&times;</button>
       </div>
       <div id="fb-modelview-body" class="fb-model-body"></div>
@@ -277,7 +278,7 @@
           <button type="button" class="fb-seg-btn" id="fb-codeview-hex" title="Hex view">Hex</button>
         </span>
         <button type="button" class="fb-overlay-btn" id="fb-codeview-copy" title="Path options" aria-label="Path options">&#9112;</button>
-        <button type="button" class="fb-overlay-btn" id="fb-codeview-download" title="Download" aria-label="Download">&#11015;</button>
+        <button type="button" class="fb-overlay-btn" id="fb-codeview-download" title="Download" aria-label="Download" data-icon="download"></button>
         <button type="button" class="fb-overlay-btn" onclick="closeCodeView()" title="Close" aria-label="Close">&times;</button>
       </div>
       <pre id="fb-codeview-pre" class="fb-codeview-pre"></pre>
@@ -290,7 +291,7 @@
       <div class="fb-overlay-bar">
         <span id="fb-pdfview-name" class="fb-overlay-name"></span>
         <button type="button" class="fb-overlay-btn" id="fb-pdfview-path" title="Path options" aria-label="Path options">&#9112;</button>
-        <button type="button" class="fb-overlay-btn" id="fb-pdfview-download" title="Download" aria-label="Download">&#11015;</button>
+        <button type="button" class="fb-overlay-btn" id="fb-pdfview-download" title="Download" aria-label="Download" data-icon="download"></button>
         <button type="button" class="fb-overlay-btn" onclick="closePdfView()" title="Close" aria-label="Close">&times;</button>
       </div>
       <iframe id="fb-pdfview-frame" class="fb-pdf-body" title="PDF preview"></iframe>
@@ -397,6 +398,116 @@
   <div id="toast-container" class="toast-container" aria-live="polite"></div>
 
   <script>
+    // ---------------------------------------------------------------------
+    // Icon set (#57).
+    //
+    // The UI grew three unrelated icon sources: HTML entities (&larr; &times;
+    // ⧉ ⋮ ⎘ ⬇ ◑), text glyphs used as keycaps (Esc² ^C ⌃W ⌫), and emoji. Emoji
+    // are the one source that actually misbehaves — they render from the OS
+    // colour font, so they ignore the theme completely (a full-colour 📁 on the
+    // Paper theme, on Monokai, on AMOLED: identical), and their size, weight
+    // and baseline differ on every platform. The mute feature was the worst of
+    // it: one tri-state spending three pictograms from two different emoji
+    // families (🔇 speaker, 🔕/🔔 bell).
+    //
+    // So this set replaces the emoji specifically. One 24-grid, one 2px stroke,
+    // fill:none, currentColor — which means every icon re-skins with the theme
+    // and sizes off the font-size of the control it sits in, no per-call
+    // plumbing. The entities and keycap glyphs are deliberately left alone (see
+    // the note above hydrateIcons).
+    //
+    // The mute tri-state is now one metaphor, three states of the same bell:
+    //   bell        notifications on   (tap = mute)
+    //   bell-off    this window muted  (bell + slash)
+    //   bell-off-all whole session muted (same, tinted fill = applies to all)
+    const ICON_BELL = '<path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"/>'
+      + '<path d="M13.73 21a2 2 0 0 1-3.46 0"/>';
+    const ICON_SLASH = '<path d="M3 3l18 18"/>';
+    const ICONS = {
+      bell: ICON_BELL,
+      'bell-off': ICON_BELL + ICON_SLASH,
+      // Same bell, tinted: a filled shape reads as "more than one thing is
+      // covered" at 16px far better than a second, smaller bell would.
+      'bell-off-all': '<path d="M18 8a6 6 0 0 0-12 0c0 7-3 9-3 9h18s-3-2-3-9"'
+        + ' fill="currentColor" fill-opacity=".3"/>'
+        + '<path d="M13.73 21a2 2 0 0 1-3.46 0"/>' + ICON_SLASH,
+      folder: '<path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/>',
+      image: '<rect x="3" y="3" width="18" height="18" rx="2"/>'
+        + '<circle cx="8.5" cy="8.5" r="1.5"/><path d="M21 15l-5-5L5 21"/>',
+      cube: '<path d="M12 2l9 5v10l-9 5-9-5V7z"/><path d="M3 7l9 5 9-5"/><path d="M12 12v10"/>',
+      file: '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>'
+        + '<path d="M14 2v6h6"/><path d="M8 13h8M8 17h5"/>',
+      // A filled label block where the text lines would be — distinguishes a
+      // PDF from a plain text file without setting type at 16px.
+      'file-pdf': '<path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/>'
+        + '<path d="M14 2v6h6"/>'
+        + '<rect x="7.5" y="13" width="9" height="6" rx="1" fill="currentColor" stroke="none"/>',
+      keyboard: '<rect x="2" y="6" width="20" height="12" rx="2"/>'
+        + '<path d="M6 10h.01M10 10h.01M14 10h.01M18 10h.01M7 14h10"/>',
+      paperclip: '<path d="M21.44 11.05l-9.19 9.19a6 6 0 0 1-8.49-8.49l9.19-9.19a4 4 0 0 1 5.66 5.66'
+        + 'l-9.2 9.19a2 2 0 0 1-2.83-2.83l8.49-8.48"/>',
+      pin: '<path d="M12 17v5"/><path d="M9.5 3h5l-1 6 2.5 2.5V14H8v-2.5L10.5 9z"/>',
+      download: '<path d="M12 3v12"/><path d="M7 11l5 5 5-5"/><path d="M4 20h16"/>',
+      alert: '<circle cx="12" cy="12" r="9"/><path d="M12 7.5v5.5M12 16.5h.01"/>',
+    };
+
+    // Returns an <svg> string. aria-hidden because every call site already has
+    // a text label or an aria-label on the control — the icon is never the only
+    // name for anything.
+    function icon(name, cls) {
+      const body = ICONS[name];
+      if (!body) return '';
+      return '<svg class="icon' + (cls ? ' ' + cls : '') + '" viewBox="0 0 24 24"'
+        + ' fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"'
+        + ' stroke-linejoin="round" aria-hidden="true" focusable="false">' + body + '</svg>';
+    }
+
+    // Static markup can't call icon(), so icon-only controls in the HTML carry
+    // data-icon="name" and get filled in here.
+    //
+    // Scope, on purpose: this converts the emoji and only the emoji. Two of them
+    // were hiding as numeric entities rather than literal characters —
+    // &#128193; (📁, the session header's Browse-files button) and &#11015; (⬇,
+    // the four download buttons; U+2B07 is one of the arrows Apple renders from
+    // the colour emoji font). Left alone: the genuine symbol entities (&times;
+    // close, &larr; back, ⧉ grab, ⋮ overflow, ⎘ path, ◑ appearance, ▲ ▼) and the
+    // keycap text (Esc², ^C, ⌃W, ⌫). Those are already monochrome, already
+    // inherit currentColor and already theme correctly, so converting them is a
+    // large mechanical diff with no behavioural payoff — follow-up work.
+    function hydrateIcons(root) {
+      for (const el of (root || document).querySelectorAll('[data-icon]')) {
+        el.innerHTML = icon(el.dataset.icon);
+      }
+    }
+    // This script tag sits after the markup, so the DOM is already parsed.
+    hydrateIcons();
+
+    // ---------------------------------------------------------------------
+    // List placeholders (#57).
+    //
+    // errorState() is the reason both exist: a failed fetch used to render into
+    // .empty-state, so "no sessions yet" and "the server is unreachable" were
+    // the same grey paragraph and the user had no way to tell a working empty
+    // list from a broken one. role="alert" also makes it announce, which a
+    // silent innerHTML swap into a passive div did not.
+    //
+    // loadingState() swaps the dim "Loading…" text for the same text plus a
+    // spinner, so an in-flight list is distinguishable from a settled one. The
+    // literal "Loading" substring is load-bearing — scripts/e2e.js waits on it
+    // to know the first render has landed. Both spellings of the ellipsis were
+    // in use ("Loading..." in the list view, "Loading…" everywhere else); this
+    // is the single U+2026 spelling.
+    function loadingState(label) {
+      return '<div class="loading-state" role="status">'
+        + '<span class="loading-spinner" aria-hidden="true"></span>'
+        + '<span>' + escapeHtml(label || 'Loading…') + '</span></div>';
+    }
+    function errorState(message) {
+      return '<div class="error-state" role="alert">'
+        + '<span class="error-state-icon">' + icon('alert') + '</span>'
+        + '<span>' + escapeHtml(message) + '</span></div>';
+    }
+
     // One-time localStorage migration: project renamed from claude-dash → hearthbay.
     // Copy old keys to new prefix the first time the new build loads, so saved
     // macros / hidden-keys / pin-height carry over.
@@ -1075,6 +1186,60 @@
       } catch (_) { return false; }
     })();
 
+    // In-UI kill switch for the debug HUDs (#57).
+    //
+    // Debug mode is sticky: the localStorage key survives reloads, and the two
+    // HUDs it mounts (#kb-hud top-left, #grab-diag-hud bottom-left) are
+    // pointer-events:auto so they also swallow taps in the corners they cover.
+    // Until now the only way back out was devtools or a private window, which
+    // on the phone this app is built for means "reinstall the PWA". Every HUD
+    // now carries an × wired to this.
+    //
+    // Clears every arming path a reload could pick up again: the localStorage
+    // key, and ?debug=1 in the URL (stripped via replaceState, so a pull-to-
+    // refresh doesn't re-arm). It does NOT override a server-side
+    // HEARTHBAY_DEBUG — that comes back on the next /api/hostname, which is
+    // correct: a staging instance is supposed to be in debug mode, and the
+    // operator turns it off in the environment.
+    function disableDebug() {
+      debugEnabled = false;
+      try { localStorage.removeItem('hearthbay:debug'); } catch (_) {}
+      try {
+        const u = new URL(location.href);
+        if (u.searchParams.has('debug')) {
+          u.searchParams.delete('debug');
+          history.replaceState(null, '', u.pathname + (u.search || '') + u.hash);
+        }
+      } catch (_) {}
+      for (const id of ['kb-hud', 'grab-diag-hud', 'open-timer']) {
+        const el = document.getElementById(id);
+        if (el) el.remove();
+      }
+      // __kbHudMounted is deliberately left true: mountKeybarHud()'s 250ms
+      // interval is still alive and its render() re-checks debugEnabled, so the
+      // HUD comes back on its own if the server flag flips debug on later.
+      // Clearing the guard would let mountKeybarHud() start a *second* interval
+      // and mint a duplicate #kb-hud.
+      if (typeof showToast === 'function') showToast('Debug HUDs off', { type: 'info' });
+    }
+
+    // Builds the shared HUD chrome: a text node the caller keeps writing into,
+    // plus the × that turns debug off. Returns the text node — the HUDs used to
+    // assign el.textContent directly, which would wipe the button.
+    function hudShell(el) {
+      const text = document.createElement('span');
+      const off = document.createElement('button');
+      off.type = 'button';
+      off.className = 'hud-off';
+      off.textContent = '×';
+      off.title = 'Turn off debug HUDs';
+      off.setAttribute('aria-label', 'Turn off debug HUDs');
+      // stopPropagation: the HUD body's own click is the state-snapshot copy.
+      off.addEventListener('click', (e) => { e.stopPropagation(); disableDebug(); });
+      el.replaceChildren(text, off);
+      return text;
+    }
+
     // Cache of the last /api/windows result, so toggleMute() can re-render
     // optimistically without round-tripping the server.
     let lastWindows = [];
@@ -1153,12 +1318,14 @@
         // Show the muted glyph only when not already showing a bell — the
         // bell is the higher-priority signal ("agent waiting" beats "muted").
         const muteIndicator = (muted && !w.hasBell)
-          ? `<div class="mute-indicator" aria-label="${sessionMuted ? 'Session muted' : 'Window muted'}">${sessionMuted ? '🔇' : '🔕'}</div>`
+          ? `<div class="mute-indicator" aria-label="${sessionMuted ? 'Session muted' : 'Window muted'}">${icon(sessionMuted ? 'bell-off-all' : 'bell-off')}</div>`
           : '';
-        // Button glyph reflects what a tap will do: unmute (🔔) if window-muted,
-        // mute (🔕) if unmuted. Session-muted shows 🔇 — tap can't unmute it
-        // (would surprise other windows); long-press is the path.
-        const muteBtnGlyph = sessionMuted ? '🔇' : (windowMuted ? '🔔' : '🔕');
+        // Icon reflects what a tap will do: the plain bell (unmute) if
+        // window-muted, the slashed bell (mute) if unmuted. Session-muted shows
+        // the tinted slashed bell — tap can't unmute it (would surprise other
+        // windows); long-press is the path. One bell, three states (#57 — this
+        // used to be 🔇 / 🔕 / 🔔, three OS-drawn pictograms from two families).
+        const muteBtnGlyph = icon(sessionMuted ? 'bell-off-all' : (windowMuted ? 'bell' : 'bell-off'));
         const muteBtnLabel = sessionMuted ? 'Session muted — long-press to manage'
           : (windowMuted ? 'Unmute window' : 'Mute window');
         const muteBtn = muteEnabled
@@ -1222,8 +1389,11 @@
         const windows = await fetchWindows();
         renderWindows(windows);
       } catch (e) {
+        // A distinct .error-state, not the grey .empty-state this used to reuse
+        // — "the server is gone" and "you have no sessions" are not the same
+        // news (#57). The poll keeps running, so it self-heals on reconnect.
         document.getElementById('window-list').innerHTML =
-          '<div class="empty-state">Could not connect to server.</div>';
+          errorState('Could not connect to server.');
       }
     }
 
@@ -3199,14 +3369,16 @@
 
     async function loadFiles(rel) {
       const list = document.getElementById('files-list');
-      list.innerHTML = '<div class="empty-state">Loading…</div>';
+      list.innerHTML = loadingState();
       try {
         const rootParam = fbRootPath ? `&root=${encodeURIComponent(fbRootPath)}` : '';
         const res = await fetch(`/api/files/${fbSession}/${fbIndex}?path=${encodeURIComponent(rel)}${rootParam}`);
         let data = {};
         try { data = await res.json(); } catch (_) {}
         if (!res.ok) {
-          list.innerHTML = `<div class="empty-state">${escapeHtml(data.error || ('HTTP ' + res.status))}</div>`;
+          // Both failure paths get .error-state (#57). A 403 from the jail and
+          // an "Empty folder" must not look alike.
+          list.innerHTML = errorState(data.error || ('HTTP ' + res.status));
           return;
         }
         fbPath = data.path;
@@ -3214,17 +3386,17 @@
         fbRoot = data.root;
         renderFiles(data);
       } catch (err) {
-        list.innerHTML = `<div class="empty-state">${escapeHtml(err.message || String(err))}</div>`;
+        list.innerHTML = errorState(err.message || String(err));
       }
     }
 
     function fbIcon(kind) {
-      if (kind === 'dir') return '📁';
-      if (kind === 'image') return '🖼️';
-      if (kind === 'model') return '🧊';
-      if (kind === 'text') return '📄';
-      if (kind === 'pdf') return '📕';
-      return '📄'; // unknown/binary — still opens the text/hex viewer on tap
+      if (kind === 'dir') return icon('folder');
+      if (kind === 'image') return icon('image');
+      if (kind === 'model') return icon('cube');
+      if (kind === 'text') return icon('file');
+      if (kind === 'pdf') return icon('file-pdf');
+      return icon('file'); // unknown/binary — still opens the text/hex viewer on tap
     }
 
     function fbFmtSize(n) {
@@ -3349,6 +3521,9 @@
       const opts = fbRoots.map((r) => {
         const o = document.createElement('option');
         o.value = r.isDefault ? '' : r.path;
+        // Still emoji, and deliberately so (#57): this is a native <select>,
+        // whose <option> renders as plain text in the OS picker — an inline SVG
+        // is not representable here at all.
         o.textContent = (r.kind === 'worktree' ? '🌿 ' : '📁 ') + r.label + fbOwnerSuffix(r);
         if (o.value === fbRootPath) o.selected = true;
         return o;
@@ -3900,7 +4075,12 @@
     }
 
     function grabDiagRender() {
-      if (!debugEnabled) return;
+      if (!debugEnabled) {
+        // disableDebug() removed the node mid-interval; stop re-creating it.
+        const gone = document.getElementById('grab-diag-hud');
+        if (gone) gone.remove();
+        return;
+      }
       let el = document.getElementById('grab-diag-hud');
       if (!el) {
         el = document.createElement('div');
@@ -3914,11 +4094,17 @@
           'white-space:pre', 'text-align:left', 'color:#6cf',
           'background:rgba(0,0,0,.82)', 'padding:4px 6px', 'pointer-events:auto',
           'width:max-content', 'max-width:80vw', 'border-top-right-radius:6px',
+          // flex so hudShell()'s × sits beside the text instead of on top of it.
+          'display:flex', 'align-items:flex-start', 'gap:6px',
         ].join(';');
         el.addEventListener('click', snapshotGrabDiag); // tap → clipboard
+        el.__text = hudShell(el); // × → disableDebug() (#57)
         document.body.appendChild(el);
       }
-      el.style.display = '';
+      // 'flex', not '': the HUD's own cssText now sets display:flex (text + the
+      // × from hudShell), so clearing the inline value would drop it to block
+      // and stack the button under the readout (#57).
+      el.style.display = 'flex';
       const d = grabDiag.last, j = grabDiag.jank;
       const n = (v) => (v == null ? '-' : Math.round(v));
       const rows = [];
@@ -3939,7 +4125,7 @@
       const co = ta ? (getComputedStyle(ta).getPropertyValue('-webkit-touch-callout') || '').trim() : '?';
       const fd = document.querySelector('meta[name="format-detection"]') ? 1 : 0;
       rows.push(`fix co=${co || '-'} fd=${fd} build=${GRAB_DIAG_BUILD}`);
-      el.textContent = rows.join('\n');
+      el.__text.textContent = rows.join('\n');
     }
 
     function snapshotGrabDiag() {
@@ -4872,7 +5058,14 @@
       }
 
       let el;
+      let elText;
       function render() {
+        // disableDebug() (#57) pulled the node out from under us — honour it and
+        // stop the 250ms interval from putting it straight back.
+        if (!debugEnabled) {
+          if (el) { el.remove(); el = null; elText = null; }
+          return;
+        }
         if (window.innerHeight > baselineInnerH) baselineInnerH = window.innerHeight;
         if (!el) {
           el = document.createElement('div');
@@ -4886,8 +5079,11 @@
             // doesn't swallow taps across the top-left UI.
             'pointer-events:auto', 'width:max-content', 'max-width:80vw',
             'border-bottom-right-radius:6px',
+            // flex so hudShell()'s × sits beside the text instead of on top of it.
+            'display:flex', 'align-items:flex-start', 'gap:6px',
           ].join(';');
           el.addEventListener('click', snapshotKbState);
+          elText = hudShell(el); // × → disableDebug() (#57)
           document.body.appendChild(el);
         }
         const vv = window.visualViewport;
@@ -4907,7 +5103,7 @@
         const ifr = window.__kbIframe;
         const ifrAge = ifr.at ? Math.round(performance.now() - ifr.at) : '∞';
 
-        el.textContent =
+        elText.textContent =
           `KB ${shellInfo()}  innerH=${window.innerHeight}/${baselineInnerH} dH=${dH} vvH=${vv ? Math.round(vv.height) : '-'} off=${vv ? Math.round(vv.offsetTop) : '-'}\n` +
           `parentGap=${parentGap}  iframeGap=${ifr.gap == null ? '-' : ifr.gap}(${ifrAge}ms) kbBottom=${kbBottom} inset=${inset}\n` +
           `class=${cls}  fallback=${keybar.dataset.kbFallback || '-'} ifrReport=${iframeReporting ? 1 : 0} realSig=${hasObservedRealKbSignal ? 1 : 0} pin=${manualPinHeight}\n` +

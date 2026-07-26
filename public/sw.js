@@ -23,7 +23,7 @@
 //   - bump VERSION below (busts the offline-page cache name)
 //   - the install handler's skipWaiting() + activate's clients.claim()
 //     mean the next page load gets the new SW immediately.
-const VERSION = 'hb-v3';
+const VERSION = 'hb-v4';
 const OFFLINE_URL = '/offline.html';
 
 self.addEventListener('install', (event) => {

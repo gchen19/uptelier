@@ -286,12 +286,18 @@ async function main() {
   // --- accessibility (#55) ---
   await runA11yTests(page);
 
+  // --- UI polish (#57) ---
+  await runPolishTests(page);
+
   const cardCount = await page.locator('.swipe-container').count();
   console.log(`  • ${cardCount} session card(s) visible`);
 
   if (cardCount === 0) {
-    const empty = await page.locator('.empty-state').textContent();
-    assert(/No active|Could not/.test(empty || ''), 'empty state rendered');
+    // Two different placeholders since #57: "no sessions" is .empty-state,
+    // "the server is unreachable" is .error-state. Either is a valid no-card
+    // render; the point here is only that *something* explains the blank list.
+    const empty = await page.locator('#window-list .empty-state, #window-list .error-state').first().textContent();
+    assert(/No active|Could not/.test(empty || ''), 'empty or error state rendered');
     console.log('\nNo active sessions — skipping swipe/iframe assertions.');
     await browser.close();
     if (failures) process.exit(1);
@@ -1033,6 +1039,205 @@ async function runSessionBackTest(page) {
       'the back-stack is empty on the list view — a further Back is the browser\'s to handle');
   } catch (err) {
     console.error(`  ✗ session back-navigation errored: ${err.message}`);
+    failures += 1;
+  }
+}
+
+// UI polish fences (#57): the four things that were indistinguishable, oversized,
+// OS-drawn or un-dismissable.
+//
+//  1. a failed fetch renders .error-state, NOT the .empty-state it used to share
+//     with "you have no sessions";
+//  2. the landscape query caps the keybar stack without dropping .key below the
+//     44px floor #55 established;
+//  3. list placeholders carry a spinner and one spelling of the ellipsis;
+//  4. icons are inline SVG (theme-following) rather than OS emoji;
+//  5. the debug HUD's × clears the localStorage key and unmounts.
+async function runPolishTests(page) {
+  console.log('\npolish (#57)');
+
+  // --- 1. error state is its own thing
+  try {
+    await page.route('**/api/windows', (route) => route.abort());
+    await page.evaluate(() => refresh());
+    const state = await page.evaluate(() => {
+      const list = document.getElementById('window-list');
+      const err = list.querySelector('.error-state');
+      return {
+        hasError: !!err,
+        emptyCount: list.querySelectorAll('.empty-state').length,
+        role: err && err.getAttribute('role'),
+        svg: !!(err && err.querySelector('svg.icon')),
+        text: (err && err.textContent.trim()) || '',
+      };
+    });
+    assert(state.hasError, 'a failed /api/windows renders .error-state');
+    assert(state.emptyCount === 0, `the error does NOT reuse .empty-state (found ${state.emptyCount})`);
+    assert(state.role === 'alert', `error state is role="alert" (got ${state.role})`);
+    assert(state.svg, 'error state carries an icon');
+    assert(/Could not connect/.test(state.text), `error text preserved (got "${state.text}")`);
+
+    await page.unroute('**/api/windows');
+    await page.evaluate(() => refresh());
+    await page.waitForFunction(
+      () => !document.querySelector('#window-list .error-state'),
+      { timeout: 5000 },
+    );
+    assert(true, 'the list recovers once the endpoint comes back');
+  } catch (err) {
+    console.error(`  ✗ error-state errored: ${err.message}`);
+    failures += 1;
+    await page.unroute('**/api/windows').catch(() => {});
+    await page.evaluate(() => refresh()).catch(() => {});
+  }
+
+  // Probe the keybar rules with throwaway nodes: the real keybar lives in the
+  // (hidden) session view, and these are the ancestor-dependent selectors.
+  const probeKeybar = () => page.evaluate(() => {
+    const bar = document.createElement('div');
+    bar.className = 'keybar expanded';
+    const rows = document.createElement('div');
+    rows.className = 'keybar-rows';
+    const row = document.createElement('div');
+    row.className = 'keybar-row';
+    const key = document.createElement('button');
+    key.className = 'key';
+    row.appendChild(key); rows.appendChild(row); bar.appendChild(rows);
+    document.body.appendChild(bar);
+    const out = {
+      coarse: matchMedia('(pointer: coarse)').matches,
+      landscape: matchMedia('(orientation: landscape)').matches,
+      maxHeight: getComputedStyle(rows).maxHeight,
+      overflowY: getComputedStyle(rows).overflowY,
+      keyHeight: getComputedStyle(key).height,
+      rowShrink: getComputedStyle(row).flexShrink,
+    };
+    bar.remove();
+    return out;
+  });
+
+  // --- 2. landscape caps the keybar stack, and does it without shrinking keys
+  const portraitViewport = page.viewportSize();
+  try {
+    const portrait = await probeKeybar();
+    assert(portrait.maxHeight === 'none', `portrait leaves the keybar uncapped (got ${portrait.maxHeight})`);
+
+    await page.setViewportSize({ width: 844, height: 390 });
+    await page.waitForTimeout(60);
+    const landscape = await probeKeybar();
+    assert(landscape.landscape, 'the 844x390 viewport matches (orientation: landscape)');
+    if (!landscape.coarse) {
+      // The cap is deliberately scoped to touch devices; a fine-pointer run
+      // can't exercise it, so fall back to asserting the rule exists.
+      console.log('  • (pointer: coarse) not emulated — asserting the rule source instead');
+      const css = await page.evaluate(async () => (await fetch('/style.css')).text());
+      assert(
+        /@media \(orientation: landscape\)[^{]*\{[\s\S]*?\.keybar-rows\s*\{[^}]*max-height/.test(css),
+        'style.css caps .keybar-rows inside an (orientation: landscape) query',
+      );
+    } else {
+      const cap = parseFloat(landscape.maxHeight);
+      assert(landscape.maxHeight !== 'none', `landscape caps .keybar-rows (got ${landscape.maxHeight})`);
+      assert(
+        cap >= 88 && cap <= 160,
+        `the cap is about two full rows, not a squeeze (got ${landscape.maxHeight})`,
+      );
+      assert(landscape.overflowY === 'auto', `rows past the cap scroll (overflow-y ${landscape.overflowY})`);
+      assert(landscape.rowShrink === '0', `rows don't compress to fit the cap (flex-shrink ${landscape.rowShrink})`);
+    }
+    // The point of capping the stack rather than the keys: the #55 floor holds.
+    assert(
+      parseFloat(landscape.keyHeight) >= 44,
+      `.key keeps the 44px floor in landscape (got ${landscape.keyHeight})`,
+    );
+  } catch (err) {
+    console.error(`  ✗ landscape keybar errored: ${err.message}`);
+    failures += 1;
+  } finally {
+    if (portraitViewport) await page.setViewportSize(portraitViewport).catch(() => {});
+    await page.waitForTimeout(60);
+  }
+
+  // --- 3. loading affordance + a single ellipsis spelling
+  try {
+    const html = await page.evaluate(async () => (await fetch('/')).text());
+    assert(/class="loading-state"/.test(html), 'the list ships a .loading-state placeholder');
+    assert(/class="loading-spinner"/.test(html), 'the loading placeholder carries a spinner');
+    assert(!/Loading\.\.\./.test(html.replace(/\/\/[^\n]*/g, '')), 'no ASCII "Loading..." left in the markup');
+
+    await page.emulateMedia({ reducedMotion: 'reduce' });
+    const spin = await page.evaluate(() => {
+      const el = document.createElement('div');
+      el.className = 'loading-spinner';
+      document.body.appendChild(el);
+      const cs = getComputedStyle(el);
+      const out = { name: cs.animationName, duration: cs.animationDuration };
+      el.remove();
+      return out;
+    });
+    assert(spin.name === 'run-spin', `the loading spinner reuses run-spin (got "${spin.name}")`);
+    assert(
+      parseFloat(spin.duration) >= 2,
+      `reduced-motion slows the loading spinner rather than freezing it (got ${spin.duration})`,
+    );
+    await page.emulateMedia({ reducedMotion: 'no-preference' });
+  } catch (err) {
+    console.error(`  ✗ loading affordance errored: ${err.message}`);
+    failures += 1;
+    await page.emulateMedia({ reducedMotion: 'no-preference' }).catch(() => {});
+  }
+
+  // --- 4. icons are inline SVG that follow currentColor
+  try {
+    const icons = await page.evaluate(() => ({
+      dir: fbIcon('dir'),
+      pdf: fbIcon('pdf'),
+      bell: icon('bell-off-all'),
+      fab: document.querySelector('.keybar-fab').innerHTML,
+      upload: document.querySelector('.key-upload').innerHTML,
+    }));
+    for (const [k, markup] of Object.entries(icons)) {
+      assert(/^<svg/.test(markup.trim()), `${k} renders an inline <svg> (got "${markup.slice(0, 24)}")`);
+      assert(/stroke="currentColor"/.test(markup), `${k} inherits currentColor, so it themes`);
+    }
+    const emoji = await page.evaluate(() =>
+      /[\u{1F300}-\u{1FAFF}]/u.test(document.getElementById('keybar').textContent));
+    assert(!emoji, 'no emoji left in the keybar');
+  } catch (err) {
+    console.error(`  ✗ iconography errored: ${err.message}`);
+    failures += 1;
+  }
+
+  // --- 5. the debug HUD has an off switch that actually turns it off
+  // On its own page: arming debug mounts persistent overlays, and this asserts
+  // they're gone afterwards — no reason to drag that through the main flow.
+  try {
+    const dbg = await page.context().newPage();
+    await dbg.addInitScript(() => {
+      try { localStorage.setItem('hearthbay:debug', '1'); } catch (_) {}
+    });
+    await dbg.goto(URL, { waitUntil: 'load' });
+    await dbg.waitForSelector('#kb-hud', { timeout: 5000 });
+    assert(true, 'hearthbay:debug=1 mounts #kb-hud');
+    const offBtn = dbg.locator('#kb-hud .hud-off');
+    assert(await offBtn.count() === 1, 'the HUD carries an off switch');
+
+    await offBtn.click();
+    // The HUD re-renders on a 250ms interval — outlast it so a re-mount would show.
+    await dbg.waitForTimeout(500);
+    const after = await dbg.evaluate(() => ({
+      hud: !!document.getElementById('kb-hud'),
+      grab: !!document.getElementById('grab-diag-hud'),
+      ls: (() => { try { return localStorage.getItem('hearthbay:debug'); } catch (_) { return 'err'; } })(),
+      flag: typeof debugEnabled !== 'undefined' ? debugEnabled : null,
+    }));
+    assert(!after.hud, 'the × unmounts #kb-hud and it stays unmounted');
+    assert(!after.grab, 'the × unmounts #grab-diag-hud too');
+    assert(after.ls === null, `the × clears hearthbay:debug (got ${JSON.stringify(after.ls)})`);
+    assert(after.flag === false, 'debugEnabled is false after the off switch');
+    await dbg.close();
+  } catch (err) {
+    console.error(`  ✗ debug HUD off-switch errored: ${err.message}`);
     failures += 1;
   }
 }

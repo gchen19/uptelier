@@ -331,6 +331,12 @@ html, body {
   background: var(--mute);
   color: white;
   border: none;
+  /* The glyph is now an inline SVG that sizes off font-size (#57); flex-centre
+     it, since a replaced element does not centre on the button's line box the
+     way a text glyph did. */
+  display: flex;
+  align-items: center;
+  justify-content: center;
   font-size: 1.375rem;
   cursor: pointer;
   z-index: 0;
@@ -496,8 +502,12 @@ html, body {
 }
 
 .mute-indicator {
-  font-size: 0.875rem;
+  /* 1rem (was 0.875): the stroked SVG bell needs a touch more room than the
+     emoji did to stay legible at this weight (#57). */
+  font-size: 1rem;
   line-height: 1;
+  display: flex;
+  align-items: center;
   color: var(--text-dim);
   flex-shrink: 0;
   opacity: 0.8;
@@ -515,6 +525,74 @@ html, body {
   padding: 60px 20px;
   font-size: 0.9375rem;
   line-height: 1.6;
+}
+
+/* Error state (#57). Fetch failures used to render into .empty-state — same
+   dim grey, same centred paragraph — so "no sessions yet" and "the server is
+   unreachable" were the same picture. This one is a bordered card with the
+   danger accent and an alert icon: it differs in shape, weight and position,
+   not only in colour, so it reads as a *problem* before the text is read.
+   The icon takes --accent-yolo-text (the contrast-checked text variant the
+   #55 pass introduced); the border can use the vivid --accent-yolo because a
+   border is not text. */
+.error-state {
+  display: flex;
+  align-items: flex-start;
+  gap: 10px;
+  margin: 24px 16px;
+  padding: 14px 16px;
+  border: 1px solid var(--accent-yolo);
+  border-left-width: 4px;
+  border-radius: 8px;
+  background: color-mix(in srgb, var(--accent-yolo) 10%, transparent);
+  color: var(--text);
+  font-size: 0.9375rem;
+  line-height: 1.5;
+  text-align: left;
+  word-break: break-word;
+}
+.error-state-icon {
+  color: var(--accent-yolo-text);
+  font-size: 1.25rem;
+  line-height: 1.2;
+  flex-shrink: 0;
+}
+
+/* Loading state (#57). "Loading…" used to be dim text with no motion, which is
+   indistinguishable from an empty list that simply says something dim. The
+   spinner reuses the run-spin keyframes the running-card indicator already
+   defines, and joins the other two spinners in the reduced-motion block at the
+   end of this sheet (slowed, not stopped — a frozen spinner reads as hung). */
+.loading-state {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  padding: 60px 20px;
+  color: var(--text-dim);
+  font-size: 0.9375rem;
+}
+.loading-spinner {
+  width: 18px;
+  height: 18px;
+  border-radius: 50%;
+  border: 2px solid color-mix(in srgb, var(--text-dim) 35%, transparent);
+  border-top-color: var(--accent-hub);
+  flex-shrink: 0;
+  animation: run-spin 0.8s linear infinite;
+}
+
+/* Inline SVG icon set (#57). Replaces the emoji glyphs: emoji are drawn from
+   the OS colour font, so they ignore the theme entirely and change size and
+   baseline per platform. These inherit currentColor and size off the font-size
+   of whatever control they sit in, so a single markup shape works for a 14px
+   list indicator and a 22px FAB alike. */
+.icon {
+  width: 1em;
+  height: 1em;
+  display: inline-block;
+  vertical-align: -0.125em;
+  flex-shrink: 0;
 }
 
 /* Session View */
@@ -892,7 +970,7 @@ html, body {
 
 /* Always-visible "pinned" badge: makes the manual keybar pin a reversible,
  * visible escape hatch (tap to unpin) instead of an invisible trap (#54). */
-.key-pin-badge { font-size: 0.95rem; }
+.key-pin-badge { font-size: 1.0625rem; }
 .key-pin-badge[hidden] { display: none; }
 
 /* Phase 3: edit-palette overflow toggle + third row visibility.
@@ -972,8 +1050,8 @@ html, body {
 }
 .keybar-close:active { background: var(--border); }
 
-/* 📎 upload button — same size as other keys; emoji renders large enough
- * on its own that no extra font sizing is needed. */
+/* Upload (paperclip) button — same size as other keys; font-size drives the
+ * inline SVG's 1em box (#57). */
 .key-upload {
   font-size: 1.125rem;
 }
@@ -981,6 +1059,49 @@ html, body {
   background: var(--accent-gemini);
   border-color: var(--accent-gemini);
   color: white;
+}
+
+/* Landscape cap (#57). The expanded keybar can stack four rows (base, arrows,
+ * edit palette, macros) = 4 × 44 + gaps + padding ≈ 200px pinned to the bottom.
+ * In portrait that is a fifth of the screen; in landscape on a phone it is
+ * roughly half of it, and with the soft keyboard up there is nothing left.
+ *
+ * The fix caps the *stack*, not the keys: --btn-tap stays 44px here, every key
+ * keeps its 44px height (that floor is #55's and it is not being traded away),
+ * and the rows past the cap scroll into view instead of being shrunk or hidden.
+ * The cap is two rows plus the gap and the container's own padding, so the
+ * two rows a user can see are full-size, tappable rows.
+ *
+ * Scoped to coarse-pointer landscape at a short viewport — a laptop or a tablet
+ * held landscape has the height to show the whole stack and never matches.
+ * (The portrait-lock prompt covers the ≤500px band of that range already; the
+ * cap is written for the whole band so it is still correct for the devices the
+ * prompt does not cover, and if the prompt is ever relaxed.)
+ *
+ * touch-action on the keys is relaxed to pan-y inside this query only: with
+ * `none` (needed elsewhere so a held key isn't stolen by pan/zoom mid-repeat)
+ * a drag starting on a key could not scroll the stack, and the keys are almost
+ * all of its surface. Holding still does not start a scroll, so hold-to-repeat
+ * survives; a deliberate vertical drag now scrolls instead. */
+@media (orientation: landscape) and (pointer: coarse) and (max-height: 700px) {
+  .keybar.expanded .keybar-rows {
+    max-height: calc(2 * var(--btn-tap) + 4px + 12px + env(safe-area-inset-bottom));
+    overflow-y: auto;
+    overscroll-behavior: contain;
+    -webkit-overflow-scrolling: touch;
+  }
+  .keybar.expanded.kb-open .keybar-rows {
+    max-height: calc(2 * var(--btn-tap) + 4px + 12px);
+  }
+  /* A flex column shrinks its items to fit a max-height; without this the rows
+     would compress and the keys would overflow their own row instead of the
+     container scrolling. */
+  .keybar.expanded .keybar-row {
+    flex-shrink: 0;
+  }
+  .keybar.expanded .key {
+    touch-action: pan-y;
+  }
 }
 
 /* Toast notifications: stack at the top of the viewport above everything
@@ -1018,6 +1139,28 @@ html, body {
   max-width: 94vw;
   pointer-events: none;
 }
+
+/* Debug-HUD off switch (#57). The HUDs are armed by a localStorage key that
+ * survives reloads, they mount pointer-events:auto and they park in the two
+ * corners — so once on, they sit on top of the UI and eat corner taps with no
+ * way out that isn't devtools. This is that way out: a real button on the HUD
+ * that clears the key and unmounts. Sized 22px rather than the 44px --btn-tap
+ * floor on purpose — the HUD is a debug surface whose whole problem is covering
+ * app chrome, and a 44px target here would cover more of it than the HUD text
+ * does. The HUD body itself stays tappable (that is the state-snapshot). */
+.hud-off {
+  background: none;
+  border: none;
+  color: inherit;
+  font: 15px/1 var(--font-mono);
+  opacity: 0.75;
+  padding: 0;
+  width: 22px;
+  height: 22px;
+  flex-shrink: 0;
+  cursor: pointer;
+}
+.hud-off:active { opacity: 1; }
 .toast {
   pointer-events: auto;
   background: var(--glass);
@@ -1502,7 +1645,9 @@ html, body {
 }
 .file-meta { flex-shrink: 0; color: var(--text-dim); font-size: 0.8125rem; }
 
-.btn-files { font-size: 1rem; }
+/* 1.25rem (was 1rem): the folder is now a stroked SVG sized off font-size, and
+   at 1rem it read light next to the ⧉ / ⋮ glyphs beside it (#57). */
+.btn-files { font-size: 1.25rem; }
 
 /* Lightbox / code viewer overlays — full-screen above the file list. */
 .fb-overlay {
@@ -2032,7 +2177,8 @@ iframe:focus-visible,
     animation: none;
   }
   .run-spinner,
-  .terminal-loading-spinner {
+  .terminal-loading-spinner,
+  .loading-spinner {
     animation-duration: 2s;
   }
   /* .toast-out drives removal via `forwards`; keep the end state, drop the fade. */
