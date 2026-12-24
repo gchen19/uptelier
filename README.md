@@ -155,10 +155,7 @@ Tailscale creates a private network between your devices so you can access the d
    ```bash
    sudo tailscale up
    ```
-   This opens a browser to log in. Once authenticated, note your Tailscale IP:
-   ```bash
-   tailscale ip -4
-   ```
+   This opens a browser to log in.
 
 3. **Install on your phone:**
    - iOS: [Tailscale on App Store](https://apps.apple.com/app/tailscale/id1470499037)
@@ -166,9 +163,15 @@ Tailscale creates a private network between your devices so you can access the d
 
    Log in with the same account.
 
-4. **Access the dashboard** from your phone at `http://<tailscale-ip>:7682`
+4. **Let your devices in.** Hearthbay itself listens only on the computer it runs on. Once it is [set up](#setup), run this there (without `sudo` on Windows):
+   ```bash
+   sudo tailscale serve --bg http://localhost:7682
+   ```
+   It prints the address to open on your phone, `https://<computer>.<tailnet>.ts.net`. The first time, Tailscale may ask you to turn on HTTPS certificates.
 
-Both devices must be signed into the same Tailscale account. No port forwarding, firewall rules, or SSL certificates needed — Tailscale handles it all.
+Both devices must be signed into the same Tailscale account. No port forwarding or firewall rules needed, and the certificate is Tailscale's.
+
+**Another VPN** works too: set `HEARTHBAY_HOST` to this computer's address on it, and open `http://<that address>:7682`. Everyone on that VPN can then open your terminals, because the check of who you are (`HEARTHBAY_REQUIRE_TS_USER`) needs `tailscale serve`.
 
 ## Setup
 
@@ -214,7 +217,7 @@ hearth-stop     # stop it
 hearth-restart  # restart
 ```
 
-Then open `http://localhost:7682` (or your Tailscale IP from a phone).
+Then open `http://localhost:7682`, or the `tailscale serve` address from a phone (see [Setting up Tailscale](#setting-up-tailscale)).
 
 ### Bash helpers
 
@@ -319,7 +322,7 @@ tailscale serve --bg http://localhost:7682
 That gives you the HTTPS `*.ts.net` URL for [phone/PWA access](#install-on-iphone-as-a-pwa-optional) with no extra config. Notes:
 
 - **`localhost` forwarding** is on by default (`localhostForwarding=true` in `.wslconfig`). If a host→WSL `localhost` connection fails, either restart WSL (`wsl --shutdown`) or, on Windows 11 23H2+, switch to **mirrored networking** (`[wsl2] networkingMode=mirrored` in `%USERPROFILE%\.wslconfig`), which makes host and WSL share one network stack so `localhost` is seamless.
-- Set **`HEARTHBAY_HOST=127.0.0.1`** in the WSL-side `.env` so the server binds loopback and is reachable only via `tailscale serve` — see [Security](#security). (Binding the Tailscale IP directly from inside WSL won't work; the tailnet address lives on the host.)
+- Leave **`HEARTHBAY_HOST`** unset in the WSL-side `.env`: the server then binds loopback and is reachable only via `tailscale serve` — see [Security](#security). (Binding the Tailscale IP directly from inside WSL won't work; the tailnet address lives on the host.)
 - The console-flash the logon task can cause, and the `conhost.exe --headless` mitigation, are documented inline at the bottom of `scripts/install-service.ps1`.
 
 ## Install on iPhone as a PWA (optional)
@@ -472,7 +475,7 @@ Copy `.env.example` to `.env` and adjust as needed. All values have sensible def
 | `TTYD_PORT_RANGE_START` | `7690` | First port for per-session ttyd instances (ttyd fallback only) |
 | `TTYD_FONT_SIZE` | `14` | Terminal font size, tune for your phone (ttyd fallback only) |
 | `HEARTHBAY_SESSION_CWD` | `$HOME` | Working directory new sessions/windows start in — see [Default workspace](#default-workspace) |
-| `HEARTHBAY_HOST` | `0.0.0.0` | Bind interface. `127.0.0.1` = reachable only via `tailscale serve` (recommended); `tailscale` = bind the Tailscale IP. See [Security](#security) |
+| `HEARTHBAY_HOST` | `127.0.0.1` | Bind interface. The default = only this computer, and other devices via `tailscale serve` (recommended); `tailscale` = bind the Tailscale IP; an address = that network; `0.0.0.0` = every network, LAN and Wi-Fi included. See [Security](#security) |
 | `HEARTHBAY_REQUIRE_TS_USER` | (empty) | Require this tailnet login's `Tailscale-User-Login` header on every request + the terminal WS. See [Security](#security) |
 | `HEARTHBAY_ALLOWED_HOSTS` | (auto) | Extra Host/Origin allowlist entries (CSV): `name`, `name:port` or a full origin; `*` disables validation. See [Security](#security) |
 | `HEARTHBAY_AGENTS_FILE` | `~/.hearthbay/agents.json` | Custom AI coding CLIs for the phone chat view — see [Custom agents](#custom-agents) |
@@ -540,17 +543,18 @@ receives the patterns but never the launch commands.
 
 ## Security
 
-Hearthbay is, by function, a **remote shell**: anyone who can reach the port owns the account it runs as. There is no app-level login — the network is the gate. That's acceptable on a private Tailscale tailnet **once you close two holes** (full threat model and roadmap in [security.md](security.md)):
+Hearthbay is, by function, a **remote shell**: anyone who can reach the port owns the account it runs as. There is no app-level login — the network is the gate. So by default it listens only on the computer it runs on, and `tailscale serve` is the way in from your other devices (full threat model and roadmap in [security.md](security.md)). Two settings decide who gets that far:
 
 | `.env` on each deployed instance | What it does |
 |---|---|
-| `HEARTHBAY_HOST=127.0.0.1` | Bind loopback only, so the dashboard is reachable **only** through `tailscale serve` — not on your LAN/Wi-Fi address (the default `0.0.0.0` exposes both). |
+| `HEARTHBAY_HOST` (default `127.0.0.1`) | Bind loopback only, so the dashboard is reachable **only** through `tailscale serve` — not on your LAN/Wi-Fi address. `0.0.0.0` opens it to both: anyone there gets a terminal, without a password. |
 | `HEARTHBAY_REQUIRE_TS_USER=<your-tailnet-login>` | Require the `Tailscale-User-Login` header `tailscale serve` injects, on every route **and** the terminal WebSocket — pinning access to *you*, not any device on the tailnet. Only sound behind the `127.0.0.1` bind (so serve is the sole path in and the header can't be forged). |
 
 On by default, no config needed: a **Host/Origin allowlist** on every request and WebSocket upgrade (DNS-rebinding defense), auto-built from this machine's names and self-healing; extend it with `HEARTHBAY_ALLOWED_HOSTS` if a legitimate name is missing.
 
 Notes:
 
+- **Updating from a version before this default** (it was `0.0.0.0`): if you open Hearthbay by the computer's IP address, or by its name with `:7682`, and `HEARTHBAY_HOST` is not set, that stops working. Run `tailscale serve` as above, or set `HEARTHBAY_HOST=tailscale`. Nothing changes if you already use `tailscale serve`.
 - Put these in **each instance's `.env`** — the Linux, macOS *and* Windows runners all ([Continuous deployment](#continuous-deployment-optional) below). `.env` is gitignored, so it survives each deploy's `git reset --hard`.
 - Find your tailnet login with `tailscale status` (the `user@…` column) — e.g. a GitHub login looks like `you@github`, a Sign-in-with-Apple one like `abc123@privaterelay.appleid.com`.
 - The CI deploy health check treats the gate's `403` (an unauthenticated loopback probe) as "service is up", so enabling the gate doesn't fail deploys.

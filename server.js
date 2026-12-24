@@ -68,9 +68,10 @@ const zlib = require('zlib');
 
 // Config from env with defaults
 const PORT = parseInt(process.env.HEARTHBAY_PORT || '7682', 10);
-// Network guard (see security.md). HEARTHBAY_HOST picks the bind interface
-// ("tailscale" resolves the machine's Tailscale IPv4; throwing here is
-// deliberate — systemd retries until tailscaled is up). The allowlist
+// Network guard (see security.md). HEARTHBAY_HOST picks the bind interface;
+// unset, only this computer can connect ("tailscale" resolves the machine's
+// Tailscale IPv4; throwing here is deliberate — systemd retries until
+// tailscaled is up). The allowlist
 // rejects requests whose Host/Origin doesn't name this machine, which is
 // the DNS-rebinding defense; HEARTHBAY_ALLOWED_HOSTS adds extras (e.g. a
 // reverse-proxy name) or "*" to disable. HEARTHBAY_REQUIRE_TS_USER gates
@@ -2491,8 +2492,11 @@ server.listen(PORT, BIND_HOST, () => {
   process.on('unhandledRejection', (err) => console.error('UNHANDLED', (err && err.stack) || err));
   console.log(`hearthbay running on http://localhost:${PORT}`);
   console.log(`Bind: ${BIND_HOST}${BIND_HOST === '0.0.0.0'
-    ? ' — ALL interfaces, including your LAN; set HEARTHBAY_HOST=tailscale to restrict (see security.md)'
+    ? ' — ALL interfaces, including your LAN; unset HEARTHBAY_HOST to restrict (see security.md)'
     : ''}`);
+  if (!(process.env.HEARTHBAY_HOST || '').trim()) {
+    console.log(`Only this computer can connect. For other devices: tailscale serve --bg http://localhost:${PORT}, or set HEARTHBAY_HOST (see README, Security)`);
+  }
   if (ALLOWED_HOSTS.wildcard) {
     console.log('Host/Origin validation: DISABLED (HEARTHBAY_ALLOWED_HOSTS=*)');
   } else {

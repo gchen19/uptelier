@@ -44,7 +44,7 @@ Opt-in (`hearth admin install`, from an elevated prompt). They change what a con
 | Layer | State |
 |---|---|
 | Transport | App speaks plain HTTP; **TLS terminated at the edge by `tailscale serve`** (Let's Encrypt cert for the `*.ts.net` name) |
-| Bind address | `HEARTHBAY_HOST` picks the interface (default `0.0.0.0`). **Live + staging bind `127.0.0.1`** — loopback only, `tailscale serve` is the sole ingress |
+| Bind address | `HEARTHBAY_HOST` picks the interface (default `127.0.0.1`). **Live + staging bind `127.0.0.1`** — loopback only, `tailscale serve` is the sole ingress |
 | Authentication | **`HEARTHBAY_REQUIRE_TS_USER` enabled (live + staging)** — every route and the WS upgrade must carry the `Tailscale-User-Login` header `tailscale serve` injects for the owner's tailnet login |
 | Origin / Host validation | **Host + Origin allowlist on every request and WS upgrade** — auto-built from this machine's names, self-healing; extend via `HEARTHBAY_ALLOWED_HOSTS` |
 | CSRF protection | Limited exposure (no cookies exist) and `Origin` is now validated |
@@ -119,10 +119,10 @@ it is not — see ACLs below.
 
 What Tailscale does **not** protect against:
 
-1. **Non-Tailscale interfaces.** Hearthbay binds `0.0.0.0`, so it also
-   listens on your LAN/Wi-Fi address. Anyone on the same home or coffee-shop
-   network can reach it directly, no tailnet membership required. This is the
-   single biggest gap in the current setup.
+1. **Non-Tailscale interfaces.** With `HEARTHBAY_HOST=0.0.0.0` (the default
+   before December 2026) Hearthbay also listens on your LAN/Wi-Fi address.
+   Anyone on the same home or coffee-shop network can then reach it directly,
+   no tailnet membership required. The default now is loopback only.
 2. **Your own browser as a confused deputy.** A malicious website you visit
    on a tailnet device can attempt cross-origin requests, and via **DNS
    rebinding** can sometimes bypass same-origin protections entirely: the
@@ -141,10 +141,11 @@ What Tailscale does **not** protect against:
 The one change that should be considered required. Options, best first:
 
 - **Bind to `127.0.0.1` and front it with `tailscale serve`** — then nothing is
-  reachable except through Tailscale itself. **This is what live + staging now
-  do** (`HEARTHBAY_HOST=127.0.0.1` in each `.env`, which is gitignored so it
-  survives CI deploys). `tailscale serve` already proxies to `localhost`, so the
-  loopback bind needs no other change; the LAN/Wi-Fi address now refuses the port.
+  reachable except through Tailscale itself. **This is the default**, and what
+  live + staging do (`HEARTHBAY_HOST=127.0.0.1` in each `.env`, which is
+  gitignored so it survives CI deploys). `tailscale serve` already proxies to
+  `localhost`, so the loopback bind needs no other change; the LAN/Wi-Fi address
+  refuses the port.
 - **Bind to the Tailscale IP** (`HEARTHBAY_HOST=tailscale`, resolved from
   `tailscale ip -4` at startup, surviving IP reassignment). Use this only when
   *not* fronting with `tailscale serve` — it would break a `serve → localhost`
@@ -351,7 +352,7 @@ staying Tailscale-only) is worth more than any amount of in-app hardening.
 
 Tailnet deployment (current model):
 
-- [x] Bind to `127.0.0.1` — not `0.0.0.0` (live + staging, `HEARTHBAY_HOST`)
+- [x] Bind to `127.0.0.1` — not `0.0.0.0` (the default, `HEARTHBAY_HOST`)
 - [x] Validate `Host` header; validate `Origin` on WebSocket upgrades (network guard, self-healing)
 - [x] Front with `tailscale serve` for HTTPS
 - [x] **`HEARTHBAY_REQUIRE_TS_USER` enabled** (live + staging) — Tailscale identity gate (Tier 1)
