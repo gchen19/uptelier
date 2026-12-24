@@ -1,0 +1,8 @@
+# Compared byte for byte, or pinned by checksum: the same bytes on every system,
+# also where git is set to turn line ends into CRLF (Git for Windows does).
+e2e/fixtures/**   -text
+lib/fixtures/**   -text
+public/vendor/**  -text
+# Read by a Unix shell, also from a Windows checkout (WSL, Git Bash).
+*.sh              text eol=lf
+bin/*             text eol=lf

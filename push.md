@@ -71,7 +71,7 @@ if (fs.existsSync(VAPID_PATH)) {
   fs.writeFileSync(VAPID_PATH, JSON.stringify(vapid, null, 2), { mode: 0o600 });
 }
 webpush.setVapidDetails(
-  process.env.VAPID_SUBJECT || 'mailto:hearthbay@localhost',
+  process.env.VAPID_SUBJECT || 'mailto:hearthbay@example.com',
   vapid.publicKey,
   vapid.privateKey,
 );
@@ -87,8 +87,10 @@ GET /api/push/key → { key: "<base64url-encoded VAPID public key>" }
 If the user rotates `~/.hearthbay/vapid.json` (file deleted), all existing
 subscriptions become invalid — push service rejects messages signed with a
 new key for subscriptions registered under the old one. The server should
-detect 401 / 403 from the push service and drop those subs (same cleanup
-path as below).
+drop those subs when the push service says the keys don't match (same cleanup
+path as below). Any other 401 / 403 is about the signature itself (a subject
+the service refuses, a wrong clock): keep the sub, log the service's reason and
+return it from `POST /api/push/test`.
 
 #### Subscription store
 
@@ -195,8 +197,8 @@ async function fanoutBellPush(w) {
         stale.push(sub.id);
       } else {
         sub.failures = (sub.failures || 0) + 1;
-        // 401/403 (VAPID rotation) — also drop after one failure.
-        if (err.statusCode === 401 || err.statusCode === 403 || sub.failures >= 5) {
+        // Another key pair (VAPID rotation) — also drop after one failure.
+        if (/mismatch|do not correspond/i.test(err.body) || sub.failures >= 5) {
           stale.push(sub.id);
         }
       }
@@ -340,7 +342,7 @@ later (out of scope here — see [pwa.md](pwa.md)).
 
 | Env var | Default | Description |
 |---|---|---|
-| `VAPID_SUBJECT` | `mailto:hearthbay@localhost` | The `mailto:` or `https:` URL push services use to contact the operator if there's an abuse issue. Per spec, must be set; the default is fine for self-host. |
+| `VAPID_SUBJECT` | `mailto:hearthbay@example.com` | The `mailto:` or `https:` URL push services use to contact the operator if there's an abuse issue. Per spec, must be set; the default is fine for self-host. Not a `localhost` address: Apple refuses those, and iPhones get nothing. |
 | `PUSH_POLL_MS` | `5000` | Server-side bell-transition poll interval. Below ~2000 stresses tmux for no benefit. |
 | `PUSH_ENABLED` | `1` | Master kill-switch — set to `0` to disable push entirely (no poll loop, no endpoints registered). Useful if `web-push` ever has a critical CVE and you want to disable without uninstalling. |
 
@@ -475,7 +477,7 @@ Manual checklist:
   the first (same `tag`).
 - Uninstall PWA → server's next push to that sub gets 410 → sub
   removed from store.
-- Rotate `~/.hearthbay/vapid.json` → next push returns 401 → sub
+- Rotate `~/.hearthbay/vapid.json` → next push is refused for a key mismatch → sub
   removed from store.
 
 ## File layout summary

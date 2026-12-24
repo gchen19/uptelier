@@ -52,6 +52,11 @@ WORK="$(mktemp -d /tmp/h.XXXXXX)"
 
 export TMUX_TMPDIR="$WORK/t"
 export UPLOAD_DIR="$WORK/u"
+# Window records, names and the launch-settings file stay in the sandbox too:
+# the default folder is the one a live server on this machine reads.
+export HEARTHBAY_AGENT_SESSIONS_DIR="$WORK/s"
+# No tmux sessions on the machine running the suite (tmux mirror).
+export HEARTHBAY_TMUX_MIRROR=0
 # Ask the OS for free ports (bind :0, read the assigned port, release) so a stray
 # hearthbay on the old fixed 7782/7790 can never collide with — and silently
 # hijack — this run. Still overridable via env for debugging.

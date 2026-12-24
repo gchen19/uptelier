@@ -1,0 +1,6 @@
+<svg viewBox="0 0 120 80" onload="parent.PWNED=1">
+<script>parent.PWNED=2</script>
+<circle cx="40" cy="40" r="30" fill="#7ec8ff" stroke="#1557b0" stroke-width="3"/>
+<text x="75" y="44" font-size="12">R12</text>
+<image href="https://example.com/a.png" width="9" height="9"/>
+</svg>

@@ -1,0 +1,2240 @@
+#!/usr/bin/env node
+// End-to-end checks of the phone chat view (#144) in an emulated iPhone, over
+// a link with added latency. Self-contained: its own server (port E2E_PORT,
+// hearthd namespace e2e-<pid>), its own windows, a scripted fake agent
+// (e2e/fake-agent.js) -- no model, nothing of the user's touched.
+//
+//   node e2e/chat-e2e.js [--only=name,name] [--delay=150] [--headed]
+//                        [--browser=chromium|webkit] [--real-claude] [--engine=tmux]
+//                        [--feed=null|none]
+//
+// --feed: what the server says runs in a window reaches the page without what
+// Windows can't tell (null), or not at all, as from an older server (none).
+//
+// Prints PASS/FAIL per check; screenshots of failures go to E2E_OUT (default
+// os.tmpdir()/hearthbay-e2e). Exit code 1 if anything failed.
+
+const path = require('path');
+const fs = require('fs');
+const os = require('os');
+const { spawn, execFileSync } = require('child_process');
+const playwright = require('playwright');
+const { devices } = playwright;
+const proxy = require('./latency-proxy');
+
+const ROOT = path.resolve(__dirname, '..');
+const args = Object.fromEntries(process.argv.slice(2).map((a) => { const [k, v] = a.replace(/^--/, '').split('='); return [k, v === undefined ? true : v]; }));
+const PORT = +(process.env.E2E_PORT || 7702);
+const PROXY_PORT = +(process.env.E2E_PROXY_PORT || PORT + 10);
+const DELAY = +(args.delay || 150);
+const NS = `e2e-${process.pid}`;
+// --engine=tmux: the same checks on tmux, on a tmux server of the run's own.
+const ENGINE = args.engine || 'native';
+const OUT = process.env.E2E_OUT || path.join(os.tmpdir(), 'hearthbay-e2e');
+// The daemon's token, log and staged copy stay with the run's other files,
+// not in ~/.hearthbay (a CI runner would collect one log per run).
+if (!process.env.HEARTHD_STATE_DIR) process.env.HEARTHD_STATE_DIR = path.join(OUT, 'hearthd');
+// On Windows the daemon is normally started outside this process's environment.
+process.env.HEARTHD_SPAWN = 'detached';
+const ONLY = args.only ? String(args.only).split(',') : null;
+const BASE = `http://127.0.0.1:${PROXY_PORT}`;
+const DIRECT = `http://127.0.0.1:${PORT}`;
+const S = 'claude-hub';
+const WIN = process.platform === 'win32';
+// E2E_SHELL: the windows' shell. zsh where there is one (the suite was written
+// against it), else bash (the Linux CI runner has no zsh).
+const SHELL = process.env.E2E_SHELL || (WIN ? 'powershell' : (fs.existsSync('/bin/zsh') ? '/bin/zsh' : '/bin/bash'));
+// A command line with one env var set, for the window's shell.
+const withEnv = (k, v, cmd) => (WIN ? `$env:${k}='${v}'; ${cmd}` : `${k}=${v} ${cmd}`);
+// --real-claude: also run the real `claude` (transcript/bubble mode). Only
+// local commands are used -- no prompt is sent to the model.
+const REAL = !!args['real-claude'];
+// --agents=gemini,copilot: also run those CLIs. Gemini runs in its own home
+// (GEMINI_CLI_HOME under OUT, dummy API key: never the user's account).
+// Copilot uses the user's login but its sessions go under OUT
+// (XDG_STATE_HOME), and only local commands are sent -- no prompts.
+const AGENTS = args.agents ? String(args.agents).split(',') : [];
+
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+const results = [];
+let failShot = 0;
+
+async function api(p, opts) {
+  const r = await fetch(DIRECT + p, opts);
+  const t = await r.text();
+  try { return JSON.parse(t); } catch (_) { return t; }
+}
+async function newWindow(name, tool = 'shell') {
+  await api(`/api/session/${S}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tool, name }) });
+  const wins = await api('/api/windows');
+  return wins.filter((w) => w.name === name).sort((a, b) => b.index - a.index)[0].index;
+}
+const paste = (i, text) => api(`/api/paste/${S}/${i}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text, submit: true }) });
+const capture = (i) => fetch(`${DIRECT}/api/capture/${S}/${i}`).then((r) => r.text());
+
+async function waitFor(fn, ms = 5000, step = 50) {
+  const t0 = Date.now();
+  let v;
+  while (Date.now() - t0 < ms) { v = await fn(); if (v) return v; await sleep(step); }
+  return v;
+}
+
+async function startServer() {
+  const env = { ...process.env };
+  for (const k of ['TMUX', 'TMUX_PANE', 'TERM_PROGRAM', 'HEARTHBAY_REQUIRE_TS_USER']) delete env[k];
+  Object.assign(env, {
+    HEARTHBAY_PORT: String(PORT), HEARTHBAY_HOST: '127.0.0.1', HEARTHBAY_ENGINE: ENGINE,
+    HEARTHBAY_HEARTHD_NS: NS, HEARTHBAY_HEARTHD_SHELL: SHELL, PUSH_ENABLED: '0', HEARTHBAY_TMUX_MIRROR: '0',
+    // Never share the real servers' window records (#144). The hook
+    // settings file goes next to this directory, also inside OUT.
+    HEARTHBAY_AGENT_SESSIONS_DIR: path.join(OUT, 'state', 'agent-sessions'),
+    // E2E_SESSION_CWD: start windows elsewhere (a long path wraps the prompt).
+    HEARTHBAY_SESSION_CWD: process.env.E2E_SESSION_CWD || ROOT,
+    // Custom agents from this run's own file (never ~/.hearthbay/agents.json).
+    HEARTHBAY_AGENTS_FILE: path.join(OUT, 'agents.json'),
+    UPLOAD_DIR: path.join(OUT, 'uploads'),
+  });
+  delete env.HEARTHBAY_AGENTS;
+  if (ENGINE === 'tmux') { env.TMUX_TMPDIR = path.join(OUT, `tmux-${process.pid}`); fs.mkdirSync(env.TMUX_TMPDIR, { recursive: true }); env.SHELL = SHELL; }
+  fs.writeFileSync(env.HEARTHBAY_AGENTS_FILE, JSON.stringify({
+    fakerepl: {
+      label: 'FakeREPL', cmd: 'node e2e/fake-repl-agent.js', process: '/fake-repl-agent/', prompt: '>', box: 'line', choice: 'enter',
+      commands: ['/help  Show the commands', '/pick  Choose one', '/quit  Leave'],
+    },
+  }));
+  // The fake agent has no transcript; only --real-claude maps one.
+  if (!REAL && !AGENTS.length) env.HEARTHBAY_CHAT_TRANSCRIPT = '0';
+  if (AGENTS.includes('gemini')) {
+    const gh = path.join(OUT, 'gemini-home');
+    fs.mkdirSync(path.join(gh, '.gemini'), { recursive: true });
+    fs.writeFileSync(path.join(gh, '.gemini', 'settings.json'), JSON.stringify({ security: { auth: { selectedType: 'gemini-api-key' } } }));
+    Object.assign(env, { GEMINI_CLI_HOME: gh, GEMINI_API_KEY: 'e2e-dummy-key-not-real' });
+  }
+  if (AGENTS.includes('copilot')) env.XDG_STATE_HOME = path.join(OUT, 'xdg-state');
+  const log = fs.openSync(path.join(OUT, 'server.log'), 'w');
+  const srv = spawn(process.execPath, ['server.js'], { cwd: ROOT, env, stdio: ['ignore', log, log] });
+  const up = await waitFor(() => fetch(DIRECT + '/api/hostname').then((r) => r.ok).catch(() => false), 15000, 200);
+  if (!up) throw new Error('server did not start; see ' + path.join(OUT, 'server.log'));
+  return srv;
+}
+
+// ---- page helpers -----------------------------------------------------------
+function helpers(page) {
+  const h = {
+    async openWindow(name) {
+      // The list is a drawer now: closing the open terminal shows it.
+      await page.evaluate(() => { if (currentSession !== null) goBack(); else openDrawer(); });
+      await sleep(400);
+      await page.locator('.window-title', { hasText: new RegExp(`^${name}$`) }).first().click();
+      await page.waitForSelector('#chat-view:not([hidden])', { timeout: 15000 });
+      await waitFor(() => page.evaluate(() => !!(nativeTerm.ws && nativeTerm.ws.readyState === 1)), 8000);
+      await sleep(600);
+    },
+    val: () => page.inputValue('#chat-input'),
+    // What the composer says its text goes to.
+    label: () => page.textContent('#chat-mode'),
+    target: () => page.evaluate(() => { syncTarget(); return chat.target && chat.target.kind; }),
+    pending: () => page.$$eval('#chat-pending .chat-pending', (e) => e.map((x) => x.textContent)),
+    async type(s) { await page.click('#chat-input'); await page.keyboard.type(s, { delay: 25 }); },
+    key: (k) => page.click(`#chat-keys button[data-ck="${k}"]`),
+    // The whole buffer, scrollback included.
+    all: () => page.evaluate(() => { const b = nativeTerm.term.buffer.active, L = []; for (let y = 0; y < b.length; y++) L.push(b.getLine(y).translateToString(true)); return L.join('\n'); }),
+    screen: () => page.evaluate(() => { const t = nativeTerm.term, b = t.buffer.active, L = []; for (let y = 0; y < t.rows; y++) L.push(b.getLine(b.baseY + y).translateToString(true)); return L.join('\n'); }),
+    agentBox: () => page.evaluate(() => { const r = HearthChat.readClaudeInput(nativeTerm.term.buffer.active, nativeTerm.term.rows); return r ? r.text : null; }),
+    focused: () => page.evaluate(() => document.activeElement && document.activeElement.id),
+    suggestLabels: () => page.$$eval('#chat-suggest:not([hidden]) .chat-suggest-label', (e) => e.map((x) => x.textContent)),
+  };
+  return h;
+}
+
+// The programs of a window, for a failure's report: what a shell that shows
+// nothing is busy with. Names and states only, no arguments.
+async function programsOf(target) {
+  if (ENGINE !== 'native' || WIN || !target) return null;
+  let c = null;
+  try {
+    c = await require('../lib/hearthd/client').connect({ ns: NS, autostart: false });
+    const win = (await c.ls()).find((v) => v.target === target);
+    if (!win) return 'no such window';
+    const rows = execFileSync('ps', ['-A', '-o', 'pid=,ppid=,stat=,etime=,comm='], { encoding: 'utf8', timeout: 5000 })
+      .split('\n').map((l) => l.trim().split(/\s+/)).filter((f) => f.length > 4);
+    const of = (pid) => rows.filter((f) => f[1] === pid).flatMap((f) => [f, ...of(f[0])]);
+    return [...rows.filter((f) => f[0] === String(win.pid)), ...of(String(win.pid))].map((f) => f.slice(2).join(' ')).join(', ') || 'ended';
+  } catch (e) { return e.message; } finally { if (c) c.close(); }
+}
+
+async function check(page, name, ok, detail) {
+  const result = { name, ok: !!ok, detail };
+  results.push(result);
+  if (!ok) {
+    failShot++;
+    try { await page.screenshot({ path: path.join(OUT, `fail-${failShot}.png`) }); } catch (_) {}
+    try {
+      const st = await page.evaluate(() => {
+        const t = nativeTerm.term, L = [];
+        if (t) { const b = t.buffer.active; for (let y = 0; y < t.rows; y++) L.push(b.getLine(b.baseY + y).translateToString(true)); }
+        return {
+          kind: typeof composerKind === 'function' ? composerKind() : null,
+          pane: nativeTerm.pane, target: `${currentSession}:${currentIndex}`,
+          buffer: t && t.buffer.active.type, cols: t && t.cols, rows: t && t.rows,
+          card: document.getElementById('cc-card').outerHTML.replace(/\s+/g, ' ').slice(0, 1500),
+          conn: document.getElementById('chat-view').dataset.conn,
+          link: chat.link && { kind: chat.link.kind, sent: chat.link.sent, promptLen: chat.link.promptLen, cols: chat.link.cols, mline: chat.link.marker ? chat.link.marker.line : null, cur: t && [t.buffer.active.baseY + t.buffer.active.cursorY, t.buffer.active.cursorX], wrapped: t && [0, 1, 2, 3].map((k) => { const l = t.buffer.active.getLine(t.buffer.active.baseY + t.buffer.active.cursorY - k); return l ? l.isWrapped : null; }) },
+          screen: L.filter((l) => l.trim()).slice(-14),
+        };
+      });
+      st.programs = await programsOf(st.target);
+      // Into the log too: on a CI machine the files are out of reach.
+      result.seen = JSON.stringify({ kind: st.kind, conn: st.conn, pane: st.pane, programs: st.programs, screen: st.screen.slice(-6) });
+      fs.writeFileSync(path.join(OUT, `fail-${failShot}.json`), JSON.stringify({ name, detail, ...st }, null, 1));
+    } catch (_) {}
+  }
+}
+
+// ---- scenarios --------------------------------------------------------------
+const scenarios = {};
+
+scenarios.shell = async (page, h, w) => {
+  await h.openWindow('e2e-shell');
+  await check(page, 'shell: shell composer', await page.evaluate(() => composerKind() === 'shell'));
+  await h.type('ech');
+  await h.key('tab');
+  const comp = await waitFor(async () => /^echo/.test(await h.val()), WIN ? 9000 : 3000); // a fresh PowerShell completes slowly
+  await check(page, 'shell: Tab completes', comp, await h.val());
+  await check(page, 'shell: keyboard focus kept', (await h.focused()) === 'chat-input');
+  await page.keyboard.type(' e2e-ok-1', { delay: 20 });
+  await page.keyboard.press('Enter');
+  const ran = await waitFor(async () => /\ne2e-ok-1/.test(await capture(w.shell)), 5000);
+  await check(page, 'shell: command ran', ran);
+  const once = await capture(w.shell);
+  await check(page, 'shell: and was typed once', !/e2e-ok-1\S/.test(once) && !/\^[EU]/.test(once), once.slice(-300));
+  // A second command while the first still runs: the composer names the
+  // program its text would go to; queueing for the shell is its own button.
+  await h.type('sleep 3');
+  await page.keyboard.press('Enter');
+  const busy = await waitFor(async () => /^Input to sleep$/.test(await h.label()), 3000);
+  await check(page, 'shell: a running command is named as the target', busy, await h.label());
+  await h.type('echo e2e-after-sleep');
+  await page.click('#chat-queue-btn');
+  const queued = await page.evaluate(() => !!document.querySelector('#chat-pending .chat-queued'));
+  await check(page, 'shell: send while busy shows as queued', queued);
+  const after = await waitFor(async () => /\ne2e-after-sleep/.test(await capture(w.shell)), 6000);
+  await check(page, 'shell: queued command runs after', after);
+  // Copy: rendered output is selectable text.
+  const sel = await page.evaluate(() => getComputedStyle(document.getElementById('chat-live')).userSelect);
+  await check(page, 'shell: output selectable for copy', sel !== 'none', sel);
+};
+
+// A draft typed into a window stays in its app when you switch away; coming
+// back must show it again, or the next command is typed after it, unseen.
+scenarios.drafts = async (page, h, w) => {
+  await h.openWindow('e2e-shell');
+  await h.type('echo draft-kept');
+  await sleep(600);
+  await h.openWindow('e2e-agent2');
+  await check(page, 'drafts: not carried into another window', !/draft-kept/.test(await h.val()), await h.val());
+  await h.openWindow('e2e-shell');
+  const back = await waitFor(async () => (await h.val()) === 'echo draft-kept', 5000);
+  await check(page, 'drafts: shell draft shown again on return', back, await h.val());
+  await page.click('#chat-input');
+  await page.keyboard.press('Enter');
+  const ran = await waitFor(async () => /\ndraft-kept/.test(await capture(w.shell)), 5000);
+  await check(page, 'drafts: restored draft sends as one command', ran);
+};
+
+// Starting an agent from the shell composer switches the view by itself, and
+// /exit brings the shell back cleanly: no "Not confirmed yet" left under the
+// prompt (the agent exits before it could echo the command).
+scenarios.autoswitch = async (page, h, w) => {
+  const P = 'autoswitch:';
+  await h.openWindow('e2e-shell');
+  const tui = () => page.evaluate(() => { const t = window.hbTui && hbTui(); return { kind: t && t.kind, agent: t && t.agent, why: t && t.last && t.last.why, composer: composerKind() }; });
+  await waitFor(async () => (await tui()).kind === 'shell', 4000, 200);
+  await check(page, `${P} the shell reads as the shell`, (await tui()).kind === 'shell', JSON.stringify(await tui()));
+  await clearComposer(page);
+  await h.type('node e2e/fake-agent.js');
+  await page.keyboard.press('Enter');
+  const up = await waitFor(async () => { const t = await tui(); return t.kind === 'agent' && t.composer === 'agent' && t; }, 12000, 200);
+  await check(page, `${P} an agent started at the prompt switches the composer`, up, JSON.stringify(await tui()));
+  await check(page, `${P} placeholder is the agent's`, (await page.getAttribute('#chat-input', 'placeholder')) !== 'Command · Tab completes');
+  // Messages view right away, before the agent has written a transcript.
+  const view = () => page.evaluate(() => ({ cc: chatEl('chat-view').classList.contains('cc-mode'), shown: !chatEl('cc-transcript').hidden, empty: chatEl('cc-transcript').dataset.empty || '' }));
+  const msgs = await waitFor(async () => { const v = await view(); return v.cc && v.shown && v; }, 4000, 200);
+  await check(page, `${P} the messages view opens as soon as the agent appears`, msgs && /ready/.test(msgs.empty), JSON.stringify(await view()));
+  await clearComposer(page);
+  await h.type('/exit'); await sleep(300); await page.tap('.chat-send');
+  const back = await waitFor(async () => { const t = await tui(); return t.kind === 'shell' && t.composer === 'shell' && t; }, 12000, 200);
+  await check(page, `${P} /exit brings the shell composer back`, back, JSON.stringify(await tui()) + ' | ' + await tail(h, 4));
+  const term = await waitFor(async () => !(await view()).cc, 6000, 200);
+  await check(page, `${P} /exit brings the terminal view back`, term, JSON.stringify(await view()));
+  await sleep(1500);
+  const stale = await page.evaluate(() => [...document.querySelectorAll('#chat-pending .chat-pending')].map((e) => e.textContent));
+  await check(page, `${P} the /exit bubble is settled, not left "Not confirmed yet"`, stale.length === 0, JSON.stringify(stale));
+};
+
+scenarios.slash = async (page, h, w) => {
+  await h.openWindow('e2e-agent');
+  await check(page, 'agent: agent composer', await page.evaluate(() => composerKind() === 'agent'));
+  await h.type('/mo');
+  const listed = await waitFor(async () => (await h.suggestLabels()).includes('/model'), 3000);
+  await check(page, 'slash: /mo lists /model', listed, JSON.stringify(await h.suggestLabels()));
+  await page.locator('#chat-suggest .chat-suggest-row', { hasText: '/model' }).first().click();
+  await check(page, 'slash: tap fills composer', (await h.val()).trim() === '/model', await h.val());
+  const inBox = await waitFor(async () => (await h.agentBox()) === '/model', 3000);
+  await check(page, 'slash: text reached the agent', inBox, await h.agentBox());
+  await page.click('.chat-send');
+  const sentState = await waitFor(() => page.evaluate(() => {
+    const el = document.querySelector('#chat-pending .chat-pending, .chat-sendstate');
+    return el ? el.dataset.state || el.className : '';
+  }), 1500);
+  await check(page, 'slash: send shows a sending/sent signal', !!sentState, sentState);
+  const card = await waitFor(() => page.evaluate(() => { const m = document.getElementById('cc-menu'); return m && !m.hidden && m.offsetParent !== null ? document.getElementById('cc-menu-q').textContent : ''; }), 4000);
+  await check(page, 'slash: picker appears as tappable card', card === 'Select model', card);
+  const opts = await page.$$eval('#cc-menu-opts button', (b) => b.map((x) => x.innerText.split('\n')[0]));
+  await check(page, 'slash: picker options', opts.length === 3, JSON.stringify(opts));
+  if (opts.length === 3) {
+    await page.click('#cc-menu-opts button[data-n="3"]');
+    const set = await waitFor(async () => /Set model to Small model/.test(await h.screen()), 4000);
+    await check(page, 'slash: picking an option reaches the agent', set);
+    const gone = await waitFor(() => page.evaluate(() => document.getElementById('cc-menu').hidden), 3000);
+    await check(page, 'slash: card closes after the pick', gone);
+  }
+};
+
+scenarios.working = async (page, h, w) => {
+  await h.openWindow('e2e-agent');
+  await h.type('hello there');
+  await page.keyboard.press('Enter');
+  const status = await waitFor(() => page.evaluate(() => { const s = document.querySelector('.agent-status'); return s && !s.hidden ? s.textContent : ''; }), 4000);
+  await check(page, 'working: status shows while the agent works', /work/i.test(status), status);
+  const stop = await page.$('.agent-status button[data-act="stop"]');
+  await check(page, 'working: a Stop control is offered', !!stop);
+  await sleep(1300);
+  const t2 = await page.evaluate(() => (document.querySelector('.agent-status') || {}).textContent || '');
+  await check(page, 'working: elapsed time ticks', /\d+s/.test(t2), t2);
+  const done = await waitFor(() => page.evaluate(() => { const s = document.querySelector('.agent-status'); return !s || s.hidden || /done|your turn/i.test(s.textContent); }), 8000);
+  await check(page, 'working: status ends when the agent is done', done);
+  // Stop: start again and interrupt.
+  await h.type('second task');
+  await page.keyboard.press('Enter');
+  await waitFor(() => page.$('.agent-status button[data-act="stop"]'), 4000);
+  const btn = await page.$('.agent-status button[data-act="stop"]');
+  if (btn) await btn.click();
+  const intr = await waitFor(async () => /Interrupted/.test(await h.screen()), 4000);
+  await check(page, 'working: Stop interrupts the agent', intr);
+};
+
+scenarios.ask = async (page, h, w) => {
+  await h.openWindow('e2e-agent');
+  await h.type('please ask me first');
+  await page.keyboard.press('Enter');
+  const q = await waitFor(() => page.evaluate(() => { const m = document.getElementById('cc-menu'); return m && !m.hidden && m.offsetParent !== null ? document.getElementById('cc-menu-q').textContent : ''; }), 5000);
+  await check(page, 'ask: question card appears', /proceed/i.test(q), q);
+  const attn = await page.evaluate(() => document.getElementById('chat-view').classList.contains('agent-asking'));
+  await check(page, 'ask: view marked as waiting for you', attn);
+  await page.click('#cc-menu-opts button[data-n="1"]');
+  const resumed = await waitFor(async () => /approved/.test(await h.screen()), 4000);
+  await check(page, 'ask: answer reaches the agent', resumed);
+  await waitFor(async () => /Done\./.test(await h.screen()), 6000);
+};
+
+scenarios.attention = async (page, h, w) => {
+  // The first agent's own turn (the scenario before) ends first: of two that
+  // finish within one refresh of the list, the banner names only one.
+  const busy = async () => { const r = (await api('/api/windows')).find((x) => x.session === S && x.index === w.agent); return !r || r.status === 'working' || /Working…/.test(await capture(w.agent)); };
+  await waitFor(async () => !(await busy()), 8000, 200);
+  await sleep(2500);
+  // Agent in another window finishes while we look at the shell.
+  await paste(w.agent2, 'background job');
+  await h.openWindow('e2e-shell');
+  // (The first agent may still ring for the scenario before; the newest leads.)
+  const text = () => page.evaluate(() => { const b = document.getElementById('need-banner'); return b && !b.hidden ? b.textContent : ''; });
+  const banner = await waitFor(async () => { const b = await text(); return /e2e-agent2/.test(b) && b; }, 12000, 200) || await text();
+  await check(page, 'attention: banner for another window', /e2e-agent2/.test(banner), banner);
+  if (banner) {
+    await page.click('#need-main');
+    const there = await waitFor(() => page.evaluate(() => currentIndex), 5000);
+    await check(page, 'attention: tap opens that window', there === w.agent2, String(there));
+  }
+};
+
+// Something the chat can't render covers the agent's box (Claude's rewind
+// list, a search picker): typing must not leak into it, and Send must not
+// fire into it.
+scenarios.overlay = async (page, h, w) => {
+  await h.openWindow('e2e-agent');
+  await h.type('/rewind');
+  await sleep(300);
+  await page.keyboard.press('Enter');
+  const open = await waitFor(async () => /filter:/.test(await h.screen()), 5000);
+  await check(page, 'overlay: unknown overlay is up', open);
+  await h.type('hello');
+  await sleep(800);
+  const leak1 = /filter: \S/.test(await h.screen());
+  await check(page, 'overlay: typing does not leak into it', !leak1, (await h.screen()).split('\n').filter((l) => /filter/.test(l))[0]);
+  await page.keyboard.press('Enter');
+  await sleep(1000);
+  const sc = await h.screen();
+  await check(page, 'overlay: send does not fire into it', !/REWOUND/.test(sc) && !/filter: \S/.test(sc));
+  await check(page, 'overlay: message kept in the composer', (await h.val()) === 'hello', await h.val());
+  await h.key('esc');
+  const back = await waitFor(async () => (await h.agentBox()) !== null, 4000);
+  await check(page, 'overlay: Esc returns to the input box', back !== null);
+  // Now it links again: the kept text reaches the box on the next keystroke.
+  await page.keyboard.type(' again', { delay: 25 });
+  const box = await waitFor(async () => (await h.agentBox()) === 'hello again' && 'ok', 4000);
+  await check(page, 'overlay: typing reaches the box afterwards', box, JSON.stringify(await h.agentBox()));
+  await page.fill('#chat-input', ''); await page.dispatchEvent('#chat-input', 'input'); await sleep(600);
+};
+
+// An agent's first start, tapped through; then full screen, never still.
+scenarios.firstrun = async (page, h, w) => {
+  const P = 'firstrun:';
+  const x = await freshWindow(page, h, w);
+  await h.type(NODE('fake-firstrun.js')); await sendIt(page);
+  const card = () => page.evaluate(() => ({
+    q: document.getElementById('cc-menu').hidden ? null : document.getElementById('cc-menu-q').textContent,
+    opts: document.getElementById('cc-menu').hidden ? [] : [...document.querySelectorAll('#cc-menu-opts button')].filter((b) => b.offsetHeight).map((b) => b.textContent.trim()),
+    pad: !document.getElementById('agent-elsewhere').hidden, ph: document.getElementById('chat-input').placeholder,
+  }));
+  const asks = (re) => waitFor(async () => { const c = await card(); return re.test(c.q || '') && c; }, 6000);
+  const tap = (t) => page.locator('#cc-menu-opts button', { hasText: t }).first().tap();
+  let c = await asks(/^Choose the text style/);
+  await check(page, `${P} the theme picker is buttons`, c && c.opts.length === 3 && /^Dark mode/.test(c.opts[1]), JSON.stringify(await card()));
+  if (!c) return;
+  await tap('Dark mode');
+  await waitFor(async () => (await card()).opts.length === 1, 6000);
+  await check(page, `${P} a page that waits for Enter is one button`, /Continue/.test((await card()).opts[0]), JSON.stringify(await card()));
+  await tap('Continue');
+  c = await asks(/^Trust this folder/);
+  await check(page, `${P} the trust question is buttons`, c && c.opts.length === 2 && c.ph === 'Pick an option above', JSON.stringify(await card()));
+  await tap('Yes, I trust');
+  await check(page, `${P} its full-screen box is found`, await waitFor(async () => (await h.target()) === 'agent' && (await h.agentBox()) !== null, 6000), await h.label());
+  await check(page, `${P} the picks arrived`, /Agent v1 {2}Dark mode/.test(await h.screen()), await tail(h, 6));
+  await sleep(1200);
+  await check(page, `${P} the hint in its box is not taken for a draft`, (await h.val()) === '', await h.val());
+  // Only the live part: rules and marks of the agent's own box.
+  const seen = () => page.evaluate(() => document.getElementById('chat-scroll').innerText);
+  await check(page, `${P} one message box, not two`, !/─{12}/.test(await seen()) && !/fix the bracket/.test(await seen()), (await seen()).slice(-300));
+  await h.type('hello there'); await sleep(700);
+  await check(page, `${P} what is typed is shown once`, !/hello there/.test(await seen()) && /hello there/.test(await h.screen()), (await seen()).slice(-300));
+  await sendIt(page);
+  await check(page, `${P} a message arrives`, await waitFor(async () => /● ok/.test(await h.screen()), 4000), await tail(h, 6));
+
+  // A page without options, while the snow keeps falling.
+  await h.type('/help'); await sleep(500); await sendIt(page);
+  await check(page, `${P} an open page brings keys to drive it, though it never stops drawing`, await waitFor(async () => (await card()).pad, 5000), JSON.stringify(await card()));
+  await page.tap('[data-pad="down"]'); await sleep(200); await page.tap('[data-pad="down"]');
+  await check(page, `${P} the keys reach it`, await waitFor(async () => !/help line 1\s*\n/.test(await h.screen()) && /help line 3\s*\n/.test(await h.screen()), 3000), (await h.screen()).slice(0, 200));
+  const size = await page.$$eval('.key-pad button', (b) => Math.min(...b.map((e) => e.getBoundingClientRect().height)));
+  await check(page, `${P} they are big enough for a thumb`, size >= 44, String(size));
+  await page.tap('[data-pad="esc"]');
+  await check(page, `${P} ... and it goes away with the page`, await waitFor(async () => !(await card()).pad && (await h.agentBox()) !== null, 4000), JSON.stringify(await card()));
+
+  // Signing in: a code from another page, pasted into the message field.
+  await h.type('/code'); await sleep(500); await sendIt(page);
+  await waitFor(async () => /Paste code here/.test(await h.screen()), 4000);
+  await sleep(1200);
+  await setText(page, 'abc-123#xyz'); await sendIt(page);
+  await check(page, `${P} a sign-in code can be pasted and sent`, await waitFor(async () => /signed in with abc-123#xyz/.test(await h.screen()), 5000), await tail(h, 6));
+  await waitFor(async () => (await h.agentBox()) !== null, 4000);
+  await clearComposer(page);
+
+  // (No transcript: after a while the page shows the screen itself.)
+  await waitFor(() => page.evaluate(() => !ccMode()), 12000);
+  // Rows that only count as wrapped (Windows' console) keep their indent.
+  const lines = () => page.evaluate(() => [...document.querySelectorAll('#chat-live .chat-line')].map((e) => e.textContent));
+  await check(page, `${P} rows stay rows, with their indent`, (await lines()).some((l) => /^ {3}indented three\s*$/.test(l)), JSON.stringify((await lines()).slice(0, 6)));
+
+  // The app's screen has more rows than fit: a swipe reaches the first one,
+  // and only then scrolls the app.
+  const at = () => page.evaluate(() => { const s = document.getElementById('chat-scroll'); return { top: Math.round(s.scrollTop), max: s.scrollHeight - s.clientHeight, app: s.classList.contains('chat-app-scroll') }; });
+  // (Whatever the fonts here.)
+  await page.evaluate(() => { document.getElementById('chat-pending').style.minHeight = '160px'; });
+  await sleep(400);
+  const cdp = await page.context().newCDPSession(page).catch(() => null); // Chromium only
+  await check(page, `${P} a swipe is the app's to have`, (await at()).app, JSON.stringify([await at(), await page.evaluate(() => [nativeTerm.pane, nativeTerm.term.modes.mouseTrackingMode, nativeTerm.term.buffer.active.type, chatEl('chat-view').className])]));
+  if (cdp && (await at()).app) {
+    const swipe = async (from, to) => {
+      const send = (type, y) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: y === null ? [] : [{ x: 200, y }] });
+      await send('touchStart', from);
+      for (let i = 1; i <= 10; i++) { await send('touchMove', from + (to - from) * i / 10); await sleep(16); }
+      await sleep(80); // no flick
+      await send('touchEnd', null);
+      await sleep(300);
+    };
+    const scrolled = async () => +((/scrolled (\d+)/.exec(await h.screen()) || [])[1] || 0);
+    const a = await at();
+    await swipe(200, 200 + Math.min(100, a.max - 20));
+    const b = await at();
+    await check(page, `${P} a swipe brings hidden rows into view`, a.max > 100 && a.top === a.max && b.top < a.top - 50 && (await scrolled()) === 0, JSON.stringify([a, b, await scrolled()]));
+    await swipe(200, 440); await swipe(200, 440);
+    await check(page, `${P} ... up to the first one, then scrolls the app`, (await at()).top === 0 && await waitFor(async () => (await scrolled()) > 0, 3000), JSON.stringify([await at(), await scrolled()]));
+    await swipe(440, 200); await swipe(440, 200); await swipe(440, 200);
+    await check(page, `${P} ... and back down again`, (await at()).top >= (await at()).max - 1 && await waitFor(async () => (await scrolled()) === 0, 3000), JSON.stringify([await at(), await scrolled()]));
+    // The same with a mouse wheel.
+    await page.mouse.move(200, 300);
+    for (let i = 0; i < 8; i++) { await page.mouse.wheel(0, -120); await sleep(40); }
+    await check(page, `${P} a mouse wheel does the same`, (await at()).top === 0 && await waitFor(async () => (await scrolled()) > 0, 3000), JSON.stringify([await at(), await scrolled()]));
+    for (let i = 0; i < 16; i++) { await page.mouse.wheel(0, 120); await sleep(40); }
+  }
+  await page.evaluate(() => { document.getElementById('chat-pending').style.minHeight = ''; });
+
+  // From full screen to the normal one, by way of an open question.
+  await h.type('/classic'); await sleep(500); await sendIt(page);
+  await check(page, `${P} an open question can be answered`, await waitFor(async () => (await card()).ph === 'Type your answer', 5000), JSON.stringify(await card()));
+  const waits = () => page.evaluate(() => [...document.getElementById('chat-pending').children].map((e) => e.textContent));
+  await check(page, `${P} ... or skipped, with no keys that do nothing`, await waitFor(async () => (await page.$$eval('[data-pad]', (b) => b.filter((x) => x.offsetHeight).map((x) => x.textContent).join())) === 'Skip', 4000));
+  await check(page, `${P} the command that opened it has arrived`, await waitFor(async () => !(await waits()).length, 3000), JSON.stringify(await waits()));
+  await setText(page, 'too tall'); await sendIt(page);
+  await check(page, `${P} the answer is not listed as a message`, !(await waits()).length, JSON.stringify(await waits()));
+  await check(page, `${P} ... and the answer arrives`, await waitFor(async () => /● noted: too tall/.test(await h.screen()), 5000), await tail(h, 6));
+  await waitFor(async () => (await h.agentBox()) !== null && !/─{12}/.test(await seen()), 4000);
+  await check(page, `${P} on the normal screen too its box is shown once`, (await h.agentBox()) !== null && !/─{12}/.test(await seen()), (await seen()).slice(-300));
+  await h.type('still here'); await sleep(500); await sendIt(page);
+  await check(page, `${P} and messages arrive`, await waitFor(async () => /❯ still here\s+● ok/.test(await h.screen()), 4000), await tail(h, 6));
+  await clearComposer(page);
+  await h.key('ctrl-c');
+  await settledShell(page, h);
+  void x;
+};
+
+// A list or a sheet over the terminal, with the keyboard of its name field: not
+// a word about the terminal's size, and a computer that has it open gets its own.
+scenarios.covered = async (page, h, w) => {
+  if (ENGINE !== 'native') return;
+  const P = 'covered:';
+  const x = await freshWindow(page, h, w);
+  const { connect } = require('../lib/hearthd/client');
+  const desk = await connect({ ns: NS, autostart: false });
+  const size = async () => { const v = (await desk.ls()).find((o) => o.target === `${S}:${x.i}`); return `${v.cols}x${v.rows}`; };
+  const full = page.viewportSize();
+  try {
+    await desk.attach(`${S}:${x.i}`, { cols: 120, rows: 30 });
+    desk.write('#');
+    await check(page, `${P} the computer has the size`, await waitFor(async () => (await size()) === '120x30', 4000), await size());
+    await page.evaluate(() => createSession());
+    await page.waitForSelector('#new-session-modal.open');
+    await page.setViewportSize({ width: full.width, height: 380 });
+    await sleep(700);
+    await check(page, `${P} the keyboard of another field leaves it alone`, (await size()) === '120x30', await size());
+    await page.setViewportSize(full);
+    await page.goBack(); await sleep(700);
+    await check(page, `${P} ... also once the sheet is closed`, (await size()) === '120x30', await size());
+    await page.tap('#size-away');
+    const mine = await waitFor(async () => !/^120x/.test(await size()) && size(), 4000);
+    await check(page, `${P} the phone takes the size`, mine, await size());
+    await page.evaluate(() => createSession());
+    await check(page, `${P} covered for a moment, it gives the size back`, await waitFor(async () => (await size()) === '120x30', 5000), await size());
+    await page.goBack();
+    await check(page, `${P} ... and has it again when it is in view`, await waitFor(async () => (await size()) === mine, 5000), `${await size()} / ${mine}`);
+  } finally { await page.setViewportSize(full); desk.close(); }
+};
+
+scenarios.latency = async (page, h, w, ctx) => {
+  await h.openWindow('e2e-agent');
+  await page.click('#chat-input');
+  await page.keyboard.type('fast typing over a slow link', { delay: 5 });
+  const synced = await waitFor(async () => (await h.agentBox()) === 'fast typing over a slow link', 4000);
+  await check(page, 'latency: fast typing arrives intact', synced, await h.agentBox());
+  // Drop the connection mid-draft, keep typing, then let it reconnect.
+  ctx.proxy.dropAll();
+  await sleep(200);
+  await page.keyboard.type(' plus more', { delay: 5 });
+  const offline = await page.evaluate(() => document.getElementById('chat-view').dataset.conn || '');
+  await check(page, 'latency: connection loss is shown', /offline|reconnect/i.test(offline), offline);
+  const back = await waitFor(() => page.evaluate(() => nativeTerm.ws && nativeTerm.ws.readyState === 1), 8000);
+  await check(page, 'latency: reconnects by itself', back);
+  const resync = await waitFor(async () => (await h.agentBox()) === 'fast typing over a slow link plus more', 5000);
+  await check(page, 'latency: draft re-synced after reconnect', resync, await h.agentBox());
+  await page.keyboard.press('Enter');
+  const got = await waitFor(async () => /❯ fast typing over a slow link plus more/.test((await h.screen()).replace(/\n {2}/g, ' ')), 5000);
+  await check(page, 'latency: send after reconnect delivered', got);
+  await waitFor(async () => /Done\./.test(await h.screen()), 6000);
+};
+
+scenarios.files = async (page, h, w) => {
+  await h.openWindow('e2e-agent');
+  await h.type('show files');
+  await page.keyboard.press('Enter');
+  // Tap only once this reply is complete (the working line is gone).
+  await waitFor(async () => { const sc = await h.screen(); return /show files/.test(sc) && !/Working…/.test(sc) && /Done\./.test(sc.split('show files').pop()); }, 15000, 200);
+  const link = await waitFor(() => page.$('.file-link[data-ok="1"][data-path*="board.kicad_pcb"]'), 8000, 200);
+  await check(page, 'files: path in output is a link', !!link);
+  if (link) {
+    // By selector: the view may draw the line anew between finding it and clicking.
+    await page.locator('.file-link[data-ok="1"][data-path*="board.kicad_pcb"]').first().click();
+    const ecad = await waitFor(() => page.evaluate(() => {
+      const v = document.getElementById('fb-viewer'), b = document.getElementById('fb-viewer-body');
+      return v && !v.hidden && b && !b.querySelector('.error-state, .loading-state') && b.children.length ? 'ok' : '';
+    }), 12000, 200);
+    await check(page, 'files: .kicad_pcb opens the KiCad viewer and renders', ecad, await page.evaluate(() => document.getElementById('fb-viewer-body').innerText.slice(0, 120)));
+    await page.click('#fb-viewer-close');
+    await sleep(500);
+  }
+  const stl = await page.$('.file-link[data-ok="1"][data-path*="part.stl"]');
+  await check(page, 'files: .stl path is a link', !!stl);
+  if (stl) {
+    await page.locator('.file-link[data-ok="1"][data-path*="part.stl"]').first().click();
+    const model = await waitFor(() => page.evaluate(() => {
+      const v = document.getElementById('fb-viewer'), b = document.getElementById('fb-viewer-body');
+      return v && !v.hidden && b && b.querySelector('canvas') && !b.querySelector('.error-state') ? 'ok' : '';
+    }), 12000, 200);
+    await check(page, 'files: .stl opens the 3D viewer and renders', model, await page.evaluate(() => (document.getElementById('fb-viewer-body') || {}).innerText || ''));
+    await page.click('#fb-viewer-close');
+    await sleep(500);
+  }
+  // The file browser itself still opens these viewers.
+  await page.evaluate(() => openFiles());
+  await page.waitForSelector('#files-view.active', { timeout: 5000 }).catch(() => {});
+  const row = await waitFor(() => page.$('.file-row:has-text("e2e")'), 5000);
+  await check(page, 'files: file browser lists the repo', !!row);
+  await page.evaluate(() => closeFiles());
+};
+
+// Real Claude, bubble mode: /model's picker must be a card, and the composer
+// must type into Claude's box again once the picker is gone.
+scenarios.realModel = async (page, h, w) => {
+  await h.openWindow('e2e-claude');
+  // Claude up (its box on screen) and the window mapped to its transcript.
+  const up = await waitFor(async () => (await h.agentBox()) !== null, 30000, 300);
+  await check(page, 'real: claude started', up !== null, (await h.screen()).slice(-400));
+  const mapped = await waitFor(() => page.evaluate(() => ccMode()), 15000, 300);
+  await check(page, 'real: bubble (transcript) mode', mapped);
+  await h.type('/model');
+  await sleep(400);
+  await page.keyboard.press('Enter');
+  const card = await waitFor(() => page.evaluate(() => {
+    const m = document.getElementById('cc-menu');
+    return m && !m.hidden && !document.getElementById('cc-card').hidden ? document.querySelectorAll('#cc-menu-opts button[data-n]').length : 0;
+  }), 10000, 200);
+  await check(page, 'real: /model picker shows as a card', card >= 2, (await h.screen()).split('\n').filter((l) => l.trim()).slice(-14).join(' / '));
+  if (card) {
+    // Pick the option that is already current: nothing about the user's
+    // default changes.
+    const sel = await page.$('#cc-menu-opts button.cc-opt-sel') || await page.$('#cc-menu-opts button[data-n]');
+    await sel.click();
+    const closed = await waitFor(() => page.evaluate(() => document.getElementById('cc-menu').hidden), 8000, 200);
+    await check(page, 'real: card closes after the pick', closed);
+  } else {
+    await h.key('esc');
+    await sleep(800);
+  }
+  // Typing afterwards goes to Claude's input box, not a leftover command.
+  await sleep(800);
+  await h.type('hello there');
+  const box = await waitFor(async () => (await h.agentBox()) === 'hello there' && 'ok', 6000, 200);
+  await check(page, 'real: typing after the picker reaches the input box', box, JSON.stringify(await h.agentBox()));
+  // Clear the draft without sending it (no model call).
+  await page.fill('#chat-input', '');
+  await page.dispatchEvent('#chat-input', 'input');
+  await sleep(800);
+  await check(page, 'real: draft cleared', (await h.agentBox()) === '', JSON.stringify(await h.agentBox()));
+};
+
+// The phone way: type part of it, tap the suggestion, tap Send.
+scenarios.realModelTap = async (page, h, w) => {
+  await h.openWindow('e2e-claude');
+  await waitFor(() => page.evaluate(() => ccMode()), 15000, 300);
+  await h.type('/mo');
+  const sug = await waitFor(async () => (await h.suggestLabels()).includes('/model') && 'ok', 6000, 200);
+  await check(page, 'real tap: /mo suggests /model', sug, JSON.stringify(await h.suggestLabels()));
+  await page.locator('#chat-suggest .chat-suggest-label', { hasText: /^\/model$/ }).first().tap();
+  await sleep(500);
+  const trace = [];
+  trace.push('after pick val=' + JSON.stringify(await h.val()) + ' box=' + JSON.stringify(await h.agentBox()));
+  await page.tap('.chat-send');
+  for (let i = 0; i < 8; i++) { await sleep(500); trace.push(`t+${(i + 1) * 500} val=${JSON.stringify(await h.val())} box=${JSON.stringify(await h.agentBox())} menu=${await page.evaluate(() => !document.getElementById('cc-menu').hidden)}`); }
+  const card = await page.evaluate(() => !document.getElementById('cc-menu').hidden && document.querySelectorAll('#cc-menu-opts button[data-n]').length);
+  await check(page, 'real tap: /model picker shows as a card', card >= 2, trace.join('\n   ') + '\n   screen: ' + (await h.screen()).split('\n').filter((l) => l.trim()).slice(-12).join(' / '));
+  if (card) {
+    await (await page.$('#cc-menu-opts button.cc-opt-sel') || await page.$('#cc-menu-opts button[data-n]')).click();
+  } else { await h.key('esc'); }
+  await sleep(1200);
+  await page.fill('#chat-input', ''); await page.dispatchEvent('#chat-input', 'input'); await sleep(600);
+};
+
+// ---- Gemini / Copilot -------------------------------------------------------
+async function agentState(page) {
+  return page.evaluate(() => {
+    const a = currentAgent();
+    const r = agentRead();
+    const m = document.getElementById('cc-menu');
+    return {
+      kind: composerKind(), id: a && a.id, box: r ? r.text : null, cc: ccMode(),
+      ph: document.getElementById('chat-input').placeholder,
+      menu: !m.hidden ? document.getElementById('cc-menu-q').textContent + ' :: ' + [...document.querySelectorAll('#cc-menu-opts button')].map((b) => b.textContent).join(' | ') : '',
+    };
+  });
+}
+const dbgRead = (page, tag) => process.env.E2E_DEBUG ? page.evaluate((tag) => {
+  const t = nativeTerm.term, b = t.buffer.active, a = currentAgent();
+  const r = a ? a.readInput(b, t.rows) : null;
+  const rows = [];
+  let top = 0; for (let y = t.rows - 1; y >= 0; y--) { const l = b.getLine(b.baseY + y); if (l && /\u2580{5}/.test(l.translateToString(true))) { top = y; break; } }
+  for (let y = Math.max(0, top - 2); y < Math.min(t.rows, top + 9); y++) {
+    const l = b.getLine(b.baseY + y); if (!l) continue;
+    let attrs = '';
+    for (let x = 0; x < t.cols; x++) { const c = l.getCell(x); if (!c) break; const ch = c.getChars() || ' '; if (ch === ' ') { attrs += '.'; continue; } attrs += c.isInverse() ? 'I' : c.isDim() ? 'd' : c.getFgColorMode() ? (c.isFgRGB() ? 'R' : 'P') : 'n'; }
+    rows.push(`${String(y).padStart(2)} ${l.translateToString(true).slice(0, 38).padEnd(38)} | ${attrs}`);
+  }
+  let fgs = '';
+  for (const dy of [1, 3, 4, 5, 6]) { const l = b.getLine(b.baseY + top + dy); fgs += `\n   row+${dy}:`; if (l) { let last = ''; for (let x = 0; x < t.cols; x++) { const c = l.getCell(x); if (!c) break; const ch = c.getChars() || ' '; const k = (c.isFgDefault() ? 'def' : c.getFgColor().toString(16)) + (c.isDim() ? 'D' : '') + (c.isInverse() ? 'I' : ''); if (ch !== ' ' || c.isInverse()) { if (k !== last) { fgs += ` [${k}]`; last = k; } fgs += ch; } } } }
+  return `[${tag}] fg:${fgs}\n[${tag}] agent=${a && a.id} cursor=${b.cursorX},${b.cursorY} read=${JSON.stringify(r && { text: r.text, menu: r.menu })}\n` + rows.join('\n');
+}, tag).then((x) => console.log(x)) : null;
+const tail = async (h, n = 12) => (await h.screen()).split('\n').filter((l) => l.trim()).slice(-n).join(' / ');
+const clearComposer = async (page) => { await page.fill('#chat-input', ''); await page.dispatchEvent('#chat-input', 'input'); };
+
+async function agentScenario(page, h, w, id, label, opts) {
+  const P = `${id}:`;
+  await h.openWindow(`e2e-${id}`);
+  // Start-up: an agent may first ask (folder trust). That must arrive as a
+  // card; answer with a for-this-session option so nothing is remembered.
+  let st;
+  const t0 = Date.now();
+  let sawCard = '';
+  while (Date.now() - t0 < 40000) {
+    st = await agentState(page);
+    if (st.box !== null && st.kind === 'agent') break;
+    if (st.menu) {
+      sawCard = st.menu;
+      if (process.env.E2E_DEBUG) console.log(`[${id} dialog]\n` + (await h.screen()).split('\n').filter((l) => l.trim()).slice(-24).join('\n'));
+      const btns = await page.$$('#cc-menu-opts button[data-n]');
+      let pick = null;
+      for (const b of btns) {
+        const t = await b.textContent();
+        // Gemini only offers lasting trust; its home is the test's own.
+        if ((/session|yes, proceed|^\s*1\.\s*yes\s*$/i.test(t) && !/always|remember|don.t ask|all/i.test(t))
+            || (id === 'gemini' && /^\s*1\.\s*Trust folder/i.test(t))) { pick = b; break; }
+      }
+      if (!pick) break;
+      // By its text: the card is rebuilt whenever the agent redraws.
+      const txt = (await pick.textContent().catch(() => '')).trim();
+      await page.locator('#cc-menu-opts button', { hasText: txt }).first().click({ timeout: 3000 }).catch(() => {});
+      await sleep(2500);
+      continue;
+    }
+    await sleep(500);
+  }
+  if (sawCard) console.log(`  ${id} start-up card: ${sawCard}`);
+  await check(page, `${P} started, input box read`, st.box !== null, JSON.stringify(st) + ' | ' + await tail(h));
+  await check(page, `${P} detected as ${id}`, st.kind === 'agent' && st.id === id, JSON.stringify({ kind: st.kind, id: st.id }));
+  await check(page, `${P} placeholder names it`, new RegExp(label).test(st.ph), st.ph);
+  await check(page, `${P} empty box reads empty`, st.box === '', JSON.stringify(st.box));
+
+  // Linked typing.
+  await dbgRead(page, 'empty');
+  if (process.env.E2E_DEBUG) await page.evaluate(() => { window.__sent = []; const o = ntSend; window.ntSend = ntSend = function (d) { window.__sent.push(JSON.stringify(d)); return o.apply(this, arguments); }; });
+  await h.type('hello wor');
+  await sleep(700);
+  if (process.env.E2E_DEBUG) console.log('[sent]', await page.evaluate(() => JSON.stringify({ sent: window.__sent, link: chat.link, linkOff: chat.linkOff, kind: composerKind(), mode: chat.mode, ws: nativeTerm.ws && nativeTerm.ws.readyState, q: nativeTerm.queue.length })));
+  await dbgRead(page, 'typed');
+  const linked = await waitFor(async () => (await agentState(page)).box === 'hello wor' && 'ok', 5000, 200);
+  await check(page, `${P} typing mirrors into its box`, linked, JSON.stringify((await agentState(page)).box) + ' | ' + await tail(h, 6));
+  await clearComposer(page);
+  const cleared = await waitFor(async () => (await agentState(page)).box === '' && 'ok', 5000, 200);
+  await check(page, `${P} clearing the composer clears its box`, cleared, JSON.stringify((await agentState(page)).box));
+
+  // Slash commands: list, tap, send.
+  await h.type('/he');
+  const sug = await waitFor(async () => { const l = await h.suggestLabels(); return l.some((x) => /^\/?help$/.test(x)) && l; }, 6000, 200);
+  await check(page, `${P} /he suggests /help`, sug, JSON.stringify(await h.suggestLabels()));
+  if (sug) {
+    await page.locator('#chat-suggest .chat-suggest-label', { hasText: /^\/?help$/ }).first().tap();
+    await sleep(600);
+    await dbgRead(page, 'after /help tap');
+    const v = await h.val();
+    await check(page, `${P} tap fills /help`, /^\/help\s*$/.test(v), JSON.stringify(v));
+    const box = await waitFor(async () => /^\/help\s*$/.test((await agentState(page)).box || '') && 'ok', 4000, 200);
+    await check(page, `${P} /help is in its box`, box, JSON.stringify((await agentState(page)).box) + ' | ' + await tail(h, 8));
+    await page.tap('.chat-send');
+    const ran = await waitFor(async () => opts.helpRe.test(await h.all()) && 'ok', 8000, 300);
+    await check(page, `${P} /help ran`, ran, await tail(h));
+    await check(page, `${P} composer empty after send`, (await h.val()) === '', await h.val());
+    await sleep(1200);
+    await check(page, `${P} no stuck/unconfirmed send`,
+      await page.evaluate(() => !document.querySelector('.chat-pending[data-state="stuck"], .chat-pending[data-state="slow"]')),
+      await page.evaluate(() => [...document.querySelectorAll('.chat-pending')].map((e) => e.dataset.state + ':' + e.textContent).join(' | ')));
+    await h.key('esc'); await sleep(800);
+  }
+
+  // The server's command list is this agent's.
+  const cmds = await page.evaluate(async () => {
+    const r = await fetch(`/api/chat/${currentSession}/${currentIndex}/commands?agent=${currentAgent().id}`);
+    const j = await r.json();
+    return { agent: j.agent, n: (j.commands || []).length };
+  });
+  await check(page, `${P} server command list is ${id}'s`, cmds.agent === id && cmds.n > 10, JSON.stringify(cmds));
+
+  // @ file mention menu.
+  if (opts.at) {
+    await h.type(opts.atQuery || '@e2e/fix');
+    const at = await waitFor(async () => { const l = await h.suggestLabels(); return l.length && l; }, 6000, 300);
+    await dbgRead(page, 'after @e2e/fix');
+    await check(page, `${P} @ file menu reaches the phone`, at && at.some((x) => (opts.atRe || /fixtures/).test(x)), JSON.stringify(await h.suggestLabels()) + ' | ' + await tail(h, 8));
+    await clearComposer(page);
+    await sleep(800);
+    await h.key('esc'); await sleep(600);
+  }
+
+  if (opts.prompt) await opts.prompt(page, h, w, P);
+
+  // Leave: the composer returns to the shell, bubbles go.
+  await clearComposer(page); await sleep(500);
+  await h.type(opts.quit);
+  await sleep(500);
+  await page.tap('.chat-send');
+  const shell = await waitFor(async () => (await agentState(page)).kind === 'shell' && 'ok', 15000, 400);
+  const s2 = await agentState(page);
+  await check(page, `${P} after ${opts.quit} the composer is the shell's`, shell, JSON.stringify(s2) + ' | ' + await tail(h, 6));
+  await check(page, `${P} bubbles gone after exit`, !s2.cc, JSON.stringify(s2.cc));
+}
+
+scenarios.agent_gemini = (page, h, w) => agentScenario(page, h, w, 'gemini', 'Gemini', {
+  helpRe: /Basics|Commands:|\/about|Keyboard Shortcuts/i, at: true, quit: '/quit',
+  // A real prompt (dummy key: Google answers "invalid key"): it gets there,
+  // the error shows in the chat, and bubbles take over from its transcript.
+  async prompt(page, h, w, P) {
+    const both = async () => (await h.screen()) + '\n' + await page.evaluate(() => document.getElementById('cc-transcript').textContent);
+    await h.type('say hi');
+    await page.tap('.chat-send');
+    const echoed = await waitFor(async () => /say hi/.test(await both()), 8000, 300);
+    await check(page, `${P} prompt reached it`, echoed, await tail(h));
+    const done = await waitFor(async () => /API key|api_key|INVALID|error/i.test(await both()) && 'ok', 30000, 500);
+    await check(page, `${P} its error shows in the chat`, done, await tail(h));
+    const cc = await waitFor(() => page.evaluate(() => ccMode()), 10000, 500);
+    await check(page, `${P} bubble mode from its transcript`, cc, await page.evaluate(() => document.getElementById('cc-transcript').textContent.slice(0, 200)));
+    if (cc) {
+      const bub = await waitFor(() => page.evaluate(() => { const t = document.getElementById('cc-transcript').textContent; return /say hi/.test(t) && t; }), 6000, 200);
+      await check(page, `${P} the prompt is a bubble`, bub, await page.evaluate(() => document.getElementById('cc-transcript').textContent.slice(0, 300)));
+      if (process.env.E2E_DEBUG) console.log(await page.evaluate(async () => JSON.stringify((await (await fetch(`/api/chat/${currentSession}/${currentIndex}?offset=0`)).json()).events.slice(0, 6)).slice(0, 1500)));
+    }
+    await sleep(800);
+  },
+});
+scenarios.agent_copilot = (page, h, w) => agentScenario(page, h, w, 'copilot', 'Copilot', {
+  helpRe: /Global shortcuts|Commands|\/clear|Usage/i, at: true, quit: '/exit', atQuery: '@e2e',
+});
+
+// ---- a custom agent, from config only (#144) ---------------------------------
+// e2e/fake-repl-agent.js is described in OUT/agents.json (a bare "> " line,
+// three commands): no adapter in the source.
+scenarios.custom_agent = async (page, h) => {
+  const P = 'custom:';
+  await h.openWindow('e2e-fakerepl');
+  const st0 = await waitFor(async () => { const s = await agentState(page); return s.box === '' && s.kind === 'agent' && s; }, 15000, 300);
+  const st = st0 || await agentState(page);
+  await check(page, `${P} detected from its launch, empty line read`, st.kind === 'agent' && st.id === 'fakerepl' && st.box === '', JSON.stringify(st) + ' | ' + await tail(h, 4));
+  // The placeholder follows on the next render.
+  const ph = await waitFor(async () => { const v = (await agentState(page)).ph; return /FakeREPL/.test(v) && v; }, 3000, 100);
+  await check(page, `${P} placeholder names it`, ph, (await agentState(page)).ph);
+  await check(page, `${P} offered as a New window tool`, await page.evaluate(() => (serverTools || []).some((t) => t.id === 'fakerepl' && t.label === 'FakeREPL')));
+  await h.type('hello wor');
+  const linked = await waitFor(async () => (await agentState(page)).box === 'hello wor' && 'ok', 5000, 200);
+  await check(page, `${P} typing mirrors into its line`, linked, JSON.stringify((await agentState(page)).box) + ' | ' + await tail(h, 3));
+  await clearComposer(page);
+  const cleared = await waitFor(async () => (await agentState(page)).box === '' && 'ok', 5000, 200);
+  await check(page, `${P} clearing the composer clears it`, cleared, JSON.stringify((await agentState(page)).box));
+
+  // Its configured commands are the suggestions.
+  await h.type('/he');
+  const sug = await waitFor(async () => { const l = await h.suggestLabels(); return l.includes('/help') && l; }, 6000, 200);
+  await check(page, `${P} /he suggests /help (from the config)`, sug, JSON.stringify(await h.suggestLabels()));
+  if (sug) {
+    await page.locator('#chat-suggest .chat-suggest-label', { hasText: /^\/help$/ }).first().tap();
+    await sleep(500);
+    await check(page, `${P} tap fills /help`, /^\/help\s*$/.test(await h.val()), JSON.stringify(await h.val()));
+    await page.tap('.chat-send');
+    const ran = await waitFor(async () => /FakeREPL commands/.test(await h.screen()) && 'ok', 6000, 200);
+    await check(page, `${P} /help ran`, ran, await tail(h));
+  }
+
+  // A numbered choice becomes a card; tapping answers it.
+  await clearComposer(page);
+  await h.type('/pick'); await sleep(300); await page.tap('.chat-send');
+  const card = await waitFor(async () => { const s = await agentState(page); return /Beta/.test(s.menu) && s.menu; }, 6000, 200);
+  await check(page, `${P} numbered choice is a card`, card && /^Which one\?/.test(card), card || await tail(h));
+  if (card) {
+    await page.locator('#cc-menu-opts button', { hasText: 'Beta' }).tap();
+    const picked = await waitFor(async () => /picked Beta/.test(await h.screen()) && 'ok', 6000, 200);
+    await check(page, `${P} tapping the option answers it`, picked, await tail(h));
+  }
+
+  // Its working line is read while it thinks.
+  await clearComposer(page);
+  await h.type('think about it'); await sleep(300); await page.tap('.chat-send');
+  const busy = await waitFor(() => page.evaluate(() => {
+    const t = nativeTerm.term, b = t.buffer.active, lines = [];
+    for (let y = 0; y < t.rows; y++) lines.push(b.getLine(b.baseY + y).translateToString(true));
+    return currentAgent().findWorking(lines);
+  }), 4000, 100);
+  await check(page, `${P} working line read`, /Thinking/.test(busy || ''), JSON.stringify(busy));
+  await waitFor(async () => /You said: think about it/.test(await h.screen()) && 'ok', 6000, 200);
+
+  await clearComposer(page);
+  await h.type('/quit'); await sleep(300); await page.tap('.chat-send');
+  const shell = await waitFor(async () => (await agentState(page)).kind === 'shell' && 'ok', 15000, 400);
+  await check(page, `${P} after /quit the composer is the shell's`, shell, JSON.stringify(await agentState(page)) + ' | ' + await tail(h, 4));
+};
+
+// ---- links: checked paths, line ranges, actions, HTML preview (#144) --------
+scenarios.links = async (page, h, w) => {
+  const P = 'links:';
+  await h.openWindow('e2e-links');
+  await h.type('cat e2e/fixtures/links.txt');
+  await page.keyboard.press('Enter');
+  const sel = (p) => `#chat-scroll .file-link[data-path=${JSON.stringify(p)}]`; // a backslash is an escape in a selector
+  const okOf = (p) => page.evaluate((s) => { const a = [...document.querySelectorAll(s)].pop(); return a ? (a.dataset.ok || 'pending') : 'none'; }, sel(p));
+  const real = await waitFor(async () => (await okOf('lib/netguard.js:327-331')) === '1' && 'ok', 8000, 150);
+  await check(page, `${P} a real path is checked and linked`, real, await okOf('lib/netguard.js:327-331'));
+  await check(page, `${P} a missing path stays plain`, (await okOf('docs/does-not-exist.md')) === '0', await okOf('docs/does-not-exist.md'));
+  await check(page, `${P} the HTML file is linked as a page`,
+    await page.evaluate((s) => { const a = [...document.querySelectorAll(s)].pop(); return a && a.dataset.kind === 'html'; }, sel('e2e/fixtures/preview/index.html')));
+  const webs = await page.$$eval('#chat-scroll .web-link', (e) => e.map((a) => a.href));
+  await check(page, `${P} web links`, webs.includes('https://example.com/docs') && webs.includes('http://localhost:5173/'), JSON.stringify(webs));
+
+  // Tap a path with a line range: the code view, those lines marked.
+  await page.locator(sel('lib/netguard.js:327-331')).last().tap();
+  const hl = await waitFor(() => page.evaluate(() => { const m = document.querySelector('#fb-codeview:not([hidden]) mark.fb-hl'); return m && m.textContent; }), 6000, 150);
+  await check(page, `${P} the code view is on screen`, await page.evaluate(() => document.getElementById('fb-codeview').getBoundingClientRect().height > 200),
+    await page.evaluate(() => JSON.stringify(document.getElementById('fb-codeview').getBoundingClientRect())));
+  await check(page, `${P} tap opens the code at the range, marked`, hl && /function requestAllowed/.test(hl) && hl.split('\n').filter(Boolean).length === 5, JSON.stringify(hl));
+  await page.evaluate(() => closeCodeView());
+
+  // The missing one does nothing.
+  await page.locator(sel('docs/does-not-exist.md')).last().tap({ force: true }); // aria-disabled: force the tap
+  await sleep(500);
+  await check(page, `${P} tapping a missing path opens nothing`, await page.evaluate(() => document.getElementById('fb-codeview').hidden && !document.querySelector('.toast')),
+    await page.evaluate(() => [...document.querySelectorAll('.toast')].map((t) => t.textContent).join(' | ')));
+
+  // localhost: a toast, no navigation.
+  await page.locator('#chat-scroll .web-link[href="http://localhost:5173/"]').last().tap();
+  const toast = await waitFor(() => page.evaluate(() => { const t = [...document.querySelectorAll('.toast')].pop(); return t && t.textContent; }), 3000, 100);
+  await check(page, `${P} a localhost link says it's on the machine`, toast && /runs on the machine/.test(toast), toast);
+
+  // Long-press: the actions sheet; Mention in message.
+  const longPress = (s) => page.evaluate(async (s) => {
+    const a = [...document.querySelectorAll(s)].pop();
+    const r = a.getBoundingClientRect();
+    const o = { bubbles: true, clientX: r.left + 4, clientY: r.top + 4, pointerId: 7, pointerType: 'touch', isPrimary: true };
+    a.dispatchEvent(new PointerEvent('pointerdown', o));
+    await new Promise((res) => setTimeout(res, 650));
+    a.dispatchEvent(new PointerEvent('pointerup', o));
+    a.dispatchEvent(new MouseEvent('click', { bubbles: true, cancelable: true, clientX: o.clientX, clientY: o.clientY, detail: 1 }));
+  }, s);
+  await longPress(sel('lib/netguard.js:327-331'));
+  const acts = await waitFor(() => page.evaluate(() => {
+    const m = document.getElementById('path-actions-modal');
+    return m.classList.contains('open') && [...document.querySelectorAll('#path-actions-links button')].map((b) => b.textContent);
+  }), 4000, 100);
+  await check(page, `${P} long-press offers the link's actions`, acts && acts[0] === 'Open at lines 327–331' && acts.includes('View changes') && acts.includes('Show in folder') && acts.includes('Mention in message'), JSON.stringify(acts));
+  if (process.env.E2E_DEBUG) await page.screenshot({ path: path.join(OUT, 'links-sheet.png') });
+  await check(page, `${P} ...and the code view did not open too`, await page.evaluate(() => document.getElementById('fb-codeview').hidden));
+  if (acts) {
+    await page.locator('#path-actions-links button', { hasText: 'Mention in message' }).click();
+    await sleep(300);
+    await check(page, `${P} mention puts the path in the message`, /lib\/netguard\.js\s*$/.test(await h.val()), JSON.stringify(await h.val()));
+    await page.fill('#chat-input', ''); await page.dispatchEvent('#chat-input', 'input');
+  }
+
+  // HTML preview: renders with its CSS, module script and data; shut out of
+  // the app.
+  await sleep(400);
+  await page.locator(sel('e2e/fixtures/preview/index.html')).last().tap();
+  await check(page, `${P} the preview is on screen`, await waitFor(() => page.evaluate(() => document.getElementById('fb-htmlview').getBoundingClientRect().height > 200), 6000, 150));
+  await page.waitForSelector('#fb-htmlview:not([hidden])', { timeout: 6000 });
+  const frameOf = async () => page.frames().find((f) => /\/preview\/[A-Za-z0-9_-]{32}\/e2e\/fixtures\/preview\/index\.html$/.test(f.url()));
+  const fr = await waitFor(frameOf, 6000, 150);
+  await check(page, `${P} preview frame loads the page`, !!fr, JSON.stringify(page.frames().map((f) => f.url())));
+  if (fr) {
+    const got = await waitFor(async () => {
+      const v = await fr.evaluate(() => ({
+        t: document.getElementById('t').textContent, data: document.getElementById('data').textContent,
+        api: document.getElementById('api').textContent, store: document.getElementById('store').textContent,
+        color: getComputedStyle(document.querySelector('h1')).color, origin: self.origin,
+      })).catch(() => null);
+      return v && v.data !== '-' && v.api !== '-' && v;
+    }, 6000, 200);
+    await check(page, `${P} its module script ran`, got && got.t === 'module ran', JSON.stringify(got));
+    await check(page, `${P} its CSS applied`, got && got.color === 'rgb(200, 30, 30)', got && got.color);
+    await check(page, `${P} it can fetch its own files`, got && got.data === 'data loaded', got && got.data);
+    await check(page, `${P} it can't reach the app's API`, got && got.api !== 'api status 200', got && got.api);
+    await check(page, `${P} it runs in an opaque origin, no storage`, got && got.origin === 'null' && got.store === 'storage blocked', JSON.stringify(got && [got.origin, got.store]));
+  }
+  // The token alone, without the app: a stranger's sandboxed page still needs it.
+  const bad = await page.evaluate(() => fetch('/preview/' + 'x'.repeat(32) + '/e2e/fixtures/preview/index.html').then((r) => r.status));
+  await check(page, `${P} an unknown preview token is refused`, bad === 404, bad);
+  const traversal = await page.evaluate(() => {
+    const u = htmlView.url.replace(/e2e\/fixtures\/preview\/index\.html$/, '..%2F..%2F..%2Fetc%2Fpasswd');
+    return fetch(u).then((r) => r.status);
+  });
+  await check(page, `${P} the preview can't leave its folder`, traversal === 404, traversal);
+  if (process.env.E2E_DEBUG) await page.screenshot({ path: path.join(OUT, 'links-preview.png') });
+  await page.click('#fb-htmlview-desk');
+  await check(page, `${P} desktop width lays out at 1280 and scales`, await page.evaluate(() => document.getElementById('fb-htmlview-frame').style.width === '1280px'));
+  await page.evaluate(() => closeHtmlView());
+};
+
+// ---- files an agent mentions: folders, names from elsewhere, outside files,
+// the raw terminal, cards -----------------------------------------------------
+// A project of its own. What the agent said comes from this file (page.route on
+// /api/chat); that the server says the same of real transcripts is tested in
+// lib/file-refs.integration.test.js.
+function linksProject() {
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(OUT, 'files-')));
+  const proj = path.join(root, 'proj');
+  const put = (rel, data) => { const f = path.join(root, rel); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, data); return f; };
+  const fixture = (n) => fs.readFileSync(path.join(__dirname, 'fixtures', n));
+  const stl = fixture('part.stl');
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAIAAAACCAIAAAD91JpzAAAAFklEQVR4nGP4z8DAwMDAxMDAwMDAAAANHQEDasKb6QAAAABJRU5ErkJggg==', 'base64');
+  for (const n of ['hw/cad/exports/bracket.stl', 'hw/cad/plate.stl', 'hw/cad/bracket v2.stl', 'x/part.stl', 'y/part.stl']) put(`proj/${n}`, stl);
+  put('proj/hw/pcb/board.kicad_pcb', fixture('board.kicad_pcb'));
+  for (const n of ['a', 'b', 'c']) put(`proj/hw/cad/exports/${n}.png`, png);
+  put('proj/hw/fw/main.c', 'int main(void) { return 0; }\n');
+  put('proj/notes.md', '# Notes\n');
+  const outside = put('scratch/b.stl', stl);
+  put('scratch/other.txt', 'not asked for\n');
+  put('proj/say.txt', [
+    'Files are in hw/cad/exports/ now', 'wrote hw/cad/bracket v2.stl today', 'one of part.stl here', `see ${outside}`, 'gone: hw/cad/none.stl', '',
+  ].join('\n'));
+  // What programs print as a link of their own: \e]8;;address\a text \e]8;;\a
+  put('proj/osc.txt', `\x1b]8;;file://${proj}/hw/cad/plate.stl\x07the plate\x1b]8;;\x07 and \x1b]8;;https://example.com/spec\x07the spec\x1b]8;;\x07\n`);
+  put('proj/mouse-on.txt', '\x1b[?1000h\x1b[?1006h');
+  put('proj/mouse-off.txt', '\x1b[?1006l\x1b[?1000l');
+  return { root, proj, outside };
+}
+async function filesWindow(name, cwd) {
+  const r = await api(`/api/session/${S}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tool: 'shell', name, cwd }) });
+  await sleep(1200);
+  return r.index;
+}
+const modelOpen = (page) => page.evaluate(() => {
+  const el = [...document.querySelectorAll('.fb-overlay-name')].find((e) => e.offsetParent);
+  return el ? { name: el.textContent, dir: el.dataset.dir ? el.title.replace(/[\\/][^\\/]*$/, '') : '', short: el.dataset.dir } : null;
+});
+const sheetText = (page) => page.evaluate(() => {
+  const m = document.getElementById('path-actions-modal');
+  return m.classList.contains('open') ? { title: document.getElementById('path-actions-title').textContent, text: document.getElementById('path-actions-path').textContent, buttons: [...m.querySelectorAll('#path-actions-links button')].map((b) => b.textContent) } : null;
+});
+
+scenarios.links_files = async (page, h) => {
+  const P = 'files:';
+  const { proj, outside } = linksProject();
+  const i = await filesWindow('e2e-files', proj);
+  await h.openWindow('e2e-files');
+  await paste(i, WIN ? 'clear; cat say.txt,osc.txt' : 'clear; cat say.txt osc.txt');
+  const link = (p) => page.locator(`#chat-live .file-link[data-path=${JSON.stringify(p)}], #chat-history .file-link[data-path=${JSON.stringify(p)}]`).last();
+  const okOf = (p) => page.evaluate((q) => { const a = [...document.querySelectorAll('#chat-scroll .file-link')].filter((e) => e.dataset.path === q).pop(); return a ? a.dataset.ok || 'pending' : 'none'; }, p);
+  const linked = (p) => waitFor(async () => (await okOf(p)) === '1', 9000, 150);
+  const back = async () => { await page.goBack(); await sleep(500); };
+
+  await check(page, `${P} a folder is a link`, await linked('hw/cad/exports/'), await okOf('hw/cad/exports/'));
+  await check(page, `${P} a name with a space is one link`, await linked('hw/cad/bracket v2.stl') && await page.evaluate(() => ![...document.querySelectorAll('#chat-scroll .file-link[data-ok="1"]')].some((a) => a.textContent === 'v2.stl')), await okOf('hw/cad/bracket v2.stl'));
+  await check(page, `${P} a file outside the project is a link`, await linked(outside), await okOf(outside));
+  await check(page, `${P} a missing file is not`, await waitFor(async () => (await okOf('hw/cad/none.stl')) === '0', 5000, 150), await okOf('hw/cad/none.stl'));
+
+  await link('hw/cad/exports/').tap();
+  const listed = await waitFor(() => page.evaluate(() => document.getElementById('files-view').classList.contains('active') && /bracket\.stl/.test(document.getElementById('files-view').textContent)), 8000, 150);
+  await check(page, `${P} a folder opens in the file browser`, listed);
+  await page.evaluate(() => closeFiles()); await sleep(400);
+
+  // Two places have a part.stl: the person says which.
+  await link('part.stl').tap();
+  const which = await waitFor(() => sheetText(page), 6000, 100);
+  await check(page, `${P} several files of that name: a chooser with full paths`, which && which.buttons.includes(path.join(proj, 'x', 'part.stl')) && which.buttons.includes(path.join(proj, 'y', 'part.stl')), JSON.stringify(which));
+  if (which) await page.locator('#path-actions-links button', { hasText: path.join(proj, 'y', 'part.stl') }).click();
+  const part = await waitFor(async () => { const m = await modelOpen(page); return m && m.dir && m; }, 10000, 150);
+  await check(page, `${P} the viewer says which one it is`, part && part.name === 'part.stl' && part.dir === path.join(proj, 'y') && part.short.replace(/\\/g, '/') === '…/proj/y', JSON.stringify(part));
+  await back();
+
+  // Outside the project: asked first, then that file and no other.
+  await link(outside).tap();
+  let ask = await waitFor(() => sheetText(page), 6000, 100);
+  await check(page, `${P} an outside file is asked about`, ask && ask.text === `This file is outside the project: ${outside}. Open it?` && ask.buttons.join() === 'Open,Cancel' && await page.evaluate(() => !document.getElementById('path-actions-default').offsetParent), JSON.stringify(ask));
+  await page.screenshot({ path: path.join(OUT, 'files-outside.png') });
+  await page.locator('#path-actions-links button', { hasText: 'Cancel' }).click();
+  await sleep(500);
+  await check(page, `${P} Cancel opens nothing`, !(await sheetText(page)) && !(await modelOpen(page)));
+  await link(outside).tap();
+  ask = await waitFor(() => sheetText(page), 6000, 100);
+  const got = page.waitForResponse((r) => /\/raw\?/.test(r.url()) && /grant/.test(r.url()), { timeout: 10000 }).catch(() => null);
+  await page.locator('#path-actions-links button', { hasText: 'Open' }).click();
+  const raw = await got;
+  await check(page, `${P} Open shows it`, raw && raw.status() === 200 && !!(await waitFor(() => modelOpen(page), 8000, 150)), raw && raw.status());
+  if (raw) {
+    const other = await page.evaluate((u) => fetch(u.replace(/path=[^&]*/, 'path=other.txt')).then((r) => r.status), raw.url());
+    await check(page, `${P} ...and not the file next to it`, other === 403 || other === 404, other);
+  }
+  await back();
+
+  // Links that a program marks itself.
+  const osc = await page.evaluate(() => {
+    const a = [...document.querySelectorAll('#chat-scroll a')];
+    const f = a.filter((x) => x.textContent === 'the plate').pop(), w = a.filter((x) => x.textContent === 'the spec').pop();
+    return [f && f.dataset.path, w && w.href];
+  });
+  await check(page, `${P} links printed as such (OSC 8)`, osc[0] === `file://${proj}/hw/cad/plate.stl` && osc[1] === 'https://example.com/spec', JSON.stringify(osc));
+
+  // ---- the raw terminal, by touch
+  await page.evaluate(() => toggleChatView());
+  await sleep(700);
+  const lines = await waitFor(() => page.evaluate(() => {
+    const t = nativeTerm.links; if (!t) return null;
+    const want = t.boxes.map((b) => b.link.path || b.link.url);
+    return want.length >= 6 && document.querySelectorAll('#term-links i').length === t.boxes.length && want;
+  }), 9000, 200);
+  await check(page, `${P} terminal: links are underlined on a touch screen`, lines && lines.includes('hw/cad/exports/') && lines.includes('hw/cad/bracket v2.stl') && lines.includes(outside) && !lines.includes('hw/cad/none.stl'),
+    JSON.stringify(await page.evaluate(() => { // the links, and the rows as the terminal holds them (+ goes on from the one above)
+      const t = nativeTerm.links, b = nativeTerm.term.buffer.active;
+      return { links: t && t.boxes.map((x) => x.link), rows: Array.from({ length: nativeTerm.term.rows }, (_, y) => b.getLine(b.viewportY + y)).map((l) => l && (l.isWrapped ? '+' : ' ') + l.translateToString(true)).filter((x) => x && x.trim()) };
+    })));
+  await page.screenshot({ path: path.join(OUT, 'files-terminal.png') });
+  const boxOf = (p) => page.evaluate((q) => { const b = nativeTerm.links.boxes.find((x) => (x.link.path || x.link.url) === q); return b && { x: b.left + b.width / 2, y: b.top + b.height / 2 }; }, p);
+  const at = await boxOf('hw/cad/bracket v2.stl');
+  if (at) await page.touchscreen.tap(at.x, at.y);
+  const m = await waitFor(async () => { const o = await modelOpen(page); return o && o.dir && o; }, 9000, 150);
+  await check(page, `${P} terminal: a tap opens it`, m && m.name === 'bracket v2.stl', JSON.stringify(m));
+  await page.screenshot({ path: path.join(OUT, 'files-viewer.png') });
+  await back();
+  await page.evaluate(() => nativeTerm.term.blur());
+  const empty = await page.evaluate(() => { const r = document.querySelector('#terminal-native .xterm-screen').getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.bottom - 60 }; });
+  await page.touchscreen.tap(empty.x, empty.y);
+  await sleep(300);
+  await check(page, `${P} terminal: a tap elsewhere types as before`, !(await modelOpen(page)) && await page.evaluate(() => document.activeElement && document.activeElement.classList.contains('xterm-helper-textarea')));
+  // Holding still on a link selects text, as anywhere.
+  if (at) {
+    const o = await boxOf('hw/cad/bracket v2.stl') || at;
+    await page.evaluate(async ({ x, y }) => {
+      const el = document.getElementById('touch-overlay');
+      const t = new Touch({ identifier: 1, target: el, clientX: x, clientY: y });
+      el.dispatchEvent(new TouchEvent('touchstart', { bubbles: true, cancelable: true, touches: [t], changedTouches: [t] }));
+      await new Promise((r) => setTimeout(r, 650));
+      el.dispatchEvent(new TouchEvent('touchend', { bubbles: true, cancelable: true, touches: [], changedTouches: [t] }));
+    }, o);
+    const grab = await waitFor(() => page.evaluate(() => backStack.some((e) => e.name === 'grab')), 4000, 100);
+    await sleep(600);
+    await check(page, `${P} terminal: holding on a link still selects text`, grab && await page.evaluate(() => backStack[backStack.length - 1].name === 'grab'), await page.evaluate(() => JSON.stringify(backStack.map((e) => e.name))));
+    await back();
+  }
+  await page.evaluate(() => { if (!chatActive()) toggleChatView(); });
+
+  // ---- by mouse, on a desktop
+  const ctx = await page.context().browser().newContext({ viewport: { width: 1200, height: 800 } });
+  const d = await ctx.newPage();
+  await d.addInitScript(() => { try { localStorage.setItem('hb.chatView', '0'); } catch (_) {} });
+  await d.goto(`${BASE}/?s=${S}&i=${i}`);
+  await waitFor(() => d.evaluate(() => !!(nativeTerm.term && nativeTerm.links && nativeTerm.ws && nativeTerm.ws.readyState === 1)), 15000, 200);
+  await sleep(1500);
+  const cell = (text) => d.evaluate((q) => {
+    const t = nativeTerm.term, b = t.buffer.active, r = document.querySelector('#terminal-native .xterm-screen').getBoundingClientRect();
+    for (let y = t.rows - 1; y >= 0; y--) {
+      const x = b.getLine(b.viewportY + y).translateToString(true).indexOf(q);
+      if (x >= 0) return { x: r.left + (x + 1.5) * r.width / t.cols, y: r.top + (y + 0.5) * r.height / t.rows };
+    }
+    return null;
+  }, text);
+  const hover = async (text) => { const c = await cell(text); if (!c) return null; await d.mouse.move(c.x, c.y - 40); await d.mouse.move(c.x, c.y, { steps: 3 }); await waitFor(() => d.evaluate(() => !!document.querySelector('#terminal-native .xterm-cursor-pointer')), 5000, 100); return c; };
+  const pointer = () => d.evaluate(() => !!document.querySelector('#terminal-native .xterm-cursor-pointer'));
+  await d.bringToFront();
+  // tmux and bash together lose the lines above a prompt that was wrapped when
+  // the terminal gets wider (README, "Several devices").
+  if (ENGINE === 'tmux') { await paste(i, 'clear; cat say.txt osc.txt'); await sleep(1200); }
+  const c1 = await hover('hw/cad/bracket v2.stl');
+  await check(d, `${P} desktop: a link under the mouse`, c1 && await pointer());
+  await d.screenshot({ path: path.join(OUT, 'files-desktop.png') });
+  if (c1) await d.mouse.click(c1.x, c1.y);
+  const dm = await waitFor(async () => { const o = await modelOpen(d); return o && o.dir && o; }, 9000, 150);
+  await check(d, `${P} desktop: a click opens it`, dm && dm.name === 'bracket v2.stl', JSON.stringify(dm));
+  await d.goBack(); await sleep(500);
+  await check(d, `${P} desktop: a missing file is no link`, await (async () => { const c = await cell('hw/cad/none.stl'); await d.mouse.move(c.x, c.y - 200); await d.mouse.move(c.x, c.y); await sleep(1500); return !(await pointer()); })());
+  // Selecting text that starts on a link does not open it.
+  const c2 = await cell('hw/cad/exports/');
+  await d.mouse.move(c2.x, c2.y); await d.mouse.down(); await d.mouse.move(c2.x + 90, c2.y, { steps: 5 }); await d.mouse.up(); await sleep(700);
+  await check(d, `${P} desktop: selecting on a link selects`, await d.evaluate(() => nativeTerm.term.hasSelection() && !document.getElementById('files-view').classList.contains('active')));
+  await d.evaluate(() => nativeTerm.term.clearSelection());
+  // OSC 8 in the terminal itself.
+  await paste(i, 'clear; cat osc.txt');
+  await sleep(1500); // the first screen had it too
+  const c3 = await hover('the plate');
+  if (c3) await d.mouse.click(c3.x, c3.y);
+  const dp = await waitFor(async () => { const o = await modelOpen(d); return o && o.dir && o; }, 9000, 150);
+  await check(d, `${P} desktop: a printed link (OSC 8) opens`, dp && dp.name === 'plate.stl', JSON.stringify(dp));
+  await d.goBack(); await sleep(500);
+  // A program that reads the mouse gets the click; with Ctrl it is ours.
+  await paste(i, 'clear; cat say.txt; cat mouse-on.txt; sleep 25; cat mouse-off.txt');
+  const mouseOn = await waitFor(() => d.evaluate(() => nativeTerm.term.modes.mouseTrackingMode !== 'none'), 6000, 150);
+  const c4 = await hover('hw/cad/bracket v2.stl');
+  if (c4) await d.mouse.click(c4.x, c4.y);
+  await sleep(1200);
+  await check(d, `${P} desktop: a click belongs to a program that reads the mouse`, mouseOn && c4 && !(await modelOpen(d)), `${mouseOn}`);
+  if (c4) { await d.keyboard.down('Control'); await hover('hw/cad/bracket v2.stl'); await d.mouse.click(c4.x, c4.y); await d.keyboard.up('Control'); }
+  await check(d, `${P} desktop: with Ctrl it opens`, !!(await waitFor(() => modelOpen(d), 8000, 150)));
+  await ctx.close();
+};
+
+// The conversation: labels, code, tool calls, cards, and coming back to it.
+scenarios.links_cards = async (page, h) => {
+  const P = 'cards:';
+  const { proj } = linksProject();
+  await filesWindow('e2e-cards', proj);
+  const cad = path.join(proj, 'hw/cad');
+  let n = 0;
+  const say = (text, more = {}) => ({ k: 'text', id: `t${n++}`, cwd: cad, text, ...more });
+  const talk = [];
+  for (let k = 0; k < 40; k++) talk.push({ k: 'user', id: `u${k}`, text: `Question ${k}` }, say(`Answer ${k}. ${'Some words about it. '.repeat(12)}`));
+  talk.push({ k: 'user', id: 'q', text: 'Export it' },
+    { k: 'tool', id: 'c1', cwd: proj, near: ['x'], name: 'Bash', summary: 'openscad -o hw/cad/plate.stl', detail: 'openscad -o hw/cad/plate.stl' },
+    { k: 'result', id: 'r1', for: 'c1', text: 'wrote hw/cad/plate.stl\nwrote hw/cad/none.stl' },
+    say('Look at [the bracket](exports/bracket.stl), also `bracket v2.stl` and `exports/`. The board is in ../pcb/board.kicad_pcb and exports/bracket.stl is new.\n\n- exports/a.png\n- exports/b.png\n- exports/c.png\n- ../fw/main.c\n- [a drawing](exports/none.dxf)\n\n```\nls exports/a.png\n```'),
+    { k: 'user', id: 'q2', text: 'And the part?' },
+    { k: 'tool', id: 'c2', cwd: proj, near: ['y'], name: 'Bash', summary: 'make', detail: 'cd y && make' },
+    say('It is part.stl.', { cwd: proj }));
+  for (let k = 0; k < 12; k++) talk.push({ k: 'user', id: `v${k}`, text: `More ${k}` }, say(`Reply ${k}. ${'Some words about it. '.repeat(12)}`));
+  let asked = 0;
+  await page.route(/\/api\/chat\//, (r) => {
+    const from = +new URL(r.request().url()).searchParams.get('offset');
+    asked++;
+    return r.fulfill({ json: { available: true, agent: 'claude', sid: 'e2e', offset: 100, cwd: proj, events: from === 100 ? [] : talk, more: false } });
+  });
+  await h.openWindow('e2e-cards');
+  await waitFor(() => page.evaluate(() => document.querySelectorAll('.cc-text').length > 40), 9000, 150);
+  // Shown as a conversation whatever is in front of the shell.
+  await page.evaluate(() => { const real = setCcMode; window.__cc = real; setCcMode = () => real(true); real(true); chatEl('chat-scroll').scrollTop = 1e9; });
+  await sleep(900);
+  await check(page, `${P} nothing is asked for far-off messages`, await page.evaluate(() => ![...linkStates.known.keys()].some((k) => k.startsWith(`${currentSession}/${currentIndex}\n`) && /exports|part\.stl/.test(k))), await page.evaluate(() => [...linkStates.known.keys()].join(' ; ').slice(0, 300)));
+  const msg = page.locator('.cc-text', { hasText: 'Look at' });
+  await msg.evaluate((e) => { e.scrollIntoView({ block: 'center' }); });
+  const ready = await waitFor(() => page.evaluate(() => document.querySelectorAll('.cc-files .cc-file').length >= 6), 9000, 150);
+  const seen = await page.evaluate(() => {
+    const t = [...document.querySelectorAll('.cc-text')].find((e) => /Look at/.test(e.textContent));
+    const row = t.nextElementSibling;
+    const shown = [...row.querySelectorAll('li')].filter((l) => l.offsetParent);
+    return {
+      links: [...t.querySelectorAll('.file-link')].map((a) => [a.dataset.path, a.textContent, a.dataset.ok]),
+      cards: [...row.querySelectorAll('.cc-file-name')].map((e) => e.textContent), subs: [...row.querySelectorAll('.cc-file-sub')].map((e) => e.textContent),
+      shown: shown.length, more: (row.querySelector('.cc-files-btn') || {}).textContent, label: row.getAttribute('aria-label'),
+    };
+  });
+  const none = await waitFor(() => page.evaluate(() => [...document.querySelectorAll('.cc-text .file-link')].some((a) => a.dataset.path === 'exports/none.dxf' && a.dataset.ok === '0' && a.textContent === 'a drawing')), 6000, 150);
+  const has = (p, text, ok = '1') => seen.links.some((l) => l[0] === p && l[1] === text && l[2] === ok);
+  await check(page, `${P} a Markdown link shows its label`, ready && has('exports/bracket.stl', 'the bracket'), JSON.stringify(seen.links));
+  await check(page, `${P} names from the agent's folder, with a space, folders`, has('bracket v2.stl', 'bracket v2.stl') && has('exports/', 'exports/') && has('../pcb/board.kicad_pcb', '../pcb/board.kicad_pcb'), JSON.stringify(seen.links));
+  await check(page, `${P} a label without its file says which`, none, JSON.stringify(seen.links));
+  await check(page, `${P} a path in a code block`, seen.links.filter((l) => l[0] === 'exports/a.png' && l[2] === '1').length === 2, JSON.stringify(seen.links));
+  await check(page, `${P} each file once, no source code, four and the rest`, seen.cards.join() === 'bracket.stl,bracket v2.stl,board.kicad_pcb,a.png,b.png,c.png' && seen.shown === 5 && seen.more === '2 more', JSON.stringify(seen));
+  const odd = await page.evaluate(() => { const r = chatLinks.cardRow([{ ref: 'x', v: { path: '/a/b\\\u202egpj.stl', kind: 'view', viewer: 'mesh' } }], null); return [r.querySelector('.cc-file-name').textContent, r.querySelector('button').title]; });
+  await check(page, `${P} a name that is turned around says so on its card`, odd.join(' ') === 'b\\<U+202E>gpj.stl /a/b\\<U+202E>gpj.stl', JSON.stringify(odd));
+  await check(page, `${P} kind and age`, seen.subs[0] === '3D model · just now' || /^3D model · \d+m ago$/.test(seen.subs[0]), JSON.stringify(seen.subs));
+  await check(page, `${P} a picture has a thumbnail`, await waitFor(() => page.evaluate(() => { const i = document.querySelector('.cc-files img'); return i && i.complete && i.naturalWidth === 2 && getComputedStyle(i).opacity === '1'; }), 6000, 150));
+  for (const colorScheme of ['dark', 'light']) {
+    await page.emulateMedia({ colorScheme });
+    await sleep(400);
+    await page.screenshot({ path: path.join(OUT, `cards-${colorScheme}.png`) });
+  }
+  // The tool call, unfolded.
+  const tool = page.locator('.cc-tool', { hasText: 'openscad' });
+  await tool.locator('.cc-tool-name').tap();
+  const res = await waitFor(() => tool.evaluate((e) => { const a = [...e.querySelectorAll('.cc-tool-result .file-link')]; return a.length === 2 && a.every((x) => x.dataset.ok) && a.map((x) => x.dataset.ok).join(''); }), 6000, 150);
+  await check(page, `${P} what a tool printed is linked`, res === '10', res);
+  await tool.locator('.cc-tool-name').tap();
+  // "part.stl" is in two folders; the agent had been in y.
+  const where = () => page.evaluate(() => Math.round(chatEl('chat-scroll').scrollTop));
+  const part = page.locator('.cc-text .file-link[data-path="part.stl"]');
+  await part.evaluate((e) => { e.scrollIntoView({ block: 'center' }); });
+  await waitFor(() => part.evaluate((e) => e.dataset.ok === '1'), 6000, 150);
+  await part.tap();
+  const o = await waitFor(async () => { const m = await modelOpen(page); return m && m.dir && m; }, 9000, 150);
+  await check(page, `${P} the folder of the turn's commands decides`, o && o.dir === path.join(proj, 'y'), JSON.stringify(o));
+  await page.goBack(); await sleep(600);
+
+  // Card -> viewer -> Back: the same place, by keyboard too.
+  await msg.evaluate((e) => { e.scrollIntoView({ block: 'start' }); });
+  await sleep(700);
+  const y0 = await where();
+  await page.locator('.cc-file', { hasText: 'bracket.stl' }).first().tap();
+  const card = await waitFor(() => modelOpen(page), 9000, 150);
+  await check(page, `${P} a card opens its file`, card && card.name === 'bracket.stl', JSON.stringify(card));
+  await sleep(800);
+  await page.goBack(); await sleep(700);
+  await check(page, `${P} Back is where the chat was`, !(await modelOpen(page)) && Math.abs((await where()) - y0) <= 1, `${y0} -> ${await where()}`);
+  await page.locator('.cc-files-btn').first().focus();
+  await page.keyboard.press('Enter');
+  await check(page, `${P} the rest unfolds, and has the focus`, await page.evaluate(() => /b\.png/.test(document.activeElement.textContent) && [...document.querySelector('.cc-files').querySelectorAll('li')].filter((l) => l.offsetParent).length === 6));
+  await page.locator('.cc-file', { hasText: 'bracket v2.stl' }).first().focus();
+  await page.keyboard.press('Enter');
+  const key = await waitFor(() => modelOpen(page), 9000, 150);
+  await check(page, `${P} the keyboard opens a card`, key && key.name === 'bracket v2.stl', JSON.stringify(key));
+  await page.goBack(); await sleep(500);
+
+  // Scrolling up: rows appear above without moving what is read.
+  const was = page.viewportSize();
+  await page.setViewportSize({ width: 320, height: 640 });
+  await sleep(900);
+  await msg.evaluate((e) => { e.scrollIntoView({ block: 'start' }); });
+  await sleep(500);
+  await page.screenshot({ path: path.join(OUT, 'cards-320.png') });
+  const wide = await page.evaluate(() => { const b = chatEl('chat-scroll'), r = b.getBoundingClientRect(); return b.scrollWidth <= b.clientWidth + 1 && [...document.querySelectorAll('.cc-file')].filter((e) => e.offsetParent).every((e) => { const q = e.getBoundingClientRect(); return q.left >= r.left - 1 && q.right <= r.right + 1; }); });
+  await check(page, `${P} fits 320 px`, wide);
+  await page.setViewportSize(was);
+  await sleep(500);
+  const jump = await page.evaluate(async () => {
+    const box = chatEl('chat-scroll');
+    const text = [...document.querySelectorAll('.cc-text')].find((e) => /Look at/.test(e.textContent));
+    const next = text.nextElementSibling.nextElementSibling || text.parentNode.nextElementSibling;
+    // As if the row under it had not been there yet, and it is above the screen.
+    text.nextElementSibling.remove(); text._cards = '';
+    box.scrollTop += next.getBoundingClientRect().top - box.getBoundingClientRect().top - 5;
+    chat.stick = false;
+    const a = next.getBoundingClientRect().top;
+    chatLinks.look();
+    await new Promise((r) => setTimeout(r, 300));
+    return [a, next.getBoundingClientRect().top, text.nextElementSibling.className];
+  });
+  await check(page, `${P} a row that comes in above does not move the text`, Math.abs(jump[0] - jump[1]) <= 1.5 && /cc-files/.test(jump[2]), JSON.stringify(jump));
+  await page.evaluate(() => { setCcMode = window.__cc; });
+  await page.unroute(/\/api\/chat\//);
+};
+
+// ---- reading fonts (#144) ----------------------------------------------------
+scenarios.fonts = async (page, h) => {
+  const P = 'fonts:';
+  await h.openWindow('e2e-links');
+  await page.evaluate(() => { goBack(); });
+  await sleep(400);
+  await page.evaluate(() => openAppearanceDrawer());
+  await page.waitForSelector('#font-sans-row .font-btn');
+  const names = await page.$$eval('#font-sans-row .font-btn-name, #font-mono-row .font-btn-name', (e) => e.map((x) => x.textContent));
+  await check(page, `${P} pickers list every bundled font`, ['Atkinson Hyperlegible', 'Lexend', 'Inter', 'JetBrains Mono', 'IBM Plex Mono'].every((n) => names.includes(n)), JSON.stringify(names));
+  await page.click('[data-font-sans="atkinson"]');
+  await page.click('[data-font-mono="jetbrains"]');
+  const loaded = await waitFor(() => page.evaluate(async () => {
+    await document.fonts.ready;
+    // load, not check: a face nothing on the page uses yet is not fetched.
+    const got = await Promise.all(["16px 'Atkinson Hyperlegible'", "16px 'JetBrains Mono'"].map((f) => document.fonts.load(f)));
+    return got.every((f) => f.length) && 'ok';
+  }), 6000, 200);
+  await check(page, `${P} the picked faces load from the app`, loaded);
+  const fam = await page.evaluate(() => [getComputedStyle(document.body).getPropertyValue('--font-sans'), getComputedStyle(document.body).getPropertyValue('--font-mono')]);
+  await check(page, `${P} applied to the page`, /Atkinson/.test(fam[0]) && /JetBrains/.test(fam[1]), JSON.stringify(fam));
+  if (process.env.E2E_DEBUG) { await page.evaluate(() => document.getElementById('font-sans-row').scrollIntoView({ block: 'start' })); await sleep(400); await page.screenshot({ path: path.join(OUT, 'fonts-sheet.png') }); }
+  await check(page, `${P} pressed state follows`, await page.evaluate(() => document.querySelector('[data-font-sans="atkinson"]').getAttribute('aria-pressed') === 'true'));
+  await page.evaluate(() => closeAppearanceDrawer());
+  // Survives a reload; reaches the chat and the terminal.
+  await page.reload();
+  await page.waitForSelector('.window-name', { state: 'attached' });
+  await h.openWindow('e2e-links');
+  const after = await page.evaluate(() => ({
+    chat: getComputedStyle(document.getElementById('chat-scroll')).fontFamily,
+    term: nativeTerm.term && nativeTerm.term.options.fontFamily,
+  }));
+  if (process.env.E2E_DEBUG) { await h.type('cat e2e/fixtures/links.txt'); await page.keyboard.press('Enter'); await sleep(1200); await page.screenshot({ path: path.join(OUT, 'fonts-chat.png') }); }
+  await check(page, `${P} kept after reload, in the chat and the terminal`, /JetBrains/.test(after.chat) && /JetBrains/.test(after.term || ''), JSON.stringify(after));
+  // Back to the defaults for the rest of the run.
+  await page.evaluate(() => { localStorage.removeItem('hb.fontSans'); localStorage.removeItem('hb.fontMono'); hbApplyFonts(); });
+};
+
+// A second terminal on the same window (the tmux mirror pane, a desktop
+// `hearth attach`): wider than the phone, watching only. The agent keeps
+// asking its terminals questions and every terminal answers; those answers
+// must not hand the window's size to the wide one, or the phone draws a
+// 166-column screen in its own width (each box rule wrapped into four lines).
+// (hearthd's own client is the other screen here: native only.)
+scenarios.sharedsize = async (page, h, w) => {
+  if (ENGINE !== 'native') return;
+  const P = 'sharedsize:';
+  const target = `${S}:${w.size}`;
+  await h.openWindow('e2e-size');
+  // The machine's own shell, with its user's start-up files: it takes the time
+  // it takes, and what is typed before its prompt can be lost.
+  const t0 = Date.now();
+  const ready = await waitFor(async () => (await h.target()) === 'shell' && (await h.screen()).trim() !== '', 60000, 100);
+  await check(page, `${P} the shell shows its prompt`, ready, `not within ${Date.now() - t0} ms`);
+  if (!ready) return;
+  if (Date.now() - t0 > 3000) console.log(`  sharedsize: the shell took ${Date.now() - t0} ms more to show its prompt`);
+  const pageSize = () => page.evaluate(() => ({ cols: nativeTerm.term.cols, rows: nativeTerm.term.rows }));
+  const mine = await pageSize();
+  const { connect } = require('../lib/hearthd/client');
+  const other = await connect({ ns: NS, autostart: false });
+  const winSize = async () => { const x = (await other.ls()).find((v) => v.target === target); return x && { cols: x.cols, rows: x.rows }; };
+  const same = (a, b) => !!a && !!b && a.cols === b.cols && a.rows === b.rows;
+  let answered = 0;
+  try {
+    other.on('data', (d) => {
+      const s = d.toString('latin1');
+      // Later than the phone's own answers (terminals answer in any order,
+      // and the last one used to win the size).
+      if (s.includes('\x1b[6n')) setTimeout(() => { answered++; other.write('\x1b[43;1R'); }, 700);
+      if (s.includes('\x1b[c')) setTimeout(() => other.write('\x1b[?62;22c'), 700);
+    });
+    await other.attach(target, { cols: 166, rows: 43, passive: true });
+    await sleep(500);
+    await check(page, `${P} a watching terminal leaves the size alone`, same(await winSize(), mine), JSON.stringify([await winSize(), mine]));
+    await clearComposer(page);
+    await h.type(withEnv('FAKE_QUERY', 1, 'node e2e/fake-agent.js'));
+    await page.keyboard.press('Enter');
+    const up = await waitFor(() => page.evaluate(() => composerKind() === 'agent'), 12000, 200);
+    await check(page, `${P} the agent starts`, up, await tail(h, 4));
+    await clearComposer(page);
+    await h.type('hello there'); await sleep(300); await page.tap('.chat-send');
+    await waitFor(() => answered >= 3, 8000, 100);
+    await sleep(2000);
+    await check(page, `${P} the watching terminal answered the agent's queries`, answered >= 3, String(answered));
+    // The phone's own height can change meanwhile (a notice over the header).
+    const [now, own] = [await winSize(), await pageSize()];
+    await check(page, `${P} its answers do not take the size from the phone`, now.cols === mine.cols && same(now, own), JSON.stringify([now, own, mine]));
+    await check(page, `${P} the phone's terminal still matches the window`, same(await pageSize(), await winSize()), JSON.stringify([await pageSize(), await winSize()]));
+    // The agent redraws while it works: a look in the middle of that sees half
+    // a box. One that is wrapped or drawn twice stays so.
+    let rules = 0;
+    await waitFor(async () => (rules = (await h.screen()).split('\n').filter((l) => /^─{8,}\s*$/.test(l)).length) === 2, 3000, 150);
+    await check(page, `${P} the input box is drawn once, not wrapped`, rules === 2, `${rules} rule lines | ` + await tail(h, 8));
+    // Real typing there still takes the size, and the phone takes it back.
+    other.write('x');
+    const wide = await waitFor(async () => same(await winSize(), { cols: 166, rows: 43 }), 4000, 100);
+    await check(page, `${P} typing in the other terminal takes the size`, wide, JSON.stringify(await winSize()));
+    other.write('\x7f');
+    // While the other terminal has the size, the phone still shows the agent
+    // (it used to read a 166-column screen as 41 columns, lose the input box
+    // and fall back to the shell interface).
+    await sleep(3000);
+    const seen = () => page.evaluate(() => ({ kind: composerKind(), tui: (window.hbTui() || {}).kind, cc: ccMode(), cols: nativeTerm.term.cols, away: document.body.classList.contains('size-away') }));
+    const sv = await seen();
+    await check(page, `${P} the phone still shows the agent while the other terminal has the size`, sv.kind === 'agent' && sv.tui === 'agent' && sv.cc, JSON.stringify(sv) + ' | ' + await tail(h, 5));
+    await check(page, `${P} the phone draws the window at its real size meanwhile, and says so`, sv.cols === 166 && sv.away, JSON.stringify(sv));
+    try { await page.screenshot({ path: path.join(OUT, 'sharedsize-away.png') }); } catch (_) {}
+    // Something of the page's own moves, nobody touches the phone.
+    const pad = (px) => page.evaluate((v) => { document.querySelector('.session-header').style.paddingTop = v; }, px);
+    await pad('90px'); await sleep(1200);
+    await check(page, `${P} a banner on the phone does not take the size back`, same(await winSize(), { cols: 166, rows: 43 }), JSON.stringify(await winSize()));
+    await page.tap('#size-away');
+    const fits = await waitFor(async () => { const [x, p] = [await winSize(), await pageSize()]; return same(x, p) && p.rows < mine.rows && p.cols === mine.cols; }, 4000, 100);
+    await check(page, `${P} ... and a tap takes it at the size it has now`, fits, JSON.stringify([await winSize(), await pageSize(), mine]));
+    await pad('');
+    const back = await waitFor(async () => same(await winSize(), await pageSize()), 4000, 100);
+    await check(page, `${P} tapping the notice takes the size back`, back, JSON.stringify([await winSize(), await pageSize()]));
+    const after = await waitFor(async () => { const v = await seen(); return !v.away && v.cols === mine.cols && v.kind === 'agent' && v; }, 4000, 100);
+    await check(page, `${P} and the notice goes away, agent still showing`, after, JSON.stringify(await seen()));
+  } finally {
+    await sleep(900); // let its last answers go before it leaves
+    other.close();
+  }
+  await clearComposer(page);
+  await h.type('/exit'); await sleep(300); await page.tap('.chat-send');
+  await waitFor(() => page.evaluate(() => composerKind() === 'shell'), 8000, 200);
+};
+
+// ---- where the text goes ------------------------------------------------------
+// The label names it at all times, and nothing is delivered anywhere else.
+// Each block uses a window of its own.
+let winN = 0;
+async function freshWindow(page, h, w, first) {
+  const name = `e2e-t${++winN}`;
+  const i = await newWindow(name);
+  await sleep(500);
+  if (first) { await paste(i, first); await sleep(500); }
+  // The list shows it on its next refresh.
+  await page.evaluate(() => { if (currentSession !== null) goBack(); });
+  await page.waitForFunction((n) => [...document.querySelectorAll('.window-title')].some((e) => e.textContent === n), name, { timeout: 10000 });
+  await h.openWindow(name);
+  await waitFor(async () => (await h.target()) !== null, 4000);
+  return { i, name, cap: () => capture(i) };
+}
+const labelIs = (h, re, ms = 5000) => waitFor(async () => re.test(await h.label()), ms, 60);
+const sendIt = (page) => page.tap('.chat-send');
+const setText = (page, v) => page.evaluate((v) => { const n = document.getElementById('chat-input'); n.focus(); n.value = v; n.dispatchEvent(new Event('input', { bubbles: true })); }, v);
+const NODE = (f) => `node ${path.join(ROOT, 'e2e', f)}`;
+// (A click would put the caret in the middle of the text.)
+const caretEnd = (page) => page.evaluate(() => { const n = document.getElementById('chat-input'); n.focus(); n.setSelectionRange(n.value.length, n.value.length); });
+const settledShell = (page, h) => waitFor(async () => (await h.target()) === 'shell' && !(await page.evaluate(() => !!chat.shellBusy)), 6000);
+
+scenarios.program_input = async (page, h, w) => {
+  if (WIN) return;
+  const P = 'program:';
+  const x = await freshWindow(page, h, w);
+  await check(page, `${P} a shell is labelled as one`, /^Shell/.test(await h.label()), await h.label());
+  const look = () => page.evaluate(() => { const v = document.getElementById('chat-view'), i = document.getElementById('chat-input'); return { t: v.dataset.target, send: document.querySelector('.chat-send').textContent, font: getComputedStyle(i).fontFamily, mark: getComputedStyle(document.querySelector('.chat-mark'), '::before').content, cap: i.getAttribute('autocapitalize') }; });
+  const sh = await look();
+  await check(page, `${P} ... and looks like one`, sh.send === 'Run' && sh.mark === '"$"' && /mono/i.test(sh.font) && sh.cap === 'none', JSON.stringify(sh));
+  await h.type('ls');
+  await check(page, `${P} the label stays while typing`, await page.locator('#chat-mode').isVisible() && /^Shell/.test(await h.label()));
+  await clearComposer(page);
+
+  // A question from a running program is answered by default.
+  await h.type(`python3 -c "n=input('Name: '); print('hello', n.upper())"`);
+  await sendIt(page);
+  await check(page, `${P} the program is named`, await labelIs(h, /^Input to python3$/), await h.label());
+  await h.type('bob');
+  await sendIt(page);
+  await check(page, `${P} the answer reaches it`, await waitFor(async () => /hello BOB/.test(await x.cap()), 4000), await x.cap());
+  await check(page, `${P} nothing was queued`, (await h.pending()).length === 0, JSON.stringify(await h.pending()));
+  await check(page, `${P} back to the shell`, await labelIs(h, /^Shell/), await h.label());
+
+  // Output that ends like a prompt, and a builtin that reads (the shell
+  // itself is in front): a queued command is not typed into it.
+  await settledShell(page, h);
+  await h.type(`printf 'Downloading 45%%'; read a; echo "prog got <$a>"`);
+  await sendIt(page);
+  await check(page, `${P} "45%" is not a prompt`, await labelIs(h, /^Input to printf$/), await h.label());
+  await h.type('echo queued-ok');
+  await page.click('#chat-queue-btn');
+  await sleep(3500);
+  await check(page, `${P} the queued command waits`, !/prog got/.test((await x.cap()).split('\n').slice(-2).join('\n')) && (await h.pending()).length === 1, await x.cap());
+  await h.type('answer'); await sendIt(page);
+  await check(page, `${P} ... the answer goes to the program, then it runs`,
+    await waitFor(async () => { const c = await x.cap(); return /prog got <answer>/.test(c) && /\nqueued-ok/.test(c); }, 6000), await x.cap());
+};
+
+scenarios.password = async (page, h, w) => {
+  if (WIN) return;
+  const P = 'password:';
+  const x = await freshWindow(page, h, w);
+  await h.type(`read -s -p "Password: " x; echo; echo "len \${#x}"`.replace('-s -p "Password: " x', fs.existsSync('/bin/zsh') && /zsh/.test(SHELL) ? '-s "x?Password: "' : '-s -p "Password: " x'));
+  await sendIt(page);
+  await check(page, `${P} the field turns into a masked one`, await waitFor(() => page.evaluate(() => { const s = document.getElementById('chat-secret'); return !s.hidden && s.type === 'password' && document.getElementById('chat-input').hidden; }), 4000), await h.label());
+  await check(page, `${P} labelled`, /^Password/.test(await h.label()), await h.label());
+  await check(page, `${P} it has the focus`, (await h.focused()) === 'chat-secret', await h.focused());
+  await page.keyboard.type('hunter2', { delay: 20 });
+  await sleep(500);
+  const seen = await page.evaluate(() => document.getElementById('chat-view').innerText + JSON.stringify({ ...sessionStorage }) + JSON.stringify([...chat.recs.values()]));
+  await check(page, `${P} shown and kept nowhere`, !/hunter2/.test(seen));
+  if (process.env.E2E_SHOTS) await page.screenshot({ path: path.join(OUT, 'password.png') });
+  await page.keyboard.press('Enter');
+  await check(page, `${P} it reaches the program`, await waitFor(async () => /len 7/.test(await x.cap()), 4000), await x.cap());
+  await sleep(500);
+  const after = await page.evaluate(() => document.getElementById('chat-view').innerText + JSON.stringify({ ...sessionStorage }) + document.getElementById('chat-secret').value + document.getElementById('chat-input').value);
+  await check(page, `${P} no trace of it afterwards`, !/hunter2/.test(after) && !/hunter2/.test(await x.cap()));
+  await check(page, `${P} the shell's composer is back, focused`, await waitFor(() => page.evaluate(() => !document.getElementById('chat-input').hidden && document.activeElement.id === 'chat-input'), 4000) && /^Shell/.test(await h.label()), await h.label());
+};
+
+scenarios.fullscreen = async (page, h, w) => {
+  if (WIN) return;
+  const P = 'fullscreen:';
+  const x = await freshWindow(page, h, w);
+  await h.type(`less ${path.join(ROOT, 'README.md')}`);
+  await sendIt(page);
+  await check(page, `${P} it says to use the terminal`, await labelIs(h, /^less: use the terminal$/), await h.label());
+  await page.evaluate(() => { const n = document.getElementById('chat-input'); n.value = 'ls -la'; return chatSend(); });
+  await sleep(500);
+  await check(page, `${P} text is not typed into it as keys`, !/ls -la|log file/i.test(await x.cap()), await x.cap());
+  await check(page, `${P} the terminal opens instead`, !(await page.evaluate(() => chatActive())));
+  await page.evaluate(() => nativeTerm.term.focus());
+  await page.keyboard.type('q');
+  await check(page, `${P} the chat view returns when it ends`, await waitFor(() => page.evaluate(() => chatActive()), 5000)
+    || !(await page.evaluate(() => !!nativeTerm.pane)), 'no pane feed: stays in the terminal');
+  await page.evaluate(() => { if (!chatActive()) toggleChatView(); });
+  await clearComposer(page);
+};
+
+scenarios.leftover = async (page, h, w) => {
+  if (WIN) return;
+  const P = 'agent-exit:';
+  const x = await freshWindow(page, h, w);
+  // It dies while a message is being written.
+  await h.type(`timeout --foreground 5 ${NODE('fake-agent.js')}`);
+  await sendIt(page);
+  await waitFor(async () => (await h.target()) === 'agent', 5000);
+  await h.type('Please look at the tests');
+  await waitFor(async () => (await h.target()) === 'shell', 12000);
+  await check(page, `${P} the label turns to the shell`, await labelIs(h, /^Shell/), await h.label());
+  await caretEnd(page);
+  await page.keyboard.type('; echo LEAKED-$((40+2))', { delay: 20 });
+  await sleep(500);
+  await check(page, `${P} nothing of it is on the shell's line`, !/LEAKED|Please look/.test((await x.cap()).split('\n').pop()), await x.cap());
+  await sendIt(page);
+  await sleep(700);
+  await check(page, `${P} Send does not run it`, !/LEAKED-42/.test(await x.cap()), await x.cap());
+  const bar = await page.evaluate(() => { const b = document.getElementById('chat-confirm'); return b.hidden ? '' : b.innerText; });
+  await check(page, `${P} it asks`, /written as a message to/.test(bar) && /Run in/.test(bar), bar);
+  if (process.env.E2E_SHOTS) await page.screenshot({ path: path.join(OUT, 'confirm.png') });
+  await page.tap('#chat-confirm-go');
+  await check(page, `${P} ... and runs all of it once told to`, await waitFor(async () => /LEAKED-42/.test(await x.cap()), 4000), await x.cap());
+  await check(page, `${P} the composer is empty again`, await waitFor(async () => (await h.val()) === '' && page.evaluate(() => document.getElementById('chat-confirm').hidden), 2000),
+    await page.evaluate(() => [document.getElementById('chat-confirm').hidden, document.getElementById('chat-confirm').innerText])); // the screen can be ahead of the page
+
+  // Suspended: its box stays on the screen, the shell is under it.
+  await settledShell(page, h);
+  await h.type(NODE('fake-inline-agent.js'));
+  await sendIt(page);
+  await check(page, `${P} an inline agent is recognised`, await waitFor(async () => (await h.target()) === 'agent', 8000), await h.label());
+  await h.type('hello agent'); await sleep(300); await sendIt(page);
+  await waitFor(async () => /MSG<hello agent>/.test(await x.cap()), 4000);
+  await api(`/api/key/${S}/${x.i}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ seq: 'C-z' }) });
+  await check(page, `${P} suspended, its leftover box fools nobody`, await labelIs(h, /^Shell/, 6000), await h.label());
+  await check(page, `${P} the prompt under the box is on screen`, await page.evaluate(() => /Stopped|suspended/i.test(document.getElementById('chat-live').textContent)));
+  await sleep(500);
+  await h.type('echo in-the-$((1+1))-shell'); await sleep(300); await sendIt(page);
+  await check(page, `${P} commands run in the shell, as commands`, await waitFor(async () => /in-the-2-shell/.test(await x.cap()), 4000), await x.cap());
+  await clearComposer(page);
+  await h.type('kill %1'); await sendIt(page);
+};
+
+scenarios.queue = async (page, h, w) => {
+  if (WIN) return;
+  const P = 'queue:';
+  const x = await freshWindow(page, h, w);
+  const other = 'e2e-shell';
+  const q = async (t) => { await setText(page, t); await page.click('#chat-queue-btn'); };
+  // Queued behind an agent's start: never delivered to the agent.
+  await h.type('sleep 2'); await sendIt(page);
+  await labelIs(h, /^Input to sleep/);
+  await q(NODE('fake-inline-agent.js'));
+  await q('echo for-the-$((2+3))-shell');
+  await check(page, `${P} the agent starts from the queue`, await waitFor(async () => (await h.target()) === 'agent', 12000), await h.label());
+  await sleep(1500);
+  await check(page, `${P} the next command is not sent to it`, !/MSG</.test(await x.cap()) && (await h.pending()).length === 1, await x.cap());
+  await check(page, `${P} ... and says what it waits for`, /Queued for the shell/.test((await h.pending()).join()), JSON.stringify(await h.pending()));
+  if (process.env.E2E_SHOTS) await page.screenshot({ path: path.join(OUT, 'queue.png') });
+  await h.type('/exit'); await sleep(300); await sendIt(page);
+  await check(page, `${P} it runs when the shell is back`, await waitFor(async () => /for-the-5-shell/.test(await x.cap()), 8000), await x.cap());
+
+  // It outlives looking at another window, and so does the draft.
+  await settledShell(page, h);
+  await h.type('sleep 9'); await sendIt(page);
+  await labelIs(h, /^Input to sleep/);
+  await q('echo QQ-$((3+4))');
+  await setText(page, 'line one\nline two');
+  await h.openWindow(other);
+  await check(page, `${P} neither shows in another window`, (await h.val()) === '' && (await h.pending()).length === 0, JSON.stringify([await h.val(), await h.pending()]));
+  await h.openWindow(x.name);
+  await check(page, `${P} the draft is back`, (await h.val()) === 'line one\nline two', JSON.stringify(await h.val()));
+  await check(page, `${P} the queue is back`, /QQ-/.test((await h.pending()).join()), JSON.stringify(await h.pending()));
+  await check(page, `${P} ... and runs once the command is done`, await waitFor(async () => /QQ-7/.test(await x.cap()), 12000), await x.cap());
+  await clearComposer(page);
+  await setText(page, 'echo a\necho b');
+  await sleep(600);
+  await page.reload();
+  await page.waitForSelector('.window-name', { state: 'attached' });
+  await h.openWindow(x.name);
+  await check(page, `${P} a draft for the shell survives a reload`, (await h.val()) === 'echo a\necho b', JSON.stringify(await h.val()));
+  await clearComposer(page);
+
+  // Its time to live starts when it is sent, not when it is queued.
+  await settledShell(page, h);
+  await h.type('sleep 60'); await sendIt(page);
+  await labelIs(h, /^Input to sleep/);
+  await q('echo should-not-run');
+  await check(page, `${P} no expiry while it waits`, await page.evaluate(() => !document.querySelector('.chat-queued')._timer));
+  await h.key('ctrl-c');
+  await check(page, `${P} ^C clears it too`, await waitFor(async () => (await h.pending()).length === 0, 2000));
+  await sleep(1500);
+  await check(page, `${P} ... and it does not run`, !/\nshould-not-run/.test(await x.cap()), await x.cap());
+};
+
+scenarios.prompts = async (page, h, w) => {
+  if (WIN) return;
+  const P = 'prompts:';
+  for (const [name, ps1] of [['oh-my-zsh', '➜  ~ '], ['unknown', '~~ box ~~ ']]) {
+    const x = await freshWindow(page, h, w, `PS1='${ps1}'; clear`);
+    for (const n of [1, 2, 3]) {
+      await h.type(`echo cmd-$((${n}*11))`); await sleep(150); await sendIt(page);
+      const ran = await waitFor(async () => new RegExp(`cmd-${n * 11}`).test(await x.cap()), 4000);
+      await check(page, `${P} ${name}: command ${n} runs`, ran, JSON.stringify(await h.pending()) + await x.cap());
+    }
+    await check(page, `${P} ${name}: nothing stays queued`, (await h.pending()).length === 0);
+  }
+};
+
+// The shell's line: found again whatever happened to it.
+scenarios.line = async (page, h, w) => {
+  if (WIN) return;
+  const P = 'line:';
+  const lastCmd = async (x) => (await x.cap()).trimEnd().split('\n').slice(-3).join('\n');
+  // A draft that wraps is found on return; a new command is not added to it.
+  const x = await freshWindow(page, h, w, `PS1='user@macbook-pro:~/src/hearth# '; clear`);
+  await h.type('echo rm-rf-build'); await sleep(600);
+  await h.openWindow('e2e-links');
+  const ih = await page.evaluate(() => document.getElementById('chat-input').getBoundingClientRect().height);
+  await check(page, `${P} the empty composer keeps its height after a switch`, ih > 30, String(ih));
+  await h.openWindow(x.name);
+  await check(page, `${P} a wrapped draft comes back`, await waitFor(async () => (await h.val()) === 'echo rm-rf-build', 3000), JSON.stringify(await h.val()));
+  await waitFor(() => page.evaluate(() => !!chat.link), 3000);
+  await clearComposer(page); await sleep(300);
+  await h.type('echo only-this'); await sleep(200); await sendIt(page);
+  await check(page, `${P} the next command stands alone`, await waitFor(async () => /\nonly-this\n/.test(await x.cap()), 4000), await lastCmd(x));
+
+  // Another width: the line is still read right (Tab).
+  await settledShell(page, h);
+  await h.type(`cat ${path.join('e2e', 'fake-ag')}`.replace('cat ', `cd ${ROOT}; cat `)); await sleep(500);
+  const vp = page.viewportSize();
+  await page.setViewportSize({ width: vp.width + 70, height: vp.height });
+  await sleep(1200);
+  await h.key('tab');
+  const want = `cd ${ROOT}; cat e2e/fake-agent.js `;
+  await check(page, `${P} Tab after a wider window`, await waitFor(async () => (await h.val()) === want, 4000), JSON.stringify(await h.val()));
+  await page.setViewportSize(vp);
+  await sleep(1200);
+  await caretEnd(page);
+  await page.keyboard.type('| head -2 | wc -', { delay: 20 }); await page.keyboard.type('l', { delay: 20 });
+  await sleep(300); await sendIt(page);
+  await check(page, `${P} ... and the whole command is intact after a narrower one`, await waitFor(async () => /\n\s*2\n/.test(await x.cap()), 4000), (await x.cap()).trimEnd().split('\n').filter((l) => /cat|head|wc/.test(l)).join('\n'));
+
+  // A literal tab is text, not a completion.
+  await settledShell(page, h);
+  await setText(page, 'echo "a\tb" | od -c | head -1'); await sleep(400); await sendIt(page);
+  await check(page, `${P} a pasted tab arrives as a tab`, await waitFor(async () => /a\s+\\t\s+b/.test(await x.cap()), 4000), await lastCmd(x));
+};
+
+// Phone and desk on the same line.
+scenarios.shared_line = async (page, h, w) => {
+  if (WIN) return;
+  const P = 'shared:';
+  const x = await freshWindow(page, h, w);
+  const { WebSocket: WS } = { WebSocket: require('ws') };
+  const desk = new WS(`ws://127.0.0.1:${PORT}/ws/term/${S}/${x.i}?cols=120&rows=30`);
+  await new Promise((r) => desk.once('open', r));
+  const deskType = (s) => desk.send(Buffer.from(s));
+  try {
+    await h.type('echo fromphone'); await sleep(700);
+    deskType(' plusdesk\r');
+    await waitFor(async () => /\nfromphone plusdesk/.test(await x.cap()), 4000);
+    await sleep(900);
+    await caretEnd(page);
+    await page.keyboard.type(' -extra', { delay: 20 }); await sleep(300); await sendIt(page);
+    await check(page, `${P} a line the desk sent: the phone's text runs whole, not its tail`,
+      // (tmux's capture joins the two rows after a change of width)
+      await waitFor(async () => /(?:\n|-extra)fromphone -extra/.test(await x.cap()), 4000), await x.cap());
+    await settledShell(page, h);
+    await h.type('echo second-one'); await sleep(700);
+    deskType('\x15echo deskonly\r');
+    await waitFor(async () => /\ndeskonly/.test(await x.cap()), 4000);
+    await sleep(900);
+    await sendIt(page);
+    await check(page, `${P} a line the desk replaced: Send still runs the phone's command`,
+      await waitFor(async () => /\nsecond-one/.test(await x.cap()), 4000), await x.cap());
+    // Half a command typed at the desk shows up in the empty composer.
+    await settledShell(page, h);
+    await page.evaluate(() => document.activeElement.blur());
+    deskType('echo half');
+    await check(page, `${P} a half-typed line is shown, not typed after`, await waitFor(async () => (await h.val()) === 'echo half', 4000), JSON.stringify(await page.evaluate(() => ({ v: chatEl('chat-input').value, prompt: chat.prompt, before: lineBefore(), t: chat.target, busy: chat.shellBusy, link: !!chat.link, off: chat.linkOff, dirty: chat.dirty, act: document.activeElement.id }))));
+    deskType('-done\r');
+    await check(page, `${P} ... and goes when the desk sends it`, await waitFor(async () => (await h.val()) === '', 4000), JSON.stringify(await h.val()));
+  } finally { desk.close(); }
+};
+
+// What only the server can know, when it says it ({type:'pane'}).
+scenarios.feed = async (page, h, w) => {
+  if (WIN) return;
+  const P = 'feed:';
+  const x = await freshWindow(page, h, w);
+  if (!(await waitFor(() => page.evaluate(() => !!(nativeTerm.pane && nativeTerm.pane.fg)), 3000))) return; // a server without it
+  await check(page, `${P} the shell by name`, await labelIs(h, /^Shell · \w*sh$/), await h.label());
+  // Echo off without a word a screen reader could go by.
+  await h.type(`printf 'Code> '; stty -echo; head -1 | wc -c; stty echo`);
+  await sendIt(page);
+  await check(page, `${P} hidden input is a password whatever it is called`, await waitFor(async () => (await h.target()) === 'password', 4000), await h.label());
+  await page.keyboard.type('sesame'); await page.keyboard.press('Enter');
+  await check(page, `${P} ... and arrives`, await waitFor(async () => /\b7\b/.test((await x.cap()).split('Code>').pop()), 4000), await x.cap());
+  await settledShell(page, h);
+  // A prompt that looks like nothing, and output that looks like one.
+  await h.type(`sleep 3; printf 'x$ '; sleep 3`); await sendIt(page);
+  await sleep(4200);
+  await check(page, `${P} output like a prompt is no shell`, (await h.target()) === 'program', await h.label());
+  await page.click('#chat-queue-btn', { trial: true, timeout: 500 }).catch(() => {});
+  await settledShell(page, h);
+  // The desk starts and leaves something: the label follows.
+  await paste(x.i, 'cat');
+  await check(page, `${P} a program started at the desk`, await labelIs(h, /^Input to cat$/), await h.label());
+  await h.type('typed-here'); await sendIt(page);
+  await check(page, `${P} ... gets the text`, await waitFor(async () => /typed-here\ntyped-here/.test(await x.cap()), 4000), await x.cap());
+  await h.key('ctrl-c');
+  await check(page, `${P} ... until it ends`, await labelIs(h, /^Shell/), await h.label());
+
+  // What scrolled off can be read on every engine.
+  await h.type('seq 1 200'); await sendIt(page);
+  await settledShell(page, h);
+  // (Someone scrolls up: on tmux that is when it is fetched again.)
+  const mid = await page.evaluate(() => { const r = document.getElementById('chat-scroll').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; });
+  await page.mouse.move(...mid);
+  for (let i = 0; i < 4; i++) { await page.mouse.wheel(0, -200); await sleep(50); }
+  const older = await waitFor(() => page.evaluate(() => /(^|\n)3\n4\n/.test(document.getElementById('chat-scroll').innerText.replace(/\n+/g, '\n'))), 5000);
+  await check(page, `${P} output above the screen is there to scroll to`, older);
+  await page.evaluate(() => { const s = document.getElementById('chat-scroll'); s.scrollTop = s.scrollHeight; });
+  const once = await page.evaluate(() => (document.getElementById('chat-scroll').innerText.replace(/\n+/g, '\n').match(/\n172\n/g) || []).length);
+  await check(page, `${P} ... once`, once === 1, String(once));
+
+  // A pick belongs to its window, not to the next one with its number.
+  await page.evaluate(() => { chat.mode = 'claude'; localStorage.setItem(MODE_KEY + chat.windowKey, JSON.stringify({ mode: 'claude' })); });
+  await setText(page, 'echo draft of the first');
+  const uid = await page.evaluate(() => chat.windowUid);
+  await check(page, `${P} the window has an id of its own`, !!uid);
+  await api(`/api/session/${S}/${x.i}`, { method: 'DELETE' });
+  await waitFor(() => page.evaluate(() => currentSession === null || nativeTerm.ended), 5000);
+  const y = await freshWindow(page, h, w);
+  await check(page, `${P} the same number again`, y.i === x.i || ENGINE === 'tmux', `${x.i} ${y.i}`);
+  await check(page, `${P} ... starts clean, as a shell`, /^Shell/.test(await h.label()) && (await h.val()) === '' && await page.evaluate(() => chat.mode === 'auto'), `${await h.label()} ${await h.val()}`);
+};
+
+scenarios.delivery = async (page, h, w, ctx) => {
+  if (WIN) return;
+  const P = 'delivery:';
+  const a = await freshWindow(page, h, w);
+  const b = await freshWindow(page, h, w);
+  // A send that fails after switching windows stays with its own window.
+  await h.openWindow(a.name);
+  await page.route('**/api/paste/**', async (r) => { await sleep(1500); await r.abort(); });
+  await setText(page, 'echo one\necho two');
+  await sendIt(page);
+  await sleep(200);
+  await h.openWindow(b.name);
+  await sleep(1800);
+  await check(page, `${P} a failed send does not land in the open window`, (await h.val()) === '', JSON.stringify(await h.val()));
+  await page.unroute('**/api/paste/**');
+  await h.openWindow(a.name);
+  await check(page, `${P} ... it waits in its own`, (await h.val()) === 'echo one\necho two', JSON.stringify(await h.val()));
+  await clearComposer(page);
+
+  // Sent while offline, and something else is in front once back online.
+  if (await page.evaluate(() => !!(nativeTerm.pane && nativeTerm.pane.fg))) {
+    await settledShell(page, h);
+    ctx.proxy.dropAll();
+    await sleep(150);
+    await page.evaluate(() => { clearTimeout(nativeTerm.retryTimer); nativeTerm.retryTimer = -1; }); // stay offline
+    await h.type('echo meant-for-the-shell'); await sleep(200); await sendIt(page);
+    await paste(a.i, 'cat');
+    await sleep(800);
+    await page.evaluate(() => { nativeTerm.retryTimer = 0; ntReconnect(); });
+    await check(page, `${P} offline input is given back, not typed into another program`,
+      await waitFor(async () => (await h.val()) === 'echo meant-for-the-shell', 6000) && !/meant-for/.test(await a.cap()), `${JSON.stringify(await h.val())} ${await a.cap()}`);
+    await clearComposer(page);
+    await h.key('ctrl-c');
+  }
+
+  // Typed before the first connection is up.
+  await page.evaluate(() => {
+    const W = window.__W = window.WebSocket;
+    window.WebSocket = class extends EventTarget {
+      constructor(u) {
+        super(); this.r = new W(u); this.up = false; this.r.binaryType = 'arraybuffer';
+        const f = (t, e) => { const n = t === 'message' ? new MessageEvent(t, { data: e.data }) : new Event(t); this.dispatchEvent(n); if (this['on' + t]) this['on' + t](n); };
+        this.r.onopen = (e) => setTimeout(() => { this.up = true; f('open', e); (this.b || []).forEach((m) => f('message', m)); }, 1500);
+        this.r.onmessage = (e) => { if (this.up) f('message', e); else (this.b = this.b || []).push(e); };
+        this.r.onclose = (e) => f('close', e);
+      }
+      get readyState() { return this.r.readyState > 1 ? this.r.readyState : this.up ? 1 : 0; }
+      send(d) { this.r.send(d); }
+      close() { this.r.close(); }
+    };
+    window.WebSocket.OPEN = 1;
+  });
+  await page.evaluate(([s, i]) => { goBack(); setTimeout(() => { closeDrawer(); openSession(s, i, 'early'); }, 50); }, [S, b.i]);
+  await waitFor(() => page.evaluate(() => !!nativeTerm.term && chatActive()), 4000);
+  await check(page, `${P} no guess before anything is known`, /Connecting/.test(await h.label()), await h.label());
+  await page.evaluate(() => document.getElementById('chat-input').focus());
+  await page.keyboard.type('echo early-$((5+5))');
+  await sleep(2500);
+  await page.keyboard.press('Enter');
+  await check(page, `${P} text typed while connecting is delivered`, await waitFor(async () => /early-10/.test(await b.cap()), 4000), await b.cap());
+  await settledShell(page, h);
+  await h.type('echo again-$((6+6))'); await sleep(200); await page.keyboard.press('Enter');
+  await check(page, `${P} ... and so is what follows`, await waitFor(async () => /again-12/.test(await b.cap()), 4000) && await page.evaluate(() => nativeTerm.queue.length === 0), await b.cap());
+  await page.evaluate(() => { window.WebSocket = window.__W; });
+};
+
+// Quick, odd or unlucky: what a careful run never does.
+scenarios.hostile = async (page, h, w, ctx) => {
+  if (WIN) return;
+  const P = 'hostile:';
+  const FEED = () => page.evaluate(() => !!(nativeTerm.pane && nativeTerm.pane.fg));
+  const x = await freshWindow(page, h, w);
+  const { WebSocket: WS } = { WebSocket: require('ws') };
+  const desk = new WS(`ws://127.0.0.1:${PORT}/ws/term/${S}/${x.i}?cols=120&rows=30`);
+  await new Promise((r) => desk.once('open', r));
+  const deskType = (s) => desk.send(Buffer.from(s));
+  const has = (re, ms = 4000) => waitFor(async () => re.test(await x.cap()), ms);
+  try {
+    // Two commands on each other's heels: the second is typed whole, not as
+    // the difference to the first, whose line is still on the screen.
+    await settledShell(page, h);
+    for (const c of ['echo heels-$((1+1))-a', 'echo heels-$((1+1))-b']) { await setText(page, c); if (/a$/.test(c)) await sleep(400); await page.evaluate(() => { chatSend(); }); }
+    await check(page, `${P} two quick commands both run`, await has(/heels-2-a/) && await has(/heels-2-b/), await x.cap());
+    await settledShell(page, h);
+    const f = path.join(OUT, `same-${process.pid}`);
+    for (let i = 0; i < 2; i++) { await setText(page, `echo x >> ${f}`); if (!i) await sleep(400); await page.evaluate(() => { chatSend(); }); }
+    await sleep(1500);
+    let n = 0; try { n = fs.readFileSync(f, 'utf8').trim().split('\n').length; fs.unlinkSync(f); } catch (_) {}
+    await check(page, `${P} the same command twice runs twice`, n === 2, String(n));
+
+    // The desk left its cursor at the start of a half-typed line.
+    await settledShell(page, h);
+    deskType('rm-nothing build\x01');
+    await sleep(700);
+    await h.type('echo mine-$((3+3))'); await sleep(300); await sendIt(page);
+    await check(page, `${P} text right of the cursor does not end up behind ours`, await has(/\nmine-6\s*\n/), await x.cap());
+
+    // A pager that stays on the normal screen takes keys, not text.
+    await settledShell(page, h);
+    await setText(page, `cd ${ROOT}; LESS=FRX PAGER=less git log`); await sendIt(page);
+    await waitFor(async () => /:\s*$/.test(await x.cap()), 4000);
+    await check(page, `${P} git's pager: use the terminal`, await labelIs(h, /use the terminal$/, 3000), await page.evaluate(() => JSON.stringify([lineBefore(), chat.target, nativeTerm.pane, chat.prompt])));
+    await setText(page, 'ls -la');
+    await sendIt(page); await sleep(1200);
+    await check(page, `${P} ... which opens and stays`, !(await page.evaluate(() => chatActive())), await h.label());
+    await page.evaluate(() => { setComposerText(''); nativeTerm.term.focus(); });
+    await page.keyboard.type('q');
+    await check(page, `${P} ... until it ends`, await waitFor(() => page.evaluate(() => chatActive()), 5000)
+      || !(await page.evaluate(() => !!nativeTerm.pane)), 'no pane feed: stays in the terminal');
+    await page.evaluate(() => { if (!chatActive()) toggleChatView(); });
+    await clearComposer(page);
+
+    // An answer meant for one program is not given to the next.
+    if (await FEED()) {
+      await settledShell(page, h);
+      await setText(page, 'timeout --foreground 4 cat; head -1 | tr a-z A-Z'); await sendIt(page);
+      await waitFor(async () => (await h.target()) === 'program', 4000);
+      await sleep(1800);
+      await h.type('for the first');
+      const l0 = await h.label();
+      await labelIs(h, /^Input to (head|tr)/, 8000);
+      const l1 = await h.label();
+      await sleep(900);
+      await sendIt(page); await sleep(700);
+      await check(page, `${P} a draft for one program asks before going to another (${l0} -> ${l1})`, l0 === l1 || !/FOR THE FIRST/.test(await x.cap()), await x.cap());
+      await clearComposer(page); await h.key('ctrl-c');
+    }
+    // What an agent wrote stays on the screen after it exits: no agent.
+    await settledShell(page, h);
+    await setText(page, `clear; printf 'Welcome to Claude Code\\n> fix it\\n* Thinking… (12s · esc to interrupt)\\n  ? for shortcuts  auto-accept edits on · 12%% context left\\n'; python3 -c "print(input('Name: ').upper())"`); await sendIt(page);
+    await check(page, `${P} words of an agent do not make one`, await labelIs(h, /^Input to \w/), await h.label());
+    await sleep(1500);
+    await check(page, `${P} ... nor later`, /^Input to \w/.test(await h.label()), await h.label());
+    await h.type('ann'); await sendIt(page);
+    await check(page, `${P} ... the program gets its answer`, await has(/ANN/), await x.cap());
+  } finally { desk.close(); }
+};
+
+// An agent's window whose screen is slow to come: its conversation shows, not
+// the notice of an agent that has just started.
+scenarios.slow_open = async (page, h, w) => {
+  const P = 'slow open:';
+  await page.evaluate(() => { if (currentSession !== null) goBack(); });
+  await page.evaluate(() => {
+    const add = window.__add = WebSocket.prototype.addEventListener;
+    WebSocket.prototype.addEventListener = function (t, f, o) { return add.call(this, t, t !== 'message' ? f : (e) => setTimeout(() => f(e), 900), o); };
+    window.__notice = false;
+    window.__watch = setInterval(() => { if (document.getElementById('chat-view').classList.contains('cc-mode')) window.__notice = true; }, 50);
+  });
+  await h.openWindow('e2e-agent2');
+  await check(page, `${P} recognised`, await waitFor(async () => (await h.target()) === 'agent', 6000), await h.label());
+  await sleep(4000);
+  await check(page, `${P} the conversation is not hidden behind "is ready"`, !(await page.evaluate(() => { clearInterval(window.__watch); return window.__notice; })));
+  await page.evaluate(() => { WebSocket.prototype.addEventListener = window.__add; });
+};
+
+// Two phones on one window, and a shell started inside the shell.
+scenarios.two_phones = async (page, h, w) => {
+  if (WIN) return;
+  const P = 'two phones:';
+  const x = await freshWindow(page, h, w);
+  const has = (re, ms = 4000) => waitFor(async () => re.test(await x.cap()), ms);
+  const page2 = await page.context().newPage();
+  const h2 = helpers(page2);
+  try {
+    await page2.addInitScript(() => { try { localStorage.setItem('hb.chatView', '1'); } catch (_) {} });
+    await page2.goto(BASE);
+    await page2.waitForFunction((n) => [...document.querySelectorAll('.window-title')].some((e) => e.textContent === n), x.name, { timeout: 10000 });
+    await h2.openWindow(x.name);
+    await waitFor(async () => (await h2.target()) === 'shell', 4000);
+    await page2.evaluate(() => document.activeElement.blur());
+    await h.type('echo from-one'); await sleep(300);
+    await check(page, `${P} what one types the other shows`, await waitFor(async () => (await h2.val()) === 'echo from-one', 4000), JSON.stringify(await h2.val()));
+    await sendIt(page);
+    await check(page, `${P} ... until it is sent`, await has(/\nfrom-one/) && await waitFor(async () => (await h2.val()) === '', 4000), JSON.stringify(await h2.val()));
+    // Both at once: each command whole, whoever sends first.
+    await settledShell(page, h);
+    await h.type('echo aaa-$((1+1))'); await sleep(300);
+    await h2.type('echo bbb-$((1+1))'); await sleep(500);
+    await sendIt(page2);
+    await has(/\nbbb-2/);
+    await sleep(900);
+    await sendIt(page);
+    await check(page, `${P} each one's own command runs whole`, await has(/\nbbb-2/) && await has(/\naaa-2/), await x.cap());
+  } finally { await page2.close(); await page.bringToFront(); }
+
+  await settledShell(page, h);
+  await h.type("PS1='inner$ ' bash --norc"); await sendIt(page);
+  await waitFor(async () => /inner\$ $/m.test(await x.cap() + ' '), 4000);
+  await check(page, `${P} a shell in the shell is a shell`, await waitFor(async () => (await h.target()) === 'shell' && /inner/.test(await page.evaluate(() => lineBefore())), 5000), await h.label());
+  await sleep(500);
+  for (const n of [1, 2]) { await h.type(`echo in-$((${n}*5))`); await sleep(200); await sendIt(page); await check(page, `${P} ... command ${n}`, await has(new RegExp(`\\nin-${n * 5}`)), await x.cap()); }
+  await sleep(700);
+  await h.type('ech'); await h.key('tab');
+  await check(page, `${P} ... with Tab`, await waitFor(async () => /^echo/.test(await h.val()), 4000), await h.val());
+  await clearComposer(page); await sleep(300);
+  // Queued in there it runs in there, and never outside: that may be another
+  // machine (ssh), or another user.
+  if (await page.evaluate(() => !!paneFg())) {
+    const queue = async (t) => { await waitFor(async () => (await h.target()) === 'program', 4000); await setText(page, t); await page.click('#chat-queue-btn'); };
+    await h.type('sleep 2'); await sendIt(page);
+    await queue('echo inside-$((2+7))');
+    await check(page, `${P} ... queued in it, runs in it`, await has(/inner\$ echo inside[^\n]*\ninside-9/, 7000), await x.cap());
+    await settledShell(page, h);
+    await h.type('sleep 2; exit'); await sendIt(page);
+    await queue('echo leaked-$((9+9))');
+    await waitFor(() => page.evaluate(() => paneFg() === 'shell'), 6000);
+    await sleep(3500);
+    await check(page, `${P} ... and not in the one outside`, !/leaked-18/.test(await x.cap()) && /leaked/.test((await h.pending()).join()), await x.cap());
+    await page.click('#chat-pending [data-q="cancel"]');
+  } else { await h.type('exit'); await sendIt(page); await sleep(1200); }
+  await h.type('echo out-$((3*5))'); await sleep(200); await sendIt(page);
+  await check(page, `${P} ... and out again`, await has(/\nout-15/), await x.cap());
+};
+
+// The page itself writes on the app's line: an uploaded file's path.
+scenarios.attach = async (page, h, w) => {
+  if (WIN) return;
+  const P = 'attach:';
+  const x = await freshWindow(page, h, w);
+  const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
+  const attach = () => page.setInputFiles('#upload-input', { name: 'shot.png', mimeType: 'image/png', buffer: png });
+  await settledShell(page, h);
+  await page.focus('#chat-input');
+  await attach();
+  await check(page, `${P} the path shows in the composer`, await waitFor(async () => /\.png/.test(await h.val()), 5000), JSON.stringify(await h.val()));
+  await setText(page, `echo got ${(await h.val()).trim()}`); await sleep(400); await sendIt(page);
+  // (tmux joins the output to a command that ends exactly at the edge.)
+  await check(page, `${P} ... and in the command`, await waitFor(async () => /(?:\n|\.png)got \S+\.png/.test((await x.cap()).replace(/((?:\n|\.png)got )([\s\S]*)/, (_, a, b) => a + b.replace(/\n/g, ''))), 4000), await x.cap());
+  await settledShell(page, h);
+  await h.type(NODE('fake-inline-agent.js')); await sendIt(page);
+  await waitFor(async () => (await h.target()) === 'agent', 8000);
+  await h.type('look at '); await sleep(500);
+  await attach();
+  await waitFor(async () => /\.png/.test((await h.val()) + (await x.cap()).split('look at').pop()), 5000);
+  await sleep(700);
+  await sendIt(page);
+  await check(page, `${P} a message keeps the picture added to it`, await waitFor(async () => /MSG<look at [^>]*\.png\s*>/.test((await x.cap()).replace(/\n/g, '')), 5000), await x.cap());
+  await setText(page, '/exit'); await sleep(300); await sendIt(page);
+};
+
+// Reconnecting over a link so slow that the window's state comes long after
+// the connection: what was typed offline still waits for it.
+scenarios.slow_feed = async (page, h, w, ctx) => {
+  if (WIN) return;
+  const P = 'slow feed:';
+  const a = await freshWindow(page, h, w);
+  if (!(await page.evaluate(() => !!(nativeTerm.pane && nativeTerm.pane.fg)))) return;
+  await settledShell(page, h);
+  ctx.proxy.dropAll();
+  await sleep(150);
+  await page.evaluate(() => { clearTimeout(nativeTerm.retryTimer); nativeTerm.retryTimer = -1; });
+  await h.type('echo meant-for-the-shell'); await sleep(200); await sendIt(page);
+  await paste(a.i, 'cat');
+  await sleep(800);
+  await page.evaluate(() => {
+    const add = EventTarget.prototype.addEventListener;
+    window.__add = add;
+    WebSocket.prototype.addEventListener = function (t, f, o) {
+      return add.call(this, t, t !== 'message' ? f : (e) => (typeof e.data === 'string' ? f(e) : setTimeout(() => f(e), 2500)), o);
+    };
+    nativeTerm.retryTimer = 0; ntReconnect();
+  });
+  await check(page, `${P} offline input waits until it is known what is in front`,
+    await waitFor(async () => (await h.val()) === 'echo meant-for-the-shell', 7000) && !/meant-for/.test(await a.cap()), `${JSON.stringify(await h.val())} ${await a.cap()}`);
+  await page.evaluate(() => { WebSocket.prototype.addEventListener = window.__add; });
+  await clearComposer(page);
+  await h.key('ctrl-c');
+};
+
+// What is lost, or lands elsewhere, when things change at a bad moment.
+scenarios.bad_moment = async (page, h, w, ctx) => {
+  if (WIN) return;
+  const P = 'bad moment:';
+  const x = await freshWindow(page, h, w);
+  const FEED = await page.evaluate(() => !!(nativeTerm.pane && nativeTerm.pane.fg));
+  const offline = async () => { ctx.proxy.dropAll(); await sleep(150); await page.evaluate(() => { clearTimeout(nativeTerm.retryTimer); nativeTerm.retryTimer = -1; }); };
+  const online = () => page.evaluate(() => { nativeTerm.retryTimer = 0; ntReconnect(); });
+  const has = (re, ms = 4000) => waitFor(async () => re.test(await x.cap()), ms);
+
+  // An answer begun just after the program started, which then ended.
+  await settledShell(page, h);
+  await setText(page, 'timeout --foreground 5 cat'); await sendIt(page);
+  await sleep(700);
+  await setText(page, 'echo ran-$((8+8))');
+  await sleep(3000);
+  await waitFor(async () => (await h.target()) === 'shell', 6000);
+  await sleep(900);
+  await sendIt(page); await sleep(900);
+  await check(page, `${P} an answer to a program that has ended is not run`, !/ran-16/.test(await x.cap()), await x.cap());
+  await check(page, `${P} ... it asks`, await page.evaluate(() => !document.getElementById('chat-confirm').hidden));
+  await clearComposer(page);
+
+  // A command that goes on over several lines.
+  await settledShell(page, h);
+  await setText(page, 'cat <<X'); await sendIt(page);
+  await sleep(5500);
+  await setText(page, 'inside'); await sendIt(page); await sleep(300);
+  await setText(page, 'X'); await sendIt(page);
+  await check(page, `${P} a here-document gets its lines`, await has(/\ninside\n/), await x.cap());
+  await check(page, `${P} ... and the shell is the shell right after`, await waitFor(async () => (await h.target()) === 'shell', 2500), await page.evaluate(() => JSON.stringify([chat.target, chat.prompt, lineBefore()])));
+
+  if (FEED) {
+    // Offline, for a program that is gone when the connection is back.
+    // It goes down before the server has said that a program runs: the screen
+    // shows it, the last word is still "shell".
+    await settledShell(page, h);
+    await page.evaluate(() => { window.__shellPane = nativeTerm.pane; });
+    await setText(page, 'timeout --foreground 4 cat'); await sendIt(page);
+    await waitFor(async () => (await h.target()) === 'program', 4000);
+    await offline();
+    await page.evaluate(() => { nativeTerm.pane = window.__shellPane; });
+    await setText(page, 'the-answer'); await sendIt(page);
+    await check(page, `${P} what waits for the connection is shown`, /the-answer/.test((await h.pending()).join()), JSON.stringify(await h.pending()));
+    await sleep(4500);
+    await online();
+    await check(page, `${P} ... and given back when its program is gone`, await waitFor(async () => (await h.val()) === 'the-answer', 6000) && !/the-answer/.test(await x.cap()), `${JSON.stringify(await h.val())} ${await x.cap()}`);
+    await clearComposer(page);
+  }
+
+  // More than the queue holds.
+  await settledShell(page, h);
+  await offline();
+  await setText(page, 'echo ' + 'y'.repeat(70000)); await sendIt(page);
+  await check(page, `${P} too much to keep while offline: the text stays`, (await h.val()).length === 70005, String((await h.val()).length));
+  await online();
+  await clearComposer(page);
+  await waitFor(() => page.evaluate(() => ntOnline() && !nativeTerm.queue.length), 6000);
+  await settledShell(page, h);
+
+  // A paste goes over HTTP, keys over the socket: here the keys are late.
+  await h.type('echo old-line'); await sleep(500);
+  await page.evaluate(() => { const o = WebSocket.prototype.send; WebSocket.prototype.send = function (d) { setTimeout(() => o.call(this, d), 600); }; window.__send = o; });
+  await setText(page, 'echo new-a\necho new-b'); await sendIt(page);
+  await check(page, `${P} a paste waits until the line is empty`, await has(/\nnew-a[\s\S]*\nnew-b/) && !/old-lineecho/.test(await x.cap()), await x.cap());
+  await page.evaluate(() => { WebSocket.prototype.send = window.__send; });
+
+  // The answer to a paste comes when its commands are long done and the next
+  // one is being typed: that is still a line for the shell.
+  await settledShell(page, h);
+  await page.route('**/api/paste/**', async (r) => { const a = await r.fetch(); await sleep(1500); await r.fulfill({ response: a }); });
+  await setText(page, 'echo late-a\necho late-b'); await sendIt(page);
+  await has(/\nlate-b\n/); await sleep(600);
+  await h.type('echo typed-meanwhile');
+  await sleep(1800);
+  await check(page, `${P} a late answer does not turn the next command into input`, (await h.target()) === 'shell' && !(await page.evaluate(() => !!chat.shellBusy)), await h.label());
+  await sendIt(page);
+  await check(page, `${P} ... it runs`, await has(/\ntyped-meanwhile\n/), await x.cap());
+  await page.unroute('**/api/paste/**');
+
+  // A message for an agent, back in its window: the shell is there, with
+  // something typed at the desk. The message is not swapped for that.
+  await settledShell(page, h);
+  await h.type(NODE('fake-inline-agent.js')); await sendIt(page);
+  await waitFor(async () => (await h.target()) === 'agent', 8000);
+  await h.type('please do the thing'); await sleep(500);
+  await h.openWindow('e2e-links');
+  await api(`/api/key/${S}/${x.i}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ seq: 'C-z' }) });
+  await sleep(700);
+  await api(`/api/paste/${S}/${x.i}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text: 'echo desk' }) });
+  await h.openWindow(x.name);
+  await sleep(2500);
+  await check(page, `${P} a message survives its agent's end and a line typed at the desk`, (await h.val()) === 'please do the thing', JSON.stringify(await h.val()));
+  await clearComposer(page);
+  await h.key('ctrl-c'); await sleep(300);
+  // Back in front, it is the agent again.
+  await setText(page, 'fg'); await sendIt(page);
+  await check(page, `${P} the agent brought back is the target`, await waitFor(async () => (await h.target()) === 'agent', 5000), await h.label());
+  await setText(page, ''); await setText(page, '/exit'); await sleep(300); await sendIt(page);
+
+  // Leaving while a password is asked for. (Only the server can tell that.)
+  if (!FEED) return;
+  await settledShell(page, h);
+  await setText(page, 'read -s x'); await sendIt(page);
+  await waitFor(async () => (await h.target()) === 'password', 5000);
+  await h.openWindow('e2e-links');
+  await check(page, `${P} the next window has its own field`, await page.evaluate(() => document.getElementById('chat-secret').hidden && !document.getElementById('chat-input').hidden));
+  await h.openWindow(x.name);
+  await check(page, `${P} ... and this one its masked one again`, await waitFor(async () => (await h.target()) === 'password', 5000), await h.label());
+  await page.focus('#chat-secret').catch(() => {});
+  await page.keyboard.press('Enter');
+};
+
+let curScenario = '';
+// ---- main -------------------------------------------------------------------
+(async () => {
+  fs.mkdirSync(OUT, { recursive: true });
+  let srv, px, browser;
+  const w = {};
+  try {
+    srv = await startServer();
+    px = proxy.start(PROXY_PORT, PORT, DELAY);
+    w.shell = await newWindow('e2e-shell');
+    w.agent = await newWindow('e2e-agent');
+    w.agent2 = await newWindow('e2e-agent2');
+    await sleep(1200);
+    await paste(w.agent, withEnv('FAKE_WORK_MS', 2500, 'node e2e/fake-agent.js'));
+    await paste(w.agent2, withEnv('FAKE_WORK_MS', 1500, 'node e2e/fake-agent.js'));
+    if (REAL) w.claude = await newWindow('e2e-claude', 'claude');
+    for (const a of AGENTS) w[a] = await newWindow(`e2e-${a}`, a);
+    w.fakerepl = await newWindow('e2e-fakerepl', 'fakerepl');
+    w.links = await newWindow('e2e-links');
+    w.size = await newWindow('e2e-size');
+    await sleep(1500);
+
+    browser = await playwright[args.browser || 'chromium'].launch({ headless: !args.headed });
+    // E2E_VIEW_H: a shorter viewport, like the phone with its keyboard up.
+    const dev = { ...devices['iPhone 13'] };
+    if (process.env.E2E_VIEW_H) dev.viewport = { ...dev.viewport, height: +process.env.E2E_VIEW_H };
+    const ctx = await browser.newContext(dev);
+    const page = await ctx.newPage();
+    const errors = [];
+    // The preview fixture's own attempt to reach /api is meant to be blocked;
+    // WebKit reports that as a page error.
+    await page.addInitScript(() => {
+      addEventListener('unhandledrejection', (e) => console.log('[hb] rejection: ' + (e.reason && (e.reason.stack || e.reason.message || e.reason))));
+      addEventListener('error', (e) => console.log('[hb] error: ' + e.message + ' @ ' + e.filename + ':' + e.lineno + ' ' + (e.error && e.error.stack)));
+    });
+    page.on('pageerror', (e) => { if (!/\/api\/windows due to access control/.test(e.message)) { errors.push(e.message); console.log(`  page error in ${curScenario}: ${e.message}\n${(e.stack || '').split('\n').slice(0, 4).join('\n')}`); } });
+    page.on('console', (m) => { if (!process.env.E2E_DEBUG && /^\[hb\] (error|rejection)/.test(m.text())) console.log('  page:', m.text().slice(0, 3000)); });
+    if (process.env.E2E_DEBUG) {
+      page.on('console', (m) => { if (/\[hb\]/.test(m.text())) console.log('  page:', m.text()); });
+      await page.addInitScript(() => { window.__hbDebug = true; });
+    }
+    // Chat view on from the first load. (Setting it and then reloading aborts
+    // the live-reload EventSource mid-connect, which WebKit reports as a page
+    // error.)
+    await page.addInitScript(() => { try { localStorage.setItem('hb.chatView', '1'); } catch (_) {} });
+    if (args.feed) {
+      await page.addInitScript((none) => {
+        const add = EventTarget.prototype.addEventListener;
+        WebSocket.prototype.addEventListener = function (t, f, o) {
+          return add.call(this, t, t !== 'message' ? f : (e) => {
+            if (typeof e.data === 'string') return f(e);
+            const m = JSON.parse(new TextDecoder().decode(e.data));
+            if (m.type !== 'pane') return f(e);
+            if (!none) f({ data: new TextEncoder().encode(JSON.stringify({ ...m, fg: m.alt ? 'program' : null, cmd: null, agent: null, noEcho: null })).buffer });
+          }, o);
+        };
+      }, args.feed === 'none');
+    }
+    await page.goto(BASE);
+    await page.waitForSelector('.window-name', { timeout: 15000 });
+    const h = helpers(page);
+    for (const [name, fn] of Object.entries(scenarios)) {
+      curScenario = name;
+      if (ONLY && !ONLY.includes(name) && !ONLY.includes(name.split('_')[0])) continue; // links: links_files and links_cards too
+      if (name.startsWith('real') && !REAL) continue;
+      const ag = /^agent_(\w+)$/.exec(name);
+      if (ag && !AGENTS.includes(ag[1])) continue;
+      const t0 = Date.now();
+      try { await fn(page, h, w, { proxy: px }); }
+      catch (e) { await check(page, `${name}: threw`, false, e.message.split('\n')[0]); }
+      console.log(`-- ${name} (${Date.now() - t0}ms)`);
+    }
+    await check(page, 'no page errors', errors.length === 0, errors.slice(0, 3).join(' | '));
+  } catch (e) {
+    results.push({ name: 'harness', ok: false, detail: e.stack });
+  } finally {
+    if (browser) await browser.close();
+    if (px) px.close();
+    if (srv) srv.kill('SIGTERM');
+    if (ENGINE === 'tmux') { try { execFileSync('tmux', ['kill-server'], { stdio: 'ignore', env: { ...process.env, TMUX: '', TMUX_TMPDIR: path.join(OUT, `tmux-${process.pid}`) } }); } catch (_) {} }
+    try { execFileSync(process.execPath, [path.join(ROOT, 'bin/hearth'), `--ns=${NS}`, 'shutdown'], { stdio: 'ignore', timeout: 10000 }); } catch (_) {}
+  }
+  let fails = 0;
+  for (const r of results) {
+    if (!r.ok) fails++;
+    console.log(`${r.ok ? 'PASS' : 'FAIL'}  ${r.name}${!r.ok && r.detail ? '  -- ' + r.detail : ''}`);
+    if (r.seen) console.log(`      seen: ${r.seen}`);
+  }
+  console.log(`\n${results.length - fails}/${results.length} passed${fails ? '; screenshots in ' + OUT : ''}`);
+  process.exit(fails ? 1 : 0);
+})();

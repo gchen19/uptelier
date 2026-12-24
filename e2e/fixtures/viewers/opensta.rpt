@@ -1,0 +1,61 @@
+Startpoint: count_reg[0] (rising edge-triggered flip-flop clocked by clk)
+Endpoint: count_reg[7] (rising edge-triggered flip-flop clocked by clk)
+Path Group: clk
+Path Type: max
+
+Fanout     Cap    Slew   Delay    Time   Description
+-----------------------------------------------------------------------------
+                          0.00    0.00   clock clk (rise edge)
+                          0.00    0.00   clock network delay (ideal)
+                  0.00    0.00    0.00 ^ count_reg[0]/CK (DFF_X1)
+     3    6.20    0.02    0.11    0.11 ^ count_reg[0]/Q (DFF_X1)
+                                         count[0] (net)
+                  0.02    0.00    0.11 ^ _21_/A1 (AND2_X1)
+     2    3.90    0.01    0.04    0.15 ^ _21_/ZN (AND2_X1)
+                                         _05_ (net)
+                  0.01    0.00    0.15 ^ count_reg[7]/D (DFF_X1)
+                                  0.15   data arrival time
+
+                          0.12    0.12   clock clk (rise edge)
+                          0.00    0.12   clock network delay (ideal)
+                          0.00    0.12   clock reconvergence pessimism
+                                  0.12 ^ count_reg[7]/CK (DFF_X1)
+                         -0.04    0.08   library setup time
+                                  0.08   data required time
+-----------------------------------------------------------------------------
+                                  0.08   data required time
+                                 -0.15   data arrival time
+-----------------------------------------------------------------------------
+                                 -0.07   slack (VIOLATED)
+
+
+Startpoint: count_reg[1] (rising edge-triggered flip-flop clocked by clk)
+Endpoint: count_reg[1] (rising edge-triggered flip-flop clocked by clk)
+Path Group: clk
+Path Type: min
+
+  Delay    Time   Description
+---------------------------------------------------------
+   0.00    0.00   clock clk (rise edge)
+   0.00    0.00   clock network delay (ideal)
+   0.00    0.00 ^ count_reg[1]/CK (DFF_X1)
+   0.06    0.06 v count_reg[1]/Q (DFF_X1)
+   0.02    0.08 ^ _30_/ZN (INV_X1)
+   0.00    0.08 ^ count_reg[1]/D (DFF_X1)
+           0.08   data arrival time
+
+   0.00    0.00   clock clk (rise edge)
+   0.00    0.00   clock network delay (ideal)
+   0.00    0.00   clock reconvergence pessimism
+           0.00 ^ count_reg[1]/CK (DFF_X1)
+   0.01    0.01   library hold time
+           0.01   data required time
+---------------------------------------------------------
+           0.01   data required time
+          -0.08   data arrival time
+---------------------------------------------------------
+           0.07   slack (MET)
+
+
+tns -0.31
+wns -0.07

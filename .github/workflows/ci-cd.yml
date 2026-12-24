@@ -4,6 +4,10 @@ name: CI/CD
 # - test:         every push and PR — isolated e2e smoke test (both terminal
 #                 backends) plus the theme-matrix visual regression, on the Linux
 #                 runner (label: hearthbay); see scripts/ci-e2e.sh + ci-visual.sh.
+# - test-win:     every push and PR — the hearthd daemon / `hearth` CLI suites
+#                 and the server's Windows parts, isolated, on the Windows
+#                 runner (label: hearthbay-win). Includes the deploy-win guard
+#                 (npm ci with a staged hearthd running).
 # - deploy:       pushes to main only — refresh the Linux live checkout and
 #                 restart its systemd --user service (label: hearthbay).
 # - deploy-macos: pushes to main only — refresh the Mac live checkout
@@ -12,7 +16,8 @@ name: CI/CD
 # - deploy-win:   pushes to main only — refresh the Windows live checkout
 #                 (%USERPROFILE%\hearthbay-live) and restart the Hearthbay
 #                 logon Scheduled Task (label: hearthbay-win).
-# All deploy jobs are gated on `test` passing and run in parallel.
+# All deploy jobs are gated on `test` passing (deploy-win also on `test-win`)
+# and run in parallel.
 on:
   push:
     branches: [main]
@@ -27,6 +32,7 @@ concurrency:
 jobs:
   test:
     runs-on: [self-hosted, hearthbay]
+    timeout-minutes: 40
     steps:
       - uses: actions/checkout@v5
 
@@ -39,11 +45,111 @@ jobs:
       - name: Isolated e2e smoke test
         run: bash scripts/ci-e2e.sh
 
+      - name: Unit and integration tests
+        run: node --test --test-concurrency=2
+
+      - name: New terminals, administrator unlock, moving between devices
+        run: |
+          node e2e/terminals-e2e.js --engine=native
+          node e2e/terminals-e2e.js --engine=tmux
+
+      - name: File viewers (every kind, live reload, Ask the agent)
+        run: node e2e/viewers-e2e.js
+
+      - name: Shared terminal size (phone + a second terminal on one window)
+        # The chat-view suite's sharedsize scenario: its own server and
+        # hearthd namespace, a scripted stand-in agent, nothing else touched.
+        run: node e2e/chat-e2e.js --only=sharedsize
+
       - name: Theme-matrix visual regression
         # Pixel-baseline check of the app chrome across all 6 themes. Baselines
         # (tests/visual/baseline/) are renderer-pinned to this self-hosted runner;
         # after a Playwright/Chromium bump, regenerate with `npm run visual:update`.
         run: bash scripts/ci-visual.sh
+
+      # What this runner drew where it differs: looked at, and wanted, these are
+      # the new baselines (<view>.<theme>.actual.png).
+      - name: Keep the new pictures
+        if: failure()
+        continue-on-error: true
+        uses: actions/upload-artifact@v4
+        with:
+          name: visual-diff
+          path: tests/visual/diff/
+          if-no-files-found: ignore
+          retention-days: 3
+
+  test-mac:
+    # By hand only (Actions -> CI/CD -> Run workflow): hosted Mac minutes are
+    # dear, and the self-hosted Mac is a live machine.
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+      - run: brew install tmux
+      - run: npm ci
+      - run: node --test --test-concurrency=1
+
+  test-win:
+    # The same machine deploy-win deploys to. Every suite keeps to itself there:
+    # its own hearthd namespace, temp state folder and free ports, its daemon
+    # shut down at the end. Nothing here installs, elevates, starts WSL or
+    # touches the live checkout, its Scheduled Task or its terminals.
+    runs-on: [self-hosted, hearthbay-win]
+    # Fail fast if the runner is offline or stuck rather than hanging the run.
+    timeout-minutes: 30
+    defaults:
+      run:
+        # Windows PowerShell 5.1, as in deploy-win.
+        shell: powershell
+    steps:
+      - uses: actions/checkout@v5
+
+      - name: Install dependencies
+        # The host's own Node, the one the live server runs on.
+        run: |
+          node --version
+          npm ci
+          if ($LASTEXITCODE -ne 0) { throw "npm ci failed ($LASTEXITCODE)" }
+
+      - name: hearthd suites (unit, auth, integration, autostart, #106 regression)
+        # Serial (--test-concurrency=1): the integration suites are timing-
+        # sensitive and this machine has other work. The Claude TUI suite
+        # (HEARTHD_TEST_CLAUDE=1), the Scheduled Task suite
+        # (HEARTHD_TEST_SCHTASK=1) and the administrator install
+        # (HEARTHD_TEST_ADMIN=1) stay opt-in and are skipped here.
+        run: node --test --test-concurrency=1 "lib/hearthd/*.test.js"
+
+      - name: Server, engines and shells on Windows
+        run: node --test --test-concurrency=1 lib/admin.test.js lib/shells.test.js lib/handoff.test.js lib/win-procs.test.js lib/terminal-backend.test.js lib/hearthd-backend.test.js lib/hearthd-backend.integration.test.js lib/shell-cwd.integration.test.js
+
+      - name: deploy-win guard (npm ci succeeds while a staged hearthd runs)
+        env:
+          HEARTHD_TEST_DEPLOY: '1'
+        run: node --test lib/hearthd/deploy-guard.test.js
+
+  test-win-admin:
+    # By hand only (Actions -> CI/CD -> Run workflow), and never on the
+    # self-hosted machine: this really installs administrator terminals (Program
+    # Files, ACLs, a Scheduled Task), uses one, and removes them again.
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - run: npm ci
+      - name: Administrator terminals
+        env:
+          HEARTHD_TEST_ADMIN: '1'
+        run: node --test lib/hearthd/admin-install.test.js
 
   deploy:
     needs: test
@@ -139,7 +245,7 @@ jobs:
           exit 1
 
   deploy-win:
-    needs: test
+    needs: [test, test-win]
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
     runs-on: [self-hosted, hearthbay-win]
     # Fail fast if the Windows runner is offline rather than hanging the run.

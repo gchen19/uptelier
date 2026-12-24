@@ -85,7 +85,7 @@ function compare(name, actualBuf) {
 
   if (actual.width !== base.width || actual.height !== base.height) {
     fs.mkdirSync(DIFF_DIR, { recursive: true });
-    fs.writeFileSync(path.join(DIFF_DIR, name + '.png'), actualBuf);
+    fs.writeFileSync(path.join(DIFF_DIR, name + '.actual.png'), actualBuf);
     console.error(
       `  ✗ ${name} — size ${actual.width}x${actual.height} vs baseline ${base.width}x${base.height}`,
     );
@@ -101,6 +101,7 @@ function compare(name, actualBuf) {
   if (ratio > MAX_RATIO) {
     fs.mkdirSync(DIFF_DIR, { recursive: true });
     fs.writeFileSync(path.join(DIFF_DIR, name + '.png'), PNG.sync.write(diff));
+    fs.writeFileSync(path.join(DIFF_DIR, name + '.actual.png'), actualBuf); // becomes the baseline if the change is wanted
     console.error(
       `  ✗ ${name} — ${n} px differ (${(ratio * 100).toFixed(3)}% > ${(MAX_RATIO * 100).toFixed(2)}%) → tests/visual/diff/${name}.png`,
     );
@@ -128,7 +129,21 @@ async function setTheme(page, themeId) {
   await page.waitForTimeout(150);
 }
 
+// What a view shows can come from the server after it opened: wait until no
+// request is under way, and none follows. (A fixed 150 ms was too short for
+// the New terminal sheet on a busy runner.)
+const asking = new Set();
+async function settled(page) {
+  const end = Date.now() + 10000;
+  for (let quiet = 0; quiet < 4 && Date.now() < end;) {
+    await page.waitForTimeout(50);
+    quiet = asking.size ? 0 : quiet + 1;
+  }
+  if (asking.size) console.error(`  still waiting for ${[...asking].map((r) => r.url()).join(', ')}`);
+}
+
 async function shoot(page) {
+  await settled(page);
   return page.screenshot({ fullPage: false });
 }
 
@@ -162,7 +177,7 @@ async function captureTheme(page, theme) {
 
   // 3. new-session modal.
   await page.evaluate(() => {
-    const btn = document.querySelector('button.btn-header[title="New session"]');
+    const btn = document.querySelector('button.btn-header[title="New terminal"]');
     if (btn) btn.click();
     else document.getElementById('new-session-modal').classList.add('open');
   });
@@ -179,7 +194,18 @@ async function main() {
   fs.mkdirSync(OUT, { recursive: true });
   const { page, close } = await acquireBrowser({ initScript: freezeMotion });
 
+  page.on('request', (r) => { if (/^\/api\/(?!reload-events)/.test(new globalThis.URL(r.url()).pathname)) asking.add(r); }); // that one never ends
+  page.on('framenavigated', (f) => { if (f === page.mainFrame()) asking.clear(); }); // the old page's don't always end
+  for (const e of ['requestfinished', 'requestfailed']) page.on(e, (r) => asking.delete(r));
   page.on('pageerror', (err) => console.error('[pageerror]', err.message));
+
+  // A terminal counts as running for a few seconds after its last output, which
+  // the card also says in words: "Running" or "Idle", depending on the moment.
+  await page.route('**/api/windows', async (r) => {
+    const res = await r.fetch();
+    const list = await res.json();
+    await r.fulfill({ response: res, json: Array.isArray(list) ? list.map((w) => ({ ...w, isRunning: false, hasBell: false })) : list });
+  });
 
   console.log(`→ ${URL}  (TARGET=${TARGET}${UPDATE ? ', --update' : ''})`);
   await page.goto(URL, { waitUntil: 'load' });

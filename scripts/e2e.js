@@ -13,6 +13,7 @@
 
 const { chromium, devices } = require('playwright');
 const { waitForNativeTerminal, readTerminalBuffer } = require('./lib/harness');
+const { runShellChecks } = require('./lib/shell-checks');
 const { execFile } = require('child_process');
 const { promisify } = require('util');
 const fs = require('fs');
@@ -100,7 +101,7 @@ async function main() {
   let createdIdx = null;
   let killedViaUI = false;
   try {
-    const plusBtn = page.locator('button.btn-header[title="New session"]');
+    const plusBtn = page.locator('button.btn-header[title="New terminal"]');
     assert((await plusBtn.count()) === 1, '+ button is present in list header');
 
     await plusBtn.click();
@@ -144,8 +145,13 @@ async function main() {
       // Wait until the new card has rendered (the in-page refresh() after
       // submit is async). Match the card by data-index.
       const cardSel = `.swipe-container[data-session="claude-hub"][data-index="${createdIdx}"]`;
-      await page.waitForSelector(cardSel, { timeout: 5000 });
+      await page.waitForSelector(cardSel, { state: 'attached', timeout: 5000 });
       const cardContainer = page.locator(cardSel);
+      // A new terminal opens by itself; the list is a drawer over it now.
+      await page.waitForFunction((i) => currentIndex === i && !openInFlight, Number(createdIdx), { timeout: 8000 });
+      assert(true, 'the new terminal opens by itself');
+      await page.evaluate(() => openDrawer());
+      await page.waitForTimeout(300);
 
       // Reveal the kill button (use the same programmatic swipe the
       // existing swipe-to-delete test uses — synthetic touch on the
@@ -193,7 +199,7 @@ async function main() {
       await confirmModal.waitFor({ state: 'visible', timeout: 2000 });
       assert(true, 'confirm modal opens after Kill tap');
       const msg = await page.locator('#confirm-modal-message').textContent();
-      assert(/^Kill claude-hub:\d+\?$/.test(msg || ''), `confirm message shows target (got "${msg}")`);
+      assert((msg || '').startsWith(`Close “${newWinName}”?`), `confirm message shows target (got "${msg}")`);
 
       // Cancel first — verify the window survives.
       await page.locator('#confirm-modal [data-confirm="no"]').click();
@@ -334,7 +340,7 @@ async function main() {
   console.log('\nback-navigation (list view)');
   try {
     await page.evaluate(() => { window.__hbBackMarker = 'alive'; });
-    await page.locator('button.btn-header[title="Appearance"]').click();
+    await page.locator('button.btn-header[title="Settings"]').click();
     await page.waitForFunction(
       () => document.getElementById('appearance-drawer').classList.contains('open'),
       { timeout: 3000 },
@@ -584,17 +590,25 @@ async function main() {
       === JSON.stringify(['3mf', 'glb', 'gltf', 'obj', 'ply', 'stl']),
     `viewer advertises exactly stl/obj/ply/3mf/glb/gltf (got ${JSON.stringify(modelViewerExports.formats)})`,
   );
-  const modelOverlayPresent = await page.evaluate(() => !!document.getElementById('fb-modelview')
-    && !!document.getElementById('fb-modelview-body')
-    && !!document.getElementById('fb-modelview-source'));
-  assert(modelOverlayPresent, '#fb-modelview overlay (body + Source fallback button) present in the DOM');
+  // Every viewer that is a module runs in one overlay, and every kind the server
+  // names has a module there. e2e/viewers-e2e.js opens them all.
+  const viewerHost = await page.evaluate(async () => {
+    const { VIEWERS } = await import('/viewers/registry.js');
+    return {
+      parts: ['', '-body', '-tools', '-source', '-ask'].every((p) => !!document.getElementById('fb-viewer' + p)),
+      kinds: Object.keys(VIEWERS),
+    };
+  });
+  assert(viewerHost.parts, '#fb-viewer overlay (body, toolbar, Source and Ask) present in the DOM');
+  const unknown = Object.keys(require('../lib/viewer-types').VIEWERS).filter((k) => !viewerHost.kinds.includes(k));
+  assert(unknown.length === 0, `every viewer kind of the server has a module (without: ${unknown.join(', ') || 'none'})`);
 
   // The Source button hands the viewer's back-stack entry to the code viewer
   // rather than closing and re-opening (#47). Asserted on the registry because
   // the bug it fixes is invisible in the DOM until a stray popstate lands: as
   // popOverlay + pushOverlay, the *depth* momentarily changed while a
   // history.back() was in flight, and the late traversal closed the code viewer
-  // the instant it opened — which is how the ECAD Source button shipped in #123.
+  // the instant it opened — which is how the KiCad viewer's Source button shipped in #123.
   // replaceOverlay must therefore keep the depth constant, and a following
   // pushOverlay of the same name must find it already registered. Seeded
   // directly so no real history entry is created or consumed here.
@@ -669,7 +683,7 @@ async function main() {
     '  cube.obj reports the unloaded-.mtl caveat (its geometry still renders)');
 
   // The three refusals, each of which must say what is wrong rather than leave a
-  // black canvas — the whole point of routing these to `kind:'model'` at all.
+  // black canvas — the whole point of routing these to the viewer at all.
   const refusals = [
     ['external.gltf', /references separate files \(cube\.bin\)/, 'names the external .bin and points at .glb'],
     ['draco.glb', /Draco-compressed/, 'names Draco as the reason it cannot decode'],
@@ -732,10 +746,6 @@ async function main() {
     }
   });
   assert(kicanvasDefined === true, `vendored KiCanvas registers <kicanvas-embed> + <kicanvas-source> (got ${JSON.stringify(kicanvasDefined)})`);
-  const ecadOverlayPresent = await page.evaluate(() => !!document.getElementById('fb-ecadview')
-    && !!document.getElementById('fb-ecadview-body')
-    && !!document.getElementById('fb-ecadview-source'));
-  assert(ecadOverlayPresent, '#fb-ecadview overlay (body + Source fallback button) present in the DOM');
 
   // --- git review overlays (#45), in the real browser engine ---
   // The endpoints are covered by runGitReviewTests() below; what has to be
@@ -909,6 +919,9 @@ async function main() {
   // Back from the session view itself must land on the list, not exit the app.
   await runSessionBackTest(page);
 
+  // --- the list, the layers over the terminal, and Back ---
+  await runShellChecks({ browser, url: URL, assert });
+
   await browser.close();
 
   // --- key endpoints (throwaway tmux window) ---
@@ -962,7 +975,7 @@ async function runA11yTests(page) {
 
   // --- 1. drawer: aria-modal + focus move + inert background + focus restore
   try {
-    const opener = page.locator('button.btn-header[title="Appearance"]');
+    const opener = page.locator('button.btn-header[title="Settings"]');
     await opener.click();
     await page.waitForTimeout(80);
     const drawer = await page.evaluate(() => {
@@ -985,7 +998,7 @@ async function runA11yTests(page) {
     await page.locator('#appearance-drawer .appearance-close').click();
     await page.waitForTimeout(80);
     const afterClose = await page.evaluate(() => ({
-      restored: document.activeElement === document.querySelector('button.btn-header[title="Appearance"]'),
+      restored: document.activeElement === document.querySelector('button.btn-header[title="Settings"]'),
       released: !document.getElementById('window-list').closest('[inert]'),
       ariaHidden: document.getElementById('appearance-drawer').getAttribute('aria-hidden'),
     }));
@@ -1049,7 +1062,7 @@ async function runA11yTests(page) {
     // The new-session input's own :focus rule used to set outline:none outright,
     // and at id specificity it beat any global ring. Drive the focus from the
     // keyboard (Tab out and back) so :focus-visible really engages.
-    await page.locator('button.btn-header[title="New session"]').click();
+    await page.locator('button.btn-header[title="New terminal"]').click();
     await page.locator('#new-session-modal').waitFor({ state: 'visible', timeout: 2000 });
     await page.waitForTimeout(80);
     await page.keyboard.press('Tab');
@@ -1565,7 +1578,8 @@ async function runViewerLandscapeTests(page) {
   console.log('\nlandscape viewer overlays (#124)');
 
   const OPT_IN = [
-    'fb-lightbox', 'fb-modelview', 'fb-ecadview', 'fb-codeview', 'fb-pdfview',
+    'fb-lightbox', 'fb-viewer', 'fb-codeview',
+    'fb-htmlview', // page preview: its desktop-width mode wants the long side
     'fb-gitview', 'fb-diffview', // #45's review surface — same rationale
   ];
   const portraitViewport = page.viewportSize();
@@ -1595,11 +1609,11 @@ async function runViewerLandscapeTests(page) {
     assert(!marks.grab, 'the grab overlay does NOT opt in — it is a terminal surface, not a viewer');
     assert(!marks.klass, 'no .viewer-landscape on the body with every overlay closed');
 
-    assert(await setHidden(['fb-ecadview'], false), 'opening the ECAD viewer sets body.viewer-landscape');
-    // Source: ECAD → code viewer. The class must survive the handover; a
+    assert(await setHidden(['fb-viewer'], false), 'opening a viewer sets body.viewer-landscape');
+    // Source: viewer → code viewer. The class must survive the handover; a
     // per-viewer counter that decremented on close would drop it here.
     await setHidden(['fb-codeview'], false);
-    const swapped = await setHidden(['fb-ecadview'], true);
+    const swapped = await setHidden(['fb-viewer'], true);
     assert(swapped, 'a viewer→viewer swap (Source) keeps the class while the second is open');
     assert(!(await setHidden(['fb-codeview'], true)), 'closing the last viewer clears the class');
 
@@ -1628,10 +1642,10 @@ async function runViewerLandscapeTests(page) {
       const read = () => getComputedStyle(el).display;
       const coarse = matchMedia('(pointer: coarse) and (max-height: 500px) and (orientation: landscape)').matches;
       const closed = read();
-      document.getElementById('fb-ecadview').hidden = false;
+      document.getElementById('fb-viewer').hidden = false;
       await new Promise((r) => requestAnimationFrame(() => r()));
       const open = read();
-      document.getElementById('fb-ecadview').hidden = true;
+      document.getElementById('fb-viewer').hidden = true;
       await new Promise((r) => requestAnimationFrame(() => r()));
       return { coarse, closed, open, restored: read() };
     });
@@ -1923,7 +1937,7 @@ async function runNativeInteractionTests(page) {
         const marker = `paste-marker-${Date.now()}`;
         const ok = await page.evaluate(
           async ({ s, i, text }) => {
-            try { await grabSendTo(s, i, text, false); return true; } catch (_) { return false; }
+            try { await grabSendTo({ session: s, index: i }, text, false); return true; } catch (_) { return false; }
           },
           { s: sess.s, i: pasteIdx, text: marker },
         );
@@ -2106,7 +2120,7 @@ async function runKeyEndpointTests() {
     await fetch(`${URL}/api/key/${KEY_TEST_SESSION}/${idx}`, {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ seq: 'C-u' }), // clear any residual input
+      body: JSON.stringify({ seq: 'C-e C-u' }), // clear any residual input, wherever the cursor is
     });
     await new Promise((r) => setTimeout(r, 100));
     await tmux('send-keys', '-t', target, 'hello world');
@@ -2639,19 +2653,6 @@ const MODEL_FIXTURES = {
   'draco.glb': buildDracoGlb(),
 };
 
-// Content-Type each fixture must be served as, per MODEL_MIME in lib/filebrowser.js.
-const MODEL_FIXTURE_MIME = {
-  'cube.stl': 'model/stl',
-  'cube.obj': 'model/obj',
-  'cube.ply': 'model/ply',
-  'cube-binary.ply': 'model/ply',
-  'cube.3mf': 'model/3mf',
-  'cube.glb': 'model/gltf-binary',
-  'embedded.gltf': 'model/gltf+json',
-  'external.gltf': 'model/gltf+json',
-  'draco.glb': 'model/gltf-binary',
-};
-
 // Verifies the file-browser endpoints against a throwaway tmux window rooted
 // at a fixture directory. The security cases (traversal, symlink escape, secret
 // deny-list) are the point of this suite — they assert the realpath jail and
@@ -2691,9 +2692,8 @@ async function runFileBrowserTests() {
     // The .obj's material library. Text, not model: the 3D viewer deliberately
     // doesn't load it, so the <pre> viewer is the only place its contents show up.
     fs.writeFileSync(path.join(fixtureDir, 'cube.mtl'), 'newmtl grey\nKd 0.6 0.64 0.7\n');
-    // Adjacent 3D formats with no loader. These must stay `other` — a download is
-    // honest, a viewer that opens them blank is not. STEP/IGES are B-rep and need
-    // a geometry kernel; AMF/DAE/FBX are simply not vendored.
+    // CAD files have a viewer of their own. AMF and FBX have none and must stay
+    // `other` — a download is honest, a viewer that opens them blank is not.
     for (const name of ['part.step', 'part.iges', 'part.amf', 'scene.fbx']) {
       fs.writeFileSync(path.join(fixtureDir, name), 'not a supported 3D format\n');
     }
@@ -2709,7 +2709,7 @@ async function runFileBrowserTests() {
     const BIN_BYTES = Buffer.from([0x00, 0x01, 0x02, 0xff, 0xfe, 0x7f, 0x00, 0x42]);
     fs.writeFileSync(path.join(fixtureDir, 'blob.bin'), BIN_BYTES);
     // KiCad. A board + its schematic + project file: the three extensions the
-    // vendored KiCanvas viewer can render, so they must classify as 'ecad' and
+    // vendored KiCanvas viewer can render, so they must go to the 'ecad' viewer and
     // stream inline for it to fetch. Real (if tiny) s-expressions rather than
     // stubs, so the classification test can't drift away from parseable input.
     const KICAD_PCB_BYTES = Buffer.from(
@@ -2771,23 +2771,27 @@ async function runFileBrowserTests() {
     const byName = Object.fromEntries((listBody.entries || []).map((e) => [e.name, e]));
     assert(byName['a.txt'] && byName['a.txt'].kind === 'text', '  a.txt listed as text');
     assert(byName['img.png'] && byName['img.png'].kind === 'image', '  img.png listed as image');
-    assert(byName['model.stl'] && byName['model.stl'].kind === 'model', '  model.stl listed as model');
-    // Every extension MODEL_MIME routes to the 3D viewer (#47) — including the two
+    // kind 'view' comes with the name of the viewer (lib/viewer-types.js).
+    const goesTo = (name, viewer) => !!byName[name] && byName[name].kind === 'view' && byName[name].viewer === viewer;
+    assert(goesTo('model.stl', 'mesh'), '  model.stl goes to the mesh viewer');
+    // Every extension routed to the mesh viewer (#47) — including the two
     // that will be refused *by the viewer* with an explanation, which is still a
     // better outcome than a download for a file the phone can't open.
     for (const name of Object.keys(MODEL_FIXTURES)) {
-      assert(byName[name] && byName[name].kind === 'model', `  ${name} listed as model`);
+      assert(goesTo(name, 'mesh'), `  ${name} goes to the mesh viewer`);
     }
     assert(byName['cube.mtl'] && byName['cube.mtl'].kind === 'text',
-      '  cube.mtl listed as text, NOT model (the viewer never loads it; the <pre> viewer does)');
-    // The boundary asserted from the other side: no loader means no `model` kind.
-    for (const name of ['part.step', 'part.iges', 'part.amf', 'scene.fbx']) {
+      '  cube.mtl listed as text, NOT a mesh (the viewer never loads it; the <pre> viewer does)');
+    for (const name of ['part.step', 'part.iges']) assert(goesTo(name, 'cad'), `  ${name} goes to the CAD viewer`);
+    assert(goesTo('icon.svg', 'svg'), '  icon.svg goes to the SVG viewer');
+    // The boundary asserted from the other side: no loader, no viewer.
+    for (const name of ['part.amf', 'scene.fbx']) {
       assert(byName[name] && byName[name].kind === 'other',
-        `  ${name} listed as other, NOT model (no loader — a download beats a blank canvas)`);
+        `  ${name} listed as other (no loader — a download beats a blank canvas)`);
     }
-    assert(byName['board.kicad_pcb'] && byName['board.kicad_pcb'].kind === 'ecad', '  board.kicad_pcb listed as ecad');
-    assert(byName['board.kicad_sch'] && byName['board.kicad_sch'].kind === 'ecad', '  board.kicad_sch listed as ecad');
-    assert(byName['board.kicad_pro'] && byName['board.kicad_pro'].kind === 'ecad', '  board.kicad_pro listed as ecad');
+    assert(goesTo('board.kicad_pcb', 'ecad'), '  board.kicad_pcb goes to the KiCad viewer');
+    assert(goesTo('board.kicad_sch', 'ecad'), '  board.kicad_sch goes to the KiCad viewer');
+    assert(goesTo('board.kicad_pro', 'ecad'), '  board.kicad_pro goes to the KiCad viewer');
     // The KiCad-6+-only boundary, asserted from both sides.
     assert(byName['legacy.sch'] && byName['legacy.sch'].kind === 'text', '  legacy.sch listed as text, NOT ecad (KiCanvas cannot parse KiCad <=5)');
     assert(byName['legacy.pro'] && byName['legacy.pro'].kind === 'text', '  legacy.pro listed as text, NOT ecad');
@@ -2850,19 +2854,21 @@ async function runFileBrowserTests() {
     assert((imgRes.headers.get('content-type') || '').startsWith('image/png'), `  img.png served as image/png (got ${imgRes.headers.get('content-type')})`);
     assert(imgRes.headers.get('x-content-type-options') === 'nosniff', '  img.png has nosniff header');
 
-    // --- SVG never served as image/svg+xml (no script execution) ---
+    // --- SVG never served as image/svg+xml (no script execution): the viewer
+    // gets it as bytes ---
     const svgRes = await fetch(`${base}/raw?path=icon.svg`);
     assert(svgRes.status === 200, `  raw icon.svg → 200 (got ${svgRes.status})`);
     const svgType = svgRes.headers.get('content-type') || '';
-    assert(svgType.startsWith('text/plain') && !svgType.includes('svg'), `  icon.svg served as text/plain, not svg (got ${svgType})`);
+    assert(svgType === 'application/octet-stream' && svgRes.headers.get('x-content-type-options') === 'nosniff', `  icon.svg served as inert bytes, not svg (got ${svgType})`);
 
     // --- STL inline (3D viewer fetches the bytes; byte-for-byte) ---
     // STL is now served inline so the in-browser three.js viewer can fetch it;
     // the 50 MiB FILEBROWSER_MODEL_MAX cap is not exercised here (would need a
-    // 50 MiB fixture). nosniff still applies — model/stl is never script.
+    // 50 MiB fixture). Whatever goes to a viewer is served as bytes under nosniff,
+    // which no browser opens as a page or runs.
     const stlRes = await fetch(`${base}/raw?path=model.stl`);
     assert(stlRes.status === 200, `  raw model.stl → 200 (got ${stlRes.status})`);
-    assert((stlRes.headers.get('content-type') || '') === 'model/stl', `  model.stl served inline as model/stl (got ${stlRes.headers.get('content-type')})`);
+    assert((stlRes.headers.get('content-type') || '') === 'application/octet-stream', `  model.stl served inline as bytes (got ${stlRes.headers.get('content-type')})`);
     assert(!/attachment/.test(stlRes.headers.get('content-disposition') || ''), `  model.stl served inline, not attachment (got ${stlRes.headers.get('content-disposition')})`);
     assert(stlRes.headers.get('x-content-type-options') === 'nosniff', '  model.stl has nosniff header');
     const stlBack = Buffer.from(await stlRes.arrayBuffer());
@@ -2876,7 +2882,7 @@ async function runFileBrowserTests() {
     assert(Buffer.from(await stlDl.arrayBuffer()).equals(STL_BYTES), '  model.stl download bytes round-trip unchanged');
 
     // --- Every other model format inline (#47) ---
-    // Same contract as STL, per extension: its own Content-Type from MODEL_MIME,
+    // Same contract as STL, per extension: inert bytes,
     // inline (never an attachment), nosniff, and byte-identical. The binary
     // containers (.glb, .3mf) are the ones worth pinning — a stream that mangles
     // a byte turns into a parse error the user reads as "the file is broken".
@@ -2887,11 +2893,11 @@ async function runFileBrowserTests() {
       const back = res.ok ? Buffer.from(await res.arrayBuffer()) : Buffer.alloc(0);
       assert(
         res.status === 200
-          && type === MODEL_FIXTURE_MIME[name]
+          && type === 'application/octet-stream'
           && !/attachment/.test(res.headers.get('content-disposition') || '')
           && res.headers.get('x-content-type-options') === 'nosniff'
           && back.equals(bytes),
-        `  ${name} served inline as ${MODEL_FIXTURE_MIME[name]} under nosniff, bytes unchanged`
+        `  ${name} served inline as bytes under nosniff, bytes unchanged`
         + ` (status ${res.status}, type ${type}, ${back.length}/${bytes.length} B)`,
       );
     }
@@ -2904,7 +2910,7 @@ async function runFileBrowserTests() {
       && Buffer.from(await glbDl.arrayBuffer()).equals(MODEL_FIXTURES['cube.glb']),
       '  cube.glb download forced to attachment, bytes unchanged');
 
-    // The Source button in the model overlay drops to the text/hex viewer, which
+    // The Source button in the viewer drops to the text/hex viewer, which
     // fetches ?view=1. Must work for a model too: it is how an ASCII .obj/.ply/
     // .gltf stays readable now that tapping one opens the 3D viewer instead of
     // the <pre> viewer, and how a binary .glb can at least be inspected as hex.
@@ -2912,15 +2918,14 @@ async function runFileBrowserTests() {
     assert(objView.status === 200
       && (objView.headers.get('content-type') || '') === 'application/octet-stream'
       && Buffer.from(await objView.arrayBuffer()).equals(MODEL_FIXTURES['cube.obj']),
-      '  cube.obj view=1 (model overlay → Source) serves the bytes for the text viewer');
+      '  cube.obj view=1 (viewer → Source) serves the bytes for the text viewer');
 
     // --- KiCad inline (the ECAD viewer fetches the text; byte-for-byte) ---
-    // Served as text/plain under nosniff: these ARE text, and the combination
-    // means the browser treats them as inert data no matter what is inside.
+    // Served as bytes under nosniff: inert data no matter what is inside.
     // Parsing happens in JS inside KiCanvas, never via the HTML/script path.
     const pcbRes = await fetch(`${base}/raw?path=board.kicad_pcb`);
     assert(pcbRes.status === 200, `  raw board.kicad_pcb → 200 (got ${pcbRes.status})`);
-    assert(/^text\/plain/.test(pcbRes.headers.get('content-type') || ''), `  board.kicad_pcb served inline as text/plain (got ${pcbRes.headers.get('content-type')})`);
+    assert(pcbRes.headers.get('content-type') === 'application/octet-stream', `  board.kicad_pcb served inline as bytes (got ${pcbRes.headers.get('content-type')})`);
     assert(!/attachment/.test(pcbRes.headers.get('content-disposition') || ''), `  board.kicad_pcb served inline, not attachment (got ${pcbRes.headers.get('content-disposition')})`);
     assert(pcbRes.headers.get('x-content-type-options') === 'nosniff', '  board.kicad_pcb has nosniff header');
     const pcbBack = Buffer.from(await pcbRes.arrayBuffer());
@@ -3270,6 +3275,11 @@ async function runGitReviewTests() {
     }
   }
 }
+
+// A step that never ends must not hold the machine: the last line printed says
+// where it stopped. (A run takes about a minute and a half.)
+const LIMIT_MIN = Number(process.env.E2E_LIMIT_MIN) || 10;
+setTimeout(() => { console.error(`\nStill not done after ${LIMIT_MIN} minutes: stopped.`); process.exit(1); }, LIMIT_MIN * 60000).unref();
 
 main().catch((err) => {
   console.error(err);

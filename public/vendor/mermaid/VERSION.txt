@@ -1,0 +1,1 @@
+mermaid 13.0.0 and @mermaid-js/diagram-* 13.0.0, https://www.npmjs.com/package/mermaid, MIT. One file bundled from entry.mjs: npx esbuild entry.mjs --bundle --format=esm --minify --target=safari16.4 --legal-comments=eof --outfile=mermaid.js

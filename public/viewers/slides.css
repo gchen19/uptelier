@@ -1,0 +1,58 @@
+/* PowerPoint viewer (slides.js): stage, page controls, notes and thumbnails. */
+.sl-root { position: absolute; inset: 0; display: flex; flex-direction: column; background: var(--bg); color: var(--text); outline: none; }
+.sl-stage { flex: 1; min-height: 0; position: relative; overflow: hidden; background: color-mix(in srgb, var(--text) 7%, var(--bg)); }
+/* Page number and arrows float over the stage: the slide keeps the whole width. */
+.sl-nav {
+  position: absolute; left: 50%; bottom: var(--space-10); transform: translateX(-50%);
+  display: flex; align-items: center;
+  color: var(--text); background: var(--glass); border: 1px solid var(--border); border-radius: 999px;
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.18);
+}
+.sl-nav button { display: grid; place-items: center; width: 40px; height: 36px; background: none; border: 0; color: inherit; cursor: pointer; border-radius: 999px; }
+.sl-nav button:disabled { opacity: 0.3; }
+.sl-nav button:focus-visible, .sl-thumb:focus-visible { outline: 2px solid var(--accent-hub); outline-offset: -2px; }
+.sl-nav svg { width: 18px; height: 18px; }
+.sl-count { min-width: 4.5em; text-align: center; font-size: var(--fs-sm); font-variant-numeric: tabular-nums; white-space: nowrap; }
+@media (pointer: coarse) { .sl-nav button { width: 52px; height: var(--btn-tap); } }
+
+.sl-notes { flex-shrink: 0; max-height: 34%; overflow-y: auto; overscroll-behavior: contain; padding: var(--space-12) var(--space-16); background: var(--surface); border-top: 1px solid var(--border); font-size: var(--fs-base); line-height: 1.5; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; -webkit-user-select: text; }
+.sl-notes h3 { font-size: var(--fs-xs); font-weight: 600; color: var(--text-dim); margin-bottom: var(--space-4); }
+.sl-notes .sl-none { color: var(--text-dim); }
+
+.sl-strip { flex-shrink: 0; display: flex; gap: var(--space-10); padding: var(--space-10) var(--space-12) calc(var(--space-10) + env(safe-area-inset-bottom)); overflow-x: auto; overscroll-behavior: contain; background: var(--surface); border-top: 1px solid var(--border); scrollbar-width: none; }
+.sl-strip::-webkit-scrollbar { display: none; }
+.sl-thumb { flex-shrink: 0; position: relative; width: 108px; padding: 0; background: #fff; border: 0; border-radius: var(--radius-sm); overflow: hidden; cursor: pointer; box-shadow: 0 0 0 1px var(--border); }
+.sl-thumb canvas { display: block; width: 100%; height: 100%; }
+.sl-thumb span { position: absolute; left: 0; bottom: 0; min-width: 18px; padding: 0 4px; font-size: var(--fs-2xs); line-height: 1.4; text-align: center; color: #fff; background: rgba(0, 0, 0, 0.62); border-radius: 0 var(--radius-xs) 0 0; }
+.sl-thumb[aria-current="true"] { box-shadow: 0 0 0 3px var(--accent-hub); }
+.sl-thumb.sl-hidden canvas { opacity: 0.4; }
+
+/* Phones held sideways: the slide needs the height. */
+@media (orientation: landscape) and (max-height: 500px) {
+  .sl-strip, .sl-btn-strip { display: none; }
+  /* Beside a 16:9 slide there is room; under it there is none. */
+  .sl-nav { left: auto; right: var(--space-8); transform: none; }
+  .sl-count { min-width: 3.6em; }
+  .sl-nav button { width: var(--btn-tap); }
+  .sl-root.sl-side { flex-direction: row; }
+  .sl-root.sl-side .sl-notes { max-height: none; width: 38%; border-top: 0; border-left: 1px solid var(--border); }
+}
+/* A computer has the width for a column of slides. */
+@media (min-width: 900px) and (min-height: 501px) {
+  .sl-root { display: grid; grid-template: 'strip stage' 1fr 'strip notes' auto / 196px 1fr; }
+  .sl-root.sl-nostrip { grid-template: 'stage' 1fr 'notes' auto / 1fr; }
+  .sl-stage { grid-area: stage; }
+  .sl-notes { grid-area: notes; max-height: 30vh; }
+  .sl-strip { grid-area: strip; flex-direction: column; overflow: hidden auto; border-top: 0; border-right: 1px solid var(--border); }
+  .sl-thumb { width: 170px; }
+}
+.sl-strip[hidden], .sl-notes[hidden], .sl-exit[hidden] { display: none; }
+
+/* Full screen. iPhones have no fullscreen API for elements, so the viewer
+   covers the page itself; the notch areas stay black. */
+.sl-root.sl-full { position: fixed; inset: 0; z-index: calc(var(--z-viewer) + 1); display: flex; background: #000; }
+.sl-full .sl-stage { background: #000; }
+.sl-full .sl-strip, .sl-full .sl-notes { display: none; }
+.sl-exit { position: absolute; top: calc(var(--space-10) + env(safe-area-inset-top)); right: calc(var(--space-10) + env(safe-area-inset-right)); min-width: var(--btn-tap); min-height: var(--btn-tap); padding: 0 var(--space-14); font: inherit; font-size: var(--fs-sm); color: #fff; background: rgba(30, 30, 30, 0.75); border: 1px solid rgba(255, 255, 255, 0.35); border-radius: 999px; cursor: pointer; }
+.sl-full .sl-nav, .sl-full .sl-exit { transition: opacity 0.25s; }
+.sl-full.sl-idle .sl-nav, .sl-full.sl-idle .sl-exit { opacity: 0; pointer-events: none; }

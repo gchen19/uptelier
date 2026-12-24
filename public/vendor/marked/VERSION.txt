@@ -1,0 +1,1 @@
+marked 18.4.4, https://www.npmjs.com/package/marked, MIT. lib/marked.esm.js, unchanged but for the source map comment.

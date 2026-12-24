@@ -1,0 +1,87 @@
+
+5. Printing statistics.
+
+=== top ===
+
+        +----------Local Count, excluding submodules.
+        | 
+     3365 wires
+    19829 wire bits
+      521 public wires
+     8246 public wire bits
+        8 ports
+       38 port bits
+    13385 cells
+        1   BUFG
+     8224   FDRE
+       20   IBUF
+      605   LUT2
+      169   LUT3
+      486   LUT4
+     2804   LUT5
+     1058   LUT6
+       18   OBUF
+        1 submodules
+        1   uart_tx
+
+   Estimated number of LCs:       4543
+
+=== uart_tx ===
+
+        +----------Local Count, excluding submodules.
+        | 
+       43 wires
+       80 wire bits
+        7 public wires
+       21 public wire bits
+        6 ports
+       13 port bits
+       52 cells
+       11   FDCE
+        3   FDPE
+        8   FDRE
+        1   INV
+        3   LUT2
+        9   LUT3
+        6   LUT4
+        7   LUT5
+        4   LUT6
+
+   Estimated number of LCs:         26
+
+=== design hierarchy ===
+
+        +----------Count including submodules.
+        | 
+    13437 top
+       52 uart_tx
+
+        +----------Count including submodules.
+        | 
+     3408 wires
+    19909 wire bits
+      528 public wires
+     8267 public wire bits
+       14 ports
+       51 port bits
+        - memories
+        - memory bits
+        - processes
+    13437 cells
+        1   BUFG
+       11   FDCE
+        3   FDPE
+     8232   FDRE
+       20   IBUF
+        1   INV
+      608   LUT2
+      178   LUT3
+      492   LUT4
+     2811   LUT5
+     1062   LUT6
+       18   OBUF
+        1 submodules
+        1   uart_tx
+
+   Estimated number of LCs:       4543
+

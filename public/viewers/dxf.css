@@ -1,0 +1,5 @@
+/* 2D drawings (dxf.js); the frame and panels are the 3D stage's (stage3d.css). */
+.dx-view { background: var(--bg); }
+.dx-count { flex-shrink: 0; color: var(--text-dim); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
+.dx-hint { white-space: normal; }
+.dx-more { padding: var(--space-8) var(--space-12); }

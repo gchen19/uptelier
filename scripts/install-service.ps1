@@ -12,8 +12,7 @@
   * default (WSL2, #84) - Hearthbay's runtime (tmux, node-pty, node) lives inside
     your WSL distro and the task launches `npm start` in there.
   * -Native (#90) - Hearthbay runs directly on Windows via the first-party
-    terminal backend (HEARTHBAY_TERM=native, the default since #88) against
-    tmux.exe. No WSL involved. This is what the `deploy-win` CI job restarts.
+    terminal backend and its own session daemon (hearthd). No WSL, no tmux. This is what the `deploy-win` CI job restarts.
 
   Either way the launch command is written once as a real script under
   ~/.hearthbay (run.sh inside WSL, run.cmd on Windows) and the Scheduled Task just
@@ -24,9 +23,9 @@
   installing one replaces the other.
 
 .PARAMETER Native
-  Run Hearthbay natively on Windows instead of inside WSL2. Requires node and
-  the engine binary resolvable (zellij.exe / tmux.exe on PATH, or the
-    HEARTHBAY_ZELLIJ / HEARTHBAY_TMUX variables).
+  Run Hearthbay natively on Windows instead of inside WSL2. Requires node only:
+  the default engine there is Hearthbay's own hearthd. HEARTHBAY_ENGINE=tmux
+  additionally needs tmux.exe (on PATH, or named by HEARTHBAY_TMUX).
 
 .PARAMETER Distro
   WSL distro name (e.g. Ubuntu). Default: the system default distro (wsl -l -v).
@@ -167,9 +166,9 @@ if ($Native) {
   # Resolve the multiplexer the server will drive, following the engine the
   # server itself will pick (lib/terminal-backend.js getBackend): explicit
   # env var first, then the checkout's .env, then the engine's binary on PATH.
-  #   tmux (default) -> HEARTHBAY_TMUX / .env / `tmux` on PATH
-  #   zellij         -> HEARTHBAY_ZELLIJ / .env / `zellij` on PATH
-  #   wsl            -> wsl.exe (ships with Windows; tmux lives in the distro)
+  #   native (default) -> none (hearthd ships in the checkout, runs on node)
+  #   tmux             -> HEARTHBAY_TMUX / .env / `tmux` on PATH
+  #   wsl              -> wsl.exe (ships with Windows; tmux lives in the distro)
   # Whichever wins, its directory is pinned onto run.cmd's PATH below, so the
   # task does not depend on the ambient logon environment.
   $envFile = Join-Path $repoAbs '.env'
@@ -199,13 +198,22 @@ if ($Native) {
 
   $engine = $env:HEARTHBAY_ENGINE
   if (-not $engine) { $engine = Read-HearthbayDotEnv 'HEARTHBAY_ENGINE' }
-  if (-not $engine) { $engine = 'tmux' }
+  if (-not $engine) {
+    # The server's own default (lib/terminal-backend.js defaultEngine).
+    $engine = if ($env:HEARTHBAY_TMUX -or (Read-HearthbayDotEnv 'HEARTHBAY_TMUX')) { 'tmux' } else { 'native' }
+  }
   $engine = $engine.ToLower()
 
   switch ($engine) {
     'zellij' {
-      $muxExe = Resolve-HearthbayMux 'HEARTHBAY_ZELLIJ' 'zellij' `
-        'HEARTHBAY_ENGINE=zellij drives the native Zellij build; install it (winget install Zellij.Zellij)'
+      # Removed engine: the server refuses to start with it, so do not
+      # register a task that would only crash-loop.
+      throw 'HEARTHBAY_ENGINE=zellij: Zellij support was removed; set HEARTHBAY_ENGINE=native in the checkout''s .env.'
+    }
+    { $_ -in 'native', 'hearthd' } {
+      # hearthd (#134) ships in this checkout and runs on node; there is no
+      # multiplexer binary to resolve. node's dir stands in for PATH below.
+      $muxExe = $nodeExe
     }
     { $_ -in 'wsl', 'wsl-tmux' } {
       $muxExe = Join-Path $env:WINDIR 'System32\wsl.exe'

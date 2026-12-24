@@ -1,0 +1,70 @@
+/* KiCanvas (ecad.js) sizes itself to its host element, and takes every touch.
+   Its panels and buttons get the page's colours: these are the names it uses
+   for them, and what is set here wins over its own. */
+kicanvas-embed {
+  display: block;
+  width: 100%;
+  height: 100%;
+  touch-action: none;
+  --bg: inherit; /* it has one of this name too */
+  --grid-outline: var(--border);
+  --activity-bar-bg: var(--surface);
+  --activity-bar-fg: var(--text);
+  --activity-bar-active-bg: var(--text);
+  --activity-bar-active-fg: var(--bg);
+  --panel-bg: var(--surface);
+  --panel-fg: var(--text);
+  --panel-border: 1px solid var(--border);
+  --panel-title-bg: var(--surface);
+  --panel-title-fg: var(--text);
+  --panel-title-border: 1px solid var(--border);
+  --panel-title-button-fg: var(--text);
+  --panel-subtitle-bg: var(--bg);
+  --panel-subtitle-fg: var(--text-dim);
+  --list-item-hover-bg: var(--border);
+  --list-item-hover-fg: var(--text);
+  --list-item-active-bg: var(--text);
+  --list-item-active-fg: var(--bg);
+  --list-item-disabled-fg: var(--text-dim);
+  --button-bg: var(--text);
+  --button-fg: var(--bg);
+  --button-hover-bg: var(--text-dim);
+  --button-hover-fg: var(--bg);
+  --button-focus-outline: 2px solid var(--accent-hub);
+  --button-selected-bg: var(--text);
+  --button-selected-fg: var(--bg);
+  --button-menu-fg: var(--text);
+  --button-menu-hover-fg: var(--accent-hub-text);
+  --button-toolbar-bg: var(--surface);
+  --button-toolbar-fg: var(--text);
+  --button-toolbar-hover-bg: var(--border);
+  --button-toolbar-hover-fg: var(--text);
+  --button-toolbar-disabled-bg: var(--surface);
+  --button-toolbar-disabled-fg: var(--text-dim);
+  --button-toolbar-alt-bg: var(--surface);
+  --button-toolbar-alt-fg: var(--text);
+  --button-toolbar-alt-hover-bg: var(--border);
+  --button-toolbar-alt-hover-fg: var(--text);
+  --dropdown-bg: var(--surface);
+  --dropdown-fg: var(--text);
+  --dropdown-hover-bg: var(--border);
+  --dropdown-hover-fg: var(--text);
+  --dropdown-active-bg: var(--text);
+  --dropdown-active-fg: var(--bg);
+  --input-bg: var(--bg);
+  --input-fg: var(--text);
+  --input-border: 1px solid var(--border);
+  --input-accent: var(--accent-hub);
+  --input-focus-outline: 2px solid var(--accent-hub);
+  --input-placeholder: var(--text-dim);
+  --input-range-bg: var(--border);
+  --input-range-fg: var(--text);
+  --input-range-hover-bg: var(--text-dim);
+  --resizer-bg: var(--border);
+  --resizer-active-bg: var(--text-dim);
+  --scrollbar-bg: transparent;
+  --scrollbar-fg: var(--border);
+  --tooltip-bg: var(--text);
+  --tooltip-fg: var(--bg);
+  --tooltip-border: 1px solid var(--border);
+}

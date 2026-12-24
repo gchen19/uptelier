@@ -1,0 +1,19 @@
+/* Waveform viewer (wave.js). */
+.wave-main { display: flex; flex-direction: column; }
+.wave-host { flex: 1; min-height: 0; position: relative; }
+.wave-host canvas { position: absolute; inset: 0; display: block; touch-action: none; outline: none; -webkit-user-select: none; user-select: none; }
+.wave-bar { display: flex; align-items: center; gap: var(--space-6); flex-shrink: 0; min-height: 44px; padding: var(--space-4) var(--space-8) calc(var(--space-4) + env(safe-area-inset-bottom)) var(--space-12); border-top: 1px solid var(--border); background: var(--surface); font-size: var(--fs-xs); }
+.wave-read { flex: 1; min-width: 0; display: flex; flex-wrap: wrap; column-gap: var(--space-14); row-gap: 2px; font-variant-numeric: tabular-nums; line-height: 1.35; }
+.wave-read b { font-weight: 600; color: var(--text); white-space: nowrap; }
+.wave-read span { color: var(--text-dim); white-space: nowrap; }
+.wave-read i { display: inline-block; width: 8px; height: 8px; border-radius: 2px; margin-right: 5px; }
+.wave-nav { min-width: 40px; height: 36px; padding: 0 var(--space-10); border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--bg); color: var(--text); font: inherit; font-size: var(--fs-sm); cursor: pointer; flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center; }
+.wave-nav svg { width: 16px; height: 16px; }
+.wave-nav:disabled { opacity: 0.4; }
+.wave-nav:focus-visible { outline: 2px solid var(--accent-hub); outline-offset: 1px; }
+.wave-check { width: 18px; height: 18px; border: 1.5px solid var(--text-dim); border-radius: var(--radius-sm); flex-shrink: 0; display: inline-flex; align-items: center; justify-content: center; font-size: 12px; line-height: 1; color: transparent; }
+.on > .chip-row-main .wave-check { background: var(--accent-hub); border-color: var(--accent-hub); color: var(--bg); }
+.chip-tree .wave-sig > button.chip-row-main { padding-left: var(--space-10); }
+.wave-sig.on { background: none; }
+.wave-empty { position: absolute; inset: 0; display: flex; align-items: center; justify-content: center; padding: var(--space-24); text-align: center; color: var(--text-dim); font-size: var(--fs-md); pointer-events: none; }
+@media (pointer: coarse) { .wave-nav { height: 44px; min-width: 46px; } }

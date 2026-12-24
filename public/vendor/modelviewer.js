@@ -7,8 +7,9 @@
 // Lazy-loaded (dynamic import) the first time a user taps a model, so the
 // ~670 KB three.js core never weighs down the dashboard's initial load. Bare
 // `three` / `three/addons/` specifiers below resolve via the importmap in
-// index.html. The per-format loaders are themselves import()ed on demand inside
-// FORMATS — tapping a .stl must not pay for GLTFLoader (106 KB) or the fflate
+// index.html. The camera, the tools (section, measure, sizes, parts, …) and the
+// rendering are the 3D stage shared with the CAD viewer: ../viewers/stage3d.js.
+// The per-format loaders are themselves import()ed on demand inside FORMATS — tapping a .stl must not pay for GLTFLoader (106 KB) or the fflate
 // ZIP reader (81 KB) that .3mf needs.
 //
 // Nothing here is a scripting surface: every format is parsed to vertex data by
@@ -16,7 +17,7 @@
 // own (see the .gltf note in FORMATS: external references are refused, not
 // followed).
 import * as THREE from 'three';
-import { OrbitControls } from 'three/addons/controls/OrbitControls.js';
+import { Stage3D, loadStageCss } from '/viewers/stage3d.js';
 
 // The plain grey CAD material, used for formats that carry no usable material
 // information of their own. STL and PLY have none at all, and an .obj's
@@ -73,10 +74,40 @@ const GLTF_NEEDS_DECODER = {
 
 function checkGltfJson(json) {
   for (const name of json.extensionsRequired || []) {
-    if (GLTF_NEEDS_DECODER[name]) {
+    if (Object.hasOwn(GLTF_NEEDS_DECODER, name)) {
       throw viewerError(`This is a ${GLTF_NEEDS_DECODER[name]} glTF — the viewer has no decoder for it. Use Download to open it elsewhere.`);
     }
   }
+  // An accessor may have no data behind it (all zeros), so its count is a free
+  // claim on memory.
+  let claimed = 0;
+  for (const a of json.accessors || []) if (a && a.bufferView === undefined) claimed += Number(a.count) || 0;
+  if (claimed > 5e6) throw viewerError('This glTF asks for more memory than it has data for. It is probably damaged.');
+  // The loader waits for a node's children before the node: one that contains
+  // itself would never finish, and a chain of thousands overflows the stack.
+  const nodes = json.nodes || [], state = new Uint8Array(nodes.length); // 1: open, 2: done
+  for (let root = 0; root < nodes.length; root++) {
+    const stack = state[root] ? [] : [[root, 0]];
+    if (stack.length) state[root] = 1;
+    while (stack.length) {
+      const top = stack[stack.length - 1], kids = (nodes[top[0]] && nodes[top[0]].children) || [];
+      if (top[1] >= kids.length) { state[top[0]] = 2; stack.pop(); continue; }
+      const k = kids[top[1]++];
+      if (state[k] === 1) throw viewerError('This glTF is damaged: one of its nodes contains itself.');
+      if (stack.length > 1000) throw viewerError('The parts of this glTF are nested too deeply to show.');
+      if (state[k] === 0) { state[k] = 1; stack.push([k, 0]); }
+    }
+  }
+}
+const external = (json, lists) => lists.flatMap((l) => json[l] || []).filter((i) => i && typeof i.uri === 'string' && !/^data:/i.test(i.uri)).map((i) => i.uri);
+
+// What a file may load: itself. A texture address inside a model would otherwise
+// be requested with the dashboard's cookies, or tell some server it was opened.
+const BLANK = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAAAAAA6fptVAAAACklEQVR4nGP4DwABAQEAsTj2FAAAAABJRU5ErkJggg=='; // one white pixel
+function sealed() {
+  const m = new THREE.LoadingManager();
+  m.setURLModifier((url) => (/^(data|blob):/i.test(url) ? url : BLANK));
+  return m;
 }
 
 // Errors flagged this way are written for the user and are passed through to the
@@ -107,10 +138,64 @@ function glbJson(arrayBuffer) {
   }
 }
 
+// A binary STL that promises more triangles than it holds (half written, or a
+// broken transfer): how many it does hold, else 0.
+function cutStl(arrayBuffer) {
+  if (arrayBuffer.byteLength < 134) return 0;
+  const n = new DataView(arrayBuffer).getUint32(80, true), have = Math.floor((arrayBuffer.byteLength - 84) / 50);
+  if (n <= have || /^\s*solid[\s\S]*facet/.test(asText(arrayBuffer.slice(0, 1024)))) return 0;
+  return have;
+}
+
+// A PLY header is a promise too: an element takes at least a byte.
+function checkPly(arrayBuffer) {
+  const head = asText(arrayBuffer.slice(0, 65536)).split(/end_header/)[0];
+  for (const [, name, n] of head.matchAll(/^\s*element\s+(\S+)\s+(\d+)/gm)) {
+    if (Number(n) > arrayBuffer.byteLength) throw viewerError(`This .ply is cut off or damaged: it promises ${Number(n).toLocaleString('en')} ${name.slice(0, 40)} elements in a ${arrayBuffer.byteLength.toLocaleString('en')} byte file.`);
+  }
+}
+
+// A .3mf is a zip, and its objects are built from other objects: both can grow
+// without end out of a few kilobytes. Check the size it unpacks to, and how many
+// meshes its components come to, before handing it to the loader.
+const MF_BYTES = 300e6, MF_MESHES = 20000;
+async function check3mf(arrayBuffer) {
+  const { listZip, readEntry } = await import('/viewers/zip-read.js');
+  const zip = new Uint8Array(arrayBuffer), files = [];
+  const big = () => viewerError('This .3mf unpacks to more than 300 MB. Use Download to open it elsewhere.');
+  try {
+    const { entries } = listZip(zip);
+    if (entries.reduce((n, e) => n + e.size, 0) > MF_BYTES) throw big();
+    for (const e of entries) if (/\.model$/i.test(e.name)) files.push([e.name, await readEntry(zip, e, e.size)]);
+  } catch (e) { throw e.userFacing ? e : e.tooBig ? big() : viewerError('This .3mf is cut off or damaged (the zip inside can’t be read).'); }
+  for (const [path, bytes] of files) {
+    const kids = new Map(), roots = [];
+    let id = null;
+    for (const [, tag, a] of asText(bytes).matchAll(/<(?:\w+:)?(object|component|item)\s([^>]*)/g)) {
+      const at = (k) => { const m = new RegExp(`(?:^|\\s)${k}\\s*=\\s*["']([^"']*)`).exec(a); return m ? m[1] : ''; };
+      if (tag === 'object') kids.set((id = at('id')), []); else if (tag === 'component') { if (kids.has(id)) kids.get(id).push(at('objectid')); } else roots.push(at('objectid'));
+    }
+    const size = new Map(), open = new Set();
+    const count = (o) => {
+      if (size.has(o)) return size.get(o);
+      if (open.has(o) || open.size > 200) throw viewerError(`This .3mf is damaged: an object in ${path.slice(0, 60)} contains itself.`);
+      open.add(o);
+      let n = 1;
+      for (const k of kids.get(o) || []) n += count(k);
+      open.delete(o);
+      size.set(o, n);
+      return n;
+    };
+    if (roots.reduce((n, o) => n + count(o), 0) > MF_MESHES) throw viewerError(`This .3mf repeats its objects more than ${MF_MESHES.toLocaleString('en')} times, more than this viewer can show.`);
+  }
+}
+
 // Every format the viewer accepts, keyed by lower-cased extension.
 //   label   — what to call it in an error message
 //   load    — (arrayBuffer, text) -> Promise<Object3D>, where `text` is the
 //             memoised UTF-8 decode (see textSource) for the text formats
+//   up, unit — which axis points up, and what a length of 1 means ('' when the
+//             format never says; three's 3MF loader keeps the file's own unit)
 //   note    — optional caveat surfaced to the user as a toast after a successful
 //             render, for the cases where we knowingly render some but not all
 //             of what the file describes
@@ -120,14 +205,18 @@ function glbJson(arrayBuffer) {
 //   .amf, .dae, .fbx, .3ds — not asked for by #47; each is another loader's
 //        worth of bytes for a format an agent is unlikely to emit.
 //   .step, .stp, .iges — B-rep formats. No three.js loader handles them; they
-//        need a geometry kernel, not a parser. They stay `kind:'other'`, i.e.
-//        download, which is honest.
+//        need a geometry kernel, not a parser: viewers/cad.js has one.
 //   a .gltf that references separate files — see the gltf entry.
 const FORMATS = {
   stl: {
     label: 'STL',
+    up: 'z', unit: '',
+    note: 'This file is cut off: only the triangles that arrived are shown.',
+    hasNote: (arrayBuffer) => cutStl(arrayBuffer) > 0,
     async load(arrayBuffer) {
       const { STLLoader } = await import('three/addons/loaders/STLLoader.js');
+      const n = cutStl(arrayBuffer);
+      if (n) { arrayBuffer = arrayBuffer.slice(0, 84 + n * 50); new DataView(arrayBuffer).setUint32(80, n, true); }
       // parse() takes an ArrayBuffer for binary STL and auto-detects / decodes
       // ASCII STL from the same buffer, so one path handles both.
       return new THREE.Mesh(new STLLoader().parse(arrayBuffer), cadMaterial());
@@ -136,6 +225,7 @@ const FORMATS = {
 
   obj: {
     label: 'OBJ',
+    up: 'y', unit: '',
     // An .obj names its materials in a sibling .mtl (`mtllib foo.mtl`). We do
     // not fetch it: /raw serves one file, resolving a relative path from inside
     // the viewer would mean a second jailed lookup, and the payoff is a colour.
@@ -163,7 +253,9 @@ const FORMATS = {
 
   ply: {
     label: 'PLY',
+    up: 'z', unit: '',
     async load(arrayBuffer) {
+      checkPly(arrayBuffer);
       const { PLYLoader } = await import('three/addons/loaders/PLYLoader.js');
       // parse() reads the header off the ArrayBuffer and dispatches to its own
       // ASCII / binary paths, so — like STL — one call covers both encodings.
@@ -176,29 +268,38 @@ const FORMATS = {
 
   '3mf': {
     label: '3MF',
+    up: 'z', unit: 'mm',
     async load(arrayBuffer) {
       // 3MFLoader pulls in the vendored fflate — a .3mf is a zip (OPC) container.
       // That dependency is why .3mf is the most expensive format here, and why
       // the loaders are import()ed per-format instead of statically up top.
+      await check3mf(arrayBuffer);
       const { ThreeMFLoader } = await import('three/addons/loaders/3MFLoader.js');
       // 3MF carries base materials and colour groups, so unlike OBJ its own
       // materials are kept: they are inside the file we were handed.
-      return new ThreeMFLoader().parse(arrayBuffer);
+      return new ThreeMFLoader(sealed()).parse(arrayBuffer);
     },
   },
 
   glb: {
     label: 'glTF binary',
+    up: 'y', unit: 'm',
+    note: 'Textures kept in separate files are not loaded.',
+    hasNote: (arrayBuffer) => { const json = glbJson(arrayBuffer); return !!json && external(json, ['images']).length > 0; },
     async load(arrayBuffer) {
       const json = glbJson(arrayBuffer);
-      if (json) checkGltfJson(json);
+      if (json) {
+        checkGltfJson(json);
+        const away = external(json, ['buffers']);
+        if (away.length) throw viewerError(`This .glb keeps its geometry in a separate file (${away[0].slice(0, 80)}) that the viewer can't fetch.`);
+      }
       const { GLTFLoader } = await import('three/addons/loaders/GLTFLoader.js');
       // parse() is callback-based — the reason this whole pipeline is async.
       // Base path '' is safe: a .glb is self-contained (buffers and textures are
       // chunks inside it), which is exactly why .glb is supported and .gltf
       // mostly isn't. Materials are kept — PBR materials are the point of glTF.
       const gltf = await new Promise((resolve, reject) => {
-        new GLTFLoader().parse(arrayBuffer, '', resolve, reject);
+        new GLTFLoader(sealed()).parse(arrayBuffer, '', resolve, reject);
       });
       return gltf.scene;
     },
@@ -206,6 +307,7 @@ const FORMATS = {
 
   gltf: {
     label: 'glTF',
+    up: 'y', unit: 'm',
     // A .gltf is JSON that *references* its geometry and textures — typically a
     // sibling .bin plus image files. /raw serves exactly one file, so those
     // references cannot be resolved, and letting GLTFLoader try would fire
@@ -225,20 +327,15 @@ const FORMATS = {
         throw viewerError('This .gltf is not valid JSON.');
       }
       checkGltfJson(json);
-      const external = [];
-      for (const list of [json.buffers, json.images]) {
-        for (const item of list || []) {
-          if (item && typeof item.uri === 'string' && !/^data:/i.test(item.uri)) external.push(item.uri);
-        }
-      }
-      if (external.length) {
-        const shown = external.slice(0, 2).join(', ') + (external.length > 2 ? ', …' : '');
+      const away = external(json, ['buffers', 'images']);
+      if (away.length) {
+        const shown = away.slice(0, 2).map((u) => u.slice(0, 80)).join(', ') + (away.length > 2 ? ', …' : '');
         throw viewerError(`This .gltf references separate files (${shown}) that the viewer can't fetch. Re-export it as a .glb, or use Download.`);
       }
       const { GLTFLoader } = await import('three/addons/loaders/GLTFLoader.js');
       const gltf = await new Promise((resolve, reject) => {
         // A string (not an ArrayBuffer) puts GLTFLoader on its JSON path.
-        new GLTFLoader().parse(text(), '', resolve, reject);
+        new GLTFLoader(sealed()).parse(text(), '', resolve, reject);
       });
       return gltf.scene;
     },
@@ -254,7 +351,7 @@ function extOf(name) {
 
 // Which extensions parseModel() / mount() accept. Exported so the caller — and
 // scripts/e2e.js — can ask instead of duplicating the list. Must stay in step
-// with MODEL_MIME in lib/filebrowser.js, which decides what gets routed here.
+// with `mesh` in lib/viewer-types.js, which decides what gets routed here.
 export function supportedFormats() {
   return Object.keys(FORMATS);
 }
@@ -262,8 +359,8 @@ export function supportedFormats() {
 // Parse `arrayBuffer` — a file called `name`, whose extension selects the
 // loader — into a centred, ready-to-render Object3D.
 //
-// Returns { object, info }, where `info` is the viewer's own account of what it
-// got: { format, meshCount, vertexCount, size: {x,y,z}, radius, note? }. That is
+// Returns { object, info, center }: `center` is where the middle of the model was in
+// the file, and `info` is the viewer's own account of what it got: { format, meshCount, vertexCount, size: {x,y,z}, radius, note? }. That is
 // what makes "did the geometry actually load?" answerable without reading pixels
 // — a silently empty canvas is this viewer's characteristic failure, and an empty
 // bounding box is how you catch it. mount() hands the same object back on its
@@ -282,15 +379,21 @@ export async function parseModel(arrayBuffer, name) {
       : 'Cannot tell the 3D format from the file name.');
   }
 
+  if (!arrayBuffer.byteLength) throw viewerError('This file is empty.');
   const text = textSource(arrayBuffer);
   let object;
   try {
     object = await format.load(arrayBuffer, text);
   } catch (err) {
     if (err && err.userFacing) throw err;
+    // A TypeError or RangeError is the loader tripping over what it read: it
+    // says something about our code, nothing about the file.
+    if (err instanceof TypeError || err instanceof RangeError) throw viewerError(`This ${format.label} file is damaged or incomplete.`);
     const detail = (err && err.message) ? ` (${err.message})` : '';
     throw viewerError(`This ${format.label} file could not be parsed${detail}.`);
   }
+
+  const lost = dropDamaged(object);
 
   // Recentre on the origin: agent-generated meshes are routinely far from it,
   // which would otherwise put the model off-screen and make orbiting feel like
@@ -324,7 +427,125 @@ export async function parseModel(arrayBuffer, name) {
     radius,
   };
   if (format.note && (!format.hasNote || format.hasNote(arrayBuffer, text))) info.note = format.note;
-  return { object, info };
+  if (lost) info.note = [info.note, `${lost.toLocaleString('en')} damaged triangle${lost > 1 ? 's' : ''} left out.`].filter(Boolean).join(' ');
+  return { object, info, center };
+}
+
+// One NaN (a script that divided by zero) makes the size of the whole model NaN
+// and the view blank. Collapse the triangles that have one to a point and count
+// them. Lengths past 1e18 overflow on the graphics chip the same way.
+function dropDamaged(object) {
+  let lost = 0, all = 0;
+  const bad = (v) => !(v > -1e18 && v < 1e18);
+  object.traverse((o) => {
+    const pos = o.geometry && o.geometry.getAttribute && o.geometry.getAttribute('position');
+    if (!pos || !pos.array) return;
+    let dirty = false;
+    for (let i = 0; i < pos.array.length && !dirty; i++) dirty = bad(pos.array[i]);
+    if (!dirty) { all += Infinity; return; } // something whole to show
+    const off = (i) => bad(pos.getX(i)) || bad(pos.getY(i)) || bad(pos.getZ(i));
+    let good = 0;
+    while (good < pos.count && off(good)) good++;
+    const at = good < pos.count ? [pos.getX(good), pos.getY(good), pos.getZ(good)] : [0, 0, 0];
+    const ix = o.geometry.index, per = o.isMesh ? 3 : 1, n = ix ? ix.count : pos.count;
+    all += Math.floor(n / per);
+    for (let i = 0; i + per <= n; i += per) {
+      const v = Array.from({ length: per }, (_, k) => (ix ? ix.getX(i + k) : i + k));
+      if (!v.some(off)) continue;
+      lost++;
+      if (ix) for (let k = 0; k < per; k++) ix.setX(i + k, Math.min(good, pos.count - 1)); else for (const k of v) pos.setXYZ(k, ...at);
+    }
+    for (let i = 0; i < pos.count; i++) if (off(i)) pos.setXYZ(i, ...at);
+  });
+  if (lost && lost >= all) throw viewerError('This file is damaged: none of its shapes have usable coordinates.');
+  return lost;
+}
+
+// The meshes of a model as a list of parts to hide or isolate, named after the
+// nodes they sit in.
+function partsOf(object, name) {
+  const parts = [];
+  // three's glTF loader makes names unique and strips their spaces, and keeps
+  // what the file said in userData.
+  const nameOf = (n) => (typeof n.userData.name === 'string' && n.userData.name) || n.name;
+  // One glTF mesh with several materials (or one per face, as OpenCascade writes
+  // it) arrives as a group of meshes called name_1, name_2…: that is one part.
+  const primitives = (node) => {
+    const c = node.children;
+    if (node === object || node.isMesh || c.length < 2 || !c.every((m) => m.isMesh && !m.children.length)) return false;
+    const base = c[0].name.replace(/_\d+$/, '');
+    return c.every((m) => m.matrix.equals(c[0].matrix) && m.name.replace(/_\d+$/, '') === base);
+  };
+  const walk = (node, path) => {
+    if (primitives(node)) {
+      parts.push({ name: nameOf(node) || node.children[0].name.replace(/_\d+$/, '') || `Part ${parts.length + 1}`, path: path.filter(Boolean), meshes: [...node.children] });
+      return;
+    }
+    if (node.isMesh || node.isPoints || node.isLine) {
+      const own = nameOf(node) || path[path.length - 1] || `Part ${parts.length + 1}`;
+      const under = nameOf(node) || !path.length ? path : path.slice(0, -1);
+      parts.push({ name: own, path: under.filter(Boolean), meshes: [node] });
+    }
+    // An exporter's wrapper nodes ("Scene", unnamed groups) are not worth a level.
+    const p = node !== object && nameOf(node) && node.children.length ? [...path, nameOf(node)] : path;
+    for (const c of node.children) walk(c, p);
+  };
+  walk(object, []);
+  if (parts.length === 1) parts[0].name = String(name).replace(/\.[^.]*$/, '');
+  const total = new Map(), nth = new Map();
+  for (const p of parts) total.set(p.name, (total.get(p.name) || 0) + 1);
+  for (const p of parts) if (total.get(p.name) > 1) { const n = (nth.get(p.name) || 0) + 1; nth.set(p.name, n); p.name += ` (${n})`; }
+  return parts;
+}
+
+// Find each mesh's edges (and whether it is closed, for the section's cut face)
+// in a worker, after the first paint. Past two million triangles the lines would
+// only be soot, and the copies would cost more memory than a phone has.
+const EDGE_MAX = 2e6;
+function findEdges(stage, parts) {
+  const jobs = [];
+  let triangles = 0;
+  parts.forEach((p, id) => {
+    const ok = p.meshes.every((m) => m.isMesh && !m.isInstancedMesh && !m.isSkinnedMesh && m.geometry.getAttribute('position'));
+    if (!ok) return;
+    for (const m of p.meshes) triangles += (m.geometry.index || m.geometry.getAttribute('position')).count / 3;
+    jobs.push(id);
+  });
+  if (!jobs.length || triangles > EDGE_MAX) return null;
+  let worker = null, timer = 0, tries = 0, id = 0;
+  const stop = () => { clearTimeout(timer); if (worker) worker.terminate(); };
+  const next = () => {
+    if (!jobs.length) { stop(); return; }
+    id = jobs.shift();
+    // All the meshes of a part as one, so an edge between two of them counts.
+    const geos = parts[id].meshes.map((m) => m.geometry);
+    const count = (g) => g.getAttribute('position').count;
+    const positions = new Float32Array(geos.reduce((n, g) => n + count(g), 0) * 3);
+    const index = geos.length > 1 || geos[0].index ? new Uint32Array(geos.reduce((n, g) => n + (g.index ? g.index.count : count(g)), 0)) : null;
+    let v = 0, k = 0;
+    for (const g of geos) {
+      const pos = g.getAttribute('position');
+      if (pos.array instanceof Float32Array && !pos.isInterleavedBufferAttribute) positions.set(pos.array.subarray(0, pos.count * 3), v * 3);
+      else for (let i = 0; i < pos.count; i++) { positions[(v + i) * 3] = pos.getX(i); positions[(v + i) * 3 + 1] = pos.getY(i); positions[(v + i) * 3 + 2] = pos.getZ(i); }
+      if (index) for (let i = 0, n = g.index ? g.index.count : pos.count; i < n; i++) index[k++] = v + (g.index ? g.index.getX(i) : i);
+      v += pos.count;
+    }
+    worker.postMessage({ id, positions, index }, [positions.buffer, ...(index ? [index.buffer] : [])]);
+  };
+  const read = (e) => {
+    const { edges, curves, closed, error } = e.data;
+    if (!error) stage.setEdges(parts[id], { segments: edges, curves, closed });
+    next();
+  };
+  const start = () => {
+    worker = new Worker(new URL('/viewers/mesh-worker.js', import.meta.url), { type: 'module' });
+    worker.onmessage = read;
+    // The connection may have dropped just now; after that, the model does without.
+    worker.onerror = (e) => { e.preventDefault(); worker.terminate(); if (!tries++) timer = setTimeout(() => { jobs.unshift(id); start(); }, 4000); };
+    next();
+  };
+  start();
+  return { terminate: stop };
 }
 
 // Parse + render `arrayBuffer` (a file called `name`) into `container`.
@@ -332,117 +553,44 @@ export async function parseModel(arrayBuffer, name) {
 // Async — it was synchronous when STL was the only format — because the loaders
 // are import()ed on demand and GLTFLoader.parse() is callback-based.
 //
-// Returns a handle carrying `info` from parseModel() plus a dispose() that stops
+// `ctx` is the viewer host's (viewers/host.js) when there is one: the tools then
+// go into its toolbar and the view survives a live reload. Without it the stage
+// brings its own bar.
+//
+// Returns a handle carrying `info` from parseModel(), state()/snapshot()/
+// context() as the viewer host defines them, and a dispose() that stops
 // rendering and frees the GPU context. The caller MUST call dispose() when
 // closing the overlay, or repeated opens leak WebGL contexts (browsers cap these
 // at ~16, after which new viewers silently fail).
 //
 // Throws if the format is unsupported, the bytes don't parse, or WebGL is
 // unavailable; err.message is written to be shown to the user as-is.
-export async function mount(container, arrayBuffer, name) {
-  const { object, info } = await parseModel(arrayBuffer, name);
-  const radius = info.radius;
-
-  const width = container.clientWidth || 1;
-  const height = container.clientHeight || 1;
-
-  const scene = new THREE.Scene();
-  scene.background = new THREE.Color(0x0b0b12);
-  scene.add(object);
-
-  // Frame the bounding sphere with a little margin, viewed from an isometric-ish
-  // angle so depth reads immediately on first paint. No per-format
-  // reorientation: STL/OBJ/PLY carry no up-axis convention at all, 3MF is Z-up
-  // and glTF is Y-up, so guessing would make some files look deliberately wrong
-  // instead of consistently as-authored. One drag fixes it.
-  const camera = new THREE.PerspectiveCamera(50, width / height, radius / 100, radius * 100);
-  const fitDist = (radius / Math.sin((camera.fov * Math.PI) / 180 / 2)) * 1.2;
-  const dir = new THREE.Vector3(1, 0.7, 1).normalize();
-  camera.position.copy(dir.multiplyScalar(fitDist));
-  camera.lookAt(0, 0, 0);
-
-  // Hemisphere fill keeps shadowed faces legible; a key light parented to the
-  // camera means the model stays lit from "your" side as you orbit. A glTF scene
-  // may bring its own punctual lights — these are additive, and every other
-  // format has none, so without them those would render black.
-  scene.add(new THREE.HemisphereLight(0xffffff, 0x444455, 1.1));
-  const key = new THREE.DirectionalLight(0xffffff, 1.4);
-  key.position.set(0.5, 1, 0.8);
-  camera.add(key);
-  scene.add(camera);
-
-  const renderer = new THREE.WebGLRenderer({ antialias: true });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio || 1, 2));
-  renderer.setSize(width, height);
-  // glTF authors PBR materials against sRGB output; three's default
-  // LinearSRGBColorSpace would wash every .glb out. Harmless for the untextured
-  // grey formats, whose one flat colour shifts imperceptibly.
-  renderer.outputColorSpace = THREE.SRGBColorSpace;
-  container.appendChild(renderer.domElement);
-
-  const controls = new OrbitControls(camera, renderer.domElement);
-  controls.target.set(0, 0, 0);
-  // No damping → no idle requestAnimationFrame loop. Each touch/drag fires a
-  // 'change' event, so we render on demand and the phone's GPU sleeps when the
-  // model is still. OrbitControls' touch defaults give us 1-finger rotate and
-  // 2-finger pinch-zoom + pan for free.
-  controls.enableDamping = false;
-  controls.update();
-
-  let raf = 0;
-  const render = () => {
-    raf = 0;
-    renderer.render(scene, camera);
-  };
-  // Coalesce bursts of 'change' events (a touchmove can fire several) into one
-  // paint per frame.
-  const scheduleRender = () => { if (!raf) raf = requestAnimationFrame(render); };
-  controls.addEventListener('change', scheduleRender);
-
-  const resize = () => {
-    const w = container.clientWidth || 1;
-    const h = container.clientHeight || 1;
-    camera.aspect = w / h;
-    camera.updateProjectionMatrix();
-    renderer.setSize(w, h);
-    scheduleRender();
-  };
-  const ro = new ResizeObserver(resize);
-  ro.observe(container);
-
-  render(); // first paint
-
+export async function mount(container, arrayBuffer, name, ctx = null) {
+  const [{ object, info, center }] = await Promise.all([parseModel(arrayBuffer, name), loadStageCss(ctx)]);
+  const { up } = FORMATS[info.format];
+  let { unit } = FORMATS[info.format];
+  // glTF is in metres by the book, but CAD scripts write millimetres into it
+  // unscaled. A part tens of metres long is one of those: claim no unit.
+  if (unit === 'm' && Math.max(info.size.x, info.size.y, info.size.z) > 10) unit = '';
+  // Tools without a working button would only mislead on a cloud of points.
+  const parts = partsOf(object, name);
+  const solid = parts.some((p) => p.meshes[0].isMesh);
+  const tools = solid ? undefined : ['fit', 'view', 'section', 'measure', 'size', 'parts'];
+  const stage = new Stage3D(container, { button: ctx && ctx.button, up, unit, tools });
+  let worker = null;
+  try {
+    stage.setContent(object, parts);
+    stage.origin.copy(center); // parseModel() centred it; report the file's coordinates
+    if (ctx && ctx.state) stage.restore(ctx.state);
+    stage.paint();
+    worker = findEdges(stage, parts);
+  } catch (e) { stage.dispose(); throw e; }
   return {
     info,
-    dispose() {
-      if (raf) cancelAnimationFrame(raf);
-      ro.disconnect();
-      controls.removeEventListener('change', scheduleRender);
-      controls.dispose();
-      // One mesh for STL, but a whole tree with per-node materials — and, for
-      // glTF/3MF, GPU textures — for the rest, so walk it instead of disposing a
-      // single geometry/material pair as the STL-only version did. The textures
-      // are the ones that actually hurt: a few 2K maps is tens of MB of VRAM.
-      object.traverse((child) => {
-        if (child.geometry) child.geometry.dispose();
-        const materials = Array.isArray(child.material)
-          ? child.material
-          : (child.material ? [child.material] : []);
-        for (const material of materials) {
-          for (const value of Object.values(material)) {
-            if (value && value.isTexture) value.dispose();
-          }
-          material.dispose();
-        }
-      });
-      renderer.dispose();
-      // Explicitly drop the GL context — dispose() alone doesn't, and mobile
-      // browsers reclaim contexts lazily.
-      const ext = renderer.getContext().getExtension('WEBGL_lose_context');
-      if (ext) ext.loseContext();
-      if (renderer.domElement.parentNode === container) {
-        container.removeChild(renderer.domElement);
-      }
-    },
+    stage,
+    state: () => stage.state(),
+    snapshot: () => stage.snapshot(),
+    context: () => stage.context(),
+    dispose() { if (worker) worker.terminate(); stage.dispose(); },
   };
 }

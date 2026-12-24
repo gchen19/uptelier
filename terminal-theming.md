@@ -20,8 +20,7 @@ Two goals:
 2. **Per-terminal recognition** — when you're hopping between several agents on a
    phone, you want to know *at a glance* which terminal you're in. A terminal can
    carry a **local override**: by default it matches the dashboard theme, but the
-   user can opt into colour-coding **by agent type** (claude / gemini / copilot /
-   yolo), or set a **custom colour per window**.
+   user can opt into colour-coding **by agent type** (claude / gemini / copilot), or set a **custom colour per window**.
 
 ## Scope
 
@@ -188,7 +187,6 @@ The hub → accent mapping already exists in the chrome and is reused verbatim:
 | `hub` | accent var | colour |
 |---|---|---|
 | claude / hub | `--accent-hub` | blue |
-| yolo | `--accent-yolo` | orange |
 | gemini | `--accent-gemini` | purple |
 | copilot | `--accent-copilot` | green |
 
@@ -263,7 +261,7 @@ UI — a "Terminal theme" section in the Appearance sheet:
 - **Default** `<select>`: `Match app theme` (default) or any theme — the
   independent global pick (e.g. set Monokai to make every shell Monokai
   regardless of chrome).
-- **Per-agent** `<select>`s (Claude / Gemini / Copilot / Yolo): `Default`
+- **Per-agent** `<select>`s (Claude / Gemini / Copilot): `Default`
   (use the global default), `Match app theme`, or a specific theme.
 
 A **per-window palette** picker also lives in the in-session "Session settings"

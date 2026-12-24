@@ -1,0 +1,47 @@
+%TF.GenerationSoftware,KiCad,Pcbnew,8.0.4*%
+%TF.SameCoordinates,Original*%
+%TF.FileFunction,Soldermask,Top*%
+%TF.FilePolarity,Negative*%
+%FSLAX46Y46*%
+G04 Gerber Fmt 4.6, Leading zero omitted, Abs format (unit mm)*
+%MOMM*%
+%LPD*%
+G01*
+G04 APERTURE LIST*
+%AMRoundRect*
+0 Rectangle with rounded corners*
+0 $1 Rounding radius*
+0 $2 $3 $4 $5 $6 $7 $8 $9 X,Y pos of 4 corners*
+4,1,4,$2,$3,$4,$5,$6,$7,$8,$9,$2,$3,0*
+1,1,$1+$1,$2,$3*
+1,1,$1+$1,$4,$5*
+1,1,$1+$1,$6,$7*
+1,1,$1+$1,$8,$9*
+20,1,$1+$1,$2,$3,$4,$5,0*
+20,1,$1+$1,$4,$5,$6,$7,0*
+20,1,$1+$1,$6,$7,$8,$9,0*
+20,1,$1+$1,$8,$9,$2,$3,0*%
+%ADD10RoundRect,0.25X-0.3000X0.4500X-0.3000X-0.4500X0.3000X-0.4500X0.3000X0.4500X0*%
+%ADD11R,1.800000X1.800000*%
+%ADD12O,1.800000X1.800000*%
+%ADD15O,2.100000X1.300000*%
+%ADD16C,3.200000*%
+G04 APERTURE END LIST*
+D10*
+X12000000Y-92000000D03*
+X14000000Y-92000000D03*
+X22000000Y-92000000D03*
+X20000000Y-92000000D03*
+X12000000Y-86000000D03*
+X14000000Y-86000000D03*
+D15*
+X27000000Y-86000000D03*
+D11*
+X5000000Y-94000000D03*
+D12*
+X5000000Y-91460000D03*
+D12*
+X5000000Y-88920000D03*
+D16*
+X27000000Y-97000000D03*
+M02*

@@ -1,0 +1,242 @@
+#!/usr/bin/env node
+// A scripted stand-in for a full-screen TUI coding agent (shaped like Claude
+// Code with "tui": "fullscreen"), for the chat-view end-to-end tests. No model,
+// no network: deterministic screens for the composer, menus, working state,
+// questions and file references.
+//
+//   input box     ─── / "❯ text" / ───, mode line "⏵⏵ auto mode on"
+//   "/"           command menu drawn ABOVE the box, ❯ marks the highlight
+//   /model        numbered picker (❯ on the current one); a digit picks
+//   /help         prints a few lines
+//   any prompt    "✻ Working… (Ns · esc to interrupt)" for WORK_MS, then a
+//                 reply that names files (relative, absolute, path:line)
+//   prompt "ask"  a permission question (1. Yes / 2. No) and a BEL
+//   Esc           closes a menu / interrupts work
+//
+// Env: FAKE_WORK_MS (default 2500), FAKE_FILES (comma list to mention),
+// FAKE_QUERY=1 (ask the terminal for its cursor position and attributes at
+// start and after every key, as real TUIs do; the answers are dropped).
+
+const WORK_MS = +process.env.FAKE_WORK_MS || 2500;
+const FILES = (process.env.FAKE_FILES || 'e2e/fixtures/board.kicad_pcb,e2e/fixtures/part.stl:3').split(',');
+const COMMANDS = [
+  ['clear', 'Clear the conversation'],
+  ['compact', 'Summarize the conversation'],
+  ['exit', 'Exit the agent'],
+  ['help', 'Show help'],
+  ['model', 'Choose the model'],
+  ['remote-control', 'Continue from another device'],
+  ['review', 'Review a pull request'],
+  ['rewind', 'Go back to an earlier message'],
+];
+const MODELS = ['Default (recommended)', 'Big model', 'Small model'];
+
+const out = process.stdout;
+const ESC = '\x1b';
+let cols = out.columns || 80;
+let rows = out.rows || 24;
+const log = [];          // transcript lines
+let input = '';
+let state = 'idle';      // idle | working | picker | ask
+let sel = 0;             // menu / picker highlight
+let model = 1;
+let workStart = 0;
+let workTimer = null;
+let tick = null;
+let pending = '';        // the prompt being worked on
+let filter = '';         // typed into the rewind overlay
+
+function wrap(s, w) {
+  const outL = [];
+  for (const para of String(s).split('\n')) {
+    let l = para;
+    if (!l) { outL.push(''); continue; }
+    while (l.length > w) { outL.push(l.slice(0, w)); l = '  ' + l.slice(w); }
+    outL.push(l);
+  }
+  return outL;
+}
+
+function slashMenu() {
+  const m = /^\/([\w:-]*)$/.exec(input);
+  if (!m || state !== 'idle') return null;
+  const hits = COMMANDS.filter(([n]) => n.startsWith(m[1]));
+  return hits.length ? hits : null;
+}
+
+function render() {
+  const rule = '─'.repeat(cols);
+  const bottom = [];
+  const menu = slashMenu();
+  if (menu) {
+    if (sel >= menu.length) sel = menu.length - 1;
+    menu.forEach(([n, d], i) => bottom.push(`${i === sel ? '  ❯ ' : '    '}/${n.padEnd(16)}${d}`.slice(0, cols)));
+  }
+  if (state === 'picker') {
+    bottom.push('  Select model', '  Pick the model for new sessions.');
+    MODELS.forEach((m, i) => bottom.push(`${i === sel ? '  ❯ ' : '    '}${i + 1}.  ${m}${i === model ? ' ✔' : ''}`));
+    bottom.push('  Enter to confirm · Esc to cancel');
+  }
+  if (state === 'ask') {
+    bottom.push(' Bash command', '', '   rm -rf build', '', ' Do you want to proceed?');
+    ['Yes', 'No, and tell me what to do differently (esc)'].forEach((o, i) => bottom.push(`${i === sel ? ' ❯ ' : '   '}${i + 1}. ${o}`));
+  }
+  if (state === 'rewind') {
+    // No box, no numbered options: something the chat can't turn into a card.
+    // Anything typed shows up in its filter line.
+    bottom.push('  Rewind', '  Jump back to an earlier message', '', `  filter: ${filter}`, '', '    › hello', '      earlier task', '', '  esc to close');
+  }
+  if (state === 'working') {
+    const s = Math.floor((Date.now() - workStart) / 1000);
+    bottom.push('', `✻ Working… (${s}s · esc to interrupt)`);
+  }
+  // The draft word-wraps inside the box, continuation rows indented 2.
+  const draft = [];
+  { const w = cols - 2; let first = true;
+    for (let rest of input.split('\n')) do {
+      let cut = rest.length <= w ? rest.length : rest.lastIndexOf(' ', w);
+      if (cut <= 0) cut = Math.min(w, rest.length);
+      draft.push((first ? '❯ ' : '  ') + rest.slice(0, cut));
+      rest = rest.slice(cut).replace(/^ /, '');
+      first = false;
+    } while (rest.length); }
+  const box = [rule, ...draft, rule, '  ⏵⏵ auto mode on'];
+  if (state === 'picker' || state === 'ask' || state === 'rewind') box.length = 0;
+  const avail = rows - bottom.length - box.length;
+  const body = [];
+  for (const l of log) body.push(...wrap(l, cols));
+  const shown = body.slice(Math.max(0, body.length - avail));
+  while (shown.length < avail) shown.unshift('');
+  const screen = [...shown, ...bottom, ...box].slice(0, rows);
+  let s = `${ESC}[H`;
+  screen.forEach((l, i) => { s += `${ESC}[${i + 1};1H${ESC}[2K${l.slice(0, cols)}`; });
+  if (box.length) s += `${ESC}[${rows - 2};${draft[draft.length - 1].length + 1}H${ESC}[?25h`;
+  else s += `${ESC}[?25l`;
+  out.write(s);
+}
+
+function say(...lines) { log.push(...lines); }
+
+function startWork(prompt) {
+  say('', '❯ ' + prompt);
+  if (/\bask\b/i.test(prompt)) { state = 'ask'; sel = 0; out.write('\x07'); render(); return; }
+  state = 'working';
+  pending = prompt;
+  workStart = Date.now();
+  tick = setInterval(render, 1000);
+  workTimer = setTimeout(finishWork, WORK_MS);
+  render();
+}
+function finishWork() {
+  clearInterval(tick); tick = null; workTimer = null;
+  state = 'idle';
+  say('', '● Done. I looked at ' + FILES.map((f) => '`' + f + '`').join(' and ') + '.',
+    '  Full path: ' + require('path').resolve(FILES[0].replace(/:\d+$/, '')), '');
+  out.write('\x07');
+  render();
+}
+function interrupt() {
+  if (workTimer) clearTimeout(workTimer);
+  clearInterval(tick); tick = null; workTimer = null;
+  state = 'idle';
+  say('  ⎿  Interrupted · What should I do instead?');
+  render();
+}
+
+function submit() {
+  const menu = slashMenu();
+  let text = input;
+  if (menu && !COMMANDS.some(([n]) => '/' + n === text.trim())) text = '/' + menu[sel][0];
+  input = '';
+  sel = 0;
+  const cmd = /^\/([\w:-]+)\s*(.*)$/.exec(text.trim());
+  if (cmd) {
+    say('', '❯ /' + cmd[1] + (cmd[2] ? ' ' + cmd[2] : ''));
+    if (cmd[1] === 'exit') { bye(); return; }
+    if (cmd[1] === 'model') { state = 'picker'; sel = model; render(); return; }
+    if (cmd[1] === 'rewind') { state = 'rewind'; filter = ''; render(); return; }
+    if (cmd[1] === 'help') say('  ⎿  Commands: ' + COMMANDS.map(([n]) => '/' + n).join(' '));
+    else if (cmd[1] === 'clear') log.length = 0;
+    else if (!COMMANDS.some(([n]) => n === cmd[1])) say('  ⎿  Unknown command: /' + cmd[1]);
+    else say('  ⎿  Ran /' + cmd[1]);
+    render();
+    return;
+  }
+  if (!text.trim()) { render(); return; }
+  startWork(text.trim());
+}
+
+function onKey(k) {
+  if (k === '\x03') { if (state === 'working') { interrupt(); return; } input = ''; render(); return; }
+  if (k === '\x1b') {
+    if (state === 'working') return interrupt();
+    if (state === 'picker' || state === 'ask' || state === 'rewind') { state = 'idle'; say('  ⎿  Cancelled'); render(); return; }
+    input = ''; render(); return;
+  }
+  if (state === 'picker' || state === 'ask') {
+    const n = state === 'picker' ? MODELS.length : 2;
+    if (k === '\x1b[A' || k === '\x1bOA') sel = (sel + n - 1) % n;
+    else if (k === '\x1b[B' || k === '\x1bOB') sel = (sel + 1) % n;
+    else if (/^[1-9]$/.test(k) && +k <= n) { sel = +k - 1; k = '\r'; }
+    if (k === '\r') {
+      if (state === 'picker') { model = sel; say('  ⎿  Set model to ' + MODELS[sel]); state = 'idle'; }
+      else if (sel === 0) { state = 'idle'; startWork('(approved) rm -rf build'); return; }
+      else { state = 'idle'; say('  ⎿  Declined'); }
+    }
+    render();
+    return;
+  }
+  if (state === 'rewind') { if (k === '\x7f') filter = filter.slice(0, -1); else if (k === '\r') say('  ⎿  REWOUND (filter: ' + filter + ')'); else if (!k.startsWith('\x1b')) filter += k; if (k === '\r') state = 'idle'; render(); return; }
+  if (state === 'working') return; // typing while working is ignored, like a busy agent
+  const menu = slashMenu();
+  if (menu && (k === '\x1b[A' || k === '\x1bOA')) { sel = (sel + menu.length - 1) % menu.length; render(); return; }
+  if (menu && (k === '\x1b[B' || k === '\x1bOB')) { sel = (sel + 1) % menu.length; render(); return; }
+  if (menu && k === '\t') { input = '/' + menu[sel][0] + ' '; sel = 0; render(); return; }
+  if (k === '\r') return submit();
+  if (k === '\x7f' || k === '\b') { input = input.slice(0, -1); render(); return; }
+  if (k.startsWith('\x1b')) return; // other keys
+  input += k;
+  sel = 0;
+  render();
+}
+
+// Split a chunk of input into keys: escape sequences whole, the rest by char.
+function keys(s) {
+  const ks = [];
+  for (let i = 0; i < s.length;) {
+    if (s[i] === '\x1b' && (s[i + 1] === '[' || s[i + 1] === 'O') && i + 2 < s.length) { ks.push(s.slice(i, i + 3)); i += 3; }
+    else { const cp = String.fromCodePoint(s.codePointAt(i)); ks.push(cp); i += cp.length; }
+  }
+  return ks;
+}
+
+out.write(`${ESC}[?1049h${ESC}[?1000h${ESC}[?1006h${ESC}[?2004h${ESC}[2J`);
+say(' ▐▛███▜▌   Fake Agent v1', '', '  Type a prompt, "/" for commands, "ask" for a question.', '');
+render();
+process.stdin.setRawMode(true);
+process.stdin.setEncoding('utf8');
+// Pasted text comes in brackets, so its line breaks don't send it.
+const PASTE = [`${ESC}[200~`, `${ESC}[201~`];
+let held = '';
+const QUERY = process.env.FAKE_QUERY === '1';
+const ask = () => { if (QUERY) out.write(`${ESC}[6n${ESC}[c`); };
+process.stdin.on('data', (d) => {
+  // eslint-disable-next-line no-control-regex
+  const typed = QUERY ? d.replace(/\x1b\[[?>]?[\d;]*[Rc]/g, '') : d;
+  held += typed;
+  for (;;) {
+    const a = held.indexOf(PASTE[0]), b = held.indexOf(PASTE[1]);
+    if (a === -1) { for (const k of keys(held)) onKey(k); held = ''; break; }
+    if (b === -1) break; // the rest is still coming
+    const [before, text] = [held.slice(0, a), held.slice(a + PASTE[0].length, b)];
+    held = held.slice(b + PASTE[1].length);
+    for (const k of keys(before)) onKey(k);
+    if (state === 'idle') { input += text.replace(/\r\n?/g, '\n'); sel = 0; render(); }
+  }
+  if (typed) ask();
+});
+ask();
+out.on('resize', () => { cols = out.columns; rows = out.rows; render(); });
+function bye() { out.write(`${ESC}[?2004l${ESC}[?1000l${ESC}[?1006l${ESC}[?1049l${ESC}[?25h`); process.exit(0); }
+process.on('SIGTERM', bye);
+process.on('SIGHUP', bye);

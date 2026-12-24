@@ -1,0 +1,125 @@
+--------------------------------------------------------------------------------
+Release 14.7 Trace  (lin64)
+Copyright (c) 1995-2013 Xilinx, Inc.  All rights reserved.
+
+/opt/fpga/Xilinx/14.7/ISE_DS/ISE/bin/lin64/unwrapped/trce -intstyle ise -v 3 -s
+1L -n 3 -fastpaths -xml top.twx top.ncd -o top.twr top.pcf
+
+Design file:              top.ncd
+Physical constraint file: top.pcf
+Device,package,speed:     xc6slx75l,csg484,C,-1L (PRELIMINARY 1.10 2013-10-13)
+Report level:             verbose report
+
+Environment Variable      Effect
+--------------------      ------
+
+Timing constraint: TS_clk = PERIOD TIMEGRP "clk" 150 MHz HIGH 50%;
+For more information, see Period Analysis in the Timing Closure User Guide (UG612).
+
+ 39892 paths analyzed, 3774 endpoints analyzed, 632 failing endpoints
+ 632 timing errors detected. (632 setup errors, 0 hold errors, 0 component switching limit errors)
+ Minimum period is  10.877ns.
+--------------------------------------------------------------------------------
+
+Paths for end point core/cpu_state_FSM_FFd1 (SLICE_X14Y89.D3), 128 paths
+Slack (setup path):     -4.211ns (requirement - (data path - clock path skew + uncertainty))
+  Source:               core/instr_andi_1 (FF)
+  Destination:          core/cpu_state_FSM_FFd1 (FF)
+  Requirement:          6.666ns
+  Data Path Delay:      10.690ns (Levels of Logic = 6)
+  Clock Path Skew:      -0.152ns (0.530 - 0.682)
+  Source Clock:         clk_BUFGP rising at 0.000ns
+  Destination Clock:    clk_BUFGP rising at 6.666ns
+  Clock Uncertainty:    0.035ns
+
+  Clock Uncertainty:          0.035ns  ((TSJ^2 + TIJ^2)^1/2 + DJ) / 2 + PE
+    Total System Jitter (TSJ):  0.070ns
+    Total Input Jitter (TIJ):   0.000ns
+    Discrete Jitter (DJ):       0.000ns
+    Phase Error (PE):           0.000ns
+
+  Maximum Data Path at Slow Process Corner: core/instr_andi_1 to core/cpu_state_FSM_FFd1
+    Location             Delay type         Delay(ns)  Physical Resource
+                                                       Logical Resource(s)
+    -------------------------------------------------  -------------------
+    SLICE_X14Y91.CQ      Tcko                  0.732   core/instr_addi
+                                                       core/instr_andi_1
+    SLICE_X14Y92.D2      net (fanout=1)        1.215   core/instr_andi_1
+    SLICE_X14Y92.DMUX    Tilo                  0.611   core/instr_beq
+                                                       core/out74
+    SLICE_X10Y94.B3      net (fanout=1)        1.407   core/out74
+    SLICE_X10Y94.B       Tilo                  0.454   core/instr_srli
+                                                       core/out75
+    SLICE_X10Y94.A5      net (fanout=6)        0.438   core/out75
+    SLICE_X10Y94.A       Tilo                  0.454   core/instr_srli
+                                                       core/out77
+    SLICE_X7Y90.B5       net (fanout=6)        1.348   core/instr_trap_INV_85_o
+    SLICE_X7Y90.BMUX     Tilo                  0.623   core/instr_sra
+                                                       core/cpu_state_FSM_FFd1-In4
+    SLICE_X7Y90.A5       net (fanout=1)        0.836   core/cpu_state_FSM_FFd1-In5
+    SLICE_X7Y90.A        Tilo                  0.518   core/instr_sra
+                                                       core/cpu_state_FSM_FFd1-In7
+    SLICE_X14Y89.D3      net (fanout=3)        1.305   core/cpu_state_FSM_FFd1-In
+    SLICE_X14Y89.CLK     Tas                   0.749   core/cpu_state_FSM_FFd1
+                                                       core/cpu_state_FSM_FFd1-In_rt
+                                                       core/cpu_state_FSM_FFd1
+    -------------------------------------------------  ---------------------------
+    Total                                     10.690ns (4.141ns logic, 6.549ns route)
+                                                       (38.7% logic, 61.3% route)
+
+--------------------------------------------------------------------------------
+Slack (hold path):      0.153ns (requirement - (clock path skew + uncertainty - data path))
+  Source:               core/latched_rd_4 (FF)
+  Destination:          core/Mram_cpuregs (RAM)
+  Requirement:          0.000ns
+  Data Path Delay:      0.294ns (Levels of Logic = 0)
+  Clock Path Skew:      0.141ns (0.322 - 0.181)
+  Source Clock:         clk_BUFGP rising at 0.000ns
+  Destination Clock:    clk_BUFGP rising at 0.000ns
+  Clock Uncertainty:    0.000ns
+
+  Minimum Data Path at Fast Process Corner: core/latched_rd_4 to core/Mram_cpuregs
+    Location                 Delay type         Delay(ns)  Physical Resource
+                                                           Logical Resource(s)
+    -----------------------------------------------------  -------------------
+    SLICE_X19Y91.CQ          Tcko                  0.203   core/latched_rd<4>
+                                                           core/latched_rd_4
+    RAMB8_X1Y46.ADDRAWRADDR9 net (fanout=4)        0.124   core/latched_rd<4>
+    RAMB8_X1Y46.CLKAWRCLK    Trckc_ADDRA (-Th)     0.033   core/Mram_cpuregs
+                                                           core/Mram_cpuregs
+    -----------------------------------------------------  ---------------------------
+    Total                                          0.294ns (0.170ns logic, 0.124ns route)
+                                                           (57.8% logic, 42.2% route)
+
+--------------------------------------------------------------------------------
+
+Paths for end point core/Mram_cpuregs1 (RAMB8_X1Y47.ADDRAWRADDR9), 1 path
+--------------------------------------------------------------------------------
+1 constraint not met.
+
+
+Data Sheet report:
+-----------------
+All values displayed in nanoseconds (ns)
+
+Clock to Setup on destination clock clk
+---------------+---------+---------+---------+---------+
+               | Src:Rise| Src:Fall| Src:Rise| Src:Fall|
+Source Clock   |Dest:Rise|Dest:Rise|Dest:Fall|Dest:Fall|
+---------------+---------+---------+---------+---------+
+clk            |   10.877|         |         |         |
+---------------+---------+---------+---------+---------+
+
+
+Timing summary:
+---------------
+
+Timing errors: 632  Score: 760412  (Setup/Max: 760412, Hold: 0)
+
+Constraints cover 39892 paths, 0 nets, and 6788 connections
+
+Design statistics:
+   Minimum period:  10.877ns{1}   (Maximum frequency:  91.937MHz)
+
+
+------------------------------------Footnotes-----------------------------------

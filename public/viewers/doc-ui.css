@@ -1,0 +1,32 @@
+/* Pieces shared by the document viewers: the floating page control, the find
+   bar, side panels and sheets. */
+.du-root { position: absolute; inset: 0; display: flex; flex-direction: column; background: var(--bg); color: var(--text); outline: none; }
+.du-stage { flex: 1; min-height: 0; position: relative; }
+.du-scroll { position: absolute; inset: 0; overflow: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; outline: none; }
+
+.du-pill { position: absolute; left: 50%; bottom: calc(var(--space-10) + env(safe-area-inset-bottom)); transform: translateX(-50%); z-index: 3; display: flex; align-items: center; color: var(--text); background: var(--glass); border: 1px solid var(--border); border-radius: 999px; box-shadow: 0 2px 10px rgba(0, 0, 0, 0.2); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
+.du-pill button { display: grid; place-items: center; min-width: 40px; height: 36px; padding: 0 var(--space-6); font: inherit; color: inherit; background: none; border: 0; border-radius: 999px; cursor: pointer; white-space: nowrap; }
+.du-pill button:disabled { opacity: 0.3; }
+@media (pointer: coarse) { .du-pill button { min-width: var(--btn-tap); height: var(--btn-tap); } }
+@media (orientation: landscape) and (max-height: 500px) { .du-pill { left: auto; right: var(--space-10); transform: none; } }
+
+.du-find { flex-shrink: 0; display: flex; align-items: center; gap: var(--space-4); padding: var(--space-6) var(--space-10); background: var(--surface); border-bottom: 1px solid var(--border); }
+.du-find[hidden], .du-panel[hidden], .du-pill[hidden] { display: none; }
+.du-find input, .du-input { flex: 1; min-width: 0; height: 36px; padding: 0 var(--space-12); font: inherit; font-size: var(--fs-lg); color: var(--text); background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius-md); }
+.du-find output { min-width: 3.4em; text-align: center; font-size: var(--fs-xs); color: var(--text-dim); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.du-find button, .du-icon { display: grid; place-items: center; width: 36px; height: 36px; flex-shrink: 0; color: var(--text); background: none; border: 0; border-radius: var(--radius-md); cursor: pointer; }
+.du-find button:disabled { opacity: 0.35; }
+@media (pointer: coarse) { .du-find input, .du-input, .du-find button, .du-icon { height: var(--btn-tap); } .du-find button, .du-icon { width: 40px; } }
+
+/* A side panel on a computer, a sheet from the bottom on a phone. */
+.du-panel { position: absolute; z-index: 5; inset: auto 0 0 0; max-height: 70%; display: flex; flex-direction: column; background: var(--surface); border-top: 1px solid var(--border); border-radius: var(--radius-2xl) var(--radius-2xl) 0 0; box-shadow: var(--shadow-sheet); }
+.du-panel > header { flex-shrink: 0; display: flex; align-items: center; justify-content: space-between; gap: var(--space-8); padding: var(--space-6) var(--space-8) var(--space-6) var(--space-16); font-size: var(--fs-md); font-weight: 600; border-bottom: 1px solid var(--border); }
+.du-panel > header span { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.du-panel > div { overflow: auto; overscroll-behavior: contain; padding: var(--space-8) 0 calc(var(--space-12) + env(safe-area-inset-bottom)); }
+@media (min-width: 700px) { .du-panel { inset: 0 0 0 auto; width: 340px; max-height: none; border-top: 0; border-left: 1px solid var(--border); border-radius: 0; box-shadow: none; } }
+.du-item { display: block; width: 100%; padding: var(--space-8) var(--space-16); font: inherit; font-size: var(--fs-md); line-height: 1.35; text-align: left; color: var(--text); background: none; border: 0; cursor: pointer; overflow-wrap: anywhere; }
+@media (pointer: coarse) { .du-item { min-height: var(--btn-tap); } }
+@media (hover: hover) { .du-item:hover, .du-pill button:hover, .du-find button:hover, .du-icon:hover { background: color-mix(in srgb, var(--text) 8%, transparent); } }
+.du-item small { float: right; margin-left: var(--space-10); font-size: var(--fs-xs); color: var(--text-dim); }
+.du-root :is(button, input, select):focus-visible { outline: 2px solid var(--accent-hub); outline-offset: -2px; }
+.du-note { padding: var(--space-8) var(--space-16); font-size: var(--fs-sm); color: var(--text-dim); }

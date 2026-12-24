@@ -1,0 +1,39 @@
+// Reading input .asc file..
+// Reading 1k chipdb file..
+// Creating timing netlist..
+
+icetime topological timing analysis report
+==========================================
+
+Info: max_span_hack is enabled: estimate is conservative.
+
+Report for critical path:
+-------------------------
+
+        ram_10_11 (SB_RAM40_4K) [clk] -> RDATA[0]: 2.246 ns
+     2.246 ns net_19932 (m.0.0_RDATA_15[1])
+        odrv_10_11_19932_17969 (Odrv4) I -> O: 0.372 ns
+        t387 (Span4Mux_v4) I -> O: 0.372 ns
+        t386 (LocalMux) I -> O: 0.330 ns
+        inmux_8_10_17747_17795 (InMux) I -> O: 0.260 ns
+        t49 (CascadeMux) I -> O: 0.000 ns
+        lc40_8_10_3 (LogicCell40) in2 -> lcout: 0.379 ns
+     3.957 ns net_15595 (o[0]$SB_IO_OUT)
+        odrv_8_10_15595_15730 (Odrv4) I -> O: 0.372 ns
+        t299 (Span4Mux_v4) I -> O: 0.372 ns
+        t298 (Span4Mux_v4) I -> O: 0.372 ns
+        t297 (Span4Mux_v4) I -> O: 0.372 ns
+        t296 (LocalMux) I -> O: 0.330 ns
+        inmux_7_0_14428_14419 (IoInMux) I -> O: 0.260 ns
+     6.033 ns net_14419 (o[0]$SB_IO_OUT)
+        pre_io_7_0_0 (PRE_IO) DOUT0 [setup]: 0.070 ns
+     6.104 ns io_pad_7_0_0_din
+
+Resolvable net names on path:
+     2.246 ns ..  3.579 ns m.0.0_RDATA_15[1]
+     3.957 ns ..  6.033 ns o[0]$SB_IO_OUT
+
+Total number of logic levels: 2
+Total path delay: 6.10 ns (163.84 MHz)
+
+// Checking 3.33 ns (300.00 MHz) clock constraint: FAILED.

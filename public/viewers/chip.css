@@ -1,0 +1,39 @@
+/* Shared by the chip-layout and waveform viewers: picture plus panel. */
+.chip { position: absolute; inset: 0; display: flex; }
+.chip [hidden] { display: none !important; }
+.chip-main { flex: 1; min-width: 0; min-height: 0; position: relative; overflow: hidden; }
+.chip-side { display: flex; flex: 0 0 300px; min-height: 0; border-left: 1px solid var(--border); background: var(--surface); }
+.chip-panel { display: flex; flex-direction: column; flex: 1; min-width: 0; min-height: 0; }
+.chip-panel-head { display: flex; align-items: center; gap: var(--space-4); padding: var(--space-4) var(--space-4) var(--space-4) var(--space-12); flex-shrink: 0; }
+.chip-panel-head h3 { font-size: var(--fs-md); font-weight: 600; flex: 1; min-width: 0; }
+.chip-panel-body { flex: 1; min-height: 0; overflow: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; padding-bottom: env(safe-area-inset-bottom); }
+.chip-x, .chip-small { min-width: 32px; height: 32px; display: inline-flex; align-items: center; justify-content: center; border: 0; background: none; color: var(--text-dim); font: inherit; font-size: var(--fs-sm); border-radius: var(--radius-md); cursor: pointer; flex-shrink: 0; padding: 0 var(--space-8); }
+.chip-x { font-size: 20px; }
+.chip-small { border: 1px solid var(--border); color: var(--text); background: var(--bg); }
+.chip-small[aria-pressed="true"] { background: var(--text); color: var(--bg); border-color: var(--text); }
+.chip-search { display: block; width: calc(100% - 2 * var(--space-12)); margin: 0 var(--space-12) var(--space-8); height: 36px; padding: 0 var(--space-10); font: inherit; font-size: var(--fs-lg); color: var(--text); background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius-lg); flex-shrink: 0; }
+.chip-search:focus-visible { outline: 2px solid var(--accent-hub); outline-offset: -1px; }
+.chip-note { padding: var(--space-8) var(--space-12); font-size: var(--fs-xs); color: var(--text-dim); }
+.chip-row { display: flex; align-items: center; min-height: 34px; padding-right: var(--space-4); }
+.chip-row > button.chip-row-main { flex: 1; min-width: 0; min-height: inherit; display: flex; align-items: center; gap: var(--space-8); padding: var(--space-4) var(--space-4) var(--space-4) var(--space-12); font: inherit; font-size: var(--fs-sm); text-align: left; color: var(--text); background: none; border: 0; cursor: pointer; }
+.chip-row-name { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chip-row-meta { color: var(--text-dim); font-size: var(--fs-2xs); font-variant-numeric: tabular-nums; white-space: nowrap; }
+.chip-row > .chip-small { border: 0; background: none; color: var(--text-dim); }
+.chip-row.on { background: color-mix(in srgb, var(--accent-hub) 14%, transparent); }
+.chip-row.off .chip-row-name, .chip-row.off .chip-swatch { opacity: 0.4; }
+.chip-row button:focus-visible, .chip-x:focus-visible, .chip-small:focus-visible { outline: 2px solid var(--accent-hub); outline-offset: -2px; border-radius: var(--radius-md); }
+@media (hover: hover) { .chip-row-main:hover, .chip-x:hover { background: color-mix(in srgb, var(--text) 7%, transparent); } }
+.chip-twist { width: 30px; align-self: stretch; border: 0; background: none; color: var(--text-dim); font: inherit; font-size: 11px; cursor: pointer; flex-shrink: 0; transition: transform 0.12s; }
+.chip-twist[aria-expanded="true"] { transform: rotate(90deg); }
+.chip-twist:disabled { visibility: hidden; }
+.chip-tree .chip-row > button.chip-row-main { padding-left: var(--space-2); }
+@media (pointer: coarse) {
+  .chip-row { min-height: 44px; }
+  .chip-x, .chip-small { min-width: 44px; height: 44px; }
+  .chip-twist { width: 44px; }
+  .chip-search { height: 44px; }
+}
+/* On a narrow screen the panel goes below the picture. */
+.chip-stack .chip { flex-direction: column; }
+.chip-stack .chip-side { flex: 0 0 min(48%, 420px); border-left: 0; border-top: 1px solid var(--border); }
+.chip-low .chip-side { flex-basis: min(46%, 300px); }

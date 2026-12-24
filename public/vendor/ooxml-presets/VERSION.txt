@@ -1,0 +1,1 @@
+ooxml-presets: presetShapeDefinitions.xml from Apache POI (trunk, 2026-12), https://github.com/apache/poi, Apache-2.0. Converted to compact JSON: adjust values, guides, text rectangle and paths; handles and connection sites dropped.

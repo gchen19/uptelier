@@ -1,0 +1,15 @@
+/* Chip layout viewer (layout.js). */
+.lay-swatch, .chip-swatch { width: 26px; height: 18px; flex-shrink: 0; border-radius: var(--radius-xs); display: block; }
+.lay-num { color: var(--text-dim); font-size: var(--fs-2xs); font-family: var(--font-mono); }
+.lay-card { position: absolute; left: var(--space-10); bottom: calc(var(--space-10) + env(safe-area-inset-bottom)); max-width: min(420px, calc(100% - 2 * var(--space-10))); display: grid; grid-template-columns: 1fr auto; padding: var(--space-6) var(--space-4) var(--space-8) var(--space-12); background: color-mix(in srgb, var(--surface) 94%, transparent); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px); border: 1px solid var(--border); border-radius: var(--radius-xl); box-shadow: 0 4px 18px rgba(0, 0, 0, 0.28); font-size: var(--fs-sm); line-height: 1.4; }
+.lay-card h4 { display: flex; align-items: center; gap: var(--space-8); font-size: var(--fs-md); font-weight: 600; min-height: 32px; min-width: 0; }
+.lay-card h4 span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.lay-card .lay-num { font-weight: 400; }
+.lay-card > div { grid-column: 1 / -1; padding-right: var(--space-8); overflow-wrap: anywhere; }
+.lay-card .dim { color: var(--text-dim); font-size: var(--fs-xs); }
+.lay-size { font-variant-numeric: tabular-nums; }
+.lay-acts { display: flex; flex-wrap: wrap; gap: var(--space-6); padding-top: var(--space-6); }
+@media (pointer: coarse) { .lay-card h4 { min-height: 44px; } }
+.lay-notes { font-size: var(--fs-xs); color: var(--text-dim); align-items: start; }
+.lay-notes ul { list-style: none; padding: var(--space-4) 0; }
+.lay-notes li + li { margin-top: var(--space-4); }

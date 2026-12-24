@@ -53,7 +53,64 @@
    which is well within this PWA's target. Pure scrims/shadows (rgba(0,0,0,…))
    and the terminal/3D-viewer backdrops are intentionally theme-neutral.
    --------------------------------------------------------------------------- */
+/* Ember is the default dark scheme and Daylight the default light one; the
+   mode (auto | light | dark) picks between them, and either can be swapped for
+   another scheme in Appearance. Ember keeps one loud colour, the hearth
+   orange: it is the accent and also "an agent needs you" (--st-ask), so
+   "working" takes a blue of its own instead of following the accent. */
 :root,
+[data-theme="ember"] {
+  color-scheme: dark;
+  --bg: #12100e;
+  --surface: #1c1917;
+  --border: #3d352e;
+  --text: #efe9e1;
+  --text-dim: #b3a99b;
+  --accent-hub: #ff8a4c;
+  --accent-hub-text: #ff9a63;
+  --accent-yolo: #f5b83d;
+  --accent-yolo-text: #f5b83d;
+  --accent-gemini: #b79bff;
+  --accent-gemini-text: #c3abff;
+  --accent-copilot: #5fd0a0;
+  --accent-copilot-text: #5fd0a0;
+  --bell: #ff6b6b;
+  --danger: #e5484d;
+  --danger-active: #c93a3f;
+  --mute: #2c2622;
+  --mute-active: #221d1a;
+  --st-ask: #ff9a63;
+  --st-work: #7cb7ff;
+  --st-done: #5fd0a0;
+  --st-stop: #ff8f9c;
+}
+
+[data-theme="daylight"] {
+  color-scheme: light;
+  --bg: #f5f3ee;
+  --surface: #ffffff;
+  --border: #d6d1c6;
+  --text: #1c222b;
+  --text-dim: #56606e;
+  --accent-hub: #1f5fbf;
+  --accent-hub-text: #1f5fbf;
+  --accent-yolo: #c2410c;
+  --accent-yolo-text: #9a3a0a;
+  --accent-gemini: #6d3fd6;
+  --accent-gemini-text: #6331cf;
+  --accent-copilot: #0f7a4d;
+  --accent-copilot-text: #0c6b43;
+  --bell: #c62828;
+  --danger: #c62828;
+  --danger-active: #a31f1f;
+  --mute: #e4dfd4;
+  --mute-active: #d6d1c6;
+  --st-ask: #8a5200;
+  --st-work: #1f5fbf;
+  --st-done: #0c6b43;
+  --st-stop: #a3263a;
+}
+
 [data-theme="midnight"] {
   color-scheme: dark;
   --bg: #1a1a2e;
@@ -75,6 +132,16 @@
   --danger-active: #cc2222;
   --mute: #3a4a6a;
   --mute-active: #2c3a55;
+}
+
+/* Status colours for the schemes that do not set their own: each maps onto an
+   accent that scheme already calibrated as text (see the contrast note above). */
+[data-theme="midnight"], [data-theme="amoled"], [data-theme="monokai"],
+[data-theme="nord"], [data-theme="solarized"], [data-theme="paper"] {
+  --st-ask: var(--accent-yolo-text);
+  --st-work: var(--accent-hub-text);
+  --st-done: var(--accent-copilot-text);
+  --st-stop: var(--bell);
 }
 
 [data-theme="amoled"] {
@@ -296,7 +363,7 @@
   --shadow-drag: 0 6px 16px rgba(0, 0, 0, 0.6);  /* lifted macro key */
   --shadow-sheet: 0 -6px 24px rgba(0, 0, 0, 0.6);
   --scrim: rgba(0, 0, 0, 0.6);         /* behind a bottom sheet */
-  --scrim-viewer: rgba(0, 0, 0, 0.92); /* behind a full-screen file viewer */
+  --scrim-viewer: #141414; /* behind a full-screen file viewer; the list must not show through a picture */
 
   /* Stacking order, low → high. This ladder was nine undocumented magic
      numbers; the rungs and what may sit on each are now the map:
@@ -304,7 +371,8 @@
        1   the list card itself
        3   grab selection drag handles, above the capture lines
        5   the touch-gesture overlay, above the terminal it reads gestures for
-       6   the terminal connect spinner, above that overlay
+       6   the chat view (#144), above the overlay so it scrolls natively
+       7   the terminal connect spinner, above both
        10  a full-screen view (session) — and, in the keybar's own stacking
            context, a macro key lifted by a drag (--z-lift; the keybar is
            position:fixed + z-index, so the two 10s never meet)
@@ -320,7 +388,8 @@
   --z-card: 1;
   --z-grab-handle: 3;
   --z-touch-overlay: 5;
-  --z-term-loading: 6;
+  --z-chat: 6;
+  --z-term-loading: 7;
   --z-view: 10;
   --z-lift: 10;
   --z-session-header: 15;
@@ -399,10 +468,16 @@ html, body {
   align-items: center;
   justify-content: center;
 }
+.icon-btn[hidden] { display: none; }
 .icon-btn:active { background: var(--border); }
+@media (hover: hover) { .icon-btn:hover { border-color: var(--text-dim); } }
+
+/* Controls take the app's font, not the browser's. */
+button, input, select, textarea { font-family: inherit; }
 
 /* Borderless close "×" for a sheet header or a banner. */
 .btn-close {
+  border-radius: var(--radius-md); /* what the focus ring follows */
   background: none;
   border: none;
   color: var(--text-dim);
@@ -427,6 +502,9 @@ html, body {
   display: none;
   align-items: flex-end;
   justify-content: center;
+  /* Clear of the keyboard, which covers the page's lower edge on iOS. */
+  box-sizing: border-box;
+  padding: var(--kb-top, 0px) 0 var(--kb-gap, 0px);
   -webkit-backdrop-filter: blur(2px);
   backdrop-filter: blur(2px);
 }
@@ -445,8 +523,16 @@ html, body {
 /* A drawer is long enough to need its own scroller; the modals are short and
    size to their content. This was the only difference between the two shells. */
 .sheet-card-scroll {
-  max-height: 86vh;
+  max-height: min(86vh, 100%);
   overflow-y: auto;
+}
+/* The keyboard is up: every sheet scrolls, with its field in view, and needs no
+   room for the home indicator. */
+.kb-over .sheet-card {
+  max-height: 100%;
+  overflow-y: auto;
+  scroll-padding: var(--space-16);
+  padding-bottom: var(--space-16);
 }
 
 /* List View */
@@ -662,11 +748,6 @@ html, body {
   color: var(--accent-hub-text);
 }
 
-.badge-yolo {
-  background: color-mix(in srgb, var(--accent-yolo) 20%, transparent);
-  color: var(--accent-yolo-text);
-}
-
 .badge-gemini {
   background: color-mix(in srgb, var(--accent-gemini) 20%, transparent);
   color: var(--accent-gemini-text);
@@ -789,6 +870,9 @@ html, body {
   text-align: left;
   word-break: break-word;
 }
+/* Above a list that is still there. */
+.error-state.is-compact { align-items: center; margin: 0 0 var(--space-8); padding: var(--space-10) var(--space-12); font-size: var(--fs-sm); }
+.fb-lightbox-body .error-state { background: var(--surface); }
 .error-state-icon {
   color: var(--accent-yolo-text);
   font-size: var(--glyph-sm);
@@ -972,6 +1056,283 @@ html, body {
 }
 .terminal-native .xterm .xterm-viewport {
   overscroll-behavior: contain;
+  /* xterm.css paints this #000, and it is absolutely positioned over the whole
+     .xterm box INCLUDING our padding — while the theme bg only covers the cell
+     grid. Transparent lets the container (painted with the palette bg by
+     paintNativeTermBg) show through instead of black bars at the edges. */
+  background-color: transparent;
+}
+
+/* Chat view (#144): the terminal buffer as reflowing page text over the xterm
+ * mount, with a composer. Colours come from the terminal palette (set inline by
+ * applyChatTheme). --chat-inset lifts the composer above the soft keyboard and
+ * the expanded keybar (updateChatInset). */
+.chat-view {
+  position: absolute;
+  inset: 0;
+  z-index: var(--z-chat);
+  display: flex;
+  flex-direction: column;
+  background: #000;
+  color: #ddd;
+  padding-bottom: var(--chat-inset, 0px);
+  box-sizing: border-box;
+}
+.chat-view[hidden] { display: none; }
+.chat-scroll {
+  flex: 1;
+  min-height: 0;
+  overflow-y: auto;
+  overflow-x: hidden;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior: contain;
+  padding: var(--space-6) var(--space-8);
+  font-family: var(--font-mono);
+  font-size: 15px;
+  line-height: 1.35;
+  -webkit-text-size-adjust: 100%;
+  -webkit-user-select: text;
+  user-select: text;
+  /* Vertical pan only: the browser never pinch-zooms the page here, so the
+     pinch-to-font-size handler can stay passive and never delays momentum. */
+  touch-action: pan-y;
+}
+/* A full-screen app owns the scroll (chatAppScrolls): swipes go to the app. */
+.chat-scroll.chat-app-scroll { touch-action: none; }
+.chat-line {
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+  min-height: 1.35em;
+}
+.chat-pending {
+  opacity: .55;
+  font-style: italic;
+}
+.chat-pending::before { content: '\203A\00a0'; } /* single right angle quote + nbsp */
+.chat-live-alt {
+  border-top: 1px dashed currentColor;
+  margin-top: var(--space-4);
+  padding-top: var(--space-4);
+}
+.chat-jump {
+  position: absolute;
+  left: 50%;
+  transform: translateX(-50%);
+  bottom: calc(var(--chat-inset, 0px) + 148px); /* above key strip + composer */
+  padding: var(--space-4) var(--space-10);
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--glass-light);
+  color: var(--text);
+  font-size: var(--fs-sm);
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  box-shadow: var(--shadow-fab);
+}
+.chat-jump[hidden] { display: none; }
+/* The chat view brings its own one-row key strip, so the two-row keybar (and
+ * its FAB) step aside while it is up. */
+body.chat-on .keybar { display: none; }
+.chat-keys {
+  display: flex;
+  gap: var(--space-4);
+  padding: var(--space-4) var(--space-8) 0;
+  overflow-x: auto;
+  overflow-y: hidden;
+  scrollbar-width: none;
+  -webkit-overflow-scrolling: touch;
+  overscroll-behavior-x: contain;
+  background: var(--surface);
+  border-top: 1px solid var(--border);
+}
+.chat-keys::-webkit-scrollbar { display: none; }
+.chat-keys > button {
+  flex: none;
+  min-width: var(--btn-tap);
+  height: var(--btn-tap);
+  padding: 0 var(--space-6);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font-size: var(--fs-sm);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  touch-action: manipulation;
+  -webkit-user-select: none;
+  user-select: none;
+}
+.chat-keys > button:active { background: var(--border); }
+.chat-keys > .chat-key-danger { color: var(--accent-yolo-text); }
+.chat-composer {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-end;
+  gap: var(--space-6);
+  padding: var(--space-4) var(--space-8);
+  padding-bottom: calc(var(--space-4) + env(safe-area-inset-bottom));
+  background: var(--surface);
+}
+/* Keyboard up: it already covers the home-indicator area. */
+.chat-view.chat-kb-open .chat-composer { padding-bottom: var(--space-4); }
+.chat-input {
+  flex: 1;
+  min-width: 0;
+  resize: none;
+  max-height: 160px;
+  min-height: var(--btn-tap);
+  padding: var(--space-10) var(--space-8);
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-size: 16px; /* below 16px iOS zooms the page on focus */
+  line-height: 1.3;
+}
+.chat-input::placeholder {
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.chat-send {
+  flex: none;
+  min-width: 64px;
+  height: var(--btn-tap);
+  padding: 0 var(--space-10);
+  border-radius: 22px;
+  border: none;
+  background: var(--accent-hub);
+  color: #fff;
+  font: inherit;
+  font-size: var(--fs-sm);
+  font-weight: 700;
+  cursor: pointer;
+}
+.chat-send:active { opacity: .7; }
+/* Where the text goes: a line of its own over the field, on screen while
+ * typing too. Also a button (what is the running program?), as tall as the
+ * strip allows; it never takes focus from the composer. */
+.chat-target-row {
+  flex: 1 0 100%;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-8);
+  min-width: 0;
+  margin: 0 0 calc(-1 * var(--space-4));
+}
+.chat-mode {
+  flex: 0 1 auto;
+  min-width: 44px;
+  min-height: 30px;
+  padding: 0 var(--space-4);
+  border: none;
+  background: none;
+  color: var(--text-dim);
+  font: inherit;
+  font-family: var(--font-sans);
+  font-size: 13px;
+  font-weight: 600;
+  text-align: left;
+  cursor: pointer;
+  touch-action: manipulation;
+  -webkit-user-select: none;
+  user-select: none;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.chat-mode::before {
+  content: '';
+  display: inline-block;
+  width: 8px;
+  height: 8px;
+  margin-right: var(--space-6);
+  border-radius: 50%;
+  background: currentColor;
+}
+.chat-mode.chat-mode-set::after { content: ' (set by you)'; font-weight: 400; }
+.chat-mode:focus-visible { outline: 2px solid var(--accent-hub); outline-offset: -2px; border-radius: var(--radius-md); }
+.chat-queue-btn {
+  flex: none;
+  min-height: 30px;
+  padding: 0 var(--space-8);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-family: var(--font-sans);
+  font-size: 12px;
+  touch-action: manipulation;
+}
+.chat-queue-btn[hidden] { display: none; }
+/* Each kind of target has its own look, so it can't be mistaken for another:
+ * a command line for a shell, a message bubble for an agent. */
+.chat-mark { display: none; flex: none; align-self: center; font-family: var(--font-mono); font-size: 16px; font-weight: 700; }
+.chat-view:is([data-target="shell"], [data-target="program"]) .chat-mark { display: block; }
+.chat-view[data-target="shell"] .chat-mark::before { content: '$'; }
+.chat-view[data-target="program"] .chat-mark::before { content: '>'; }
+.chat-view:not([data-target="agent"]) .chat-input { border-radius: var(--radius-sm, 4px); font-family: var(--font-mono); }
+.chat-view:not([data-target="agent"]) .chat-send { border-radius: var(--radius-md); }
+.chat-view[data-target="agent"] .chat-input { border-radius: 22px; padding-left: var(--space-14); font-family: var(--font-sans); }
+.chat-view[data-target="agent"] .chat-mode { color: var(--accent-hub); }
+.chat-view[data-target="shell"] :is(.chat-mode, .chat-mark) { color: var(--text); }
+.chat-view[data-target="program"] :is(.chat-mode, .chat-mark) { color: var(--st-ask, var(--bell)); }
+.chat-view[data-target="program"] .chat-input { border-style: dashed; }
+.chat-view[data-target="password"] .chat-mode { color: var(--bell); }
+.chat-view[data-target="password"] .chat-input { border-color: var(--bell); }
+.chat-view[data-target="fullscreen"] .chat-input { opacity: .6; }
+.chat-composer.chat-mismatch .chat-input { border-color: var(--bell); }
+.chat-composer.chat-mismatch .chat-send { opacity: .4; }
+.chat-confirm[hidden] { display: none; }
+.chat-confirm {
+  flex: none;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-6) var(--space-8);
+  padding: var(--space-6) var(--space-12);
+  border-top: 2px solid var(--bell);
+  background: var(--surface);
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: var(--fs-sm);
+}
+.chat-confirm > span { flex: 1 1 100%; }
+.chat-confirm > button {
+  min-height: 40px;
+  padding: 0 var(--space-12);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-weight: 600;
+  touch-action: manipulation;
+}
+.chat-confirm > #chat-confirm-go { border-color: var(--bell); }
+.chat-keys > .cc-attach-btn { color: var(--accent-hub); white-space: nowrap; }
+
+/* Predictive echo overlay (#146): typed characters not yet confirmed by the
+ * server, drawn over the xterm grid at the cursor, underlined (mosh style). */
+.predict-overlay {
+  position: absolute;
+  z-index: 1;
+  pointer-events: none;
+  white-space: pre;
+  display: flex;
+  text-decoration: underline;
+  text-decoration-color: currentColor;
+  text-underline-offset: 2px;
+}
+.predict-overlay[hidden] { display: none; }
+.predict-overlay > span {
+  display: inline-block;
+  text-align: center;
+  flex: none;
 }
 
 /* Loading state shown the instant a session is tapped, before the PTY/WebSocket
@@ -1005,9 +1366,17 @@ html, body {
 /* Portrait lock fallback for phones (see the markup comment). Hidden by default;
  * shown only on a coarse-pointer device in landscape with a short viewport —
  * i.e. a phone turned sideways, where the soft keyboard + keybar crowd out the
- * terminal. Tablets/desktops (tall viewport, fine pointer) never match. */
+ * terminal. Tablets/desktops (tall viewport, fine pointer) never match.
+ *
+ * min-width is what tells a sideways phone from an upright one with the soft
+ * keyboard open: `interactive-widget=resizes-content` (and iOS Brave/Chrome
+ * regardless) shrink the viewport for the keyboard, so a 390px-wide portrait
+ * phone becomes ~390×330 — "landscape" and under 500px tall — and the cover
+ * dropped over the terminal mid-typing. Portrait phones top out around 440px
+ * wide; the narrowest landscape phone is 568px. Keep in step with
+ * setupPortraitLock() in index.html. */
 .rotate-prompt { display: none; }
-@media (orientation: landscape) and (pointer: coarse) and (max-height: 500px) {
+@media (orientation: landscape) and (pointer: coarse) and (max-height: 500px) and (min-width: 480px) {
   .rotate-prompt {
     display: flex;
     position: fixed;
@@ -1063,6 +1432,9 @@ html, body {
   right: var(--space-14);
   bottom: calc(var(--space-14) + env(safe-area-inset-bottom));
 }
+/* Hide the whole rows panel, not just the rows: the panel's own padding +
+   safe-area inset + glass bg otherwise leave an empty box under the FAB. */
+.keybar:not(.expanded) .keybar-rows,
 .keybar:not(.expanded) .keybar-row { display: none; }
 
 .keybar-fab {
@@ -1396,7 +1768,7 @@ html, body {
   padding: var(--space-10) var(--space-14);
   font-size: var(--fs-sm);
   line-height: 1.4;
-  word-break: break-all;
+  overflow-wrap: anywhere; /* long paths; words stay whole */
   box-shadow: var(--shadow-pop);
   -webkit-backdrop-filter: blur(8px);
   backdrop-filter: blur(8px);
@@ -1414,6 +1786,11 @@ html, body {
 .toast-out {
   animation: toast-out 0.2s ease-in forwards;
 }
+/* Over a viewer: below its bar, and a plain message lets taps through, so that
+   "Updated" never stands between a finger and Close or Ask. */
+.viewer-landscape .toast-container { top: calc(var(--space-8) + env(safe-area-inset-top) + 60px); }
+.viewer-landscape:has(#fb-viewer:not([hidden]) > .fb-tools:not([hidden])) .toast-container { top: calc(var(--space-8) + env(safe-area-inset-top) + 121px); }
+.viewer-landscape .toast:not(.toast-tappable) { pointer-events: none; }
 @keyframes toast-in {
   from { opacity: 0; transform: translateY(-6px); }
   to   { opacity: 1; transform: translateY(0); }
@@ -1455,6 +1832,11 @@ html, body {
   color: var(--text);
   font-family: var(--font-mono);
 }
+
+.settings-hint.settings-keys { margin: var(--space-8) 0 0; line-height: 1.9; }
+@media (hover: none) { .settings-hint.settings-keys { display: none; } }
+.settings-actions { display: flex; flex-wrap: wrap; gap: var(--space-8); }
+.settings-actions .new-session-btn[hidden] { display: none; }
 
 .settings-section { margin-bottom: var(--space-16); }
 .settings-section h3 {
@@ -1516,11 +1898,17 @@ html, body {
   justify-content: space-between;
   margin-bottom: var(--space-12);
 }
+/* A long file name must not push the close button off the screen. */
 .new-session-header h2 {
+  min-width: 0;
+  overflow-wrap: anywhere;
+  max-height: 4.5em;
+  overflow: hidden;
   font-size: var(--fs-xl);
   font-weight: 600;
   color: var(--text);
 }
+.new-session-header > button { flex: none; }
 
 #new-session-name-input,
 #input-modal-input {
@@ -1742,6 +2130,7 @@ html, body {
   -webkit-overflow-scrolling: touch;
   white-space: nowrap;
   font-size: var(--fs-md);
+  flex: 1;
   min-width: 0;
 }
 
@@ -1787,6 +2176,7 @@ html, body {
   min-height: 0;
 }
 
+.file-item { position: relative; }
 .file-row {
   display: flex;
   align-items: center;
@@ -1809,6 +2199,28 @@ html, body {
   -webkit-touch-callout: none;
 }
 .file-row:active { background: var(--border); }
+/* The long press's twin for a mouse or a keyboard. */
+.file-more { display: none; }
+@media (hover: hover) and (pointer: fine) {
+  .file-item .file-row { padding-right: 52px; }
+  .file-row:hover { border-color: var(--text-dim); }
+  .file-more {
+    display: block;
+    position: absolute;
+    top: 1px;
+    right: 4px;
+    width: 40px;
+    height: calc(100% - var(--space-6) - 2px);
+    border: 0;
+    border-radius: var(--radius-md);
+    background: none;
+    color: var(--text-dim);
+    font-size: var(--fs-xl);
+    line-height: 1;
+    cursor: pointer;
+  }
+  .file-more:hover { color: var(--text); background: var(--border); }
+}
 .file-icon { flex-shrink: 0; font-size: var(--fs-2xl); }
 .file-name {
   flex: 1;
@@ -1817,6 +2229,10 @@ html, body {
   text-overflow: ellipsis;
   white-space: nowrap;
 }
+.file-dir { display: block; overflow: hidden; text-overflow: ellipsis; color: var(--text-dim); font-size: var(--fs-sm); }
+.files-note { padding: 0 var(--space-4) var(--space-8); color: var(--text-dim); font-size: var(--fs-sm); }
+.files-recent-btn { flex-shrink: 0; }
+.files-recent-btn[aria-pressed="true"] { background: var(--text); color: var(--bg); }
 .file-meta { flex-shrink: 0; color: var(--text-dim); font-size: var(--fs-sm); }
 
 /* 1.25rem (was 1rem): the folder is now a stroked SVG sized off font-size, and
@@ -1833,6 +2249,7 @@ html, body {
   background: var(--scrim-viewer);
 }
 .fb-overlay[hidden] { display: none; }
+.fb-overlay:focus { outline: none; } /* it only holds the focus, see index.html */
 
 /* The side insets matter now that these overlays are allowed to sit in landscape
  * (#124): a sideways phone puts its notch/cutout on the left or right edge, and
@@ -1855,10 +2272,35 @@ html, body {
   flex: 1;
   min-width: 0;
   overflow: hidden;
-  text-overflow: ellipsis;
-  white-space: nowrap;
   font-size: var(--fs-md);
+  line-height: 1.25;
   color: var(--text);
+  /* Two lines: beside the buttons one line shows ten letters, and versions of a
+     part differ at the end of their names. */
+  display: -webkit-box;
+  -webkit-box-orient: vertical;
+  -webkit-line-clamp: 2;
+  overflow-wrap: anywhere;
+}
+/* Opened from a link: the folder it is in. */
+.fb-overlay-name[data-dir]::after { content: attr(data-dir); display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-xs); color: var(--text-dim); }
+.fb-overlay-name[data-dir] { -webkit-line-clamp: 3; }
+/* The code and page viewers have more buttons than fit beside a name: name and
+   Close on the first line, the rest below. The others only on tiny screens. */
+@media (max-width: 480px) {
+  #fb-codeview .fb-overlay-bar, #fb-htmlview .fb-overlay-bar { flex-wrap: wrap; }
+  #fb-codeview .fb-overlay-name, #fb-htmlview .fb-overlay-name { flex-basis: calc(100% - var(--btn-tap) - var(--space-8)); }
+  #fb-codeview .fb-overlay-name ~ :not(:last-child), #fb-htmlview .fb-overlay-name ~ :not(:last-child) { order: 1; }
+  /* So does one that also says which folder the file is in. */
+  .fb-overlay-bar:has(> .fb-overlay-name[data-dir]) { flex-wrap: wrap; }
+  .fb-overlay-name[data-dir] { flex-basis: calc(100% - var(--btn-tap) - var(--space-8)); }
+  .fb-overlay-name[data-dir] ~ :not(:last-child) { order: 1; }
+  .viewer-landscape:has(:is(#fb-codeview, #fb-htmlview):not([hidden])) .toast-container { top: calc(var(--space-8) + env(safe-area-inset-top) + 115px); }
+}
+@media (max-width: 345px) {
+  .fb-overlay-bar { flex-wrap: wrap; }
+  .fb-overlay-name { flex-basis: calc(100% - var(--btn-tap) - var(--space-8)); }
+  .fb-overlay-name ~ :not(:last-child) { order: 1; }
 }
 /* The viewer bar's buttons ARE the base .icon-btn (square, 18px glyph), so the
    class carries no declarations of its own — it stays in the markup as the hook
@@ -1886,6 +2328,7 @@ html, body {
 }
 .fb-seg-btn + .fb-seg-btn { border-left: 1px solid var(--border); }
 .fb-seg-btn.active { background: var(--text); color: var(--bg); opacity: 1; }
+.fb-codeview-preview { flex-shrink: 0; border: 1px solid var(--border); border-radius: var(--radius-md); opacity: 1; }
 
 /* touch-action:none hands every touch to our pinch/pan handler (index.html) —
    without it the browser would try to scroll/zoom and the gestures never reach
@@ -1909,66 +2352,79 @@ html, body {
   will-change: transform;
 }
 
-/* 3D viewer canvas host. touch-action:none hands every touch to OrbitControls —
-   without it the browser claims pinch/drag for scroll-zoom and rotate/pinch
-   gestures never reach the canvas. overflow:hidden clips the WebGL canvas to the
-   box during resize. */
-.fb-model-body {
+/* The pluggable viewers' overlay (public/viewers/host.js): a scrolling row of
+   the viewer's own controls, an optional status line, and the body it fills. */
+.fb-tools {
+  display: flex;
+  gap: var(--space-8);
+  padding: var(--space-8) var(--space-12);
+  overflow-x: auto;
+  scrollbar-width: none;
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  flex-shrink: 0;
+}
+.fb-tools::-webkit-scrollbar { display: none; }
+.fb-tools[hidden], .fb-status[hidden], .fb-tool[hidden] { display: none; }
+.fb-tool {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  flex-shrink: 0;
+  min-height: 36px;
+  padding: 0 var(--space-12);
+  font: inherit;
+  font-size: var(--fs-sm);
+  color: var(--text);
+  background: var(--bg);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  cursor: pointer;
+}
+@media (pointer: coarse) { .fb-tool { min-height: var(--btn-tap); } }
+.fb-tool[aria-pressed="true"] { background: var(--text); color: var(--bg); border-color: var(--text); }
+.fb-tool[aria-pressed="false"] { opacity: 0.7; }
+.fb-tool:disabled { opacity: 0.4; }
+.fb-status {
+  padding: 6px var(--space-12);
+  font-size: var(--fs-xs);
+  color: var(--text-dim);
+  background: var(--surface);
+  border-bottom: 1px solid var(--border);
+  white-space: pre-line;
+  overflow-wrap: anywhere;
+  flex-shrink: 0;
+}
+.fb-viewer-body {
   flex: 1;
   min-height: 0;
   position: relative;
   overflow: hidden;
-  background: #0b0b12;
-  touch-action: none;
+  background: var(--bg);
+  color: var(--text);
 }
-.fb-model-body canvas {
-  display: block;
-  width: 100%;
-  height: 100%;
+.fb-viewer-body > .error-state, .fb-viewer-body > .loading-state { margin-top: 20vh; }
+/* A phone on its side is short: one row for name, tools and buttons instead of
+   two, or the drawing gets half of the screen. */
+@media (orientation: landscape) and (max-height: 500px) {
+  #fb-viewer:not([hidden]) { display: grid; grid-template: auto auto minmax(0, 1fr) / auto minmax(0, 1fr) repeat(5, auto); background: var(--surface); }
+  #fb-viewer > .fb-overlay-bar { display: contents; }
+  #fb-viewer > .fb-overlay-bar > * { grid-row: 1; align-self: center; margin: var(--space-8) var(--space-8) var(--space-8) 0; }
+  #fb-viewer-name { grid-column: 1; max-width: 24vw; padding-left: calc(var(--space-12) + env(safe-area-inset-left)); }
+  #fb-viewer-ask { grid-column: 3; }
+  #fb-viewer-source { grid-column: 4; }
+  #fb-viewer-path { grid-column: 5; }
+  #fb-viewer-download { grid-column: 6; }
+  #fb-viewer-close { grid-column: 7; }
+  #fb-viewer > .fb-overlay-bar > #fb-viewer-close { margin-right: calc(var(--space-12) + env(safe-area-inset-right)); }
+  #fb-viewer > .fb-tools { grid-area: 1 / 2; padding-left: 0; border: 0; }
+  #fb-viewer > .fb-status { grid-area: 2 / 1 / auto / -1; padding-top: 0; border: 0; }
+  #fb-viewer > .fb-viewer-body { grid-area: 3 / 1 / auto / -1; border-top: 1px solid var(--border); }
+  .viewer-landscape:has(#fb-viewer:not([hidden])) .toast-container { top: calc(var(--space-8) + env(safe-area-inset-top) + 60px); }
 }
+.pz-canvas { display: block; touch-action: none; outline: none; cursor: grab; }
+.pz-canvas:active { cursor: grabbing; }
 
-/* KiCad viewer body. Same deal as .fb-model-body — touch-action:none hands every
-   pan/pinch to KiCanvas instead of letting the page try to scroll or zoom first.
-   KiCanvas paints its own dark background and lays itself out to fill the host,
-   so the only job here is to give it a correctly-sized flex box to fill. */
-.fb-ecad-body {
-  flex: 1;
-  min-height: 0;
-  position: relative;
-  overflow: hidden;
-  background: #131218;
-  touch-action: none;
-}
-.fb-ecad-body kicanvas-embed {
-  display: block;
-  width: 100%;
-  height: 100%;
-}
-
-/* Placeholders inside the two viewer bodies (#47). Both boxes paint a fixed dark
-   background in BOTH themes — a render surface, not a themed panel — so the
-   shared loading/error states, which colour themselves with var(--text) and
-   var(--text-dim), come out dark-on-dark in the light theme. Pin them to light
-   ink here. The error state is load-bearing for the model viewer: a format it
-   can't render (a .gltf pointing at a separate .bin, a Draco-compressed .glb)
-   reports itself here instead of leaving a black canvas. */
-.fb-model-body > .error-state,
-.fb-model-body > .loading-state,
-.fb-ecad-body > .error-state,
-.fb-ecad-body > .loading-state {
-  color: #e7e7ee;
-}
-.fb-model-body > .loading-state,
-.fb-ecad-body > .loading-state {
-  color: #9a9aa8;
-}
-/* Vertically centred rather than pinned to the top: these fill an otherwise
-   empty full-screen box, and text hanging off the top edge of it reads as a
-   half-finished render. */
-.fb-model-body > .error-state,
-.fb-ecad-body > .error-state {
-  margin-top: 20vh;
-}
 /* Text label rather than a glyph, so it sizes to its text plus padding instead
    of sitting square. Keeps the --btn-tap floor (#55): the label happens to be
    wider than 44px, but a touch target must not depend on how long a word is. */
@@ -2015,6 +2471,7 @@ html, body {
 
 /* Entry point in the files header. Icon plus a count, so "3 files changed" is
    readable before tapping. */
+.files-close { flex-shrink: 0; }
 .files-git-btn {
   flex-shrink: 0;
   gap: 4px;
@@ -2375,16 +2832,6 @@ html, body {
   color: var(--text);
 }
 
-/* PDF preview iframe fills the overlay below the bar. The browser's built-in
-   PDF viewer renders inside it; the overlay bar keeps our own close/download
-   controls so iOS PWA users always have a way back to the app. */
-.fb-pdf-body {
-  flex: 1;
-  min-height: 0;
-  width: 100%;
-  border: 0;
-  background: var(--bg);
-}
 
 /* ---------------------------------------------------------------------------
    Appearance picker — theme swatches + text-size control. Lives in a
@@ -2446,6 +2893,44 @@ html, body {
   flex-shrink: 0;
 }
 /* Auto (day/night) card: split preview, light over dark. */
+/* Mode row and the Dark/Light group labels span the swatch grid. */
+.theme-grid > .theme-mode-row,
+.theme-grid > .theme-group-label { grid-column: 1 / -1; }
+.theme-group-label {
+  margin-top: var(--space-8);
+  font-size: 0.75rem;
+  font-weight: 700;
+  letter-spacing: 0.08em;
+  text-transform: uppercase;
+  color: var(--text-dim);
+}
+/* Segmented control: one choice of a few, all visible. */
+.seg {
+  display: flex;
+  gap: 4px;
+  padding: 3px;
+  border-radius: 12px;
+  background: var(--bg);
+  border: 1px solid var(--border);
+}
+.seg-btn {
+  flex: 1;
+  min-height: 38px;
+  padding: 0 10px;
+  border: 0;
+  border-radius: 9px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: 0.875rem;
+  cursor: pointer;
+}
+.seg-btn[aria-pressed="true"] {
+  background: var(--surface);
+  font-weight: 700;
+  box-shadow: 0 0 0 1px var(--border);
+}
+
 .theme-swatch-auto {
   background: linear-gradient(135deg, #1a1a2e 0 50%, #faf7f2 50% 100%);
   color: #e0e0e0;
@@ -2644,3 +3129,813 @@ iframe:focus-visible,
     transition-duration: 0.01ms;
   }
 }
+
+/* ---- Chat view transcript mode (#144 phase 2) --------------------------------
+ * A Claude window as message bubbles from its transcript. Prose in the UI sans
+ * (it is meant to be read like messages), code and tool output in mono. Sizes
+ * are em so the pinch-to-font-size on .chat-scroll scales everything. */
+.chat-view.cc-mode:not(.cc-screen) .chat-history,
+.chat-view.cc-mode:not(.cc-screen) .chat-live { display: none; }
+.chat-view.cc-mode.cc-screen .chat-history,
+.chat-view.cc-mode.cc-screen .chat-live {
+  border-top: 1px dashed var(--border);
+  margin-top: var(--space-8);
+  padding-top: var(--space-6);
+}
+.cc-transcript[hidden] { display: none; }
+/* Linked view before the agent has written a transcript (ccWaiting). */
+.cc-transcript:empty::before {
+  content: attr(data-empty);
+  display: block;
+  margin: 2em 0;
+  text-align: center;
+  color: var(--text-dim);
+}
+.cc-transcript {
+  font-family: var(--font-sans);
+  line-height: 1.45;
+  white-space: normal;
+}
+.cc-user {
+  margin: .9em 0 .5em auto;
+  max-width: 85%;
+  width: fit-content;
+  padding: .55em .85em;
+  border-radius: 1.1em 1.1em .3em 1.1em;
+  background: var(--accent-hub);
+  color: var(--on-accent);
+  white-space: pre-wrap;
+  overflow-wrap: anywhere;
+}
+.cc-turn { margin: .4em 0 .8em; max-width: 100%; }
+.cc-text { overflow-wrap: anywhere; }
+.cc-text p, .cc-text ul, .cc-text ol, .cc-text blockquote { margin: .45em 0; }
+.cc-text ul, .cc-text ol { padding-left: 1.3em; }
+.cc-text h3, .cc-text h4, .cc-text h5, .cc-text h6, .cc-text h7, .cc-text h8 { font-size: 1em; margin: .8em 0 .3em; }
+.cc-text h3 { font-size: 1.12em; }
+.cc-text blockquote { border-left: 3px solid var(--border); padding-left: .7em; color: var(--text-dim); }
+.cc-text hr { border: 0; border-top: 1px solid var(--border); margin: .8em 0; }
+.cc-text a { color: inherit; text-decoration: underline; }
+.cc-text code {
+  font-family: var(--font-mono);
+  font-size: .88em;
+  padding: .05em .3em;
+  border-radius: var(--radius-xs);
+  background: rgba(127, 127, 127, .18);
+}
+.cc-code, .cc-tool pre {
+  font-family: var(--font-mono);
+  font-size: .82em;
+  line-height: 1.4;
+  margin: .5em 0;
+  padding: .6em .7em;
+  border-radius: var(--radius-sm);
+  background: rgba(127, 127, 127, .12);
+  overflow-x: auto;
+  white-space: pre;
+}
+.cc-code code { background: none; padding: 0; font-size: inherit; }
+.cc-table-wrap { overflow-x: auto; margin: .5em 0; }
+.cc-text table { border-collapse: collapse; font-size: .9em; }
+.cc-text th, .cc-text td { border: 1px solid var(--border); padding: .25em .5em; text-align: left; vertical-align: top; }
+/* Tool calls: one quiet line each, tap to see the input and result. */
+.cc-tool { margin: .2em 0; font-size: .86em; color: var(--text-dim); }
+.cc-tool > summary {
+  list-style: none;
+  display: flex;
+  gap: .4em;
+  align-items: baseline;
+  min-height: 1.8em;
+  padding: .15em 0;
+  cursor: pointer;
+  white-space: nowrap;
+  overflow: hidden;
+}
+.cc-tool > summary::-webkit-details-marker { display: none; }
+.cc-tool-name { font-weight: 600; color: var(--text); flex: none; }
+.cc-tool-sum { font-family: var(--font-mono); overflow: hidden; text-overflow: ellipsis; min-width: 0; }
+.cc-tool-state { flex: none; width: 1em; text-align: center; }
+.cc-tool-pending .cc-tool-state::before { content: '\25CC'; } /* dotted circle */
+.cc-tool-ok .cc-tool-state::before { content: '\2713'; color: var(--running); }
+.cc-tool-error .cc-tool-state::before { content: '\2717'; color: var(--danger); }
+.cc-tool pre { max-height: 45vh; overflow: auto; white-space: pre-wrap; overflow-wrap: anywhere; }
+.cc-tool-detail { opacity: .85; }
+.cc-cmd { font-family: var(--font-mono); font-size: .86em; color: var(--text-dim); margin: .6em 0 .3em auto; width: fit-content; }
+.cc-note { font-size: .8em; color: var(--text-dim); text-align: center; margin: .6em 0; }
+/* The live card: pinned above the key strip so a waiting prompt is always in
+ * view, whatever is scrolled. */
+.cc-card[hidden] { display: none; }
+.cc-card {
+  flex: none;
+  background: var(--surface);
+  border-top: 1px solid var(--border);
+  padding: var(--space-4) var(--space-8);
+  font-family: var(--font-sans);
+  font-size: var(--fs-sm);
+}
+.cc-menu[hidden] { display: none; }
+.cc-menu-q { font-weight: 600; margin-bottom: var(--space-4); }
+.cc-menu-opts { display: flex; flex-direction: column; gap: var(--space-4); margin-bottom: var(--space-4); }
+.cc-opt {
+  min-height: 44px;
+  text-align: left;
+  padding: var(--space-4) var(--space-8);
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+}
+.cc-opt-sel { border-color: var(--accent-hub); box-shadow: inset 0 0 0 1px var(--accent-hub); }
+.cc-opt:active { background: var(--btn-tap); }
+.cc-card-row { display: flex; align-items: center; gap: var(--space-6); min-height: 32px; }
+.cc-working { flex: 1; min-width: 0; color: var(--text-dim); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.cc-working-on { color: var(--text); }
+/* The Screen toggle lives in the key strip, only in transcript mode. */
+.chat-view:not(.cc-mode) .cc-screen-btn { display: none; }
+.chat-keys > .cc-screen-btn[aria-pressed="true"] { border-color: var(--accent-hub); color: var(--accent-hub); }
+
+/* Linked composer suggestions (#144): what Claude draws under its input box
+ * while you type -- the / command list, @ files. Mono, so its columns line up. */
+.chat-suggest[hidden] { display: none; }
+.chat-suggest {
+  flex: none;
+  max-height: 40vh;
+  overflow-y: auto;
+  background: var(--surface);
+  border-top: 1px solid var(--border);
+  padding: var(--space-2) 0;
+}
+.chat-suggest-row {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 1px;
+  width: 100%;
+  min-height: 44px;
+  padding: var(--space-4) var(--space-12);
+  border: 0;
+  background: transparent;
+  color: var(--text);
+  text-align: left;
+}
+.chat-suggest-label,
+.chat-suggest-desc { display: block; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.chat-suggest-label { font-family: var(--font-mono); font-size: var(--fs-sm); font-weight: 600; }
+.chat-suggest-desc { font-size: var(--fs-xs, 12px); color: var(--text-dim); }
+.chat-suggest-desc:empty { display: none; }
+.chat-suggest-sel { background: rgba(127, 127, 127, .16); box-shadow: inset 3px 0 0 var(--accent-hub); }
+.chat-suggest-row:active { background: var(--btn-tap); }
+.chat-suggest-row + .chat-suggest-row { border-top: 1px solid var(--border); }
+.cc-opt-label,
+.cc-opt-desc { display: block; }
+.cc-opt-desc { font-size: var(--fs-xs); color: var(--text-dim); font-weight: 400; margin-top: 2px; }
+
+/* ---- Chat view: delivery, status, attention, links (#144) ---------------- */
+/* Pending sends carry a visible state: queued / sending / sent / delivered. */
+.chat-pending { display: flex; align-items: baseline; gap: var(--space-8); }
+.chat-pending-text { flex: 1; min-width: 0; white-space: pre-wrap; word-break: break-word; }
+.chat-pending-state { flex: none; font-family: var(--font-sans); font-size: var(--fs-xs); color: var(--text-dim); }
+.chat-pending[data-state="queued"] .chat-pending-state { color: var(--accent-hub); }
+.chat-pending[data-state="received"] .chat-pending-state { color: var(--accent-hub); }
+.chat-pending[data-state="slow"] .chat-pending-state { color: var(--bell); }
+/* A queued command waits at full strength: it is going to run. */
+.chat-queued[data-shell] { opacity: 1; flex-wrap: wrap; font-style: normal; font-family: var(--font-mono); }
+.chat-queued[data-shell] > button {
+  flex: none;
+  min-height: 32px;
+  min-width: 40px;
+  padding: 0 var(--space-8);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: var(--fs-xs);
+  touch-action: manipulation;
+}
+.chat-queued[data-shell] > button[hidden] { display: none; }
+.chat-queued[data-shell] .chat-pending-text { flex: 1 1 calc(100% - 40px); }
+.chat-queued[data-shell] .chat-pending-state { margin-left: auto; }
+.chat-older { white-space: pre-wrap; overflow-wrap: anywhere; }
+
+/* Link state while the terminal socket is down. */
+.chat-conn[hidden] { display: none; }
+.chat-conn {
+  flex: none;
+  padding: var(--space-4) var(--space-12);
+  font-family: var(--font-sans);
+  font-size: var(--fs-xs);
+  color: var(--bg);
+  background: var(--bell);
+  text-align: center;
+}
+
+/* Another terminal owns this window's size. */
+button.size-away[hidden] { display: none; }
+button.size-away { /* `button`: body carries the class too, as a flag */
+  flex: none;
+  min-height: var(--btn-tap);
+  padding: var(--space-4) var(--space-12);
+  border: 0;
+  border-top: 1px solid var(--border);
+  font-family: var(--font-sans);
+  font-size: var(--fs-xs);
+  color: var(--text-dim, inherit);
+  background: var(--surface, transparent);
+  text-align: center;
+  cursor: pointer;
+}
+
+/* The chat view brings its own. */
+body.chat-on button.size-away-term { display: none; }
+button.size-away.size-away-term {
+  position: absolute;
+  z-index: var(--z-chat); /* above the layer that takes the swipes */
+  top: var(--space-8);
+  left: 50%;
+  transform: translateX(-50%);
+  max-width: calc(100% - 2 * var(--space-8));
+  padding: var(--space-4) var(--space-16);
+  border: 1px solid var(--border);
+  border-radius: 22px;
+  color: var(--text);
+  box-shadow: var(--shadow-pop);
+}
+
+/* Another window needs you. */
+.attn-banner[hidden] { display: none; }
+.attn-banner {
+  flex: none;
+  min-height: 44px;
+  padding: var(--space-8) var(--space-12);
+  border: 0;
+  border-top: 1px solid var(--border);
+  background: color-mix(in srgb, var(--bell) 18%, var(--surface));
+  color: var(--text);
+  font: inherit;
+  font-size: var(--fs-sm);
+  text-align: left;
+}
+
+/* Agent status: working (elapsed, Stop) or just done. */
+.agent-status[hidden] { display: none; }
+.agent-status { display: flex; align-items: center; gap: var(--space-8); min-height: 36px; }
+.agent-status-dot { flex: none; width: 8px; height: 8px; border-radius: 50%; background: var(--text-dim); }
+.agent-working .agent-status-dot { background: var(--accent-hub); animation: agent-pulse 1.2s ease-in-out infinite; }
+.agent-done .agent-status-dot { background: var(--accent-hub); }
+.agent-elapsed { flex: none; font-variant-numeric: tabular-nums; color: var(--text-dim); }
+.agent-stop[hidden] { display: none; }
+.agent-stop {
+  flex: none;
+  min-height: 36px;
+  min-width: 56px;
+  padding: 0 var(--space-12);
+  border-radius: var(--radius-sm);
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+}
+.agent-stop:active { background: var(--btn-tap); }
+@keyframes agent-pulse { 0%, 100% { opacity: 1; } 50% { opacity: .35; } }
+@media (prefers-reduced-motion: reduce) { .agent-working .agent-status-dot { animation: none; } }
+
+/* The agent is asking: the card stands out. */
+.agent-asking .cc-card { border-top: 2px solid var(--bell); }
+.cc-opt-sending { opacity: .6; }
+.cc-opt-sending .cc-opt-label::after { content: "  · sending…"; font-weight: 400; color: var(--text-dim); }
+
+/* File references. */
+/* Links in the chat (#144). A path is checked against the machine first:
+   found -> the link colour; not found -> plain text; not checked yet -> the
+   old dotted underline. Web links are the link colour with a solid line. The
+   long press is ours (actions sheet), not the system's link preview. */
+.file-link { color: inherit; text-decoration: underline; text-decoration-style: dotted; text-underline-offset: 2px; cursor: pointer; }
+code.file-link { text-decoration-color: var(--accent-hub); }
+.file-link[data-ok="1"] { color: var(--accent-hub-text); text-decoration-color: currentColor; text-decoration-thickness: 1.5px; }
+.file-link[data-ok="0"] { color: inherit; text-decoration: none; cursor: text; }
+.web-link { color: var(--accent-hub-text); text-decoration: underline; text-underline-offset: 2px; overflow-wrap: anywhere; }
+.chat-scroll .file-link, .chat-scroll .web-link { -webkit-touch-callout: none; }
+.file-link:focus-visible, .web-link:focus-visible { outline: 2px solid var(--accent-hub-text); outline-offset: 1px; border-radius: 3px; }
+.cc-tool-sum .file-link { pointer-events: auto; }
+/* A label ("the bracket") for a file that isn't there: say which. */
+.file-link[data-label][data-ok="0"]::after { content: " (" attr(data-path) ")"; color: var(--text-dim); }
+
+/* The raw terminal on a touch screen: nothing hovers there, so links are
+   underlined. Under the touch layer, which finds the link of a tap. */
+.term-links { position: absolute; inset: 0; pointer-events: none; overflow: hidden; }
+/* Below the row, not on it: there it would hide the "_" of "board.kicad_pcb". */
+.term-links i { position: absolute; border-bottom: 1.5px solid var(--accent-hub); margin-top: 2.5px; }
+@media (hover: hover) and (pointer: fine) { .term-links { display: none; } }
+
+/* The files a message names, under it: at most two rows of small cards. */
+.cc-files {
+  list-style: none;
+  margin: var(--space-6) 0 var(--space-10);
+  padding: 0;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(min(100%, 8.5rem), 1fr));
+  gap: var(--space-6);
+  max-width: 44rem;
+}
+/* Where there is room, wide enough for "3D model · 12m ago" beside the picture. */
+@media (min-width: 700px) { .cc-files { grid-template-columns: repeat(auto-fill, minmax(12rem, 1fr)); max-width: 52rem; } }
+.cc-file, .cc-files-btn {
+  width: 100%;
+  min-height: 48px;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--surface);
+  color: var(--text);
+  font: inherit;
+  cursor: pointer;
+}
+.cc-file { display: flex; align-items: center; gap: var(--space-8); padding: var(--space-4) var(--space-8) var(--space-4) var(--space-4); text-align: left; }
+.cc-files-btn { font-size: var(--fs-sm); color: var(--text-dim); }
+.cc-file:active, .cc-files-btn:active { background: var(--mute); }
+.cc-file:focus-visible, .cc-files-btn:focus-visible { outline: 2px solid var(--accent-hub-text); outline-offset: 1px; }
+.cc-file-pic { position: relative; flex: none; width: 38px; height: 38px; display: grid; place-items: center; overflow: hidden; border-radius: var(--radius-sm); background: var(--bg); color: var(--accent-hub-text); }
+.cc-file-pic img { width: 100%; height: 100%; object-fit: cover; display: block; }
+.cc-file-pic .cc-file-loading { position: absolute; inset: 0; opacity: 0; }
+.cc-file-pic img:only-child { opacity: 1; }
+.cc-file-text { min-width: 0; display: flex; flex-direction: column; line-height: 1.3; }
+.cc-file-name, .cc-file-sub { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.cc-file-name { font-size: var(--fs-sm); font-weight: 600; }
+.cc-file-sub { font-size: var(--fs-xs); color: var(--text-dim); }
+.cc-files:not(.cc-files-all) .cc-file-more { display: none; }
+
+/* Link actions: the extra buttons stack above Send / Copy. */
+.path-actions-links[hidden], #path-actions-default[hidden] { display: none; }
+/* A question instead of a path. */
+.path-actions-path.path-actions-say { font-family: inherit; word-break: normal; overflow-wrap: anywhere; line-height: 1.45; }
+.path-actions-links { display: grid; gap: var(--space-8, 8px); margin: var(--space-12, 12px) 0 0; }
+.path-actions-links .new-session-btn { width: 100%; min-height: 44px; }
+.path-actions-links .path-actions-place { font-family: var(--font-mono); font-size: var(--fs-sm); text-align: left; overflow-wrap: anywhere; white-space: normal; }
+
+/* Code view: the lines a link pointed at. */
+.fb-hl { background: color-mix(in srgb, var(--accent-hub) 26%, transparent); color: inherit; border-radius: 2px; }
+
+/* HTML preview: the page at phone width, or laid out at 1280px and scaled. */
+.fb-html-body { flex: 1; min-height: 0; width: 100%; overflow: hidden; background: #fff; position: relative; }
+.fb-html-frame { display: block; width: 100%; height: 100%; border: 0; background: #fff; transform-origin: 0 0; }
+.fb-codeview-preview[hidden] { display: none; }
+
+/* The agent's box is covered by something the chat can't render (#144). */
+.agent-elsewhere[hidden] { display: none; }
+.agent-elsewhere { padding: var(--space-4) 0; color: var(--text); font-size: var(--fs-sm); }
+.agent-elsewhere > span { display: block; margin-bottom: var(--space-6); }
+.key-pad { display: grid; grid-template-columns: repeat(4, 1fr); gap: var(--space-6); }
+.key-pad > button { min-height: 48px; border-radius: var(--radius-md); border: 1px solid var(--border); background: var(--bg); color: var(--text); font: inherit; font-size: var(--fs-base); font-weight: 600; touch-action: manipulation; -webkit-user-select: none; user-select: none; }
+.key-pad > button:active { background: var(--border); }
+.key-pad > [data-pad="enter"], .key-pad > [data-pad="esc"] { grid-column: span 2; }
+.key-pad > [data-pad="enter"][hidden] + [data-pad="esc"] { grid-column: 1 / -1; }
+.chat-pending[data-state="stuck"] { cursor: pointer; }
+.chat-pending[data-state="stuck"] .chat-pending-state { color: var(--bell); }
+
+/* Appearance: font pickers (#144). Each button shows its own face. */
+.font-row { display: grid; grid-template-columns: repeat(auto-fit, minmax(9.5em, 1fr)); gap: var(--space-8, 8px); }
+.font-btn { display: flex; flex-direction: column; align-items: flex-start; gap: 2px; min-height: 56px; padding: 8px 12px; text-align: left;
+  border: 1px solid var(--border); border-radius: var(--radius-lg, 12px); background: var(--bg); color: var(--text); cursor: pointer; font-size: var(--fs-base, 15px); }
+.font-btn[aria-pressed="true"] { border-color: var(--accent-hub); box-shadow: inset 0 0 0 1px var(--accent-hub); }
+.font-btn:focus-visible { outline: 2px solid var(--accent-hub-text); outline-offset: 2px; }
+.font-btn-name { font-weight: 700; line-height: 1.2; }
+.font-btn-sub { font-size: var(--fs-xs, 12px); color: var(--text-dim); line-height: 1.3; font-family: var(--font-sans-base, -apple-system, system-ui, sans-serif); }
+
+
+/* ==========================================================================
+   Terminal list as a drawer
+   The list (#list-view) slides over the open terminal on a phone and is a
+   fixed side column from 900px up. The terminal is the page; the list is how
+   you move between terminals.
+   ========================================================================== */
+:root { --drawer-w: min(88vw, 360px); --z-drawer: 40; }
+
+#list-view {
+  display: flex;
+  flex-direction: column;
+  position: fixed;
+  top: 0;
+  bottom: 0;
+  left: 0;
+  width: var(--drawer-w);
+  height: auto;
+  z-index: var(--z-drawer);
+  background: var(--bg);
+  border-right: 1px solid var(--border);
+  /* `left`, not a transform: a transformed ancestor would become the
+     containing block of any fixed-position child. */
+  left: calc(-1 * var(--drawer-w) - 2px);
+  visibility: hidden;
+  transition: left 0.2s ease, visibility 0s linear 0.2s;
+}
+body.drawer-open #list-view {
+  left: 0;
+  visibility: visible;
+  transition: left 0.2s ease, visibility 0s;
+  box-shadow: var(--shadow-sheet);
+}
+.drawer-scrim {
+  position: fixed;
+  inset: 0;
+  z-index: calc(var(--z-drawer) - 1);
+  background: rgba(0, 0, 0, 0.45);
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 0.2s ease;
+}
+body.drawer-open .drawer-scrim { opacity: 1; pointer-events: auto; }
+
+.drawer-sort { margin: var(--space-8) var(--space-8) 0; }
+.drawer-sort .seg-btn { font-size: var(--fs-xs); padding: var(--space-6) var(--space-4); min-height: var(--btn-tap); }
+
+.list-group-label {
+  display: flex;
+  justify-content: space-between;
+  padding: var(--space-12) var(--space-8) var(--space-4);
+  font-size: var(--fs-2xs);
+  font-weight: 700;
+  letter-spacing: 0.6px;
+  text-transform: uppercase;
+  color: var(--text-dim);
+}
+.list-group-label span { font-weight: 500; }
+
+/* Rows: the status glyph, then two lines (name + what runs there; status and
+   folder). Colour is never the only signal: each status has its own shape. */
+.window-card { align-items: flex-start; gap: var(--space-10, 10px); padding: var(--space-12) var(--space-8) var(--space-12) var(--space-12); }
+.window-card.is-current { border-color: var(--accent-hub); box-shadow: inset 3px 0 0 var(--accent-hub); }
+.window-card.is-asking { background: color-mix(in srgb, var(--st-ask) 10%, var(--surface)); border-color: color-mix(in srgb, var(--st-ask) 45%, var(--border)); }
+/* Rows off screen cost nothing to lay out: the list may hold hundreds. */
+#window-list .swipe-container { content-visibility: auto; contain-intrinsic-size: auto 68px; }
+/* The row clips, so its focus ring goes inside: the whole card, not the text. */
+.window-info:focus-visible { outline: none; }
+.window-card:has(.window-info:focus-visible) { outline: 2px solid var(--accent-hub); outline-offset: -2px; }
+@media (hover: hover) { .window-card:hover { border-color: var(--text-dim); } }
+.window-name { display: flex; align-items: baseline; gap: var(--space-8); overflow: visible; }
+.window-title { flex: 1; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.window-agent { flex: none; font-size: var(--fs-2xs); font-weight: 600; color: var(--text-dim); text-transform: uppercase; letter-spacing: 0.4px; }
+.window-path .st-word { font-weight: 600; color: var(--text); }
+.is-asking .st-word { color: var(--st-ask); }
+.is-working .st-word { color: var(--st-work); }
+.is-done .st-word { color: var(--st-done); }
+.is-stopped .st-word { color: var(--st-stop); }
+.window-ask {
+  margin-top: var(--space-4);
+  font-size: var(--fs-xs);
+  color: var(--text);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}
+.row-more {
+  flex: none;
+  align-self: center;
+  width: var(--btn-tap);
+  min-height: var(--btn-tap);
+  border: 0;
+  background: none;
+  color: var(--text-dim);
+  font-size: var(--fs-xl);
+  line-height: 1;
+  cursor: pointer;
+  border-radius: var(--radius-sm);
+}
+.row-more:hover { color: var(--text); background: var(--border); }
+
+.st-glyph {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  margin-top: 5px;
+  box-sizing: border-box;
+  border: 2px solid var(--text-dim);
+  border-radius: 50%;
+}
+.st-glyph.st-asking { border-radius: 2px; transform: rotate(45deg); border-color: var(--st-ask); }
+.st-glyph.st-asking.st-perm { background: var(--st-ask); }
+.st-glyph.st-working { border: 2px dashed var(--st-work); animation: run-spin 2.4s linear infinite; }
+.st-glyph.st-done { border-color: var(--st-done); background: var(--st-done); }
+.st-glyph.st-stopped { border-radius: 2px; border-color: var(--st-stop); }
+.st-glyph.st-idle { border-color: var(--text-dim); }
+.st-glyph.st-shell { border: 0; border-radius: 0; width: 14px; height: 12px; }
+.st-glyph.st-shell::before {
+  content: '>_';
+  display: block;
+  font: 700 10px/12px var(--font-mono, ui-monospace, monospace);
+  color: var(--text-dim);
+  letter-spacing: -1px;
+}
+@media (prefers-reduced-motion: reduce) { .st-glyph.st-working { animation: none; } }
+
+/* Session header: the terminal's name over what it is doing. */
+.btn-back { position: relative; }
+.drawer-badge {
+  position: absolute;
+  top: 2px;
+  right: 2px;
+  min-width: 16px;
+  height: 16px;
+  padding: 0 4px;
+  border-radius: 8px;
+  background: var(--st-ask);
+  color: var(--on-accent);
+  font-size: 10px;
+  font-weight: 700;
+  line-height: 16px;
+  text-align: center;
+}
+.drawer-badge[hidden] { display: none; }
+button.session-title {
+  display: flex;
+  flex-direction: column;
+  align-items: flex-start;
+  justify-content: center;
+  gap: 1px;
+  min-width: 0;
+  min-height: 40px;
+  padding: 0;
+  border: 0;
+  background: none;
+  color: inherit;
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.st-name, .st-sub { max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.st-name { font-size: var(--fs-base); font-weight: 600; }
+.st-sub { font-size: var(--fs-2xs); color: var(--text-dim); }
+.st-sub:empty { display: none; }
+.st-sub.is-asking { color: var(--st-ask); }
+.st-sub.is-working { color: var(--st-work); }
+
+/* Nothing open. */
+.home-empty { display: none; }
+body.no-session .home-empty {
+  display: flex;
+  flex-direction: column;
+  position: fixed;
+  inset: 0;
+  background: var(--bg);
+  padding: calc(var(--space-8) + env(safe-area-inset-top)) var(--space-12) var(--space-12);
+}
+.home-menu { align-self: flex-start; }
+.home-empty-body { margin: auto; text-align: center; max-width: 280px; }
+.home-empty-title { font-size: var(--fs-xl); font-weight: 600; margin-bottom: var(--space-6); }
+.home-empty-sub { color: var(--text-dim); margin-bottom: var(--space-16); }
+.home-new { border: 1px solid var(--accent-hub); padding: var(--space-10, 10px) var(--space-18); min-height: 44px; border-radius: var(--radius-lg); }
+
+/* Another terminal needs you. */
+.need-banner[hidden] { display: none; }
+/* A row of its own at the top: it moves the page down (needRow) instead of
+   covering the header or what the terminal says. */
+.need-banner {
+  position: fixed;
+  z-index: var(--z-popover);
+  top: 0;
+  left: 0;
+  right: 0;
+  display: flex;
+  align-items: stretch;
+  gap: var(--space-4);
+  padding: var(--space-4) var(--space-8);
+  padding-top: calc(var(--space-4) + env(safe-area-inset-top));
+  background: color-mix(in srgb, var(--st-ask) 12%, var(--surface));
+  border-bottom: 1px solid color-mix(in srgb, var(--st-ask) 55%, var(--border));
+}
+@media (max-width: 899.98px) {
+  body.has-need #session-view.active,
+  body.has-need #files-view.active { top: var(--need-h, 0px); height: auto; }
+  body.has-need #session-view .fb-overlay { top: var(--need-h, 0px); } /* the text view */
+  /* The banner already clears the notch. */
+  body.has-need .session-header { padding-top: var(--space-8); top: 0; }
+  body.has-need .files-header { padding-top: var(--space-8); }
+  body.has-need.no-session .home-empty { top: var(--need-h, 0px); padding-top: var(--space-8); }
+}
+.need-main {
+  flex: 1;
+  min-width: 0;
+  display: flex;
+  align-items: flex-start;
+  gap: var(--space-10, 10px);
+  padding: var(--space-8);
+  border: 0;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.need-text { min-width: 0; display: flex; flex-direction: column; gap: 2px; font-size: var(--fs-sm); }
+.need-text b { font-weight: 600; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.need-text span { color: var(--text-dim); display: -webkit-box; -webkit-line-clamp: 2; -webkit-box-orient: vertical; overflow: hidden; }
+.need-text span:empty { display: none; }
+.need-answer {
+  flex: none;
+  align-self: center;
+  min-height: var(--btn-tap);
+  padding: 0 var(--space-12);
+  border: 0;
+  border-radius: var(--radius-md, 8px);
+  background: var(--st-ask);
+  color: var(--on-accent);
+  font: inherit;
+  font-weight: 600;
+  cursor: pointer;
+}
+.need-answer[hidden] { display: none; }
+.need-close { align-self: center; }
+
+.answer-question { white-space: pre-wrap; color: var(--text-dim); margin-bottom: var(--space-12); font-size: var(--fs-sm); }
+.answer-options { display: flex; flex-direction: column; gap: var(--space-8); margin-bottom: var(--space-12); }
+.answer-opt { display: flex; align-items: center; gap: var(--space-10, 10px); text-align: left; width: 100%; }
+.answer-n {
+  flex: none;
+  width: 22px;
+  height: 22px;
+  border-radius: 50%;
+  border: 1px solid var(--border);
+  font-size: var(--fs-xs);
+  line-height: 20px;
+  text-align: center;
+  color: var(--text-dim);
+}
+.answer-open { width: 100%; }
+
+/* Name and details. */
+.ws-label { display: block; font-size: var(--fs-xs); font-weight: 600; color: var(--text-dim); margin: var(--space-12) 0 var(--space-4); }
+#window-sheet input, #window-sheet textarea {
+  width: 100%;
+  box-sizing: border-box;
+  padding: var(--space-10, 10px) var(--space-12);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md, 8px);
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  font-size: 16px; /* iOS zooms the page on focus below 16px */
+  resize: vertical;
+}
+.ws-suggest { display: flex; flex-wrap: wrap; gap: var(--space-6); margin-top: var(--space-8); }
+.ws-suggest:empty { display: none; }
+.ws-chip {
+  min-height: 32px;
+  padding: 0 var(--space-12);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  background: none;
+  color: var(--text);
+  font: inherit;
+  font-size: var(--fs-xs);
+  cursor: pointer;
+}
+.ws-facts { display: grid; grid-template-columns: auto 1fr; gap: var(--space-4) var(--space-12); margin: var(--space-16) 0; font-size: var(--fs-xs); }
+.ws-facts dt { color: var(--text-dim); }
+.ws-facts dd { margin: 0; overflow-wrap: anywhere; }
+.settings-toggle { display: flex; align-items: center; gap: var(--space-8); margin-top: var(--space-12); font-size: var(--fs-sm); min-height: 44px; }
+
+/* Wide screens: the list is a fixed column and the terminal takes the rest. */
+@media (min-width: 900px) {
+  :root { --drawer-w: 320px; }
+  #list-view, body.drawer-open #list-view { left: 0; visibility: visible; box-shadow: none; transition: none; }
+  .drawer-scrim, .drawer-close, #drawer-btn, .home-menu { display: none; }
+  #session-view.active, #files-view.active, .fb-overlay, body.no-session .home-empty { left: var(--drawer-w); }
+  .keybar.expanded { left: var(--drawer-w); }
+  /* At the foot of the list, over neither the terminal nor a row. */
+  .need-banner {
+    top: auto;
+    bottom: 0;
+    right: auto;
+    width: calc(var(--drawer-w) - 1px);
+    padding: var(--space-8);
+    border-bottom: 0;
+    border-top: 1px solid color-mix(in srgb, var(--st-ask) 55%, var(--border));
+    z-index: calc(var(--z-drawer) + 1);
+  }
+  body.has-need #list-view { padding-bottom: var(--need-h, 0px); }
+  /* A sheet docked to the bottom edge is a phone's shape: here it is a dialog. */
+  .sheet { align-items: center; padding: var(--space-24); }
+  .sheet-card { border: 1px solid var(--border); border-radius: var(--radius-2xl); }
+}
+
+/* With a real keyboard there is nothing for the key button to add, and it sits
+   on the terminal's last lines. The bar itself stays reachable from the menu. */
+.scroll-menu-item.keys-item { display: none; }
+@media (hover: hover) and (pointer: fine) {
+  .keybar:not(.expanded) .keybar-fab { display: none; }
+  .scroll-menu-item.keys-item { display: flex; }
+}
+
+.ws-watch { width: 100%; margin-top: var(--space-12); }
+.ws-watch[hidden] { display: none; }
+.ws-watch[aria-pressed="true"] { border-color: var(--st-done); color: var(--st-done); }
+
+/* A plain shell gets a shell's keys: nothing that only an agent understands. */
+body[data-win-kind="shell"] #chat-keys [data-ck="btab"],
+body[data-win-kind="shell"] #chat-keys [data-ck="esc-esc"],
+body[data-win-kind="shell"] #cc-attach-btn,
+body[data-win-kind="shell"] #cc-screen-btn { display: none; }
+body[data-win-kind="shell"] #chat-keys [data-ck="tab"] { order: -1; }
+
+#settings-sort .seg-btn { white-space: nowrap; font-size: var(--fs-xs); padding-inline: var(--space-4); }
+@media (min-width: 900px) { .drawer-sort .seg-btn { white-space: nowrap; font-size: var(--fs-2xs); } }
+
+.is-rang .st-word { color: var(--st-ask); }
+.window-card.is-rang { border-color: color-mix(in srgb, var(--st-ask) 45%, var(--border)); }
+
+
+/* New terminal: where it starts. */
+.ns-folder { margin-bottom: var(--space-14); }
+.ns-folder-btn {
+  display: flex;
+  align-items: center;
+  gap: var(--space-10);
+  width: 100%;
+  min-height: 44px;
+  padding: var(--space-8) var(--space-12);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-lg);
+  background: var(--bg);
+  color: var(--text);
+  font: inherit;
+  text-align: left;
+  cursor: pointer;
+}
+.ns-folder-label { flex: none; font-size: var(--fs-xs); font-weight: 600; color: var(--text-dim); }
+.ns-folder-path {
+  flex: 1;
+  min-width: 0;
+  font-family: var(--font-mono);
+  font-size: var(--fs-sm);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.ns-folder-change { flex: none; font-size: var(--fs-xs); font-weight: 600; color: var(--accent-hub-text); }
+.ns-folder-picker[hidden] { display: none; }
+.ns-folder-picker { margin-top: var(--space-8); }
+#ns-folder-input {
+  width: 100%;
+  box-sizing: border-box;
+  padding: var(--space-10) var(--space-12);
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+  background: var(--bg);
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: 16px; /* iOS zooms the page on focus below 16px */
+}
+.ns-folder-list {
+  margin-top: var(--space-8);
+  max-height: 32vh;
+  overflow-y: auto;
+  -webkit-overflow-scrolling: touch;
+  border: 1px solid var(--border);
+  border-radius: var(--radius-md);
+}
+.ns-dir {
+  display: block;
+  width: 100%;
+  min-height: 40px;
+  padding: var(--space-8) var(--space-12);
+  border: 0;
+  border-bottom: 1px solid var(--border);
+  background: none;
+  color: var(--text);
+  font-family: var(--font-mono);
+  font-size: var(--fs-sm);
+  text-align: left;
+  cursor: pointer;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+}
+.ns-dir:last-child { border-bottom: 0; }
+.ns-dir:hover { background: var(--border); }
+.ns-dir-up span { color: var(--text-dim); font-family: var(--font-sans, inherit); font-size: var(--fs-xs); margin-left: var(--space-8); }
+.ns-dir-note { padding: var(--space-10) var(--space-12); color: var(--text-dim); font-size: var(--fs-xs); }
+
+/* Measures one character of the chat view's text (chatCols). */
+.chat-probe { position: absolute; visibility: hidden; pointer-events: none; white-space: pre; top: 0; left: 0; height: 0; overflow: hidden; }
+
+/* One slot, not two: scrolling by button only acts on the raw terminal (the
+ * chat view scrolls natively and has its own "Latest"), so the chat view
+ * shows Copy directly and the raw terminal shows the menu, Copy inside it. */
+body.chat-on .btn-scrollmenu { display: none; }
+body:not(.chat-on) .session-header .btn-grab { display: none; }
+
+/* Settings: a size stepper for shell text and message text. */
+.size-step { display: flex; align-items: center; gap: var(--space-8); margin-top: var(--space-8); }
+.size-step-btn {
+  min-width: var(--btn-tap); min-height: var(--btn-tap); padding: 0 var(--space-12);
+  border: 2px solid var(--border); background: var(--surface); color: var(--text);
+  border-radius: var(--radius-lg); font-weight: 600; cursor: pointer;
+  -webkit-user-select: none; user-select: none;
+}
+.size-step-btn:active { background: var(--border); }
+.size-step-btn:disabled { opacity: .4; cursor: default; }
+.size-step-val { min-width: 4.2em; text-align: center; font-variant-numeric: tabular-nums; font-weight: 600; }
+.size-step-val small { color: var(--text-dim); font-weight: 400; margin-left: 2px; }
+.size-step-reset { margin-left: auto; font-weight: 500; color: var(--text-dim); }

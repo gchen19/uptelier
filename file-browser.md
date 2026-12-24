@@ -30,25 +30,16 @@ the agent's *current working directory* — a streamlined, session-scoped view o
 3. Tap a folder to descend. Tap a file:
    - **image** (png/jpg/webp/gif/heic/…): opens a full-screen lightbox; a
      Download button saves it to the phone.
-   - **3D model** (`.stl` / `.obj` / `.ply` / `.3mf` / `.glb` / `.gltf`): opens
-     an interactive WebGL viewer — 1-finger drag to rotate, 2-finger pinch to
-     zoom, 2-finger drag to pan (three.js `OrbitControls`) — with a Download
-     button to still pull the file into a phone MCAD app, and a **Source** button
-     that drops to the text/hex viewer. Rendered entirely on-device.
-   - **KiCad** (`.kicad_pcb` / `.kicad_sch` / `.kicad_pro`): opens an
-     interactive board/schematic viewer — drag to pan, pinch to zoom, with a
-     layer list and multi-sheet page switcher in a collapsed sidebar (vendored
-     KiCanvas). Rendered entirely on-device. A **Source** button drops to the
-     text viewer for anything it can't parse — notably legacy KiCad ≤5 files.
+   - **a format with a viewer** (CAD, PCB, chip, documents, tables, media; the
+     table is in the [README](README.md#what-opens)): opens in the common viewer
+     overlay, see [Viewers](#viewers). **Source** drops to the text/hex viewer.
    - **text/code** (js/py/md/json/scad/…): opens a monospace viewer with
-     Copy-path (tap-to-copy, like the upload toast) and Download.
-   - **pdf**: opens in an in-app overlay (an `<iframe>` with its own × and
-     Download), so a PDF stays inside the dashboard chrome instead of being
-     hijacked into iOS's inline viewer / Quick Look with no way back. Over
-     `FILEBROWSER_INLINE_MAX` it falls back to a download.
-   - **anything else** (gcode/zip/office-docs/binaries): triggers a download so
-     the phone's native "Save to Files / Open in…" sheet appears, with a
-     "Downloading…" toast so the action isn't silent.
+     colours, Copy-path (tap-to-copy, like the upload toast) and Download. A
+     `.json` that is a Yosys netlist opens as a drawing instead.
+   - **anything else**: the text/hex viewer, which decides by the bytes.
+
+   The **clock button** in the header swaps the folder for the files under the
+   root that changed last (`GET …/recent`); Back or the button returns.
 4. If the selected root is a git repository, a **branch button** appears in the
    header carrying the number of changed files. Tapping it opens the
    **changed-files list** (status letter, path, `+`/`−` counts); tapping a file
@@ -81,13 +72,20 @@ Routes, placed after the upload route and before the `/term` proxy mount
 GET /api/roots/:session/:index                      → selectable roots JSON
 GET /api/files/:session/:index?path=<rel>&root=<abs>          → directory listing JSON
 GET /api/files/:session/:index/raw?path=<rel>&root=<abs>&download=1  → stream one file
+GET /api/files/:session/:index/stat?path=<rel>&root=<abs>     → size, mtime, kind of one file
+GET /api/files/:session/:index/recent?root=<abs>              → the files that changed last
 GET /api/git/status/:session/:index?root=<abs>                → changed files JSON
 GET /api/git/diff/:session/:index?path=<rel>&root=<abs>&old=<rel>&untracked=1&context=N
                                                               → one file's diff JSON
 ```
 
 The listing returns `{ root, path, parent, truncated, entries:[{name,type,size,
-mtime,kind}] }`; `parent === null` at the root enforces "confined to subtree."
+mtime,kind,viewer?}] }`; `parent === null` at the root enforces "confined to subtree."
+
+`/recent` (`lib/recent-files.js`) walks breadth first and stops after 5,000
+folders, 60,000 files or 2.5 s, saying so with `truncated`. It skips hidden and
+dependency folders, looks into build folders last and only for files with a
+viewer, and applies the jail and the deny list to every entry like a listing.
 
 A shared `withJailRoot(req, res, fn)` preamble does, in order: gate on
 `FILEBROWSER_ENABLED` → `validateSession`/`validateIndex` → cap the `?path` /
@@ -360,26 +358,71 @@ the marker glyph and a left border as well as the tint, so it never rests on
 colour alone. Rows are `--btn-tap` (44 px) tall; nothing animates, so the
 `prefers-reduced-motion` block has nothing to switch off.
 
+## Viewers
+
+`lib/viewer-types.js` maps extensions to viewers and is the only place to add
+one; `classify()` answers `kind:'view'` plus the viewer's name. The bytes are
+served as `application/octet-stream` with `nosniff`, whatever they are, and are
+parsed by JS in the page. `public/viewers/registry.js` names the module of each
+viewer, loaded on its first use.
+
+`public/viewers/host.js` owns the one overlay they all run in (`#fb-viewer`) and
+documents the contract at its top: `mount(body, ctx)` returns `dispose()` and,
+optionally, `state()`, `snapshot()` and `context()`. The host does the bar, the
+back stack, loading and error states, live reload and Ask, so a viewer only
+draws.
+
+- **Live reload.** `watchFile()` asks `/stat` every two seconds and acts once two
+  answers in a row agree, so a file still being written is left alone. The new
+  bytes are fetched before the old view goes; `state()` is handed to the new
+  mount. A version that can't be read shows its message, and the last state is
+  kept for the version after it. The code viewer, the page preview and the
+  lightbox use the same watch.
+- **Links.** `ctx.openFile(path)` opens a file seen from the current one's
+  folder, on top of it, with its own step in the history. The server jails the
+  path like any other.
+- **Focus.** It moves into a viewer when that opens and back when it closes, so
+  that typing doesn't reach the terminal behind. Escape closes, unless a control
+  in the viewer has a use for it.
+- **Ask** (`ask.js`, `ask-logic.js`). Sends a message to an agent through
+  `POST /api/paste` with `requireAgent`. The page checks the window list and the
+  screen; the server then checks again, at that moment, which program is in front
+  (process list; on Windows the screen) and that it is at its message box, and
+  answers `409` with the reason otherwise. A shell would run the message.
+- **Yosys netlists named `.json`.** The page recognises them by content. Above
+  the text cap it asks for `/raw?as=netlist`, which the server honours only for a
+  `.json` whose first 256 KB look like a netlist, up to `FILEBROWSER_VIEW_MAX`,
+  and still as inert bytes.
+
+What was looked at and left out, with the reasons, is in the
+[README](README.md#what-opens).
+
 ## KiCad (ECAD) viewer
 
-`kind:'ecad'` covers `.kicad_pcb`, `.kicad_sch`, and `.kicad_pro` — rendered
-on-device by a vendored [KiCanvas](https://github.com/theacodes/kicanvas)
-(MIT), the same "vendor it, lazy-import it, mount it in an overlay" shape as the
-three.js 3D model viewer. Capped at `FILEBROWSER_ECAD_MAX` (20 MiB) rather than the
-1 MiB text cap: KiCad files are text, but a dense multi-layer board is verbose
-enough to clear 1 MiB.
+The `ecad` viewer covers `.kicad_pcb`, `.kicad_sch`, `.kicad_pro` and
+`.kicad_wks`, drawn on-device by a vendored
+[KiCanvas](https://github.com/theacodes/kicanvas) (MIT):
+`public/viewers/ecad.js` around `public/vendor/ecadviewer.js`. Capped at
+`FILEBROWSER_ECAD_MAX` (20 MiB).
 
-**Exactly those three extensions**, because those are the three KiCanvas's
-virtual filesystem admits. Every other KiCad format is text and sits in
+A drawing sheet (`.kicad_wks`) is shown around an empty A4 page, because
+KiCanvas only draws one together with a schematic.
+
+**Only those extensions**, because the others have nothing KiCanvas can draw.
+Every other KiCad format is text and sits in
 `TEXT_EXT` instead, so it opens in the `<pre>` viewer rather than a viewer that
 would render it blank: `.kicad_mod`/`.kicad_sym` (libraries — KiCanvas renders
 boards/schematics/projects, not standalone footprints), `.kicad_prl`,
 `.kicad_dru`, `.net`, and the legacy KiCad ≤5 `.sch`/`.pro`/`.brd`.
 
 **KiCad 6+ only.** KiCanvas cannot parse KiCad 5 files. That is why the legacy
-extensions are classified `text` and why the ECAD overlay carries a **Source**
-button that drops to the text/hex viewer — the escape hatch for anything the
-renderer gets wrong, which matters while KiCanvas is still self-described alpha.
+extensions are classified `text`, and why a KiCad 5 board, which has the same
+extension as a later one, goes to the text viewer with a word about it.
+
+**Damaged files.** KiCanvas reads its files after the element is connected and
+lets errors go unhandled, which used to leave an empty canvas and no word.
+`viewers/kicad-text.js` first checks that a file is whole; `ecadviewer.js` then
+waits until the page is drawn, and turns an error on the way into a message.
 
 **Files are passed inline, not by URL.** `<kicanvas-source>` accepts either a
 `src` URL or inline content. URLs are unusable here: KiCanvas names a fetched
@@ -393,38 +436,37 @@ them over already named.
 **Sibling loading.** KiCanvas resolves a schematic's sub-sheets *by filename*
 through its VFS, and a `.kicad_pro` carries only project metadata with no
 drawable page of its own. Both are therefore useless without their neighbours,
-so `openEcadView()` also loads sibling files from the directory listing already
-on screen — `.kicad_sch` siblings for a schematic, schematics and boards for a
-project, and nothing for a board (self-contained). Verified both ways: with the
+so the viewer also loads files from the same folder (`ctx.siblings()`) — `.kicad_sch` siblings for a schematic, schematics and boards for a
+project, and nothing for a board (self-contained). A damaged or KiCad 5 one is
+left out with a message, so that it doesn't take the good sheet along. Sheets in
+sub-folders are not loaded. Verified both ways: with the
 sibling present the sub-sheet resolves, and without it KiCanvas logs
 `file "sub.kicad_sch" is not existed, skip it` and silently drops the sheet.
 
 The set is scoped by what was tapped on purpose — hand KiCanvas a board *and* a
 schematic together and it opens on the schematic, which would make tapping a
-`.kicad_pcb` look like it opened the wrong file. Siblings are capped at 24 and
-come from the current listing, so this needs no extra directory read and can
-only ever name files the jail has already vetted.
+`.kicad_pcb` look like it opened the wrong file. Siblings are capped at 24.
 
 **Provenance.** `public/vendor/kicanvas/kicanvas.js` is built from upstream
-commit `b031159` (`npm ci && npm run build`); the build is reproducible and the
-result is byte-identical to the bundle published at kicanvas.org
-(sha256 `ca910f25…65ab7`). `public/vendor/kicanvas/LICENSE.md` carries the
+commit `b031159` (`npm ci && npm run build`); the build is reproducible, and
+before our three small patches identical to the bundle published at kicanvas.org
+(sha256 `ca910f25…65ab7`). The patches are described in `LICENSE.md`. `public/vendor/kicanvas/LICENSE.md` carries the
 provenance header, the MIT notice upstream requires distributions to include,
 and its own third-party notices. The minified bundle has no banner of its own.
 
-**Known rough edges** (upstream, worth knowing before filing bugs): the initial
-view fits the whole drawing sheet rather than the board, so content starts small
-on a phone and needs a pinch-zoom — KiCanvas's `zoom` attribute is documented
-but not yet implemented. Upstream also never calls `WEBGL_lose_context`, so the
+**Known rough edges** (upstream, worth knowing before filing bugs): KiCanvas
+opens on the whole page, where a board is a speck on a phone, so we zoom to the
+board ourselves. A selected part is named in an Ask, but the selection is not
+restored after a live reload. Upstream never calls `WEBGL_lose_context`, so the
 wrapper's `dispose()` walks the shadow roots and drops the contexts itself;
 without that, repeated opens would exhaust the browser's ~16-context budget.
 
 ### Client (`public/index.html` + `public/style.css`)
 
 A third top-level view (`#files-view`), toggled with the existing
-`.view.active` mechanism (no router). The image lightbox, **3D model viewer**,
-code viewer, and **PDF viewer** are `hidden`-toggled overlays inside it, all
-sharing one open/close + Download + Escape pattern. Reuses `escapeHtml`,
+`.view.active` mechanism (no router). The image lightbox, the code viewer, the
+page preview and the common [viewer](#viewers) overlay are `hidden`-toggled
+overlays inside it, all sharing one open/close + Download + Escape pattern. Reuses `escapeHtml`,
 `showToast` (with the tap-to-copy path affordance from the upload feature), the
 card/badge visual language, and safe-area-aware headers. No polling in this
 view — it layers over the already-open session.
@@ -434,9 +476,11 @@ crash: the lightbox's pointer/wheel/`resize` listeners are bound through an
 `AbortController` that `closeLightbox()` aborts (no leaked `resize` firing
 against a hidden image), `img.onload`/`onerror` are cleared before `src` so a
 late load can't measure a torn-down element, and `fbZoomMeasure` bails when the
-overlay is hidden. The async `openModelView`/`openCodeView`/`openPdfView` fetches
-carry a generation counter (bumped on close) and no-op if the viewer was closed
-mid-load; `closePdfView` clears the iframe `src` to stop a half-loaded fetch.
+overlay is hidden. The async fetches carry a generation counter (bumped on close)
+and no-op if the viewer was closed mid-load. The page preview gets a new
+`<iframe>` for every page and version: one that navigates adds its own steps to
+the browser's history, and Back would then go through those, or one surface too
+far.
 
 **3D viewer (`public/vendor/modelviewer.js` + vendored three.js).** three.js core
 (`three.module.min.js`, ~670 KB) plus `OrbitControls` and one loader per format
@@ -461,7 +505,7 @@ origin, frames the camera to the bounding sphere, and wires `OrbitControls`;
 it renders on demand (no idle `requestAnimationFrame`) and returns
 `{ info, dispose }`. `dispose()` walks the object tree freeing geometries,
 materials **and textures** (glTF/3MF bring real ones) and drops the WebGL
-context — `closeModelView()` must call it, since browsers cap live GL contexts at
+context — the caller must call it, since browsers cap live GL contexts at
 ~16. `parseModel(arrayBuffer, name)` is the same pipeline minus the renderer,
 exported so the tests can assert geometry without a GPU.
 
@@ -481,7 +525,7 @@ geometry and textures, typically a sibling `.bin` plus image files. `/raw` serve
 exactly one file, so those references cannot be resolved, and letting
 `GLTFLoader` try would fire relative fetches at the dashboard origin and fail
 with a 404 nobody can interpret. `.glb` packs everything into one file, which is
-why it is the supported flavour. `.gltf` is still classified `model` because the
+why it is the supported flavour. `.gltf` still goes to the viewer because the
 self-contained subset is real — exporters can inline every buffer and image as a
 `data:` URI, and a geometry-only `.gltf` may reference nothing — and because
 being refused *by name* ("references separate files (`scene.bin`)… re-export as
@@ -504,29 +548,21 @@ entirely in the `.obj`. So the mesh renders in the standard CAD grey and the
 viewer raises a **toast saying so**, rather than silently dropping half of what
 the file means. `.mtl` is in `TEXT_EXT`, so it opens in the `<pre>` viewer.
 
-**Not supported at all**, and left as `kind:'other'` → download, which is honest:
-`.step`/`.stp`/`.iges` (B-rep — no three.js loader handles them; they need a
-geometry kernel, not a parser), and `.amf`/`.dae`/`.fbx`/`.3ds` (another loader's
-weight each, for formats an agent is unlikely to emit).
+**STEP, IGES, BREP and FreeCAD** are exact surfaces and need a geometry kernel:
+`viewers/cad.js` runs OpenCascade (`occt-import-js`, a 7.6 MB wasm, compressed
+once and then cached) in a worker. **Not supported:** `.amf`/`.dae`/`.fbx`/`.3ds`,
+another loader's weight each, for formats an agent is unlikely to emit.
 
 **Failure is shown, not swallowed.** A format problem — a `.gltf` with external
 references, a Draco `.glb`, corrupt bytes, a file with no renderable geometry —
 renders the shared `errorState()` inside the overlay with the viewer's own
-message, leaving Download and Source one tap away. Only the *size* failure (over
-`FILEBROWSER_MODEL_MAX` → `/raw` 413) closes the overlay and falls back to a
-native download, mirroring the lightbox: a download is the thing that actually
-helps when the file is simply too big to parse on a phone.
-
-**No `.obj`/`.ply` regression.** Those extensions were not in `TEXT_EXT` before
-this — they classified as `other` and could only be downloaded. Routing them to
-the 3D viewer is strictly more than they had, and the **Source** button (the same
-escape hatch the ECAD overlay carries) keeps the text/hex viewer one tap away for
-the ASCII formats and gives the binary ones a hex dump.
+message, leaving Download and Source one tap away. A file over the cap (`/raw`
+413) says that it is too large and to use Download.
 
 ## Landscape (#124)
 
-The seven file-browser overlays — image lightbox, 3D model, KiCad, PDF, text/hex,
-changed-file list and diff — are the only surfaces in Hearthbay that may be used
+The file-browser overlays — image lightbox, the common viewer, text/hex, page
+preview, changed-file list and diff — are the only surfaces in Hearthbay that may be used
 sideways on a phone. Everything else stays portrait.
 
 **Why they're exempt.** The portrait lock is a *terminal* accommodation: soft
@@ -591,7 +627,7 @@ strictly **read-only**.
 
 1. **Realpath jail (`resolveJailed`) — the primary defense.** Every client
    `?path` is rejected if absolute or containing a NUL, then
-   `path.resolve(realRoot, rel)` collapses `..`, and `fs.realpathSync` on the
+   `path.resolve(realRoot, rel)` collapses `..`, and `realpath` on the
    resolved candidate resolves symlinks. The result must equal `realRoot` or
    start with `realRoot + path.sep` (the `+ sep` guard defeats the
    `/proj` vs `/proj-evil` prefix trap). A symlink pointing outside the jail
@@ -600,25 +636,30 @@ strictly **read-only**.
    reached, matched per path segment, case-insensitively: `.git`, `.env`,
    `.env.*`, `.ssh`, `.aws`, `.gnupg`, `.npmrc`, `.netrc`, `.pgpass`,
    `.git-credentials`, `id_rsa*`/`id_dsa*`/`id_ecdsa*`/`id_ed25519*`, `*.pem`,
-   `*.key`, plus anything under `~/.hearthbay`, `~/.ssh`, `~/.gnupg`, `~/.aws`.
+   `*.key`, cloud and tool logins (`.kube`, `.config/gh`, `.docker/config.json`, …),
+   the agents' own (`.claude/.credentials.json`, `.codex/auth.json`, …), shell
+   histories (`.*_history`), plus anything under `~/.hearthbay`, `~/.ssh`,
+   `~/.gnupg`, `~/.aws`. The full list is `DEFAULT_DENY` in `lib/filebrowser.js`.
+   A glob with a `/` names consecutive folders (`.config/gh`).
    Extend via `FILEBROWSER_DENY`. Applied in listings AND re-checked on every
-   raw read.
+   raw read. Paths are compared as the disk spells them (native `realpath`), so
+   letter case and Windows short names don't get around it.
 3. **No HTML/SVG execution** — text/code (including `.html`/`.svg`) is always
-   served as `text/plain; charset=utf-8`, never `image/svg+xml` or `text/html`,
-   so nothing executes in the dashboard origin. `X-Content-Type-Options:
-   nosniff` is always sent; non-image, non-text, non-model files are forced to
-   `Content-Disposition: attachment`. Models are inline under their own
-   `model/*` type, but none of those types are executable in a browsing context
-   and every one is parsed to vertex data by JS in the WebGL sandbox — no eval, no
-   markup, and (see the `.gltf` refusal) no fetches of their own — so there is no
-   scripting surface, and `nosniff` blocks any reinterpretation.
+   served as `text/plain; charset=utf-8` or as bytes, never `image/svg+xml` or
+   `text/html`, so nothing executes in the dashboard origin. `X-Content-Type-Options:
+   nosniff` is always sent; files without an inline view are forced to
+   `Content-Disposition: attachment`. Everything for a viewer goes out as
+   `application/octet-stream`, which no browser opens or runs, and is parsed to
+   plain data by JS. An SVG is only ever drawn through `<img>`, where its scripts
+   are dead; HTML inside Markdown, notebooks and Office files is sanitised.
 4. **Size caps** — text inline is capped at `FILEBROWSER_INLINE_MAX` (1 MiB),
    images at `FILEBROWSER_IMAGE_MAX` (25 MiB), models at `FILEBROWSER_MODEL_MAX`
-   (50 MiB), KiCad at `FILEBROWSER_ECAD_MAX` (20 MiB); over the cap the server
+   (50 MiB), KiCad at `FILEBROWSER_ECAD_MAX` (20 MiB), every other viewer at
+   `FILEBROWSER_VIEW_MAX` (100 MiB; audio and video stream by range); over the cap the server
    returns 413 and the client falls back to Download. Listings are capped at `FILEBROWSER_LIST_MAX` (2000) entries,
    flagged via `truncated`.
 5. **No shell** — every subprocess (`tmux`, and `git` for root discovery and the
-   review surface) is spawned via `execFile`/`spawnSync` with an argument array,
+   review surface) is spawned via `execFile` with an argument array,
    never a shell string, so file/branch names can't inject. `git` only ever runs
    read-only subcommands (`worktree list`, `rev-parse`, `symbolic-ref`, `status`,
    `diff`), always with `--no-optional-locks` so not even the index stat-cache is
@@ -631,7 +672,50 @@ strictly **read-only**.
    `..`, never absolute) and passed as a `:(literal)` pathspec so pathspec magic
    (`:(top)`, globs) cannot widen it; the one filesystem read it does perform
    (`?untracked=1`) takes the full realpath jail; and denied paths are refused by
-   *both* endpoints, so a changed secret is never even named.
+   *both* endpoints, so a changed secret is never even named. A path that is a
+   folder is refused: git would diff everything below it. git runs off the event
+   loop and gives up after 15 s (504) instead of holding up the terminals.
+7. **HTML preview** (`lib/preview.js`) — the one route that lets a page run, in
+   an opaque sandboxed origin. Its token covers the page's git repository, or
+   else only the page's own folder; for a page lying directly in `$HOME`, only
+   the CSS, scripts, images and fonts beside it. Dotfiles are never served. A
+   CSP limits it to its own files plus the common library CDNs (scripts, styles,
+   fonts), so what it reads can't be sent elsewhere. `POST /api/preview` with
+   `{"network": true}`, or `HEARTHBAY_PREVIEW_NETWORK=1`, lifts the network limit.
+8. **One file outside the root** (`Grants` in `lib/file-refs.js`). An agent often
+   writes to `/tmp`. When a link names such a file, the page shows its full path
+   and asks; the yes (`POST /api/outside`) becomes a random token that stands for
+   that one real file, in that window (its `uid`; numbers are used again). `/raw`, `/stat` and the preview take it as
+   `root`; listings and git refuse it. The real path is looked up again at every
+   read and must still be the same, and the deny-list applies. See security.md.
+
+## Links to files
+
+`GET/POST /api/resolve` finds what a name in a message means (`lib/file-refs.js`):
+
+1. an absolute path as it is; a relative one in the folder of the message
+   (transcript entries carry it), then in the terminal's live folder;
+2. the window's roots: its folder's repository, the agent's worktree, the others;
+3. folders of the files and `cd`s in the tool calls of that turn;
+4. the end of the path in the whole project (`lib/project-index.js`): git's list
+   plus a bounded walk, at most 300,000 entries, read again when a name is
+   missing. Copies in `vendor`, `coverage` and dot folders count only when there
+   is nothing else, `node_modules` never; one in a build folder (`build`, `dist`,
+   `out`) counts, as it may be the export that was meant.
+
+The first step with a hit decides, except that a file of that name which the
+turn's tool calls worked on is always a second possibility: "I updated
+README.md" after an edit of `hw/README.md`. For what a command printed, the
+folders it names itself (`own`: `cd docs && ls`) are one too. Several
+possibilities are returned as `choices`, never guessed. `…/docs/a.md`, which an
+agent shortened, goes straight to step 4. POST answers for many paths at once, without waiting
+for the index: `pending` means "ask again".
+
+The client finds candidates (`findPaths`, `findLonger`, `linkTarget` in
+`public/chat-view.js`), generous but few, and `public/file-links.js` asks about
+those near the screen and marks what exists. The list of extensions there is
+compared with `lib/viewer-types.js` and `lib/filebrowser.js` by
+`lib/links.test.js`.
 
 ## Config knobs (env)
 
@@ -641,14 +725,22 @@ strictly **read-only**.
 | `FILEBROWSER_INLINE_MAX` | `1048576` (1 MiB) | Text inline-view cap; larger → 413 / download |
 | `FILEBROWSER_IMAGE_MAX` | `26214400` (25 MiB) | Image lightbox cap; larger → download only |
 | `FILEBROWSER_MODEL_MAX` | `52428800` (50 MiB) | 3D model viewer cap (`.stl`/`.obj`/`.ply`/`.3mf`/`.glb`/`.gltf`); larger → download only |
-| `FILEBROWSER_ECAD_MAX` | `20971520` (20 MiB) | KiCad viewer cap (`.kicad_pcb`/`.kicad_sch`/`.kicad_pro`); larger → download only |
+| `FILEBROWSER_ECAD_MAX` | `20971520` (20 MiB) | KiCad viewer cap (`.kicad_pcb`/`.kicad_sch`/`.kicad_pro`/`.kicad_wks`); larger → download only |
+| `FILEBROWSER_VIEW_MAX` | `104857600` (100 MiB) | Cap of every other viewer; media streams and has none |
 | `FILEBROWSER_LIST_MAX` | `2000` | Max directory entries per listing |
 | `FILEBROWSER_DENY` | (empty) | Extra deny-list globs (CSV), merged with built-ins |
+| `HEARTHBAY_PREVIEW_NETWORK` | `0` | `1` lets previewed HTML pages load from and send to any address |
 | `FILEBROWSER_WORKTREES` | `1` | Offer the repo's git worktrees as extra roots; `0` confines to the terminal cwd |
 | `FILEBROWSER_GIT` | `1` | Git review surface; `0` makes `/api/git/*` return `503` and the client hides the button |
 | `FILEBROWSER_DIFF_MAX` | `1048576` (1 MiB) | Per-file diff byte cap; over it the diff is clipped on a line boundary and flagged `truncated` |
 
 ## Testing
+
+`e2e/viewers-e2e.js` (`npm run e2e:viewers`) opens one file of every kind the way
+a person does, and checks that something is drawn, that a new version on disk
+appears with the view kept, that damaged files say so, and that Ask reaches a
+stand-in agent and never a shell. Any page error, console error or request
+blocked by the content policy fails it. It runs its own server in a temp folder.
 
 `scripts/e2e.js` → `runFileBrowserTests()` creates a throwaway tmux window
 rooted at a fixture dir (with `a.txt`, `img.png`, `model.stl`, `icon.svg`,
@@ -663,17 +755,18 @@ symlink) and asserts:
 - **Symlink escape:** `?path=evil/passwd` (link to `/etc`) → 403.
 - **Secret deny-list:** `?path=.env` and `?path=.ssh/id_rsa` → 403.
 - **Raw image:** `image/png` content-type + `nosniff`.
-- **SVG safety:** served as `text/plain`, never `image/svg+xml`.
+- **SVG safety:** served as bytes, never `image/svg+xml`.
 - **Model inline (every format):** each of `.stl`/`.obj`/`.ply`/`.3mf`/`.glb`/
-  `.gltf` served under its own `model/*` type, not `attachment`, `nosniff`, bytes
+  `.gltf` served as bytes, not `attachment`, `nosniff`, bytes
   round-trip — so the viewer can `fetch()` it; `&download=1` flips to
   `octet-stream` + attachment. `?view=1` (the overlay's Source button) also serves
   a model's bytes to the text/hex viewer. Classification is asserted from both
-  sides: `.mtl` stays `text`, and `.step`/`.iges`/`.amf`/`.fbx` stay `other`.
+  sides: `.mtl` stays `text`, `.step`/`.iges` go to the CAD viewer, and
+  `.amf`/`.fbx` stay `other`.
 - **3D viewer geometry (browser, per format):** the lazily imported
   `modelviewer.js` loads and exports `mount()` + `parseModel()` (proves the
   importmap resolves `three` + addons), advertises exactly the six formats
-  `MODEL_MIME` routes to it, and **parses a real generated unit-cube fixture per
+  `lib/viewer-types.js` routes to it, and **parses a real generated unit-cube fixture per
   format** — asserting a 1×1×1 bounding box and the expected vertex count, since
   the failure that matters here is a canvas that silently comes up empty. The
   fixtures are built in `scripts/e2e.js` (including a store-only ZIP writer for
@@ -720,7 +813,7 @@ asserts:
   `.fb-diff-nowrap`; both overlays start hidden and the diff follows the list in
   the DOM.
 
-`runViewerLandscapeTests()` covers the landscape exemption (#124): all seven
+`runViewerLandscapeTests()` covers the landscape exemption (#124): all viewer
 overlays carry `data-landscape` and nothing else does (the grab overlay shares the
 `.fb-overlay` shell but is a terminal surface), the body class tracks `hidden` in
 both directions **including a Source viewer→viewer swap**, and — in an 844×390
@@ -768,11 +861,10 @@ Download pulls the `.stl` into a MCAD app.
   WASM decoder, and a `.gltf` with a sibling `.bin` needs `/raw` to serve a set of
   files rather than one. Both are refused with an explicit message today (see
   *Supported 3D formats*); supporting them means vendoring decoders or teaching
-  the viewer to resolve siblings the way the ECAD viewer already does.
-- **More 3D formats still** (`.amf`, `.dae`, `.fbx`, `.3ds`) — one more vendored
-  loader each; the per-format `FORMATS` table in `modelviewer.js` and `MODEL_MIME`
-  in `lib/filebrowser.js` are the only two places to touch. `.step`/`.iges` are a
-  different problem entirely: B-rep needs a geometry kernel, not a loader.
+  the viewer to resolve siblings the way the KiCad viewer already does.
+- **More mesh formats** (`.amf`, `.dae`, `.fbx`, `.3ds`) — one more vendored
+  loader each; the per-format `FORMATS` table in `modelviewer.js` and `mesh` in
+  `lib/viewer-types.js` are the only two places to touch.
 - **Write operations** (rename/delete/upload-into-tree) — deliberately omitted;
   the browser is read-only.
 - **Optional Filebrowser.org escape hatch** (off-by-default, proxied like ttyd)

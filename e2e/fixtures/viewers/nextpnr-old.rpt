@@ -1,0 +1,49 @@
+Warning: No PCF file specified; IO pins will be placed automatically
+
+Info: Packing constants..
+Info: Device utilisation:
+Info: 	         ICESTORM_LC:   132/ 1280    10%
+Info: 	        ICESTORM_RAM:     1/   16     6%
+Info: 	               SB_IO:    27/  112    24%
+Info: 	               SB_GB:     2/    8    25%
+Info: 	        ICESTORM_PLL:     0/    1     0%
+Info: 	         SB_WARMBOOT:     0/    1     0%
+
+Info: Placed 0 cells based on constraints.
+
+Info: Max frequency for clock  'clk$SB_IO_IN_$glb_clk': 205.89 MHz (PASS at 100.00 MHz)
+Info: Max frequency for clock 'clk2$SB_IO_IN_$glb_clk': 683.53 MHz (PASS at 100.00 MHz)
+
+Info: Critical path report for clock 'clk2$SB_IO_IN_$glb_clk' (posedge -> posedge):
+Info: curr total
+Info:  0.5  0.5  Source s2_SB_DFF_Q_DFFLC.O
+Info:  0.6  1.1    Net s2 budget 9.125000 ns (8,13) -> (8,13)
+Info:                Sink s2_SB_LUT4_I3_LC.I3
+Info:                Defined in:
+Info:                  u.v:1.143-1.145
+Info:  0.3  1.5  Setup s2_SB_LUT4_I3_LC.I3
+Info: 0.9 ns logic, 0.6 ns routing
+
+Info: Critical path report for cross-domain path 'posedge clk$SB_IO_IN_$glb_clk' -> '<async>':
+Info: curr total
+Info:  2.1  2.1  Source m.0.0_RAM.RDATA_0
+Info:  1.3  3.4    Net m.0.0_RDATA_15[1] budget 3.738000 ns (10,11) -> (8,10)
+Info:                Sink o_SB_LUT4_O_15_LC.I2
+Info:                Defined in:
+Info:                  /usr/bin/../share/yosys/ice40/cells_map.v:6.21-6.22
+Info:  0.4  3.8  Source o_SB_LUT4_O_15_LC.O
+Info:  2.0  5.8    Net o[0]$SB_IO_OUT budget 3.738000 ns (8,10) -> (7,0)
+Info:                Sink o[0]$sb_io.D_OUT_0
+Info:                Defined in:
+Info:                  u.v:1.68-1.69
+Info: 2.5 ns logic, 3.3 ns routing
+
+
+Info: Max frequency for clock  'clk$SB_IO_IN_$glb_clk': 208.20 MHz (PASS at 100.00 MHz)
+Info: Max frequency for clock 'clk2$SB_IO_IN_$glb_clk': 683.53 MHz (PASS at 100.00 MHz)
+
+Info: [  8326,   8556) |***************************************** 
+Info: [  8556,   8786) |******** 
+1 warning, 0 errors
+
+Info: Program finished normally.

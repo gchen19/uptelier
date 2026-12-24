@@ -124,7 +124,7 @@ else
     bad "ttyd did not serve a terminal page"
     note "ttyd output:"
     sed 's/^/        /' "$LOG"
-    if grep -qiE 'evlib|libwebsockets context creation failed' "$LOG"; then
+    if grep -qiE 'failed to load evlib|libwebsockets context creation failed' "$LOG"; then
       note ""
       note "Cause: ttyd/libwebsockets version skew — ttyd cannot load its"
       note "event-loop plugin against the installed libwebsockets."

@@ -22,6 +22,11 @@ ExecStart=${NODE_PATH} ${SCRIPT_DIR}/server.js
 WorkingDirectory=${SCRIPT_DIR}
 Restart=on-failure
 RestartSec=5
+# Stop only the server itself. The terminals live in processes it may have
+# started (hearthd, a tmux server); systemd would otherwise kill them with it.
+KillMode=process
+# One of them killed for want of memory is no reason to stop the server.
+OOMPolicy=continue
 Environment=PATH=/usr/local/bin:/usr/bin:/bin:/snap/bin
 
 [Install]

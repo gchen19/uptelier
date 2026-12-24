@@ -1,0 +1,1 @@
+pdfjs-dist 6.5.438, https://www.npmjs.com/package/pdfjs-dist, Apache-2.0. legacy/build (min), cmaps, standard_fonts, iccs, wasm (openjpeg, jbig2, qcms); the scripting sandbox (quickjs) is left out on purpose.

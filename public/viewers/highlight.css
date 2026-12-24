@@ -1,0 +1,17 @@
+/* Syntax colours. Each is a hue mixed toward the theme's own text colour, which
+   is what keeps them readable (4.5:1 or better on --bg and --surface) in every
+   theme, light and dark, without a table per theme: see lib/highlight.test.js. */
+:root { --hl-c: var(--text-dim); --hl-s: #6fbf73; --hl-n: #e0a458; --hl-k: #c58af9; --hl-t: #56b6c2; --hl-p: #e88388; --hl-f: #6cb1f5; --hl-v: #d8b86a; --hl-o: #6cb1f5; --hl-mix: 74%; }
+[data-theme="daylight"], [data-theme="paper"], [data-theme="solarized"] { --hl-s: #196f2f; --hl-n: #9a5300; --hl-k: #7a2fc0; --hl-t: #0b6f80; --hl-p: #b3261e; --hl-f: #1557b0; --hl-v: #7a5600; --hl-o: #1557b0; --hl-mix: 88%; }
+.hl-c { color: var(--hl-c); font-style: italic; }
+.hl-s { color: color-mix(in srgb, var(--hl-s) var(--hl-mix), var(--text)); }
+.hl-n { color: color-mix(in srgb, var(--hl-n) var(--hl-mix), var(--text)); }
+.hl-k { color: color-mix(in srgb, var(--hl-k) var(--hl-mix), var(--text)); }
+.hl-t { color: color-mix(in srgb, var(--hl-t) var(--hl-mix), var(--text)); }
+.hl-p { color: color-mix(in srgb, var(--hl-p) var(--hl-mix), var(--text)); }
+.hl-f { color: color-mix(in srgb, var(--hl-f) var(--hl-mix), var(--text)); }
+.hl-v { color: color-mix(in srgb, var(--hl-v) var(--hl-mix), var(--text)); }
+.hl-o { color: color-mix(in srgb, var(--hl-o) var(--hl-mix), var(--text)); font-weight: 600; }
+.hl-a { color: var(--diff-add-fg); background: var(--diff-add-bg); }
+.hl-d { color: var(--diff-del-fg); background: var(--diff-del-bg); }
+.hl-h { color: color-mix(in srgb, var(--hl-t) var(--hl-mix), var(--text)); }

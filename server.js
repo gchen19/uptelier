@@ -4,6 +4,7 @@ const http = require('http');
 const httpProxy = require('http-proxy');
 const crypto = require('crypto');
 const multer = require('multer');
+const { pipeline } = require('stream');
 const { execFileSync } = require('child_process');
 const os = require('os');
 const fs = require('fs');
@@ -13,7 +14,7 @@ const fs = require('fs');
 // engine from HEARTHBAY_ENGINE at construction time — and worktrees.js
 // constructs it at require time — so a loader placed after those lines makes
 // every engine/binary variable in .env silently inert (the live-service bug:
-// HEARTHBAY_ENGINE=zellij in .env still booted the tmux engine).
+// HEARTHBAY_ENGINE in .env was ignored and the tmux engine booted instead).
 const envPath = path.join(__dirname, '.env');
 if (fs.existsSync(envPath)) {
   for (const line of fs.readFileSync(envPath, 'utf8').split('\n')) {
@@ -28,21 +29,47 @@ if (fs.existsSync(envPath)) {
   }
 }
 
-const { getBackend, PARK_WINDOW, SENTINEL_WINDOW } = require('./lib/terminal-backend');
+const handoff = require('./lib/handoff');
+const { ShellRegistry, publicShells, syntaxOf } = require('./lib/shells');
+const { getBackend, engineName, windowsPty, PARK_WINDOW, SENTINEL_WINDOW } = require('./lib/terminal-backend');
+
+// Fail fast on an engine that no longer exists (HEARTHBAY_ENGINE=zellij) rather
+// than booting a different one. Checked here, before ./lib/worktrees constructs
+// the backend at require time, so the operator sees one line, not a stack.
+try {
+  engineName();
+} catch (e) {
+  if (e.code !== 'EENGINEREMOVED') throw e;
+  console.error(`hearthbay: ${e.message}`);
+  process.exit(1);
+}
 
 // Hidden windows the engine keeps for bookkeeping — never shown to the client.
 // PARK_WINDOW is the #89 bell-park; SENTINEL_WINDOW is the retired sentinel,
 // still filtered in case one lingers from a pre-upgrade run.
 const isHiddenWindow = (w) => w.name === PARK_WINDOW || w.name === SENTINEL_WINDOW;
 const filebrowser = require('./lib/filebrowser');
+const { recentFiles } = require('./lib/recent-files');
+const { paneState } = require('./lib/pane-state');
 const worktrees = require('./lib/worktrees');
 const gitreview = require('./lib/gitreview');
+const preview = require('./lib/preview');
+const { Lookup, Grants, isGrant } = require('./lib/file-refs');
+const { ProjectIndexes } = require('./lib/project-index');
+const { openFile, streamFile } = require('./lib/send-file');
 const TtydManager = require('./lib/ttyd-manager');
 const NativeTermManager = require('./lib/native-term');
 const { WebSocketServer } = require('ws');
 const PushManager = require('./lib/push-manager');
 const netguard = require('./lib/netguard');
 const tools = require('./lib/tools');
+const transcript = require('./lib/claude-transcript');
+const agents = require('./lib/agents');
+const windowStatus = require('./lib/window-status');
+const windowMeta = require('./lib/window-meta');
+const { WindowRecords } = require('./lib/window-records');
+const { TmuxMirror } = require('./lib/tmux-mirror');
+const HearthTui = require('./public/tui-detect.js');
 
 // The multiplexer engine, behind the TerminalBackend seam (#87). Every tmux
 // invocation in this file funnels through `backend` so a second engine can be
@@ -62,7 +89,7 @@ const PORT = parseInt(process.env.HEARTHBAY_PORT || '7682', 10);
 // every request on the identity header injected by `tailscale serve` —
 // only meaningful with HEARTHBAY_HOST=127.0.0.1 behind that proxy.
 const BIND_HOST = netguard.resolveBindHost(process.env.HEARTHBAY_HOST);
-const ALLOWED_HOSTS = netguard.buildAllowedHosts(process.env.HEARTHBAY_ALLOWED_HOSTS);
+const ALLOWED_HOSTS = netguard.buildAllowedHosts(process.env.HEARTHBAY_ALLOWED_HOSTS, { publicUrl: process.env.HEARTHBAY_PUBLIC_URL });
 const REQUIRED_TS_USER = (process.env.HEARTHBAY_REQUIRE_TS_USER || '').trim();
 // ttyd is only required for the legacy ttyd backend. The default native backend
 // needs no ttyd, so a missing binary must NOT take the server down (README and
@@ -70,12 +97,25 @@ const REQUIRED_TS_USER = (process.env.HEARTHBAY_REQUIRE_TS_USER || '').trim();
 // HEARTHBAY_TERM=ttyd; otherwise absence yields a null path and a warning.
 const TTYD_REQUIRED = (process.env.HEARTHBAY_TERM || 'native').trim().toLowerCase() === 'ttyd';
 const TTYD_PATH = process.env.TTYD_PATH || findBinary('ttyd', { required: TTYD_REQUIRED });
-const SESSIONS = (process.env.TMUX_SESSIONS || 'claude-hub,claude-yolo-hub,gemini-hub,copilot-hub').split(',').map((s) => s.trim());
+const SESSIONS = (process.env.TMUX_SESSIONS || 'claude-hub,gemini-hub,copilot-hub').split(',').map((s) => s.trim());
+// Administrator terminals (Windows, lib/admin-backend.js) are one more session.
+const { ADMIN_SESSION, COOKIE: ADMIN_COOKIE, cookieOf, namesAdmin } = require('./lib/admin-backend');
+const adminTerminals = getBackend().admin || null;
+if (adminTerminals && !SESSIONS.includes(ADMIN_SESSION)) SESSIONS.push(ADMIN_SESSION);
 // Tool registry: id -> launch command for a fresh window. The single source of
 // truth for what "start a tool" means. Operators extend/override it via the
 // HEARTHBAY_TOOLS JSON env (see lib/tools.js); a malformed value warns and
 // falls back to defaults rather than taking the server down.
 let TOOL_REGISTRY;
+// The tool list plus every custom agent with a launch command (re-read when
+// its config file changes; HEARTHBAY_TOOLS entries of the same id win).
+function toolRegistry() {
+  const extra = agents.customs().filter((c) => c.cmd && !TOOL_REGISTRY.has(c.id));
+  if (!extra.length) return TOOL_REGISTRY;
+  const m = new Map(TOOL_REGISTRY);
+  for (const c of extra) m.set(c.id, { id: c.id, label: c.label, cmd: c.cmd });
+  return m;
+}
 try {
   TOOL_REGISTRY = tools.buildToolRegistry(process.env.HEARTHBAY_TOOLS);
 } catch (err) {
@@ -99,6 +139,26 @@ const TERM_BACKEND = (process.env.HEARTHBAY_TERM || 'native').trim().toLowerCase
 const SESSION_CWD =
   process.env.HEARTHBAY_SESSION_CWD || process.env.HOME || os.homedir() || '/';
 
+// Chat view transcript mode (#144): agent windows launched from here learn
+// their session -- Claude and Gemini through a per-launch hook (`claude
+// --settings <file>`, GEMINI_CLI_SYSTEM_DEFAULTS_PATH), Copilot by choosing
+// the session id, Codex by discovery (lib/agents). HEARTHBAY_CHAT_TRANSCRIPT=0
+// turns it off; the chat view then renders the terminal.
+const LAUNCH_SETTINGS = process.env.HEARTHBAY_CHAT_TRANSCRIPT === '0'
+  ? { claude: null, gemini: null }
+  : agents.writeLaunchSettings();
+// Every hearthd window gets these, so an agent started by hand in a shell
+// window can find them: Gemini CLI reads its variable itself (its hook then
+// maps the window), and a shell wrapper can pass the Claude settings on
+// (`claude --settings "$HEARTHBAY_CLAUDE_SETTINGS"`).
+const PANE_ENV = {};
+if (LAUNCH_SETTINGS.gemini) PANE_ENV.GEMINI_CLI_SYSTEM_DEFAULTS_PATH = LAUNCH_SETTINGS.gemini;
+if (LAUNCH_SETTINGS.claude) PANE_ENV.HEARTHBAY_CLAUDE_SETTINGS = LAUNCH_SETTINGS.claude;
+// The hooks must write where this server reads. A hearthd daemon does not
+// reliably hand its own environment to its windows (seen on Windows: the
+// variable was empty in the pane, so records went to the default folder).
+if (process.env.HEARTHBAY_AGENT_SESSIONS_DIR) PANE_ENV.HEARTHBAY_AGENT_SESSIONS_DIR = transcript.sessionsDir();
+
 // Image upload config. Defaults match image-upload.md spec.
 const UPLOAD_DIR = process.env.UPLOAD_DIR
   || path.join(os.homedir(), '.hearthbay', 'uploads');
@@ -115,15 +175,19 @@ const UPLOAD_ALLOWED_TYPES = (
 const FILEBROWSER_ENABLED = (process.env.FILEBROWSER_ENABLED || '1') !== '0';
 const FILEBROWSER_INLINE_MAX = parseInt(process.env.FILEBROWSER_INLINE_MAX || '1048576', 10); // 1 MiB text
 const FILEBROWSER_IMAGE_MAX = parseInt(process.env.FILEBROWSER_IMAGE_MAX || '26214400', 10); // 25 MiB image
-// Every kind:'model' format shares this cap (.stl/.obj/.ply/.3mf/.glb/.gltf) —
-// the ceiling is what the phone can parse and hold in GPU memory, which doesn't
-// vary meaningfully by container.
+// Every mesh format shares this cap (.stl/.obj/.ply/.3mf/.glb/.gltf): the ceiling
+// is what the phone can parse and hold in GPU memory, which doesn't vary
+// meaningfully by container.
 const FILEBROWSER_MODEL_MAX = parseInt(process.env.FILEBROWSER_MODEL_MAX || '52428800', 10); // 50 MiB 3D model
 // KiCad board/schematic/project handed to the in-browser viewer. Its own cap
 // rather than the 1 MiB text one: these are verbose s-expressions and a dense
 // multi-layer board clears 1 MiB easily, while still being far smaller than a
 // mesh — a filled copper pour is text, not geometry.
 const FILEBROWSER_ECAD_MAX = parseInt(process.env.FILEBROWSER_ECAD_MAX || '20971520', 10); // 20 MiB KiCad
+// Files opened by the pluggable viewers (public/viewers/: STEP, GDS, waveforms,
+// slides, …). Engineering output runs large, but it is all parsed on the phone.
+const FILEBROWSER_VIEW_MAX = parseInt(process.env.FILEBROWSER_VIEW_MAX || '104857600', 10); // 100 MiB
+const VIEWER_MAX = { mesh: FILEBROWSER_MODEL_MAX, ecad: FILEBROWSER_ECAD_MAX, media: Infinity }; // media streams by range
 const FILEBROWSER_LIST_MAX = parseInt(process.env.FILEBROWSER_LIST_MAX || '2000', 10);
 const FILEBROWSER_DENY = (process.env.FILEBROWSER_DENY || '')
   .split(',').map((s) => s.trim()).filter(Boolean);
@@ -153,10 +217,9 @@ const DEBUG = (process.env.HEARTHBAY_DEBUG || '0') !== '0';
 // silently start signing and sending pushes until the operator opts in.
 // Toggle via PUSH_ENABLED=1 in .env once VAPID + subscriptions are tested.
 const PUSH_ENABLED = (process.env.PUSH_ENABLED || '0') !== '0';
-const VAPID_SUBJECT = process.env.VAPID_SUBJECT || 'mailto:hearthbay@localhost';
 const PUSH_POLL_MS = parseInt(process.env.PUSH_POLL_MS || '5000', 10);
 const pushManager = new PushManager({
-  subject: VAPID_SUBJECT,
+  subject: process.env.VAPID_SUBJECT || undefined, // PushManager has the default
   enabled: PUSH_ENABLED,
 });
 try {
@@ -181,57 +244,274 @@ try {
 // pushes on tick 1, baseline state, then enable pushes from tick 2.
 const lastBellState = new Map();
 let pushFirstRun = true;
-let pushPollInFlight = false;
+let statusTickInFlight = false;
 
-// Map session name → notification title. Prefix-matched so `claude-yolo-hub`
-// and `claude-hub` both resolve to "Claude is waiting".
-function titleFor(session) {
-  if (session.startsWith('claude')) return 'Claude is waiting';
-  if (session.startsWith('gemini')) return 'Gemini needs attention';
-  if (session.startsWith('copilot')) return 'Copilot needs attention';
-  return 'Hearthbay';
+// ---- window status ---------------------------------------------------------
+// One pass over the windows every STATUS_POLL_MS: which are agents, what each
+// is doing (lib/window-status.js), and which just started needing the user.
+// /api/windows serves the result; the same pass sends the notifications, so
+// the list and the lock screen can never disagree.
+const STATUS_POLL_MS = parseInt(process.env.HEARTHBAY_STATUS_POLL_MS || '2000', 10);
+const statusTracker = new windowStatus.StatusTracker();
+const kindSwitchers = new Map();   // window key -> HearthTui.Switcher (screen-only detection)
+const windowFiles = new Map();     // window key -> record/meta file names
+const lastStatusPush = new Map();  // window key -> ms of the last status notification
+const watched = new Set();         // shells to announce once when their output stops
+const screenCwd = new Map();       // window key -> folder read off the screen (Windows)
+
+// A window made here, until the first pass sees it: window key ->
+// { files, state }. Kept out of the tracker, whose first sighting of a window
+// is a baseline that notifies nobody.
+const justMade = new Map();
+const records = new WindowRecords({
+  backend,
+  sessions: SESSIONS,
+  dirs: () => { const d = transcript.sessionsDir(); return [d, windowMeta.metaDir(d), windowStatus.statusDir(d)]; },
+});
+const RECORDS_PRUNE_MS = 24 * 3600 * 1000;
+let recordsPruned = 0;
+const paneFiles = (p) => windowFilesFor(p.session, p.index, [p]).files;
+
+function windowFilesFor(session, index, panes) {
+  const pane = (panes || []).find((x) => x.session === session && String(x.index) === String(index)) || null;
+  const files = backend.localScrollback ? transcript.windowKeyFiles(session, index, null, backend.ns)
+    : transcript.windowKeyFiles(session, index, pane && pane.paneId).filter((f) => f.startsWith('tmux_'));
+  return { files, pid: pane && pane.pid ? Number(pane.pid) : 0 };
 }
 
-async function pushPollTick() {
-  if (pushPollInFlight) return;
-  pushPollInFlight = true;
+// The visible screen as rows of text (+ the cursor, where the engine knows).
+// Rows below the last one with text are dropped: the readers look at the
+// bottom of what is drawn, and a prompt on a tall, mostly empty screen (a
+// fresh window's folder-trust question) must still be at the bottom.
+async function screenState(session, index) {
+  let s;
+  if (typeof backend.screenState === 'function') s = await backend.screenState(session, index);
+  else s = { lines: String((await backend.capturePane(session, index, {})) || '').replace(/\r/g, '').split('\n') };
+  const lines = (s.lines || []).slice();
+  while (lines.length && !String(lines[lines.length - 1]).trim()) lines.pop();
+  return { ...s, lines };
+}
+
+// Which agent runs in the window, or null for a plain shell. The process
+// tree answers where it can be read (macOS/Linux). Where it can't (Windows)
+// the screen does: a shell prompt at the cursor means the agent has gone,
+// whatever the launch record says.
+// running: the agent the engine sees in front, where it can name one (Windows).
+function windowAgent(key, w, screen, rows, running = null) {
+  if (running) return running;
+  const rec = agents.readRecord(w.files);
+  if (rec && rec.agent) {
+    const proc = agents.findAgentProcess(w.pid, rec.agent, rows);
+    if (proc !== undefined) return agents.isStale(rec.rec, proc) ? (agents.detectAgentProcess(w.pid, rows) || null) : rec.agent;
+  } else {
+    const running = agents.detectAgentProcess(w.pid, rows);
+    if (running !== undefined) return running;
+  }
+  const prev = statusTracker.get(key);
+  const known = (rec && rec.agent) || (prev && prev.agent) || null;
+  if (!screen || !screen.lines) return known;
+  // A menu waiting for an answer or a working line is an agent's, whatever
+  // the cursor sits on (the folder-trust prompt parks it on "> No, exit").
+  const seen = windowStatus.readScreen(known || 'generic', screen.lines);
+  if (known && (seen.prompt || seen.working)) return known;
+  let sw = kindSwitchers.get(key);
+  if (!sw) { sw = new HearthTui.Switcher(); kindSwitchers.set(key, sw); }
+  const launching = rec && rec.rec && rec.rec.launch && Date.now() - (rec.rec.ts || 0) < agents.LAUNCH_GRACE_MS;
+  sw.update(HearthTui.classify({
+    lines: screen.lines, cursorRow: screen.cursorRow, cursorCol: screen.cursorCol, alt: !!screen.alt,
+    launch: launching ? { agent: rec.agent, at: rec.rec.ts } : null,
+  }));
+  if (sw.kind === 'shell') {
+    if (launching) return rec.agent;
+    // Launched but never started a session (the trust prompt was declined):
+    // nothing else would ever clear this record here.
+    if (rec && rec.rec && rec.rec.launch && !rec.rec.session_id) transcript.forgetMapping(w.files);
+    return null;
+  }
+  if (sw.kind === 'agent') return (rec && rec.agent) || (sw.agent && sw.agent !== 'generic' ? sw.agent : null) || (prev && prev.agent) || 'generic';
+  return known;
+}
+
+function sendStatusPush(w, title, body, kind) {
+  const key = `${w.session}:${w.index}`;
+  console.log(`Status: ${key} ${kind}; notifying`);
+  lastStatusPush.set(key, Date.now());
+  pushManager.fanout({
+    title,
+    body,
+    // One notification per terminal: a newer one replaces the older.
+    tag: `win-${w.session}-${w.index}`,
+    data: { session: w.session, index: w.index, kind },
+  }, { session: w.session, index: w.index })
+    .catch((err) => console.warn(`Status: fanout failed: ${err.message}`));
+}
+
+// tmux mirror (lib/tmux-mirror.js): with Hearthbay handling the terminals
+// itself (HEARTHBAY_ENGINE=native) on macOS/Linux, show them as a tmux session
+// too when tmux is installed. HEARTHBAY_TMUX_MIRROR=0 turns it off, =1 says
+// why when it can't run. Under the tmux engine the terminals already are tmux.
+const TMUX_MIRROR_PREF = (process.env.HEARTHBAY_TMUX_MIRROR || 'auto').trim().toLowerCase();
+let tmuxMirror = null;       // set once it is known to be usable
+let tmuxMirrorNote = '';     // why not, said once
+async function tmuxMirrorSetup() {
+  const off = (why) => {
+    if (why && TMUX_MIRROR_PREF !== 'auto' && tmuxMirrorNote !== why) console.warn(`tmux mirror: off (${why})`);
+    tmuxMirrorNote = why || '';
+    return null;
+  };
+  if (['0', 'off', 'false', 'no'].includes(TMUX_MIRROR_PREF)) return off('');
+  if (engineName() !== 'native') return off('the terminals are tmux already');
+  if (process.platform === 'win32') return off('no tmux on Windows');
+  const m = new TmuxMirror({
+    ns: backend.ns || process.env.HEARTHD_NS || 'default',
+    stateDir: backend.stateDir || process.env.HEARTHD_STATE_DIR || undefined,
+    tmux: process.env.HEARTHBAY_TMUX_BIN || 'tmux',
+  });
+  if (!(await m.available())) return off('tmux is not installed');
+  // An older daemon would let the tmux side resize the phone's terminal.
+  const can = await backend.hasFeature('passive-attach');
+  if (can === null) return null; // no daemon yet: nothing to show, ask again
+  if (!can) return off('hearthd is older than this checkout; run `hearth upgrade`');
+  if (!tmuxMirror) console.log(`tmux mirror: on (tmux attach -t ${require('./lib/tmux-mirror').mirrorName(m.ns, SESSIONS[0])})`);
+  tmuxMirrorNote = '';
+  return m;
+}
+let tmuxMirrorChecked = 0;
+async function tmuxMirrorSync(windows) {
+  // Usable or not can change (daemon upgraded, tmux installed): look again
+  // now and then while it is off.
+  if (!tmuxMirror && Date.now() - tmuxMirrorChecked > 5000) {
+    tmuxMirrorChecked = Date.now();
+    try { tmuxMirror = await tmuxMirrorSetup(); } catch (_) { tmuxMirror = null; }
+  }
+  if (!tmuxMirror) return;
+  const sessDir = transcript.sessionsDir();
+  await tmuxMirror.sync(windows.map((w) => {
+    const meta = windowMeta.read(sessDir, windowFiles.get(`${w.session}:${w.index}`) || []);
+    return { session: w.session, index: w.index, title: (meta && meta.title) || w.name };
+  }));
+}
+
+async function statusTick() {
+  if (statusTickInFlight) return;
+  statusTickInFlight = true;
   try {
     let windows;
     try {
       windows = (await backend.listWindows(SESSIONS)).filter((w) => !isHiddenWindow(w));
     } catch (err) {
-      console.warn(`Push poll: listWindows failed: ${err.message}`);
+      console.warn(`Status: listWindows failed: ${err.message}`);
       return;
     }
-    const hasSubs = pushManager.subscriptionCount() > 0;
+    let panes = [];
+    try { panes = (await backend.listPanes()) || []; } catch (_) { /* no panes */ }
+    await records.adopt(panes, paneFiles);
+    if (Date.now() - recordsPruned > RECORDS_PRUNE_MS) {
+      recordsPruned = Date.now();
+      records.prune(panes, paneFiles);
+    }
+    const rows = await agents.processRows();
+    const sessDir = transcript.sessionsDir();
+    const canPush = PUSH_ENABLED && !pushFirstRun && pushManager.subscriptionCount() > 0;
+    const live = new Set();
     for (const w of windows) {
       const key = `${w.session}:${w.index}`;
-      const prev = lastBellState.get(key) || false;
-      if (w.hasBell && !prev && !pushFirstRun && hasSubs) {
-        // Truncate body to 80 chars — long unicode window names can render
-        // weirdly on a lock screen (see push.md security #5).
-        const body = `${w.session}:${w.index} — ${w.name}`.slice(0, 80);
-        console.log(`Push poll: bell transition ${key} (${w.name}); firing fanout`);
-        pushManager.fanout({
-          title: titleFor(w.session),
-          body,
-          tag: `bell-${w.session}-${w.index}`,
-          data: { session: w.session, index: w.index },
-        }, { session: w.session, index: w.index })
-          .then((r) => console.log(`Push poll: fanout result ${JSON.stringify(r)}`))
-          .catch((err) => console.warn(`Push poll: fanout failed: ${err.message}`));
+      live.add(key);
+      const wf = windowFilesFor(w.session, w.index, panes);
+      windowFiles.set(key, wf.files);
+      const prev = statusTracker.get(key);
+      // A screen is read for anything that may be an agent; a window known to
+      // be a shell on a platform with a process tree costs nothing.
+      const maybeAgent = (process.platform === 'win32' && !w.atPrompt) || !!agents.readRecord(wf.files) || !!agents.detectAgentProcess(wf.pid, rows);
+      let screen = null;
+      if (maybeAgent) { try { screen = await screenState(w.session, w.index); } catch (_) { screen = null; } }
+      let running = null;
+      if (process.platform === 'win32' && !w.atPrompt) {
+        try { const facts = await backend.paneFacts(w.session, w.index); running = facts && (await paneState(facts, { quiet: false })).agent; } catch (_) { /* gone, or can't say */ }
+      }
+      const agent = w.atPrompt ? null : windowAgent(key, wf, screen, rows, running);
+      const viewed = nativeTerm.isViewed(w.session, w.index);
+      // No live cwd for a ConPTY window: PowerShell's own prompt says where a
+      // shell is, and an agent's hook record where it was started.
+      if (process.platform === 'win32') {
+        let where = '';
+        if (agent) {
+          const r = agents.readRecord(wf.files);
+          where = (r && r.rec && typeof r.rec.cwd === 'string' && r.rec.cwd) || screenCwd.get(key) || '';
+        } else if (screen && screen.lines) {
+          for (let y = screen.lines.length - 1; y >= 0 && !where; y--) {
+            const m = /^PS ((?:[A-Za-z]:|\\\\)[^>]*)>/.exec(screen.lines[y]);
+            if (m) where = m[1].trim();
+          }
+        }
+        if (where) screenCwd.set(key, where);
+      }
+      // "Tell me when it goes quiet": one announcement, then disarmed.
+      const quiet = !agent && watched.has(key) && !!prev && prev.running && !w.isRunning;
+      if (quiet || agent) watched.delete(key);
+      const { state, entered } = statusTracker.update(key, {
+        agent,
+        quiet,
+        lines: screen ? screen.lines : [],
+        running: w.isRunning,
+        viewed,
+        hook: agent ? windowStatus.readHook(sessDir, wf.files) : null,
+        now: Date.now(),
+      });
+      justMade.delete(key);
+      const meta = windowMeta.read(sessDir, wf.files);
+      const name = (meta && meta.title) || w.name;
+      // A prompt on a screen someone is looking at needs no notification.
+      if (entered && canPush && !viewed) {
+        const n = windowStatus.notification(name, state);
+        sendStatusPush(w, n.title, n.body, entered);
+      }
+      // The bell still speaks for what the status can't see: a shell command
+      // that rings when it ends, or an agent whose prompt no adapter reads.
+      const hadBell = lastBellState.get(key) || false;
+      if (w.hasBell && !hadBell && canPush && !entered && Date.now() - (lastStatusPush.get(key) || 0) > 15000
+          && (!prev || state.status === 'shell' || state.status === 'idle' || state.status === 'working')) {
+        const where = w.path ? ` · ${path.basename(w.path)}` : '';
+        sendStatusPush(w, windowMeta.tidy(name, 60) || 'Hearthbay',
+          state.kind === 'shell' ? `Rang the bell${where}` : 'Wants your attention', 'bell');
       }
       lastBellState.set(key, w.hasBell);
     }
-    // Drop entries for windows that have been killed since the last tick.
-    const live = new Set(windows.map((w) => `${w.session}:${w.index}`));
-    for (const k of lastBellState.keys()) {
-      if (!live.has(k)) lastBellState.delete(k);
+    statusTracker.prune(live);
+    for (const m of [lastBellState, kindSwitchers, windowFiles, lastStatusPush, watched, screenCwd]) {
+      for (const k of m.keys()) if (!live.has(k)) m.delete(k);
     }
     pushFirstRun = false;
+    await tmuxMirrorSync(windows.filter((w) => !w.admin)); // tmux runs unelevated
+  } catch (err) {
+    // Called from a timer: a throw here would end the process.
+    console.warn(`Status: tick failed: ${err.stack || err}`);
   } finally {
-    pushPollInFlight = false;
+    statusTickInFlight = false;
   }
+}
+
+// Everything held in memory about the window that had this key.
+function forgetWindow(key) {
+  statusTracker.forget(key);
+  watched.delete(key);
+  for (const m of [justMade, lastBellState, kindSwitchers, windowFiles, lastStatusPush, screenCwd]) m.delete(key);
+}
+
+// A window as the client sees it: the engine's facts plus what the user
+// called it and what it is doing.
+function decorateWindow(w) {
+  const key = `${w.session}:${w.index}`;
+  const made = justMade.get(key) || {};
+  const meta = windowMeta.read(transcript.sessionsDir(), windowFiles.get(key) || made.files || []);
+  return {
+    ...w,
+    path: screenCwd.get(key) || w.path,
+    title: (meta && meta.title) || '',
+    description: (meta && meta.description) || '',
+    watch: watched.has(key),
+    ...windowStatus.publicState(statusTracker.get(key) || made.state),
+  };
 }
 
 // Map MIME type to canonical extension. Derived from the validated MIME, not
@@ -260,15 +540,24 @@ try {
 // Multer storage points directly at UPLOAD_DIR (not /tmp) to avoid EXDEV when
 // /tmp is tmpfs and ~/.hearthbay is on disk. Keeps the entire write on one
 // filesystem — see image-upload.md "Storage path".
-const uploadStorage = multer.diskStorage({
-  destination: (req, file, cb) => cb(null, UPLOAD_DIR),
-  filename: (req, file, cb) => {
+//
+// Our own storage rather than multer's: that one leaves the file open and on
+// disk when the phone drops off mid-upload.
+const uploadStorage = {
+  _handleFile(req, file, cb) {
     // Temporary name — finalized after the fileFilter has accepted the MIME
     // and we know the extension. Hex avoids any client-supplied bytes.
-    const tmp = `tmp-${Date.now()}-${crypto.randomBytes(6).toString('hex')}`;
-    cb(null, tmp);
+    const dest = path.join(UPLOAD_DIR, `tmp-${Date.now()}-${crypto.randomBytes(6).toString('hex')}`);
+    const out = fs.createWriteStream(dest);
+    req.once('close', () => { if (!req.complete) out.destroy(); });
+    pipeline(file.stream, out, (err) => {
+      if (!err) return cb(null, { path: dest, size: out.bytesWritten });
+      const drop = () => fs.unlink(dest, () => cb(err));
+      if (out.closed) drop(); else out.once('close', drop); // it may still be opening
+    });
   },
-});
+  _removeFile(req, file, cb) { fs.unlink(file.path, () => cb(null)); },
+};
 
 const upload = multer({
   storage: uploadStorage,
@@ -300,7 +589,8 @@ function cleanupOldUploads() {
       const full = path.join(UPLOAD_DIR, name);
       fs.stat(full, (statErr, st) => {
         if (statErr || !st.isFile()) return;
-        if (st.mtimeMs < cutoff) {
+        // An unfinished upload is worth nothing once its request is over.
+        if (st.mtimeMs < (name.startsWith('tmp-') ? Date.now() - 3600 * 1000 : cutoff)) {
           fs.unlink(full, (unlinkErr) => {
             if (unlinkErr) console.error(`Upload cleanup: unlink ${full}: ${unlinkErr.message}`);
           });
@@ -445,13 +735,62 @@ proxy.on('proxyRes', (proxyRes, req, res) => {
 const app = express();
 // Host/Origin validation first so everything — static assets, /api, the
 // /term ttyd proxy — sits behind it.
-app.use(netguard.expressGuard(ALLOWED_HOSTS, REQUIRED_TS_USER));
+// The HTML preview's sandboxed pages request their own files with Origin:
+// null (see /preview below); nothing else may.
+app.use(netguard.expressGuard(ALLOWED_HOSTS, REQUIRED_TS_USER, { nullOriginPath: /^\/preview\/[A-Za-z0-9_-]{32}\// }));
+// Only the app's own pages may put it in a frame: a hostile page could overlay
+// it and steer taps onto a terminal. And the app frames only itself: a
+// previewed page can't leave for another site with what it read in the URL.
+app.use((req, res, next) => { res.setHeader('Content-Security-Policy', "frame-ancestors 'self'; frame-src 'self' blob: data:"); next(); });
 // 256kb (vs the 100kb default) leaves headroom above the /api/paste text cap
 // (MAX_PASTE_LEN, 100KB) so a full grabbed prompt isn't rejected by the body
 // parser before our own length check returns a clean 400. Other routes keep
 // their own stricter length validation, so the larger ceiling doesn't loosen them.
 app.use(express.json({ limit: '256kb' }));
-app.use(express.static(path.join(__dirname, 'public')));
+// Gzip the text assets first (xterm.js is ~0.5MB raw; a phone on a long, lossy
+// tailnet path failed to fetch it). Falls through to express.static otherwise.
+const staticGzip = require('./lib/static-gzip');
+app.use(staticGzip(path.join(__dirname, 'public')));
+app.use(express.static(path.join(__dirname, 'public'), {
+  cacheControl: false, // set below, same policy as the gzip path
+  setHeaders: (res) => res.setHeader('Cache-Control', staticGzip.cacheControlFor(res.req)),
+}));
+
+// Administrator terminals stay shut to a browser that has not given the
+// passphrase, whatever the route (the WebSocket checks in 'upgrade').
+const adminAllows = (req) => !!adminTerminals && adminTerminals.allows(cookieOf(req));
+app.use((req, res, next) => {
+  if (!adminTerminals || !namesAdmin(req.url, req.body) || adminAllows(req)) return next();
+  res.status(423).json({ error: 'Administrator terminals are locked', code: 'ADMIN_LOCKED' });
+});
+app.get('/api/elevated', async (req, res) => {
+  if (!adminTerminals) return res.json({ available: false });
+  let running = true;
+  try { await adminTerminals.backend._ctl(false); } catch (_) { running = false; }
+  res.json({ available: true, running, unlocked: adminAllows(req), session: ADMIN_SESSION });
+});
+app.post('/api/elevated/unlock', async (req, res) => {
+  if (!adminTerminals) return res.status(404).json({ error: 'Administrator terminals are not set up on this machine' });
+  const pass = req.body && req.body.passphrase;
+  if (typeof pass !== 'string' || !pass || pass.length > 1024) return res.status(400).json({ error: 'Type the passphrase' });
+  try {
+    const id = await adminTerminals.unlock(pass);
+    const https = String(req.headers['x-forwarded-proto'] || '').split(',')[0].trim() === 'https';
+    res.setHeader('Set-Cookie', `${ADMIN_COOKIE}=${id}; Path=/; HttpOnly; SameSite=Strict${https ? '; Secure' : ''}`);
+    res.json({ ok: true, idleMs: adminTerminals.idleMs });
+  } catch (e) {
+    const status = { EBADPASS: 401, EWAIT: 429, ENOPASS: 409 }[e.code] || 503;
+    res.status(status).json({
+      error: e.code === 'EBADPASS' ? 'Wrong passphrase' : e.code === 'ENOTRUNNING' ? 'The administrator service is not running on the machine' : e.message,
+      code: e.code,
+    });
+  }
+});
+app.post('/api/elevated/lock', async (req, res) => {
+  if (adminTerminals) await adminTerminals.lock();
+  res.setHeader('Set-Cookie', `${ADMIN_COOKIE}=; Path=/; Max-Age=0; HttpOnly; SameSite=Strict`);
+  res.json({ ok: true });
+});
 
 // Validate session name against configured sessions
 function validateSession(session) {
@@ -462,6 +801,14 @@ function validateSession(session) {
 function validateIndex(index) {
   const n = parseInt(index, 10);
   return !isNaN(n) && n >= 0 && String(n) === String(index);
+}
+
+// The engine refused something for a window. Usually the window has just ended,
+// which is no fault of the server; the engine's own message is for the rest.
+async function engineFailed(res, session, index, message) {
+  const wins = await backend.listWindows([session]).catch(() => null);
+  if (wins && !wins.some((w) => w.index === Number(index))) return res.status(404).json({ error: 'That terminal has ended' });
+  return res.status(500).json({ error: message });
 }
 
 // Resolve a window's live working directory (the file-browser jail root). Read
@@ -491,22 +838,29 @@ function withJailRoot(req, res, fn) {
   if (rel.length > 4096) return res.status(400).json({ error: 'Path too long' });
   const requestedRoot = req.query.root != null ? String(req.query.root) : '';
   if (requestedRoot.length > 4096) return res.status(400).json({ error: 'Root too long' });
-  paneCwd(session, index, (err, paneRoot) => {
-    if (err) return res.status(404).json({ error: 'Working directory not found' });
-    let root = paneRoot;
-    // A non-default root must be one this window is allowed to browse — its
-    // live pane cwd or one of the repo's git worktrees. The allowlist is
-    // recomputed here from the live paneRoot so a client can never widen the
-    // jail by supplying an arbitrary path.
-    if (requestedRoot && requestedRoot !== paneRoot) {
-      if (!worktrees.isAllowedRoot(requestedRoot, paneRoot,
-        { gitEnabled: FILEBROWSER_WORKTREES, denyConfig: fbDenyConfig })) {
-        return res.status(403).json({ error: 'Invalid root' });
-      }
-      root = requestedRoot;
-    }
-    fn(root, rel);
+  jailed(req, res, session, index, requestedRoot, rel, fn).catch((err) => {
+    if (res.headersSent) return res.destroy();
+    if (!err.status) console.error(`${req.method} ${req.path}: ${err.stack || err}`);
+    res.status(err.status || 500).json({ error: err.status ? err.message : 'Something went wrong reading this folder' });
   });
+}
+async function jailed(req, res, session, index, requestedRoot, rel, fn) {
+  const paneRoot = await windowCwd(session, index);
+  if (!paneRoot) return res.status(404).json({ error: 'Working directory not found' });
+  let root = paneRoot;
+  // A non-default root must be one this window is allowed to browse — its
+  // live pane cwd or one of the repo's git worktrees. The allowlist is
+  // recomputed here from the live paneRoot so a client can never widen the
+  // jail by supplying an arbitrary path.
+  if (requestedRoot && requestedRoot !== paneRoot) {
+    if (filebrowser.needsNetwork(requestedRoot, [paneRoot])
+        || !(await worktrees.isAllowedRoot(requestedRoot, paneRoot,
+          { gitEnabled: FILEBROWSER_WORKTREES, denyConfig: fbDenyConfig }))) {
+      return res.status(403).json({ error: 'Invalid root' });
+    }
+    root = requestedRoot;
+  }
+  await fn(root, rel);
 }
 
 // Part 2: everything above, plus the realpath jail on ?path and the deny-list,
@@ -523,7 +877,7 @@ function withJail(req, res, fn) {
     if (filebrowser.isDenied(abs, fbDenyConfig)) {
       return res.status(403).json({ error: 'Access denied' });
     }
-    fn(abs, root);
+    return fn(abs, root);
   });
 }
 
@@ -539,7 +893,22 @@ app.get('/api/hostname', (req, res) => {
     defaultSession: SESSIONS[0],
     debug: DEBUG,
     backend: TERM_BACKEND,
-    tools: tools.publicList(TOOL_REGISTRY),
+    // Pass-through engines (hearthd) feed the browser terminal's scrollback,
+    // so the client scrolls it locally rather than asking for copy-mode.
+    localScrollback: !!backend.localScrollback,
+    // What the browser's terminal has to know about Windows' console, or null.
+    windowsPty: windowsPty(),
+    tools: tools.publicList(toolRegistry()),
+    // tmux session names that show these terminals (tmux mirror), if any.
+    tmuxMirror: tmuxMirror ? tmuxMirror.names : [],
+    // Where a new terminal starts unless the user picks another folder.
+    sessionCwd: SESSION_CWD,
+    // Whether notifications can be had here, so the client need not ask for a
+    // key and get a refusal.
+    push: PUSH_ENABLED,
+    // Custom agents (~/.hearthbay/agents.json): how to read their screens.
+    // No launch commands here; those stay in the registry.
+    agents: agents.customs().map((c) => c.client),
   });
 });
 
@@ -566,8 +935,8 @@ app.get('/__ttyd_bundle__/:hash', (req, res) => {
   res.end(entry.raw);
 });
 
-// Push notifications. All four endpoints 503 when PUSH_ENABLED is off so
-// the client can gracefully hide the subscribe banner.
+// Push notifications. All of these answer 503 when PUSH_ENABLED is off; the
+// client knows from /api/hostname and doesn't ask.
 function pushDisabled(res) {
   return res.status(503).json({ error: 'Push notifications disabled' });
 }
@@ -672,9 +1041,22 @@ app.get('/api/reload-events', (req, res) => {
   req.on('close', () => reloadClients.delete(res));
 });
 
+// Only a real content change reloads clients. On Windows, libuv's directory
+// watcher also reports last-ACCESS updates, so merely serving a file (reading
+// it) fired a reload of every open page mid-session (#146). Compare mtime/size
+// with what we last saw and ignore events that changed neither.
 let reloadTimer = null;
-fs.watch(path.join(__dirname, 'public'), (_eventType, filename) => {
+const publicDir = path.join(__dirname, 'public');
+const publicStamps = new Map();
+const stampOf = (f) => {
+  try { const st = fs.statSync(path.join(publicDir, f)); return `${st.mtimeMs}:${st.size}`; } catch (_) { return 'gone'; }
+};
+try { for (const f of fs.readdirSync(publicDir)) publicStamps.set(f, stampOf(f)); } catch (_) {}
+fs.watch(publicDir, (_eventType, filename) => {
   if (!filename) return;
+  const stamp = stampOf(filename);
+  if (publicStamps.get(filename) === stamp) return;
+  publicStamps.set(filename, stamp);
   clearTimeout(reloadTimer);
   reloadTimer = setTimeout(() => {
     for (const c of reloadClients) c.write('data: reload\n\n');
@@ -683,54 +1065,263 @@ fs.watch(path.join(__dirname, 'public'), (_eventType, filename) => {
 
 app.get('/api/windows', async (req, res) => {
   const windows = await backend.listWindows(SESSIONS);
-  res.json(windows.filter((w) => !isHiddenWindow(w)));
+  const open = adminAllows(req);
+  res.json(windows.filter((w) => !isHiddenWindow(w)).map((w) => {
+    // A device that has not unlocked them sees that they exist, not what is in them.
+    if (w.session === ADMIN_SESSION && !open) {
+      return { session: w.session, index: w.index, uid: w.uid, name: w.name, title: '', description: '', path: '', hasBell: false, isRunning: false, lastActivity: w.lastActivity, admin: true, locked: true, kind: 'shell', status: 'shell' };
+    }
+    return { ...decorateWindow(w), ...(w.admin ? { locked: false } : {}) };
+  }));
+});
+
+// Name a window: a free-text title and description, kept by Hearthbay (the
+// engine's own window name is untouched). Either field may be omitted; an
+// empty title falls back to the engine's name.
+app.patch('/api/window/:session/:index', async (req, res) => {
+  const { session, index } = req.params;
+  if (!validateSession(session)) return res.status(400).json({ error: 'Invalid session' });
+  if (!validateIndex(index)) return res.status(400).json({ error: 'Invalid index' });
+  const body = req.body || {};
+  // watch: tell me once when this shell's output stops (kept in memory).
+  if (body.watch !== undefined) {
+    if (body.watch) watched.add(`${session}:${Number(index)}`); else watched.delete(`${session}:${Number(index)}`);
+    if (body.title === undefined && body.description === undefined) return res.json({ ok: true, watch: !!body.watch });
+  }
+  const patch = {};
+  for (const k of ['title', 'description']) {
+    if (body[k] === undefined) continue;
+    if (typeof body[k] !== 'string' || body[k].length > 2000) return res.status(400).json({ error: `Invalid ${k}` });
+    patch[k] = body[k];
+  }
+  const wins = await backend.listWindows([session]);
+  if (!wins.some((w) => String(w.index) === String(index))) return res.status(404).json({ error: 'No such window' });
+  const w = await chatWindow(session, index);
+  const meta = windowMeta.write(transcript.sessionsDir(), w.files, patch);
+  if (!meta) return res.status(500).json({ error: 'Could not save' });
+  windowFiles.set(`${session}:${index}`, w.files);
+  res.json({ ok: true, title: meta.title, description: meta.description });
 });
 
 // Create a new tmux window and launch the selected tool in it. The client
 // sends a `tool` id; the id -> command mapping lives in the server-side
 // registry (strict allowlist), so no raw command ever crosses the wire.
+// hearthd reuses window indices, and a window can die without the kill route
+// (daemon restart, the shell exiting): drop any transcript record left at the
+// new window's key, then write the launch's own (#144). -> the key files.
+function newWindowKeyFiles(session, made) {
+  if (!made || !Number.isInteger(made.index)) return [];
+  if (backend.localScrollback) return transcript.windowKeyFiles(session, made.index, null, backend.ns);
+  return transcript.windowKeyFiles(session, made.index, made.paneId).filter((f) => f.startsWith('tmux_'));
+}
+
+// ---- shells ----------------------------------------------------------------
+// The shells a new terminal can open with (lib/shells.js), as this engine can
+// run them. The first is what a window gets when none is asked for.
+const shellRegistry = new ShellRegistry();
+async function windowShells() {
+  const found = (await shellRegistry.list())
+    .map((s) => (typeof backend.adaptShell === 'function' ? backend.adaptShell(s) : s)).filter(Boolean);
+  const own = backend.shell && backend.shell.cmd ? shellName(backend.shell.cmd) : null; // HEARTHBAY_HEARTHD_SHELL
+  const i = own ? found.findIndex((s) => s.cmd && shellName(s.cmd) === own) : 0;
+  if (i < 0) return [{ id: 'default', label: own, cmd: '', args: [], syntax: syntaxOf(own) }, ...found];
+  return i ? [found[i], ...found.slice(0, i), ...found.slice(i + 1)] : found;
+}
+function shellName(cmd) { return path.win32.basename(String(cmd)).toLowerCase().replace(/\.exe$/, ''); }
+
+app.get('/api/shells', async (req, res) => {
+  try { res.json({ shells: publicShells(await windowShells()) }); } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
+// A folder the user named for a new terminal: "~" expands, it must be
+// absolute and an existing directory. -> { dir } or { error }.
+// shares: folders already in use; a Windows network folder must be on the
+// same share as one of them, unless null (the user asked for that folder).
+async function resolveStartDir(raw, shares) {
+  let p = String(raw == null ? '' : raw).trim();
+  // eslint-disable-next-line no-control-regex
+  if (!p || p.length > 1024 || /[\u0000-\u001f"]/.test(p)) return { error: 'Invalid folder' };
+  const home = os.homedir();
+  if (p === '~') p = home;
+  else if (/^~[\\/]/.test(p)) p = path.join(home, p.slice(2));
+  if (!path.isAbsolute(p)) return { error: 'The folder must be a full path' };
+  const share = filebrowser.networkShare(p);
+  if (share === 'device' || (shares && !/^wsl\.localhost\\/.test(share || '') && filebrowser.needsNetwork(p, shares))) {
+    return { error: 'Network folders can\'t be opened here' };
+  }
+  try {
+    let real = await fs.promises.realpath(p);
+    if (filebrowser.lostDrive(p, real)) real = filebrowser.keepDrive(p, real, await fs.promises.realpath(path.parse(path.resolve(p)).root));
+    if (!(await fs.promises.stat(real)).isDirectory()) return { error: 'Not a folder' };
+    return { dir: real };
+  } catch (_) {
+    return { error: 'No such folder' };
+  }
+}
+
+// The folders inside a folder, for choosing where a new terminal starts.
+// Names only, never files. Anyone who can reach this can already open a
+// shell here, so it shows no more than `ls` would.
+app.get('/api/dirs', async (req, res) => {
+  const asked = String(req.query.path || SESSION_CWD);
+  const shares = [SESSION_CWD, os.homedir()];
+  if (filebrowser.networkShare(asked)) shares.push(...(await backend.listWindows(SESSIONS)).map((w) => w.path || ''));
+  const r = await resolveStartDir(asked, shares);
+  if (r.error) return res.status(400).json({ error: r.error });
+  let entries;
+  try { entries = await fs.promises.readdir(r.dir, { withFileTypes: true }); } catch (err) {
+    return res.status(403).json({ error: 'Cannot read that folder' });
+  }
+  const hidden = req.query.hidden === '1';
+  const dirs = [];
+  for (const e of entries) {
+    if (!hidden && e.name.startsWith('.')) continue;
+    let isDir = e.isDirectory();
+    if (!isDir && e.isSymbolicLink()) {
+      try { isDir = (await fs.promises.stat(path.join(r.dir, e.name))).isDirectory(); } catch (_) { isDir = false; }
+    }
+    if (isDir) dirs.push(e.name);
+  }
+  dirs.sort((a, b) => a.localeCompare(b, undefined, { sensitivity: 'base' }));
+  const parent = path.dirname(r.dir);
+  res.json({
+    path: r.dir,
+    parent: parent !== r.dir ? parent : null,
+    home: os.homedir(),
+    sep: path.sep,
+    repo: fs.existsSync(path.join(r.dir, '.git')),
+    dirs: dirs.slice(0, 500),
+    more: dirs.length > 500,
+  });
+});
+
+// ---- from phone to desk and back --------------------------------------------
+// How to be in this terminal from the computer itself.
+const hearthOnPath = (() => {
+  const { which } = require('./lib/shells');
+  return !!which('hearth');
+})();
+app.get('/api/handoff/:session/:index', (req, res) => {
+  const { session, index } = req.params;
+  if (!validateSession(session)) return res.status(400).json({ error: 'Invalid session' });
+  if (!validateIndex(index)) return res.status(400).json({ error: 'Invalid index' });
+  const m = tmuxMirror && session !== ADMIN_SESSION ? require('./lib/tmux-mirror').mirrorName(tmuxMirror.ns, session) : null;
+  const commands = handoff.desktopCommands({
+    engine: engineName(), session, index, ns: backend.ns, stateDir: backend.stateDir || process.env.HEARTHD_STATE_DIR || null, distro: backend.distro, admin: session === ADMIN_SESSION,
+    mirror: m, hearthOnPath,
+  });
+  // A page opened as localhost can't be opened from a phone; name the machine.
+  const host = [...ALLOWED_HOSTS.hosts].find((h) => /\.ts\.net$/.test(h)) || null;
+  const publicUrl = process.env.HEARTHBAY_PUBLIC_URL
+    || (host ? (BIND_HOST === '127.0.0.1' ? `https://${host}` : `http://${host}:${PORT}`) : null);
+  res.json({ hostname: os.hostname(), user: os.userInfo().username, commands, publicUrl });
+});
+
+// Agent conversations on this computer, wherever they were started.
+app.get('/api/agent-sessions', async (req, res) => {
+  try {
+    const list = handoff.recentSessions({ limit: 40 });
+    // Which of them a Hearthbay terminal already shows.
+    const open = new Map();
+    const wins = (await backend.listWindows(SESSIONS)).filter((w) => !isHiddenWindow(w) && !w.admin);
+    let panes = [];
+    try { panes = (await backend.listPanes()) || []; } catch (_) { /* none */ }
+    for (const w of wins) {
+      const wf = windowFilesFor(w.session, w.index, panes);
+      const rec = agents.readRecord(wf.files);
+      if (rec && rec.map && rec.map.sessionId) open.set(rec.map.sessionId, { session: w.session, index: w.index });
+    }
+    res.json({ sessions: list.map((s) => ({ ...s, window: open.get(s.id) || null, gone: !!s.cwd && !fs.existsSync(s.cwd) })) });
+  } catch (e) { res.status(500).json({ error: e.message }); }
+});
+
 app.post('/api/session/:session', async (req, res) => {
   const { session } = req.params;
   if (!validateSession(session)) {
     return res.status(400).json({ error: 'Invalid session' });
   }
-  const name = (req.body && req.body.name) ? req.body.name.replace(/[^a-zA-Z0-9_.-]/g, '-') : 'new';
   const body = req.body || {};
+  if (body.name != null && typeof body.name !== 'string') return res.status(400).json({ error: 'Invalid name' });
+  const name = body.name ? body.name.replace(/[^a-zA-Z0-9_.-]/g, '-') : 'new';
   // Resolve which command to launch:
   //   1. new client: a `tool` id -> registry command (allowlist-validated).
-  //   2. legacy client: no `tool`, `shell:true` -> shell only, else claude
-  //      (with the yolo flag inferred from the session name, as before).
+  //   2. legacy client: no `tool`, `shell:true` -> shell only, else claude.
   let cmd;
   if (body.tool != null) {
-    if (!tools.hasTool(TOOL_REGISTRY, body.tool)) {
+    const reg = toolRegistry();
+    if (!tools.hasTool(reg, body.tool)) {
       return res.status(400).json({ error: 'Invalid tool' });
     }
-    cmd = tools.commandFor(TOOL_REGISTRY, body.tool);
+    cmd = tools.commandFor(reg, body.tool);
   } else if (body.shell) {
     cmd = '';
   } else {
-    cmd = session.includes('yolo')
-      ? tools.commandFor(TOOL_REGISTRY, 'claude-yolo')
-      : tools.commandFor(TOOL_REGISTRY, 'claude');
+    cmd = tools.commandFor(TOOL_REGISTRY, 'claude');
+  }
+  // Continue a conversation started elsewhere: its own folder, its own id.
+  let resumeDir = null;
+  if (body.resume != null) {
+    const known = handoff.recentSessions({ limit: 200, days: 365 }).find((x) => x.id === body.resume);
+    cmd = known && handoff.resumeCommand(tools.commandFor(toolRegistry(), 'claude') || 'claude', known.id);
+    if (!cmd) return res.status(404).json({ error: 'That conversation is no longer on this machine' });
+    resumeDir = known.cwd;
+    body.tool = 'claude';
   }
   // An empty command means "shell only": open the window, send nothing.
-  const launch = cmd ? cmd : null;
+  // Where it starts: the folder the user chose, else the server's default.
+  let startDir = SESSION_CWD;
+  if (resumeDir || (body.cwd != null && body.cwd !== '')) {
+    const r = await resolveStartDir(resumeDir || body.cwd, null);
+    if (r.error) return res.status(400).json({ error: `${r.error}: ${String(body.cwd).slice(0, 200)}` });
+    startDir = r.dir;
+  }
+  // Which shell the window runs. None named: the engine's own default.
+  const shells = await windowShells().catch(() => []);
+  let shell = null;
+  if (body.shellId != null && body.shellId !== '') {
+    shell = shells.find((s) => s.id === body.shellId);
+    if (!shell) return res.status(400).json({ error: 'That shell is not available on this machine' });
+  }
+  const typedInto = shell || shells[0] || null;
+  // The hook files are this system's: an agent inside a WSL distro can't run
+  // them, so its chat view reads the screen. Nor does an administrator window
+  // get them: files any program of this user can edit must not run elevated.
+  const elevated = session === ADMIN_SESSION;
+  const l = cmd ? agents.launch(cmd, (typedInto && typedInto.wsl) || elevated ? {} : LAUNCH_SETTINGS,
+    { cwd: startDir, tool: body.tool || null, syntax: typedInto ? typedInto.syntax : null }) : null;
+  const launch = l ? l.line : null;
+  const opts = { name, cwd: startDir };
+  if (shell && shell.cmd) opts.shell = shell;
+  if (!elevated && backend.localScrollback && Object.keys(PANE_ENV).length) opts.env = PANE_ENV;
   try {
-    if (await backend.hasSession(session)) {
-      await backend.newWindow(session, { name, cwd: SESSION_CWD });
-      if (launch) backend.sendKeys(`${session}:${name}`, launch, 'Enter');
-    } else {
-      await backend.newSession(session, { name, cwd: SESSION_CWD });
-      if (launch) backend.sendKeys(session, launch, 'Enter');
+    const fresh = !(await backend.hasSession(session));
+    const made = await (fresh ? backend.newSession(session, opts) : backend.newWindow(session, opts));
+    const keys = newWindowKeyFiles(session, made);
+    transcript.forgetMapping(keys);
+    // A reused index must not inherit the last window's name or status.
+    windowMeta.forget(transcript.sessionsDir(), keys);
+    windowStatus.forgetHook(transcript.sessionsDir(), keys);
+    const given = {};
+    if (typeof body.title === 'string') given.title = body.title.slice(0, 2000);
+    if (typeof body.description === 'string') given.description = body.description.slice(0, 2000);
+    if (given.title || given.description) windowMeta.write(transcript.sessionsDir(), keys, given);
+    if (l && l.record) agents.writeRecord(keys, { ...l.record, launch: true });
+    const index = made && Number.isInteger(made.index) ? made.index : null;
+    if (index !== null) {
+      const key = `${session}:${index}`;
+      forgetWindow(key);
+      const agent = (l && l.record && l.record.agent) || null;
+      justMade.set(key, { files: keys, state: agent ? { kind: 'agent', agent, status: 'idle', since: Date.now() } : null });
     }
-    res.json({ ok: true });
+    if (launch) backend.sendKeys(index === null ? `${session}:${name}` : `${session}:${index}`, launch, 'Enter');
+    res.json({ ok: true, session, index });
   } catch (err) {
     res.status(500).json({ error: err.message });
   }
 });
 
 // Kill a tmux window
-app.delete('/api/session/:session/:index', (req, res) => {
+app.delete('/api/session/:session/:index', async (req, res) => {
   const { session, index } = req.params;
   if (!validateSession(session)) {
     return res.status(400).json({ error: 'Invalid session' });
@@ -738,9 +1329,18 @@ app.delete('/api/session/:session/:index', (req, res) => {
   if (!validateIndex(index)) {
     return res.status(400).json({ error: 'Invalid index' });
   }
+  const gone = await chatWindow(session, index).catch(() => ({ files: [] }));
   backend.killWindow(session, index).then(
-    () => res.json({ ok: true }),
-    (err) => res.status(500).json({ error: err.message }),
+    () => {
+      windowMeta.forget(transcript.sessionsDir(), gone.files);
+      windowStatus.forgetHook(transcript.sessionsDir(), gone.files);
+      forgetWindow(`${session}:${Number(index)}`);
+      // hearthd reuses window indices: don't let a later window inherit this
+      // one's transcript (#144). tmux pane ids are never reused.
+      transcript.forgetMapping(transcript.windowKeyFiles(session, index, null, backend.ns));
+      res.json({ ok: true });
+    },
+    (err) => engineFailed(res, session, index, err.message),
   );
 });
 
@@ -753,17 +1353,16 @@ app.post('/api/terminal/:session/:index', async (req, res) => {
     return res.status(400).json({ error: 'Invalid index' });
   }
   const idx = parseInt(index, 10);
-  const port = manager.spawn(session, idx);
   // Confirm ttyd actually came up before handing the port back — otherwise a
   // ttyd that crashes on launch (e.g. the libwebsockets/ttyd ABI skew) would
   // just leave the client with a blank terminal iframe and no error. See
   // scripts/doctor.sh for the standalone preflight that checks the same thing.
-  const ready = await manager.ensureReady(session, idx);
+  const ready = await manager.open(session, idx);
   if (!ready.ok) {
     console.error(`ttyd not ready for ${session}:${idx}: ${ready.error}`);
     return res.status(502).json({ error: ready.error });
   }
-  res.json({ port });
+  res.json({ port: ready.port });
 });
 
 app.delete('/api/terminal/:session/:index', (req, res) => {
@@ -781,43 +1380,42 @@ app.delete('/api/terminal/:session/:index', (req, res) => {
 const ALLOWED_ACTIONS = {
   'scroll-up': (target) => {
     backend.enterCopyMode(target);
-    setTimeout(() => backend.sendKeys(target, 'PageUp'), 50);
+    return backend.sendKeys(target, 'PageUp');
   },
   'scroll-down': (target) => {
-    backend.sendKeys(target, 'PageDown');
+    return backend.sendKeys(target, 'PageDown');
   },
   'scroll-exit': (target) => {
-    // Escape first to dismiss a copy-mode search/command prompt — there a bare
-    // `q` is just typed into the search term and never exits. Then `-X cancel`,
-    // tmux's canonical "leave copy-mode", which can't be swallowed as a literal
-    // key. If not in a mode the cancel is a harmless no-op.
-    backend.sendKeys(target, 'Escape');
-    setTimeout(() => backend.sendCopyCommand(target, 'cancel'), 20);
+    // `-X cancel` is tmux's canonical "leave copy-mode", and nothing at all
+    // when the pane isn't in it. No Escape: the page can be wrong about the
+    // mode, and an agent takes Escape as "stop".
+    return backend.sendCopyCommand(target, 'cancel');
   },
   'copy-cancel': (target) => {
     // Leave copy-mode from any entry point (swipe, wheel-via-mouse, manual) and
     // snap back to the live tail. `cancel` is the canonical copy-mode exit; when
     // the pane isn't in a mode it's a harmless no-op ("not in a mode") that sends
-    // no key to the app. Unlike scroll-exit it emits no bare Escape, so it's safe
-    // to fire unconditionally — the native client can't reliably know when the
+    // no key to the app. So it's safe to fire
+    // unconditionally — the native client can't reliably know when the
     // engine's own mouse handling put the pane into copy-mode.
-    backend.sendCopyCommand(target, 'cancel');
+    return backend.sendCopyCommand(target, 'cancel');
   },
   'line-up': (target) => {
     backend.enterCopyMode(target);
     // `scroll-up` moves the VIEWPORT up a line; a bare `Up` only moves the copy
     // cursor and doesn't scroll until the cursor reaches the top edge (the
     // "cursor moves but the screen doesn't" swipe bug).
-    setTimeout(() => backend.sendCopyCommand(target, '-N', '3', 'scroll-up'), 50);
+    return backend.sendCopyCommand(target, '-N', '3', 'scroll-up');
   },
   'line-down': (target) => {
     // `scroll-down` scrolls the viewport; a no-op when not in copy-mode (vs a
     // bare `Down` which would leak arrow keys to the app on a downward swipe).
-    backend.sendCopyCommand(target, '-N', '3', 'scroll-down');
+    return backend.sendCopyCommand(target, '-N', '3', 'scroll-down');
   },
   // Phase 1: keys missing from mobile soft keyboards.
   'key-esc':    (t) => backend.sendKeys(t, 'Escape'),
   'key-tab':    (t) => backend.sendKeys(t, 'Tab'),
+  'key-enter':  (t) => backend.sendKeys(t, 'Enter'),
   'key-up':     (t) => backend.sendKeys(t, 'Up'),
   'key-down':   (t) => backend.sendKeys(t, 'Down'),
   'key-left':   (t) => backend.sendKeys(t, 'Left'),
@@ -841,12 +1439,12 @@ app.post('/api/action/:session/:index/:action', (req, res) => {
   if (!validateIndex(index)) {
     return res.status(400).json({ error: 'Invalid index' });
   }
-  const handler = ALLOWED_ACTIONS[action];
+  const handler = Object.hasOwn(ALLOWED_ACTIONS, action) ? ALLOWED_ACTIONS[action] : null;
   if (!handler) {
     return res.status(400).json({ error: 'Invalid action' });
   }
-  handler(`${session}:${index}`);
-  res.json({ ok: true });
+  // Answered when it has been typed: what the caller does next comes after it.
+  Promise.resolve(handler(`${session}:${index}`)).then(() => res.json({ ok: true }));
 });
 
 // Phase 4 backlog: macro endpoint for sending literal text snippets
@@ -871,8 +1469,7 @@ app.post('/api/macro/:session/:index', (req, res) => {
   if (MACRO_BAD.test(text)) {
     return res.status(400).json({ error: 'text contains disallowed control characters' });
   }
-  backend.sendLiteral(`${session}:${index}`, text);
-  res.json({ ok: true });
+  Promise.resolve(backend.sendLiteral(`${session}:${index}`, text)).then(() => res.json({ ok: true }));
 });
 
 // Capture a pane's text so the mobile UI can lift it out of the ttyd canvas into
@@ -911,7 +1508,7 @@ app.get('/api/capture/:session/:index', (req, res) => {
     res.set('X-Capture-Ms', captureMs.toFixed(1));
     res.set('X-Capture-Bytes', String(Buffer.byteLength(stdout)));
     res.type('text/plain; charset=utf-8').send(stdout);
-  }, () => res.status(500).json({ error: 'capture failed' }));
+  }, () => engineFailed(res, session, index, 'capture failed'));
 });
 
 // Send arbitrary-length text into a pane via a tmux paste-buffer. The macro
@@ -924,6 +1521,221 @@ app.get('/api/capture/:session/:index', (req, res) => {
 // content (not per-newline submits); -d deletes the temp buffer afterwards.
 // With { submit: true } we follow up with Enter.
 const MAX_PASTE_LEN = 100 * 1024;
+// The window's record files (hearthd: session:index; tmux: pane id too) and
+// its pane's root pid, for the routes below.
+async function chatWindow(session, index) {
+  let pane = null;
+  try {
+    const panes = await backend.listPanes();
+    pane = (panes || []).find((x) => x.session === session && String(x.index) === String(index)) || null;
+    if (pane) await records.adopt([pane], paneFiles);
+  } catch (_) { /* no panes */ }
+  const files = backend.localScrollback ? transcript.windowKeyFiles(session, index, null, backend.ns)
+    : transcript.windowKeyFiles(session, index, pane && pane.paneId).filter((f) => f.startsWith('tmux_'));
+  return { files, pid: pane && pane.pid ? Number(pane.pid) : 0 };
+}
+
+// The window's agent record, dropped when the pane's process tree shows the
+// agent has exited (it went back to the shell): its transcript is history
+// then, and the chat view must show the live screen (#144).
+async function chatRecord(session, index) {
+  const w = await chatWindow(session, index);
+  const rows = await agents.processRows();
+  const rec = agents.readRecord(w.files);
+  // No record (an agent started by hand), or one whose agent has gone: say
+  // which agent, if any, runs under the pane now, for the composer.
+  const running = () => agents.detectAgentProcess(w.pid, rows) || null;
+  if (!rec || !rec.agent) return { w, rec: null, hint: running() };
+  const proc = agents.findAgentProcess(w.pid, rec.agent, rows);
+  if (agents.isStale(rec.rec, proc)) {
+    return { w, rec: null, hint: running(), ended: true };
+  }
+  return { w, rec, hint: rec.agent };
+}
+
+// Chat view transcript mode (#144): the conversation of the agent running in
+// a window, as display events, from `offset` of its transcript (bytes for
+// JSONL transcripts, messages for Gemini's JSON). offset omitted or -1 =
+// first load (the tail). `sid` is the session the client has rendered; a
+// different one (after /clear or resume) restarts it with reset:true.
+// available:false = no transcript known for this window (not an agent, an
+// agent started by hand, or one that has exited); `agent` then still names
+// the agent when the window was launched as one.
+app.get('/api/chat/:session/:index', async (req, res) => {
+  const { session, index } = req.params;
+  if (!validateSession(session)) return res.status(400).json({ error: 'Invalid session' });
+  if (!validateIndex(index)) return res.status(400).json({ error: 'Invalid index' });
+  res.set('Cache-Control', 'no-store');
+  const { w, rec, hint, ended } = await chatRecord(session, index);
+  // ?gone=1: the phone has seen the shell's prompt back, with no agent on
+  // screen, on two polls in a row. Where the process tree can't be read
+  // (Windows) a record never looks stale: a linked one has no SessionEnd to
+  // remove it, and an agent that crashed never ran its SessionEnd. Drop it,
+  // unless a launch is still starting (its record is written first).
+  const launching = rec && rec.rec && rec.rec.launch && Date.now() - (rec.rec.ts || 0) < agents.LAUNCH_GRACE_MS;
+  if (rec && rec.rec && !launching && req.query.gone === '1') {
+    transcript.forgetMapping(w.files);
+    return res.json({ available: false, agent: null, ended: true });
+  }
+  if (!rec || !rec.map) return res.json({ available: false, agent: hint || null, ended: !!ended });
+  const map = rec.map;
+  const sid = typeof req.query.sid === 'string' ? req.query.sid : '';
+  let offset = parseInt(req.query.offset, 10);
+  const switched = sid !== '' && sid !== map.sessionId;
+  if (!Number.isFinite(offset) || switched) offset = -1;
+  const r = await agents.get(rec.agent).readEvents(map.path, offset);
+  res.json({
+    available: true,
+    agent: rec.agent,
+    sid: map.sessionId,
+    // For relative names in a message that doesn't say where it was written.
+    ...(offset < 0 || r.reset ? { cwd: agents.sessionCwd(rec.agent, map.path) } : {}),
+    offset: r.offset,
+    events: r.events,
+    truncatedHead: r.truncatedHead,
+    reset: switched || r.reset,
+    more: !r.pending && r.offset < r.size, // a big backlog: poll again at once
+  });
+});
+
+// Slash commands for an agent window's composer: the full list, since the
+// menu an agent draws is truncated past use on a phone. ?agent= names the
+// agent when the window has no record (detected on screen by the client).
+app.get('/api/chat/:session/:index/commands', async (req, res) => {
+  const { session, index } = req.params;
+  if (!validateSession(session)) return res.status(400).json({ error: 'Invalid session' });
+  if (!validateIndex(index)) return res.status(400).json({ error: 'Invalid index' });
+  res.set('Cache-Control', 'no-store');
+  const { rec } = await chatRecord(session, index);
+  const asked = typeof req.query.agent === 'string' ? req.query.agent : null;
+  const want = asked && agents.get(asked) ? asked : null;
+  // An agent we have no list for: its own menu is all there is, not Claude's.
+  if (asked && !want && !(rec && rec.agent)) return res.json({ agent: asked.slice(0, 40), commands: [] });
+  const agent = (rec && rec.agent) || want || 'claude';
+  const map = rec && rec.agent === agent ? rec.map : null;
+  let cwd = null;
+  try { cwd = await backend.paneCwd(session, index); } catch (_) { /* unknown */ }
+  res.json({ agent, commands: await agents.commandList(agent, map, cwd) });
+});
+
+// Connect a transcript to a window whose agent was started by hand (#144):
+// candidates are that agent's sessions for the agent process's working
+// directory (else the pane's), most recently written first. The phone shows
+// them and the user picks one; nothing is attached without that.
+const ATTACH_WINDOW_MS = 12 * 3600 * 1000;
+async function attachCandidates(session, index, agent) {
+  const a = agents.get(agent);
+  if (!a || !a.discover) return { cwd: null, list: [] };
+  const w = await chatWindow(session, index);
+  const proc = agents.findAgentProcess(w.pid, agent, await agents.processRows());
+  let cwd = proc ? await agents.processCwd(proc.pid) : null;
+  if (!cwd) { try { cwd = await backend.paneCwd(session, index); } catch (_) { /* unknown */ } }
+  if (!cwd) return { cwd: null, running: !!proc, list: [] };
+  const list = a.discover({ cwd, since: Date.now() - ATTACH_WINDOW_MS }).slice(0, 5);
+  return { cwd, running: proc ? true : proc === null ? false : null, list, files: w.files };
+}
+
+// Sessions another window's record already shows: never auto-linked here
+// (two agents in one folder write side by side).
+function takenSessions(ownFiles) {
+  const own = new Set(ownFiles || []);
+  const out = new Set();
+  let names = [];
+  try { names = fs.readdirSync(transcript.sessionsDir()); } catch (_) { return out; }
+  for (const n of names) {
+    if (!n.endsWith('.json') || own.has(n)) continue;
+    try {
+      const j = JSON.parse(fs.readFileSync(path.join(transcript.sessionsDir(), n), 'utf8'));
+      if (j && typeof j.session_id === 'string') out.add(j.session_id);
+    } catch (_) { /* unreadable */ }
+  }
+  return out;
+}
+
+// A hand-started agent (typed at the shell prompt) gets its transcript linked
+// without a tap (#144): ?fresh=<ms> is how long the phone has seen the agent
+// on screen (a duration, so phone and server clocks needn't agree). The
+// newest session written since then, and not shown by another window, is
+// this window's. Written to only once a prompt was sent, so that is when the
+// chat view switches.
+const AUTO_SLACK_MS = 3000;
+function autoCandidate(r, fresh) {
+  if (!Number.isFinite(fresh) || fresh < 0 || r.running === false) return null;
+  const since = Date.now() - Math.min(fresh, ATTACH_WINDOW_MS) - AUTO_SLACK_MS;
+  const taken = takenSessions(r.files);
+  const hit = r.list.find((c) => c.mtime >= since && !taken.has(c.id));
+  return hit ? hit.id : null;
+}
+
+app.get('/api/chat/:session/:index/candidates', async (req, res) => {
+  const { session, index } = req.params;
+  if (!validateSession(session)) return res.status(400).json({ error: 'Invalid session' });
+  if (!validateIndex(index)) return res.status(400).json({ error: 'Invalid index' });
+  const agent = String(req.query.agent || '');
+  if (!agents.get(agent)) return res.status(400).json({ error: 'Unknown agent' });
+  res.set('Cache-Control', 'no-store');
+  const r = await attachCandidates(session, index, agent);
+  const fresh = req.query.fresh === undefined ? NaN : parseInt(req.query.fresh, 10);
+  res.json({
+    agent, cwd: r.cwd, running: r.running,
+    candidates: r.list.map((c) => ({ id: c.id, title: c.title, mtime: c.mtime })),
+    auto: autoCandidate(r, fresh),
+  });
+});
+
+app.post('/api/chat/:session/:index/attach', async (req, res) => {
+  const { session, index } = req.params;
+  if (!validateSession(session)) return res.status(400).json({ error: 'Invalid session' });
+  if (!validateIndex(index)) return res.status(400).json({ error: 'Invalid index' });
+  const body = req.body || {};
+  const agent = String(body.agent || '');
+  if (!agents.get(agent)) return res.status(400).json({ error: 'Unknown agent' });
+  // Only a session the candidates route would offer: the id picks from that
+  // list, so no path crosses the wire.
+  const r = await attachCandidates(session, index, agent);
+  const hit = r.list.find((c) => c.id === body.id);
+  if (!hit) return res.status(404).json({ error: 'No such session for this window' });
+  const w = await chatWindow(session, index);
+  if (!agents.writeRecord(w.files, { agent, session_id: hit.id, transcript_path: hit.path, attached: true })) {
+    return res.status(500).json({ error: 'Could not record the session' });
+  }
+  res.json({ ok: true });
+});
+
+// Why nothing meant for the terminal `uid` may be typed at this number, or null.
+async function movedOn(uid, session, index) {
+  if (typeof uid !== 'string' || !uid) return null;
+  const now = await backend.uidAt(session, index);
+  return now && now !== uid ? 'Another terminal has this number now, so nothing was sent.' : null;
+}
+
+// Why a message for `want` must not be typed into this window right now, or
+// null when it may. In doubt it may not.
+async function notReadyFor(want, session, index, uid) {
+  const { agentLabel, screenReady } = await import('./public/viewers/ask-logic.js');
+  const label = agentLabel(want);
+  const facts = await backend.paneFacts(session, index);
+  // uid: the window that was meant; its number may belong to a new one by now.
+  if (!facts || (uid && facts.uid && facts.uid !== uid)) return 'This terminal has closed. Pick another agent.';
+  const [st, screen] = await Promise.all([paneState(facts, { quiet: false }), screenState(session, index).catch(() => null)]);
+  const shell = `${label} is not running in this terminal now. It is a shell, and a shell would run your message as a command.`;
+  if (st.fg === 'shell') return shell;
+  let agent = st.agent;
+  // Without a process list (Windows, also with tmux in WSL) the name of the
+  // program is not enough ("node"), so the screen has to say it.
+  if (!agent && process.platform === 'win32') {
+    const { files } = await chatWindow(session, index);
+    agent = windowAgent(`${session}:${index}`, { files, pid: 0 }, screen, null);
+    if (!agent) return shell;
+  }
+  if (agent !== want) return agent ? `${agentLabel(agent)} is running in this terminal, not ${label}.` : `${label} is not in front in this terminal: ${st.cmd || 'another program'} is.`;
+  if (!screen) return `The screen of ${label} could not be read. Look at the terminal, then send again.`;
+  const { prompt } = windowStatus.readScreen(want, screen.lines);
+  if (prompt) return `${label} is waiting for an answer${prompt.question ? `: “${String(prompt.question).slice(0, 160)}”` : ''}. Answer it in the terminal first.`;
+  const ready = screenReady(want, screen.lines.join('\n'));
+  return ready.ok ? null : ready.why;
+}
+
 app.post('/api/paste/:session/:index', (req, res) => {
   const { session, index } = req.params;
   if (!validateSession(session)) {
@@ -937,10 +1749,19 @@ app.post('/api/paste/:session/:index', (req, res) => {
     return res.status(400).json({ error: `text required (1..${MAX_PASTE_LEN} chars)` });
   }
   const submit = req.body && req.body.submit === true;
+  // requireAgent: a message for that agent and nothing else. Typed into a shell
+  // it would run as commands, so what is in the window is looked up now, not
+  // taken from the last status pass.
+  const want = req.body.requireAgent;
+  if (want !== undefined && (typeof want !== 'string' || !(want === 'generic' || agents.get(want)))) return res.status(400).json({ error: 'Unknown agent' });
   const target = `${session}:${index}`;
-  backend.paste(target, text, { submit }).then(
-    () => res.json({ ok: true }),
-    (err) => res.status(500).json({ error: err.message }),
+  const check = want === undefined ? movedOn(req.body.uid, session, index)
+    : notReadyFor(want, session, index, typeof req.body.uid === 'string' ? req.body.uid : null);
+  check.then((why) => {
+    if (why) return res.status(409).json({ error: why, code: want === undefined ? 'OTHER_WINDOW' : 'AGENT_NOT_READY' });
+    return backend.paste(target, text, { submit }).then(() => res.json({ ok: true }));
+  }).catch(
+    (err) => engineFailed(res, session, index, err.message),
   );
 });
 
@@ -971,8 +1792,12 @@ app.post('/api/key/:session/:index', (req, res) => {
       return res.status(400).json({ error: `invalid token: ${t}` });
     }
   }
-  backend.sendChord(`${session}:${index}`, tokens);
-  res.json({ ok: true });
+  const send = () => Promise.resolve(backend.sendChord(`${session}:${index}`, tokens)).then(() => res.json({ ok: true }));
+  // Keys pressed one after another keep their order: only a caller that names
+  // the terminal (an answer picked in the list) waits for the look.
+  if (!req.body.uid) return send();
+  movedOn(req.body.uid, session, index).then((why) => (why ? res.status(409).json({ error: why, code: 'OTHER_WINDOW' }) : send()))
+    .catch((err) => engineFailed(res, session, index, err.message));
 });
 
 // Image upload endpoint. Multer writes the file to UPLOAD_DIR with a temp name,
@@ -1035,13 +1860,18 @@ app.post('/api/upload/:session/:index', (req, res) => {
         return res.status(500).json({ error: `Failed to save upload: ${renameErr.message}` });
       }
       const target = `${session}:${index}`;
+      // ?inject=0: just store it. The caller puts the path in its own message
+      // ("Ask the agent" in a viewer) instead of having it typed at the prompt.
+      if (req.query.inject === '0') {
+        return res.json({ path: finalPath, name: path.basename(finalPath), originalName: req.file.originalname || null });
+      }
       // Trailing space so the user can type more without a manual space first.
       backend.sendLiteral(target, finalPath + ' ', (sendErr) => {
         if (sendErr) {
           // File saved but the path couldn't be injected (e.g. the session/window
           // is gone). Keep the file (it's a valid upload), but log why.
           console.error(`Upload send-keys failed (${session}:${index}): ${sendErr.message.trim()}`);
-          return res.status(500).json({ error: sendErr.message });
+          return engineFailed(res, session, index, sendErr.message);
         }
         res.json({
           path: finalPath,
@@ -1059,16 +1889,16 @@ app.post('/api/upload/:session/:index', (req, res) => {
 // File browser: list the roots this window may browse — its terminal cwd plus
 // the repo's git worktrees, each tagged with which window's agent owns it. The
 // client picks one and passes it back as ?root=; withJail re-validates it.
-app.get('/api/roots/:session/:index', (req, res) => {
+app.get('/api/roots/:session/:index', (req, res, next) => {
   if (!FILEBROWSER_ENABLED) return res.status(503).json({ error: 'File browser disabled' });
   const { session, index } = req.params;
   if (!validateSession(session)) return res.status(400).json({ error: 'Invalid session' });
   if (!validateIndex(index)) return res.status(400).json({ error: 'Invalid index' });
-  paneCwd(session, index, (err, cwd) => {
-    if (err) return res.status(404).json({ error: 'Working directory not found' });
+  windowCwd(session, index).then(async (cwd) => {
+    if (!cwd) return res.status(404).json({ error: 'Working directory not found' });
     let roots;
     try {
-      roots = worktrees.buildRoots({
+      roots = await worktrees.buildRoots({
         cwd, session, index,
         sessions: SESSIONS,
         gitEnabled: FILEBROWSER_WORKTREES,
@@ -1080,7 +1910,7 @@ app.get('/api/roots/:session/:index', (req, res) => {
     }
     res.set('Cache-Control', 'no-store');
     res.json({ roots });
-  });
+  }).catch(next);
 });
 
 // Tier 3 worktree ownership: a Claude Code hook (PostToolUse on Enter/Exit
@@ -1100,6 +1930,257 @@ app.post('/api/agent-cwd', (req, res) => {
   res.status(204).end();
 });
 
+// The file a path in a message means (lib/file-refs.js): "src/a.ts:12",
+// "exports/", "~/proj/b.kicad_pcb", "a.ts#L12-L30", "file:///abs/x.stl".
+//
+// GET  ?path=&from=&near=&own=  -> one, for a tap: { root, rel, name, path, line,
+//      endLine, type, kind, viewer, html, mtime, size }, with `choices` when
+//      several fit equally, { outside: true, path, ... } for a file that is in
+//      none of this window's folders (the page then asks the person), or
+//      { error }.
+// POST { groups: [{ paths, from, near, own }] }, or { paths } alone -> which of
+//      them exist, so that only those become links. An outside file is
+//      { ok, outside } and nothing more.
+//
+// from: the folder the agent was in when it wrote the message; near: files and
+// folders its tools touched in that turn (at most 16, the latest first). own:
+// for a command's output, what the command itself names. For text without a
+// message, such as the terminal's screen, all are read from the end of the
+// agent's transcript; what a command printed can't be told from the rest there.
+const refIndexes = new ProjectIndexes({ denyConfig: fbDenyConfig });
+const grants = new Grants({ denyConfig: fbDenyConfig });
+const rootsSeen = new Map(); // window and folder -> { at, roots }: a page asks many times in a row
+async function windowRoots(session, index, cwd) {
+  const key = `${session}:${index}\0${cwd}`;
+  const had = rootsSeen.get(key);
+  if (had && Date.now() - had.at < 1500) return had.roots;
+  let roots;
+  try {
+    roots = (await worktrees.buildRoots({ cwd, session, index, sessions: SESSIONS, gitEnabled: FILEBROWSER_WORKTREES, denyConfig: fbDenyConfig }))
+      .map((r) => ({ path: r.path, self: r.owner === 'self' }));
+  } catch (_) { roots = []; }
+  if (!roots.some((r) => r.path === cwd)) roots.unshift({ path: cwd, self: true });
+  if (rootsSeen.size > 50) rootsSeen.clear();
+  rootsSeen.set(key, { at: Date.now(), roots });
+  return roots;
+}
+const turnSeen = new Map(); // window -> { at, from, near }
+async function agentPlace(session, index) {
+  const key = `${session}:${index}`;
+  const had = turnSeen.get(key);
+  if (had && Date.now() - had.at < 2000) return had;
+  const out = { at: Date.now(), from: undefined, near: [] };
+  try {
+    const { rec } = await chatRecord(session, index);
+    if (rec && rec.map) Object.assign(out, await agents.latestPlace(rec.agent, rec.map.path));
+  } catch (_) { /* the terminal's own folder has to do */ }
+  if (turnSeen.size > 50) turnSeen.clear();
+  turnSeen.set(key, out);
+  return out;
+}
+async function lookupFor(session, index, cwd, { from, near, own } = {}, opts = {}) {
+  if (from === undefined && near === undefined) { ({ from, near } = await agentPlace(session, index)); own = near; }
+  return new Lookup({ roots: await windowRoots(session, index, cwd), cwd, from, near, own, indexes: refIndexes, denyConfig: fbDenyConfig, ...opts });
+}
+function windowCwd(session, index) {
+  return new Promise((resolve) => paneCwd(session, index, (err, cwd) => resolve(err ? null : cwd)));
+}
+// The window a route names and the folder it is in, or an answer already sent.
+async function refWindow(req, res) {
+  const { session, index } = req.params;
+  const no = (status, error) => { res.status(status).json({ error }); return null; };
+  if (!FILEBROWSER_ENABLED) return no(503, 'File browser disabled');
+  if (!validateSession(session)) return no(400, 'Invalid session');
+  if (!validateIndex(index)) return no(400, 'Invalid index');
+  res.set('Cache-Control', 'no-store');
+  const cwd = await windowCwd(session, index);
+  return cwd ? { session, index, cwd } : no(404, 'Working directory not found');
+}
+const failed = (req, res) => (err) => {
+  if (res.headersSent) return res.destroy();
+  if (!err.status) console.error(`${req.method} ${req.path}: ${err.stack || err}`);
+  return res.status(err.status || 500).json({ error: err.status ? err.message : 'Something went wrong looking for this file' });
+};
+
+app.get('/api/resolve/:session/:index', (req, res) => {
+  const raw = req.query.path != null ? String(req.query.path) : '';
+  if (!raw || raw.length > 4096) return res.status(400).json({ error: 'Invalid path' });
+  const list = (v) => (v === undefined ? undefined : [].concat(v).map(String));
+  const near = list(req.query.near), own = list(req.query.own);
+  const from = req.query.from === undefined ? undefined : String(req.query.from);
+  refWindow(req, res).then(async (w) => {
+    if (!w) return;
+    const r = await (await lookupFor(w.session, w.index, w.cwd, { from, near, own })).find(raw);
+    if (r.status) return res.status(r.status).json({ error: r.error });
+    res.json(r);
+  }).catch(failed(req, res));
+});
+
+app.post('/api/resolve/:session/:index', (req, res) => {
+  const body = req.body || {};
+  const groups = Array.isArray(body.groups) ? body.groups : [{ paths: body.paths, from: body.from, near: body.near, own: body.own }];
+  const total = groups.reduce((n, g) => n + (g && Array.isArray(g.paths) ? g.paths.length : NaN), 0);
+  if (!(total <= 200) || groups.length > 100 || (!body.groups && total > 100)) return res.status(400).json({ error: 'paths: 1-100 strings' });
+  refWindow(req, res).then(async (w) => {
+    if (!w) return;
+    let pending = false;
+    const all = [];
+    for (const g of groups) {
+      const look = await lookupFor(w.session, w.index, w.cwd, g, { waitIndex: false });
+      const results = Object.create(null);
+      for (const p of g.paths) {
+        if (typeof p !== 'string' || !p || p.length > 4096 || p in results) continue;
+        look.pending = false;
+        const r = await look.find(p);
+        if (r.status) results[p] = look.pending ? { ok: false, pending: true } : { ok: false };
+        else if (r.outside) results[p] = { ok: true, outside: true };
+        else results[p] = { ok: true, kind: r.kind, viewer: r.viewer, type: r.type, html: r.html, ...(g.about ? { root: r.root, rel: r.rel, path: r.path, mtime: r.mtime, size: r.size } : {}), ...(r.choices ? { choices: r.choices.length + r.more } : {}) };
+        pending = pending || look.pending;
+      }
+      all.push(results);
+      await new Promise((next) => setImmediate(next)); // the terminals come first
+    }
+    res.json(body.groups ? { groups: all } : { results: all[0] });
+  }).catch(failed(req, res));
+});
+
+// The person saw the path of a file outside the project and said "Open": from
+// now on, for a while, this window may read that one file. { path } is the real
+// path GET answered with. -> { root, rel, ... } for the viewers, where root is
+// the grant. The reasoning is at Grants in lib/file-refs.js.
+app.post('/api/outside/:session/:index', (req, res) => {
+  const p = req.body && typeof req.body.path === 'string' ? req.body.path : '';
+  refWindow(req, res).then(async (w) => {
+    if (!w) return;
+    const root = grants.give(await grantWindow(w.session, w.index), p);
+    const name = path.basename(p);
+    const { kind, viewer } = filebrowser.classify(name);
+    res.json({ root, rel: name, name, path: p, type: 'file', kind, viewer, html: /\.x?html?$/i.test(name), outside: true });
+  }).catch(failed(req, res));
+});
+// A grant is for one window, and its number is used again after it is closed.
+async function grantWindow(session, index) {
+  const w = (await backend.listWindows([session])).find((x) => x.session === session && x.index === Number(index));
+  if (!w) throw Object.assign(new Error('This terminal is closed'), { status: 404 });
+  return `${session}:${index} ${w.uid || ''}`;
+}
+// withJail, for the two routes that read one file: they also take a grant.
+function withFile(req, res, fn) {
+  if (!isGrant(req.query.root)) return withJail(req, res, fn);
+  refWindow(req, res).then(async (w) => {
+    if (!w) return undefined;
+    const abs = grants.open(await grantWindow(w.session, w.index), req.query.root, String(req.query.path || ''));
+    return fn(abs, path.dirname(abs));
+  }).catch(failed(req, res));
+}
+
+// HTML preview (#144): render a page from the machine (a UI being built) in
+// the browser, with its relative CSS, scripts, images and data. Served under
+// /preview/<token>/<path in its root>, where the token -- random, issued to
+// the app by POST, kept in memory -- stands for one window root.
+//
+// The page is someone else's code running in this origin, so it is shut in:
+// every response carries `Content-Security-Policy: sandbox` without
+// allow-same-origin, which gives it an opaque origin -- no access to the
+// app's storage, and its requests to the app's API carry `Origin: null`,
+// which netguard rejects. Only GET/HEAD of /preview/<token>/ accept that
+// origin (so its own module scripts and fetch() of sibling files work), and
+// those need the token; Access-Control-Allow-Origin * lets the opaque origin
+// read them. No Referer leaves with the token.
+//
+// It also gets no wider view of the machine than a page needs, and no network
+// to send it to: lib/preview.js.
+const PREVIEW_TTL_MS = 12 * 3600 * 1000;
+const PREVIEW_NETWORK = (process.env.HEARTHBAY_PREVIEW_NETWORK || '0') !== '0';
+const HOME_REAL = (() => { try { return filebrowser.realpath(os.homedir()); } catch (_) { return os.homedir(); } })();
+const previews = new Map(); // token -> { root (realpath), flat, pages, network, exp }
+function previewToken(scope, page, network) {
+  const now = Date.now();
+  for (const [t, v] of previews) {
+    if (v.exp < now) previews.delete(t);
+    else if (!scope.only && !v.only && v.root === scope.root && v.flat === scope.flat && v.network === network) { v.exp = now + PREVIEW_TTL_MS; v.pages.add(page); return t; }
+  }
+  if (previews.size >= 64) previews.delete(previews.keys().next().value);
+  const t = require('crypto').randomBytes(24).toString('base64url');
+  previews.set(t, { ...scope, pages: new Set([page]), network, exp: now + PREVIEW_TTL_MS });
+  return t;
+}
+const relUrl = (rel) => rel.split(path.sep).map(encodeURIComponent).join('/');
+
+app.post('/api/preview/:session/:index', async (req, res) => {
+  if (!FILEBROWSER_ENABLED) return res.status(503).json({ error: 'File browser disabled' });
+  const { session, index } = req.params;
+  if (!validateSession(session)) return res.status(400).json({ error: 'Invalid session' });
+  if (!validateIndex(index)) return res.status(400).json({ error: 'Invalid index' });
+  const raw = req.body && typeof req.body.path === 'string' ? req.body.path : '';
+  const rootIn = req.body && typeof req.body.root === 'string' ? req.body.root : '';
+  if (!raw || raw.length > 4096) return res.status(400).json({ error: 'Invalid path' });
+  const cwd = await windowCwd(session, index);
+  if (!cwd) return res.status(404).json({ error: 'Working directory not found' });
+  // network: true lets this page load from and send to any address.
+  const network = PREVIEW_NETWORK || req.body.network === true;
+  let r, page, scope;
+  if (isGrant(rootIn)) {
+    // Outside the project only the page itself was allowed, nothing beside it.
+    try { page = grants.open(await grantWindow(session, index), rootIn, raw); } catch (e) { return res.status(e.status || 500).json({ error: e.message }); }
+    r = { name: raw, rel: raw, root: rootIn, type: 'file', html: /\.x?html?$/i.test(raw) };
+    scope = { root: path.dirname(page), flat: true, only: true };
+  } else {
+    const roots = await windowRoots(session, index, cwd);
+    // A path from the file browser is relative to its selected root.
+    const from = roots.some((x) => x.path === rootIn) ? rootIn : undefined;
+    r = await (await lookupFor(session, index, cwd, from ? { from, near: [] } : {})).find(raw);
+    if (r.outside) r = { status: 404, error: 'Not found in this window\'s folders' };
+    if (r.status) return res.status(r.status).json({ error: r.error });
+  }
+  if (r.type !== 'file' || !r.html) return res.status(400).json({ error: 'Not an HTML file' });
+  if (!scope) {
+    let realRoot;
+    try { realRoot = filebrowser.realpath(r.root); page = filebrowser.resolveJailed(realRoot, r.rel); } catch (_) { return res.status(404).json({ error: 'File gone' }); }
+    scope = preview.scopeFor(page, realRoot, HOME_REAL);
+  }
+  res.set('Cache-Control', 'no-store');
+  res.json({ url: `/preview/${previewToken(scope, page, network)}/${relUrl(path.relative(scope.root, page))}`, name: r.name, rel: r.rel, root: r.root, network });
+});
+
+const PREVIEW_MAX = 50 * 1024 * 1024;
+app.get(/^\/preview\/([A-Za-z0-9_-]{32})\/(.*)$/, async (req, res) => {
+  const v = previews.get(req.params[0]);
+  // No frame-ancestors here: the page's own frames have an opaque parent, which
+  // it can't name. Framing one from elsewhere takes the token.
+  res.set({
+    'Content-Security-Policy': preview.csp(req.headers, v),
+    'Access-Control-Allow-Origin': '*',
+    'Referrer-Policy': 'no-referrer',
+    'X-Content-Type-Options': 'nosniff',
+    'Cache-Control': 'no-store',
+  });
+  if (!v || v.exp < Date.now()) return res.status(404).type('text/plain').send('Preview expired: open it again from Hearthbay.');
+  const notFound = () => res.status(404).type('text/plain').send('Not found');
+  let rel;
+  try { rel = decodeURIComponent(req.params[1] || ''); } catch (_) { return res.status(400).end(); }
+  let abs, st;
+  try {
+    abs = filebrowser.resolveJailed(v.root, rel);
+    st = await fs.promises.stat(abs);
+    if (st.isDirectory()) {
+      if (!req.path.endsWith('/')) return res.redirect(302, req.path + '/');
+      // Through the jail again: index.html may itself be a link.
+      abs = filebrowser.resolveJailed(v.root, path.join(rel, 'index.html'));
+      st = await fs.promises.stat(abs);
+    }
+  } catch (_) { return notFound(); }
+  if (!st.isFile() || !preview.mayServe(v, abs)) return notFound();
+  if (filebrowser.isDenied(abs, fbDenyConfig)) return res.status(403).type('text/plain').send('Access denied');
+  let f;
+  try { f = await openFile(abs); } catch (_) { return notFound(); }
+  const { size } = f.st;
+  if (size > PREVIEW_MAX) { f.fh.close().catch(() => {}); return res.status(413).end(); }
+  res.type(path.extname(abs) || 'application/octet-stream');
+  res.set('Content-Length', String(size));
+  streamFile(res, f.fh, 0, req.method === 'HEAD' ? -1 : size - 1);
+});
+
 app.get('/api/files/:session/:index', (req, res) => {
   withJail(req, res, (abs, root) => {
     let result;
@@ -1109,7 +2190,7 @@ app.get('/api/files/:session/:index', (req, res) => {
       return res.status(err.status || 500).json({ error: err.message });
     }
     let realRoot;
-    try { realRoot = fs.realpathSync(root); } catch (_) { return res.status(404).json({ error: 'Working directory not found' }); }
+    try { realRoot = filebrowser.realpath(root); } catch (_) { return res.status(404).json({ error: 'Working directory not found' }); }
     const rel = path.relative(realRoot, abs);
     // parent === null means we're at the jail root — the UI offers no way up.
     const parent = rel === '' ? null : (path.dirname(rel) === '.' ? '' : path.dirname(rel));
@@ -1118,15 +2199,53 @@ app.get('/api/files/:session/:index', (req, res) => {
   });
 });
 
-// File browser: stream one file. Inline for images (lightbox), 3D models (the
-// three.js viewer), KiCad documents, PDFs and text (code viewer, always
-// text/plain so html/svg can't execute); everything else, and ?download=1, is
-// sent as an attachment so the phone's Save/Open sheet appears.
-app.get('/api/files/:session/:index/raw', (req, res) => {
-  withJail(req, res, (abs) => {
+// Size, mtime and kind of one file. For the viewers' live reload: an open viewer
+// asks every couple of seconds and re-renders when the agent has rewritten the
+// file. And for links from one document to another.
+app.get('/api/files/:session/:index/stat', (req, res) => {
+  withFile(req, res, (abs) => {
     let st;
     try { st = fs.statSync(abs); } catch (_) { return res.status(404).json({ error: 'Not found' }); }
-    if (!st.isFile()) return res.status(400).json({ error: 'Not a file' });
+    res.set('Cache-Control', 'no-store');
+    const { kind, viewer } = filebrowser.classify(path.basename(abs));
+    res.json({ size: st.size, mtime: st.mtimeMs, path: abs, file: st.isFile(), kind, viewer, html: /\.x?html?$/i.test(abs) });
+  });
+});
+
+// The files under a folder that changed last (lib/recent-files.js). Paths are
+// relative to the root, so they open like listed ones.
+app.get('/api/files/:session/:index/recent', (req, res) => {
+  withJail(req, res, async (abs, root) => {
+    let r;
+    try { r = await recentFiles(abs, { denyConfig: fbDenyConfig }); } catch (_) { return res.status(404).json({ error: 'Not found' }); }
+    const base = path.relative(filebrowser.realpath(root), abs).split(path.sep).join('/');
+    if (base) for (const e of r.entries) e.path = `${base}/${e.path}`;
+    res.set('Cache-Control', 'no-store');
+    res.json(r);
+  });
+});
+
+async function isNetlist(fh, size) {
+  const { looksLikeNetlist } = await import('./public/viewers/netlist-parse.js');
+  const buf = Buffer.alloc(Math.min(size, 256 * 1024));
+  const { bytesRead } = await fh.read(buf, 0, buf.length, 0);
+  return looksLikeNetlist(buf.toString('utf8', 0, bytesRead));
+}
+
+// File browser: stream one file. Inline for images (lightbox), whatever a viewer
+// module draws (as octet-stream) and text (code viewer, always text/plain so
+// html/svg can't execute); everything else, and ?download=1, is
+// sent as an attachment so the phone's Save/Open sheet appears.
+app.get('/api/files/:session/:index/raw', (req, res) => {
+  withFile(req, res, async (abs) => {
+    let f;
+    try { f = await openFile(abs); } catch (err) {
+      return err.status || err.code === 'EISDIR' ? res.status(err.status || 400).json({ error: err.status ? err.message : 'Not a file' })
+        : err.code === 'EACCES' || err.code === 'EPERM' ? res.status(403).json({ error: 'Permission denied' }) : res.status(404).json({ error: 'Not found' });
+    }
+    const { st } = f;
+    // The file is open from here on: every way out must close it.
+    const refuse = () => { f.fh.close().catch(() => {}); return res; };
 
     const name = path.basename(abs);
     const info = filebrowser.classify(name);
@@ -1134,18 +2253,23 @@ app.get('/api/files/:session/:index/raw', (req, res) => {
     // (textContent / hex dump — never injected as html/svg), so any file is safe
     // to hand it inline regardless of classify(). We still cap the size and keep
     // nosniff + octet-stream so the browser never executes the bytes.
-    const wantView = req.query.view === '1';
+    // ?as=netlist: a Yosys netlist is a .json like any other, and often larger
+    // than the text cap. The same inert bytes, up to the viewers' cap, but only
+    // when its beginning says that it is one.
+    const asNetlist = req.query.as === 'netlist' && /\.json$/i.test(name);
+    const wantView = asNetlist || req.query.view === '1';
     const wantDownload = !wantView && (req.query.download === '1' || !info.inline);
 
     // Inline size caps — over the cap the client falls back to download.
-    if (wantView) {
-      if (st.size > FILEBROWSER_INLINE_MAX) return res.status(413).json({ error: 'Too large to preview' });
+    if (asNetlist) {
+      if (st.size > FILEBROWSER_VIEW_MAX || !(await isNetlist(f.fh, st.size))) return refuse().status(413).json({ error: 'Too large to preview' });
+    } else if (wantView) {
+      if (st.size > FILEBROWSER_INLINE_MAX) return refuse().status(413).json({ error: 'Too large to preview' });
     } else if (!wantDownload) {
       const cap = info.kind === 'image' ? FILEBROWSER_IMAGE_MAX
-        : info.kind === 'model' ? FILEBROWSER_MODEL_MAX
-        : info.kind === 'ecad' ? FILEBROWSER_ECAD_MAX
+        : info.kind === 'view' ? VIEWER_MAX[info.viewer] || FILEBROWSER_VIEW_MAX
         : FILEBROWSER_INLINE_MAX;
-      if (st.size > cap) return res.status(413).json({ error: 'Too large to preview' });
+      if (st.size > cap) return refuse().status(413).json({ error: 'Too large to preview' });
     }
 
     res.set('X-Content-Type-Options', 'nosniff');
@@ -1159,10 +2283,21 @@ app.get('/api/files/:session/:index/raw', (req, res) => {
     } else {
       res.set('Content-Type', info.mime);
     }
-    res.set('Content-Length', String(st.size));
-    const stream = fs.createReadStream(abs);
-    stream.on('error', () => { if (!res.headersSent) res.status(500).end(); else res.destroy(); });
-    stream.pipe(res);
+    // Byte ranges: Safari refuses to play a <video> without them, and seeking
+    // needs them everywhere.
+    res.set('Accept-Ranges', 'bytes');
+    let range;
+    const m = /^bytes=(\d*)-(\d*)$/.exec(req.headers.range || '');
+    if (m && (m[1] || m[2])) {
+      const start = m[1] ? +m[1] : Math.max(0, st.size - +m[2]);
+      const end = m[1] && m[2] ? Math.min(+m[2], st.size - 1) : st.size - 1;
+      if (start > end || start >= st.size) return refuse().status(416).set('Content-Range', `bytes */${st.size}`).end();
+      range = { start, end };
+      res.status(206).set('Content-Range', `bytes ${start}-${end}/${st.size}`);
+    }
+    res.set('Content-Length', String(range ? range.end - range.start + 1 : st.size));
+    if (req.method === 'HEAD') return refuse().end();
+    streamFile(res, f.fh, range ? range.start : 0, range ? range.end : st.size - 1);
   });
 });
 
@@ -1181,12 +2316,12 @@ function gitDisabled(res) {
 // git repository" rather than a failure state.
 app.get('/api/git/status/:session/:index', (req, res) => {
   if (!FILEBROWSER_GIT) return gitDisabled(res);
-  withJailRoot(req, res, (root) => {
+  withJailRoot(req, res, async (root) => {
     let realRoot;
-    try { realRoot = fs.realpathSync(root); } catch (_) { return res.status(404).json({ error: 'Working directory not found' }); }
+    try { realRoot = filebrowser.realpath(root); } catch (_) { return res.status(404).json({ error: 'Working directory not found' }); }
     let out;
     try {
-      out = gitreview.gitStatus(realRoot, {
+      out = await gitreview.gitStatus(realRoot, {
         max: FILEBROWSER_LIST_MAX,
         // The deny-list decides which changed paths may be NAMED. `.git` is on
         // it, so the repository database is never listed even though git could
@@ -1195,7 +2330,7 @@ app.get('/api/git/status/:session/:index', (req, res) => {
         isAllowed: (rel) => !filebrowser.isDenied(path.join(realRoot, rel), fbDenyConfig),
       });
     } catch (err) {
-      return res.status(500).json({ error: 'Could not read git status' });
+      return res.status(err.status || 500).json({ error: err.status ? err.message : 'Could not read git status' });
     }
     res.set('Cache-Control', 'no-store');
     res.json({ root: realRoot, ...out });
@@ -1207,7 +2342,7 @@ app.get('/api/git/status/:session/:index', (req, res) => {
 // text in DOM text nodes, so untrusted diff content never reaches markup.
 app.get('/api/git/diff/:session/:index', (req, res) => {
   if (!FILEBROWSER_GIT) return gitDisabled(res);
-  withJailRoot(req, res, (root, rel) => {
+  withJailRoot(req, res, async (root, rel) => {
     // Lexical jail: a deleted or renamed-away file has no inode to realpath, so
     // resolveJailed can't be used. The value only ever becomes a `:(literal)`
     // pathspec for git, never an fs path — except in the untracked case below,
@@ -1215,7 +2350,7 @@ app.get('/api/git/diff/:session/:index', (req, res) => {
     const bad = gitreview.checkRepoRelPath(rel);
     if (bad) return res.status(bad.status).json({ error: bad.error });
     let realRoot;
-    try { realRoot = fs.realpathSync(root); } catch (_) { return res.status(404).json({ error: 'Working directory not found' }); }
+    try { realRoot = filebrowser.realpath(root); } catch (_) { return res.status(404).json({ error: 'Working directory not found' }); }
     if (filebrowser.isDenied(path.join(realRoot, rel), fbDenyConfig)) {
       return res.status(403).json({ error: 'Access denied' });
     }
@@ -1251,14 +2386,14 @@ app.get('/api/git/diff/:session/:index', (req, res) => {
     const ctxRaw = parseInt(req.query.context, 10);
     let out;
     try {
-      out = gitreview.gitFileDiff(realRoot, rel, {
+      out = await gitreview.gitFileDiff(realRoot, rel, {
         maxBytes: FILEBROWSER_DIFF_MAX,
         context: Number.isFinite(ctxRaw) ? ctxRaw : 3,
         oldPath,
         untracked,
       });
     } catch (err) {
-      return res.status(500).json({ error: 'Could not diff this file' });
+      return res.status(err.status || 500).json({ error: err.status ? err.message : 'Could not diff this file' });
     }
     if (!out.ok) return res.status(out.status || 500).json({ error: out.error || 'Could not diff this file' });
     res.set('Cache-Control', 'no-store');
@@ -1293,11 +2428,29 @@ app.use('/term', (req, res) => {
   proxy.web(req, res, { target: `http://127.0.0.1:${port}` });
 });
 
+// Errors as JSON, like every other answer, and never a stack trace: it names
+// folders on this machine.
+app.use((err, req, res, next) => {
+  const status = err.status >= 400 && err.status < 600 ? err.status : 500;
+  if (status >= 500) console.error(`${req.method} ${req.path}: ${err.stack || err}`);
+  if (res.headersSent) return next(err);
+  res.status(status).json({ error: status < 500 ? String(err.message || 'Bad request').slice(0, 200) : 'Something went wrong on the server' });
+});
+
 const server = http.createServer(app);
 
 // Proxy WebSocket upgrades to ttyd. Upgrades bypass Express, so the
 // Host/Origin guard must run here too — this socket is a live terminal.
 server.on('upgrade', (req, socket, head) => {
+  // Node hands the raw socket over with no 'error' listener and no Express
+  // around it: a reset connection or a throw in here would end the process.
+  socket.on('error', () => socket.destroy());
+  try { handleUpgrade(req, socket, head); } catch (err) {
+    console.warn(`Upgrade failed (${String(req.url).slice(0, 200)}): ${err.message}`);
+    socket.destroy();
+  }
+});
+function handleUpgrade(req, socket, head) {
   if (!netguard.upgradeAllowed(req, socket, ALLOWED_HOSTS, REQUIRED_TS_USER)) return;
 
   // First-party terminal path (HEARTHBAY_TERM=native): /ws/term/:session/:index.
@@ -1313,11 +2466,15 @@ server.on('upgrade', (req, socket, head) => {
       if (!validateSession(session) || !validateIndex(index)) {
         return socket.destroy();
       }
+      if (session === ADMIN_SESSION && !adminAllows(req)) {
+        socket.end('HTTP/1.1 423 Locked\r\nConnection: close\r\nContent-Length: 0\r\n\r\n');
+        return;
+      }
       const url = new URL(req.url, 'http://localhost');
       const cols = url.searchParams.get('cols');
       const rows = url.searchParams.get('rows');
       nativeWss.handleUpgrade(req, socket, head, (ws) => {
-        nativeTerm.attach(ws, session, parseInt(index, 10), { cols, rows });
+        nativeTerm.attach(ws, session, parseInt(index, 10), { cols, rows, ctl: url.searchParams.get('ctl') === '1', uid: url.searchParams.get('uid') || null });
       });
       return;
     }
@@ -1333,9 +2490,17 @@ server.on('upgrade', (req, socket, head) => {
   }
   // Forward with full path — ttyd expects /term/PORT/ws
   proxy.ws(req, socket, head, { target: `http://127.0.0.1:${port}` });
-});
+}
 
+server.on('error', (err) => {
+  console.error(`hearthbay: ${err.message}`);
+  if (!server.listening) process.exit(1); // port taken, bad address
+});
 server.listen(PORT, BIND_HOST, () => {
+  // Every open terminal hangs off this process, so once it is up one bad
+  // request or lost child must not take it down. Startup errors still do.
+  process.on('uncaughtException', (err) => console.error('UNCAUGHT', (err && err.stack) || err));
+  process.on('unhandledRejection', (err) => console.error('UNHANDLED', (err && err.stack) || err));
   console.log(`hearthbay running on http://localhost:${PORT}`);
   console.log(`Bind: ${BIND_HOST}${BIND_HOST === '0.0.0.0'
     ? ' — ALL interfaces, including your LAN; set HEARTHBAY_HOST=tailscale to restrict (see security.md)'
@@ -1351,6 +2516,9 @@ server.listen(PORT, BIND_HOST, () => {
       : ''}`);
   }
   console.log(`Monitoring sessions: ${SESSIONS.join(', ')}`);
+  // The first pass is a baseline: nothing already waiting is announced.
+  statusTick();
+  setInterval(statusTick, STATUS_POLL_MS).unref();
   console.log(`Terminal backend: ${TERM_BACKEND}${TERM_BACKEND === 'native' ? ' (first-party xterm.js + node-pty)' : ' (ttyd proxy)'}`);
   if (TERM_BACKEND === 'ttyd') console.log(`ttyd: ${TTYD_PATH}`);
   if (uploadsEnabled) {
@@ -1359,17 +2527,13 @@ server.listen(PORT, BIND_HOST, () => {
     console.log('Uploads: disabled (UPLOAD_DIR not writable)');
   }
   if (FILEBROWSER_ENABLED) {
-    console.log(`File browser: enabled (inline max ${FILEBROWSER_INLINE_MAX}B, image max ${FILEBROWSER_IMAGE_MAX}B, model max ${FILEBROWSER_MODEL_MAX}B, ecad max ${FILEBROWSER_ECAD_MAX}B)`);
+    console.log(`File browser: enabled (inline max ${FILEBROWSER_INLINE_MAX}B, image max ${FILEBROWSER_IMAGE_MAX}B, model max ${FILEBROWSER_MODEL_MAX}B, ecad max ${FILEBROWSER_ECAD_MAX}B, other viewers ${FILEBROWSER_VIEW_MAX}B)`);
     console.log(`Git review: ${FILEBROWSER_GIT ? `enabled (diff max ${FILEBROWSER_DIFF_MAX}B)` : 'disabled (set FILEBROWSER_GIT=1 to enable)'}`);
   } else {
     console.log('File browser: disabled (set FILEBROWSER_ENABLED=1 to enable)');
   }
   if (PUSH_ENABLED) {
     console.log(`Push: enabled (${pushManager.subscriptionCount()} subscription(s) loaded, poll ${PUSH_POLL_MS}ms)`);
-    // First tick baselines lastBellState without firing pushes (pushFirstRun
-    // guard). Subsequent ticks detect false→true transitions and fan out.
-    pushPollTick();
-    setInterval(pushPollTick, PUSH_POLL_MS);
   } else {
     console.log('Push: disabled (set PUSH_ENABLED=1 to enable)');
   }

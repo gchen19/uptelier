@@ -4,7 +4,7 @@
 
 [![CI/CD](https://github.com/gchen19/hearthbay/actions/workflows/ci-cd.yml/badge.svg?branch=main)](https://github.com/gchen19/hearthbay/actions/workflows/ci-cd.yml)
 
-Hearthbay is a self-hosted dashboard for observing and reaching into multiple concurrent AI coding sessions running in tmux. One operator, many active fires — [Claude Code](https://docs.anthropic.com/en/docs/claude-code), [Gemini CLI](https://github.com/google-gemini/gemini-cli), [GitHub Copilot CLI](https://github.com/github/gh-copilot), and others working in parallel, all visible from one place, accessible from anywhere over your network (via [Tailscale](https://tailscale.com/)).
+Hearthbay is a self-hosted dashboard for observing and reaching into multiple concurrent AI coding sessions, on macOS, Linux and Windows. One operator, many active fires — [Claude Code](https://docs.anthropic.com/en/docs/claude-code), [Gemini CLI](https://github.com/google-gemini/gemini-cli), [GitHub Copilot CLI](https://github.com/github/gh-copilot), and others working in parallel, all visible from one place, accessible from anywhere over your network (via [Tailscale](https://tailscale.com/)).
 
 ## The name
 
@@ -14,27 +14,30 @@ The name also signals what Hearthbay is not: it's not an AI assistant, not affil
 
 ## Features
 
-- **Session list** — shows all `claude-hub`, `claude-yolo-hub`, `gemini-hub`, and `copilot-hub` tmux windows, auto-refreshes every 3s
+- **Session list** — shows all `claude-hub`, `gemini-hub`, and `copilot-hub` tmux windows, auto-refreshes every 3s
 - **Bell alerts** — windows with pending bells are highlighted red (pulsing)
 - **Terminal access** — tap a session to open a full terminal: a first-party [xterm.js](https://xtermjs.org/) client streamed over a node-pty WebSocket bridge (no iframe, no ttyd in the loop). A legacy [ttyd](https://github.com/nicedining/ttyd) fallback is available via `HEARTHBAY_TERM=ttyd`
-- **Create sessions** — tap + to create a new named session, with the option to start claude immediately or drop into bash first
+- **New terminals** — tap +, name it, pick the folder and the shell (PowerShell, PowerShell 7, cmd, Git Bash, a WSL distro; zsh, bash, fish…) and start an agent or a plain shell. It opens right away. In a window under 80 columns, PowerShell lists folders and processes in a narrow layout: its own leaves the names out
+- **Administrator terminals** (Windows, opt-in) — an elevated PowerShell from the phone, behind a passphrase — see [Administrator terminals](#administrator-terminals-windows)
+- **Phone and desk** — every terminal can be opened at the computer or on another device, and a Claude conversation started at the desk can be continued on the phone — see [Moving between devices](#moving-between-devices)
 - **Kill sessions** — swipe left on a session card to reveal a kill button
 - **Touch scrolling** — swipe to scroll through terminal history (enters tmux copy-mode automatically, tap to exit)
 - **Mobile keybar** — floating bar exposes the keys mobile soft keyboards don't have: Esc, Tab, arrows, Ctrl/Shift modifiers, Esc², Home/End/Del, and the readline chords Claude/Gemini/Copilot TUIs rely on
 - **Snippet macros** — one-tap inserts of `/plan`, `/clear`, `/compact`, `/think`, plus custom snippets you save yourself (e.g. `think hard about ` as a prefix)
 - **Image upload** — 📎 button opens the native picker (camera + gallery on mobile), uploads the file, and drops its absolute path on the prompt for Claude/Gemini/Copilot to read
-- **File browser** — 📁 button opens a read-only browser rooted at the agent's working directory: view images in a lightbox, rotate/zoom `.stl`/`.obj`/`.ply`/`.3mf`/`.glb` models in an interactive 3D viewer, pan/zoom KiCad boards and schematics, read source/text files, preview PDFs inline, and download anything to your phone. When the agent is working in a **git worktree**, a root switcher lets you browse it too, labelled with which window's agent owns it — see [File browser](#file-browser-) below
+- **File browser** — 📁 button opens a read-only browser rooted at the agent's working directory, with a button for the files that **changed last**. When the agent is working in a **git worktree**, a root switcher lets you browse it too, labelled with which window's agent owns it — see [File browser](#file-browser-) below
+- **File viewers** — tap a file to look at it on the phone, nothing is uploaded anywhere: meshes, STEP and FreeCAD models, DXF drawings, G-code, KiCad and Gerber, chip layouts, waveforms, netlists, S-parameters, PDFs, Office files, tables, Markdown, notebooks, video. The table is [below](#what-opens)
+- **Ask the agent about what you see** — every viewer has an **Ask** button: draw on a picture of the view, write "make this 5 mm longer", and it goes to the agent with the file's path and what was on screen. When the file changes, the open view updates and stays where it was
+- **Files an agent mentions** — a file or folder named in a message or in the terminal is a link: tap it and see the part, the board or the page — see [Files an agent mentions](#files-an-agent-mentions)
 - **Git review** — when that directory is a git repo, a branch button in the file browser shows how many files changed; tap it for the changed-file list, tap a file for its **colored diff**. Review what an agent actually did from a phone instead of dropping into the terminal. Read-only — no staging, committing or discarding
-- **3D model viewer** — tap an `.stl`, `.obj`, `.ply`, `.3mf` or `.glb` in the file browser to spin it in a WebGL viewer (1-finger rotate, 2-finger pinch-zoom + pan), rendered on-device by a vendored three.js — eyeball a part an agent just generated before pulling it into a phone MCAD app
-- **KiCad viewer** — tap a `.kicad_pcb`, `.kicad_sch`, or `.kicad_pro` to pan/zoom the board or schematic on-device, with a layer list and multi-sheet page switcher, rendered by a vendored [KiCanvas](https://github.com/theacodes/kicanvas). Hierarchical schematics load their sub-sheets automatically. KiCad 6+ only; a **Source** button falls back to the text viewer (which is also where legacy `.sch`/`.pro` and `.kicad_mod`/`.kicad_sym` libraries open)
-- **Turn the phone sideways for a viewer** — the app is portrait-locked because a soft keyboard plus the keybar leave no room for a *terminal*, but a file-browser viewer has neither: the image, 3D model, KiCad, PDF, source and git-diff overlays all take landscape, so a board, schematic or wide diff line gets the aspect it's drawn for instead of a letterboxed strip
+- **Turn the phone sideways for a viewer** — the app is portrait-locked because a soft keyboard plus the keybar leave no room for a *terminal*, but a file-browser viewer has neither: the image, source, page and git-diff overlays and all the viewers take landscape, so a board, schematic or wide diff line gets the aspect it's drawn for instead of a letterboxed strip
 - **Customizable layout** — settings drawer hides any keys you don't use; preferences save **per session** so claude/gemini/copilot can each have their own layout
 - **Keyboard-aware layout** — keybar auto-pins above the soft keyboard via the iframe's own `visualViewport` (reported up via `postMessage`), with parent-side `visualViewport` and `keydown` fallbacks; terminal auto-shrinks so the TUI prompt stays visible above the bar; manual "pin high" toggle as an escape hatch when auto-tracking misbehaves
 - **Haptic feedback** — each keybar tap vibrates briefly on Android (no-op on iOS)
 - **Mobile-optimized** — large touch targets, dark theme, pinch/zoom disabled
 - **Scroll buttons** — hold-to-repeat up/down buttons in the header as a fallback
 - **Install as a PWA** — Safari's *Add to Home Screen* turns Hearthbay into a standalone app (no URL bar, themed status bar, own icon) — see [Install on iPhone as a PWA](#install-on-iphone-as-a-pwa-optional)
-- **Cross-platform** — macOS (launchctl), Linux (systemd), and Windows (logon Scheduled Task) either natively on the Zellij engine or via WSL2 — see [Windows](#windows)
+- **Cross-platform** — macOS (launchctl), Linux (systemd), and Windows (logon Scheduled Task) either natively on Hearthbay's own `native` engine or via WSL2 — see [Windows](#windows)
 
 ## Architecture
 
@@ -59,17 +62,65 @@ The name also signals what Hearthbay is not: it's not an AI assistant, not affil
 └─────────────────────────────────────────┘
 ```
 
-- **Native backend (default)** — the dashboard opens a WebSocket to `/ws/term/:session/:index`; the server bridges it to a `node-pty` running the engine's attach client (`tmux attach-session`, or `zellij attach` under `HEARTHBAY_ENGINE=zellij`), and a first-party xterm.js client renders it in-page. No iframe, no ttyd, no per-session ports
+- **Native backend (default)** — the dashboard opens a WebSocket to `/ws/term/:session/:index`; the server bridges it to a `node-pty` running the engine's attach client (`tmux attach-session`; under `HEARTHBAY_ENGINE=native` the server connects to the hearthd daemon directly), and a first-party xterm.js client renders it in-page. No iframe, no ttyd, no per-session ports
 - **ttyd fallback** (`HEARTHBAY_TERM=ttyd`) — per-session ttyd instances are spawned on demand (ports 7690+) and proxied through the main server in an iframe — single port exposure
 - Touch overlay on the dashboard intercepts swipe gestures and sends scroll commands via the tmux API
 - The keybar routes taps to one of three endpoints: `/api/action/:s/:i/key-*` (single keys, allowlisted), `/api/key/:s/:i` (chord sequences like `S-Tab`, `C-r`, `Escape Escape` — token-allowlisted), or `/api/macro/:s/:i` (literal text via `tmux send-keys -l`, length-capped, control chars rejected)
 - In the ttyd fallback, the proxy injects `touch-scroll.js` into ttyd's HTML response at runtime — no build step, edits to the script apply on server restart
 
+
+### Moving between devices
+
+A terminal lives on the computer, not in the browser, so any number of devices can have it open at once. The one you typed on last sets its size.
+
+- **From the phone to the computer.** Tap the terminal's title, then **Open somewhere else…**. It shows the command to paste into any terminal on the computer, for the engine in use: `tmux attach -t claude-hub:3`, `hearth attach claude-hub:3`, or `wsl -e tmux attach …`. Ctrl-B d leaves; the terminal keeps running.
+- **To another browser.** The same sheet has a link and a QR code that open that very terminal. (A page opened as `localhost` can't be reached from elsewhere; the link then uses the machine's tailnet name, or `HEARTHBAY_PUBLIC_URL`.)
+- **From the computer to the phone.** Claude Code conversations started in any terminal or editor on the computer are listed under **+ → Continue a Claude conversation…** for 30 days. Picking one runs `claude --resume` in its own folder, in a new Hearthbay terminal. If it is still open at the computer the app says so first: two copies would write to one history.
+- **Start at the computer, in Hearthbay.** `hearth new -a -- claude` opens a terminal the phone sees too. `hearth ls`, `attach`, `new`, `kill`, `screen` and `log` work the same on the native and tmux engines. Run `npm link` in the checkout to have `hearth` on your PATH.
+
+### Several devices, one tmux session
+
+On the tmux engine each browser gets its own *view* of the session (a grouped session named `_hearthbay-view-…`, gone when the page closes). Picking a window on one device never switches another, there is no tmux status bar or prefix key in the way, and your own `tmux attach` and `~/.tmux.conf` are untouched.
+
+Two things come from tmux itself and do not happen on the `native` engine:
+
+- When a terminal gets wider (from the phone to the desk) and its prompt was long enough to wrap on the phone, bash redraws the prompt over the last line or lines of output above it. tmux joins the wrapped rows before bash knows of the new width. A short prompt avoids it, and `HEARTHBAY_ENGINE=native` does not have it.
+- With the ttyd terminal type (`HEARTHBAY_TERM=ttyd`) all devices look at the terminal through one view, so they share its size.
+
+### Reaching the same terminals from tmux (tmux mirror)
+
+With `HEARTHBAY_ENGINE=tmux` (the default on macOS/Linux) every terminal in the app is a tmux window already: `tmux attach -t claude-hub`.
+
+With `HEARTHBAY_ENGINE=native` Hearthbay runs the terminals itself (hearthd) and tmux knows nothing about them. If tmux is installed, the server then keeps a **mirror**: one tmux session per Hearthbay session, named `hearth-<session>` (`hearth-<namespace>-<session>` outside the default namespace), with one window per terminal, numbered and named as in the app.
+
+```
+tmux attach -t hearth-claude-hub
+```
+
+- Each mirror window is a second view of the same terminal (`hearth attach --passive --no-prefix <target>`), not a copy. Closing the mirror, or tmux itself, ends no terminal; the mirror is rebuilt within seconds.
+- Looking at a terminal from tmux does not resize it under the phone. Typing there does, and typing on the phone takes the size back.
+- Terminals opened, renamed or closed in the app follow in tmux. Windows you add to a mirror session yourself are left alone, but a window created in tmux is a tmux window, not a Hearthbay terminal: create terminals in the app or with `hearth new`.
+- `HEARTHBAY_TMUX_MIRROR=0` turns it off; `=1` logs why when it cannot run (no tmux, or a hearthd older than the checkout: `hearth upgrade`). `HEARTHBAY_TMUX_BIN` names the tmux binary. Not available on Windows.
+
+Without tmux, `hearth ls` and `hearth attach <target>` do the same job one terminal at a time.
+
+### How many terminals
+
+More than you will have agents for: memory for the agents themselves runs out first. Measured on a 4-core Linux machine with 16 GB, and for Windows on a Windows 11 PC:
+
+| | Memory per idle shell | With a full history | Tried |
+|---|---|---|---|
+| Linux, `tmux` | about 1 MB | about 4 MB | 200 that print all the time, 300 with a full history, 800 idle: typing stays under a tenth of a second |
+| Linux, `native` | about 1.3 MB | about 11 MB | 200 that print all the time, 300 with a full history, 800 idle: typing stays under 20 ms. At 1,600 it broke down |
+| Windows, `native` | about 77 MB (PowerShell) | about 100 MB | 100 |
+
+A Claude Code process takes roughly 300 MB on top, so 16 GB holds about 40 of them. `node scripts/stress-terminals.js` measures your own machine: it starts a server of its own and leaves your terminals alone.
+
 ## Requirements
 
 - macOS, Linux (Ubuntu/Debian), or Windows — natively or via **WSL2** (see [Windows](#windows))
 - [Node.js](https://nodejs.org/) 18+ (plus `make`/`g++`/`python` so `npm ci` can build node-pty's native addon)
-- A multiplexer engine: [tmux](https://github.com/tmux/tmux) on macOS/Linux/WSL, [Zellij](https://zellij.dev) 0.44.3+ on native Windows (see [Native Windows engines](#native-windows-engines))
+- A terminal engine: [tmux](https://github.com/tmux/tmux) on macOS/Linux/WSL. Native Windows needs none — it runs Hearthbay's own `native` engine (see [Native Windows engines](#native-windows-engines))
 - [Tailscale](https://tailscale.com/) (for remote/phone access)
 - [ttyd](https://github.com/nicedining/ttyd) — **optional**, only for the `HEARTHBAY_TERM=ttyd` fallback backend
 
@@ -91,7 +142,7 @@ sudo apt install ttyd   # optional — only for the ttyd fallback backend
 ```
 
 **Windows:** two supported paths — see [Windows](#windows) for the full picture.
-- *Native* (what the reference Windows deployment runs): install Node (`winget install OpenJS.NodeJS.LTS`), Git, and Zellij (`winget install Zellij.Zellij`), set `HEARTHBAY_ENGINE=zellij` in the checkout's `.env`, and install the service with `scripts\install-service.ps1 -Native`.
+- *Native* (what the reference Windows deployment runs): install Node (`winget install OpenJS.NodeJS.LTS`) and Git, set `HEARTHBAY_ENGINE=native` in the checkout's `.env`, and install the service with `scripts\install-service.ps1 -Native`.
 - *WSL2*: run the whole app unchanged *inside* a WSL2 Linux distro (install WSL2 with `wsl --install` in an elevated PowerShell, then follow the **Ubuntu/Debian** steps above inside the distro) while Tailscale runs on the Windows host.
 
 ### Setting up Tailscale
@@ -148,6 +199,8 @@ launchctl load ~/Library/LaunchAgents/com.hearthbay.plist
 systemctl --user start hearthbay
 ```
 
+Restarting the service leaves your terminals running. If you installed it before that was so, run `npm run install-systemd` once more before the next restart.
+
 **Windows (native or WSL2):** from PowerShell on the host —
 ```powershell
 Start-ScheduledTask -TaskName Hearthbay
@@ -169,13 +222,13 @@ See [`bashrc.example`](bashrc.example) for a complete set of shell functions tha
 
 ### PowerShell helpers (native Windows)
 
-[`profile.example.ps1`](profile.example.ps1) is the Windows-native counterpart: it wraps `claude`, `claude-yolo`, `gemini`, and `copilot` so that starting one from your PowerShell prompt runs it inside the same hub the dashboard monitors — so a session you launch locally shows up on your phone. It also provides `hearth-start`/`hearth-stop`/`hearth-restart`. Dot-source it from your `$PROFILE` (sourcing the deploy-managed live checkout keeps it current):
+[`profile.example.ps1`](profile.example.ps1) is the Windows-native counterpart: it wraps `claude`, `gemini`, and `copilot` so that starting one from your PowerShell prompt runs it inside the same hub the dashboard monitors — so a session you launch locally shows up on your phone. It also provides `hearth-start`/`hearth-stop`/`hearth-restart`. Dot-source it from your `$PROFILE` (sourcing the deploy-managed live checkout keeps it current):
 
 ```powershell
 . "$HOME\hearthbay-live\profile.example.ps1"
 ```
 
-The wrappers follow the dashboard's engine (`HEARTHBAY_ENGINE`, or the live checkout's `.env`). On the **zellij** engine each agent gets a cwd-named tab that closes when the agent exits, your terminal attaches to it, and **Ctrl+q detaches** (the agent keeps running in the hub — the wrapper attaches with its own client config, since the server's embedded config deliberately has no keybinds at all). On the **tmux** engine the shell's `tmux` must be the **same binary and socket** the service uses: set `HEARTHBAY_TMUX` to the same `tmux.exe` in both your `$PROFILE` and the service's `.env`.
+The wrappers drive tmux: the shell's `tmux` must be the **same binary and socket** the service uses, so set `HEARTHBAY_TMUX` to the same `tmux.exe` in both your `$PROFILE` and the service's `.env`. On the `native` engine use the [`hearth` CLI](bin/hearth) instead — `hearth new -s claude-hub -a -- claude` opens a window in the hub and attaches (Ctrl-B d detaches).
 
 You don't need this for the dashboard itself — tapping **+** in the web app creates and launches agents server-side regardless. It only matters for surfacing agents you start from your own terminal.
 
@@ -183,12 +236,12 @@ You don't need this for the dashboard itself — tapping **+** in the web app cr
 
 Windows has two supported paths; both end with Tailscale serving the dashboard from the host:
 
-- **Native** — `node server.js` runs directly on Windows, driving sessions on the [Zellij](https://zellij.dev) engine. No WSL distro to keep alive; agents run as ordinary Windows processes (PowerShell panes via `HEARTHBAY_ZELLIJ_SHELL=powershell`). This is what the `deploy-win` CI job deploys and what the reference Windows deployment runs. See [Native Windows engines](#native-windows-engines) below and [Windows runner (`deploy-win`)](#windows-runner-deploy-win) for a full walkthrough; the short version:
+- **Native** — `node server.js` runs directly on Windows, driving sessions on Hearthbay's own `native` engine (the hearthd session daemon). No WSL distro to keep alive and no multiplexer to install; agents run as ordinary Windows processes in PowerShell panes. This is what the `deploy-win` CI job deploys and what the reference Windows deployment runs. See [Native Windows engines](#native-windows-engines) below and [Windows runner (`deploy-win`)](#windows-runner-deploy-win) for a full walkthrough; the short version:
   ```powershell
-  winget install OpenJS.NodeJS.LTS Zellij.Zellij Git.Git
+  winget install OpenJS.NodeJS.LTS Git.Git
   git clone git@github.com:gchen19/hearthbay.git $env:USERPROFILE\hearthbay
   cd $env:USERPROFILE\hearthbay; npm ci
-  Add-Content .env "HEARTHBAY_ENGINE=zellij"     # + port/host/gate, see Configuration
+  Copy-Item .env.example .env                    # then port/host/gate, see Configuration
   powershell -ExecutionPolicy Bypass -File scripts\install-service.ps1 -Native
   ```
 - **WSL2** — the whole app runs unchanged *inside* a Linux distro (real tmux, the longest-soaked configuration), auto-started from the host by the same installer. See [Windows via WSL2](#windows-via-wsl2) below.
@@ -197,11 +250,32 @@ Either way the service is the `Hearthbay` logon Scheduled Task; `install-service
 
 ### Native Windows engines
 
-The server's whole terminal layer sits behind one seam (`HEARTHBAY_ENGINE`), so a native-Windows install can pick its multiplexer:
+The server's whole terminal layer sits behind one seam (`HEARTHBAY_ENGINE`), so a native-Windows install can pick its engine:
 
-- **`zellij`** (recommended on native Windows) — runs sessions on [Zellij](https://zellij.dev)'s native Windows build (0.44.3+). This is the engine that actually renders the Claude TUI natively: every published [tmux-windows](https://github.com/arndawg/tmux-windows) build crashes its server the instant Claude paints (#102), while Zellij survives it. Install Zellij (`winget install Zellij.Zellij`, or point `HEARTHBAY_ZELLIJ` at the exe) and set `HEARTHBAY_ENGINE=zellij`. Sessions map to Zellij sessions, windows to tabs (addressed by stable tab id), bells to Zellij's per-tab bell notifications, and the file browser gets live pane cwds (better than tmux-windows, which reports none). Hearthbay runs every Zellij process under a generated embedded config (`~/.hearthbay/zellij/`): bare one-pane layout, no startup-tips popup, and **all Zellij keybinds cleared** — keys pass straight through to the agent, and every control goes through the dashboard (or the Ctrl+q-detach wrapper config used by [`profile.example.ps1`](profile.example.ps1)). `HEARTHBAY_ZELLIJ_SHELL=powershell` makes panes PowerShell instead of cmd.exe. Validate a host with `node scripts/win-spike-zellij.js`. Caveats: Zellij sessions don't survive a host reboot (Hearthbay starts fresh), and scroll gestures drive Zellij's viewport scrolling rather than tmux copy-mode. Because Zellij renders its own grid instead of passing the application's byte stream through, a full-screen agent TUI has no Zellij scrollback of its own — Hearthbay detects that case and forwards mouse-wheel events to the agent so it scrolls its own transcript (#120).
+- **`native`** (alias `hearthd`; the default on Windows) — Hearthbay's own session daemon, `hearthd` (`lib/hearthd/`): one ConPTY plus a headless xterm per window, behind a per-user named pipe. It **passes the application's byte stream straight through**, so the browser terminal sees the agent's real alternate screen, mouse reporting and bracketed paste, keeps its own scrollback (swipes in a plain shell scroll the browser's buffer; in an agent TUI they become mouse-wheel events the agent handles itself), and bells latch in the daemon while nobody is attached. Windows survive server restarts — they live in the daemon (run from a staged copy outside the checkout), which the server autostarts through WMI on first window creation (or run `hearth install-task`). The same windows are reachable from any terminal with the [`hearth` CLI](bin/hearth) (`hearth ls`, `hearth attach hub:0`, Ctrl-B d to detach). Panes run `HEARTHBAY_HEARTHD_SHELL` (default: PowerShell). The file browser and relative paths follow `cd`: on Windows the shell says where it is in its prompt (PowerShell, Command Prompt and Git Bash; a WSL shell keeps the folder it was opened in). Requires `HEARTHBAY_TERM=native` (the default).
 - **`wsl`** — the server stays native on Windows, but every tmux command runs inside your WSL2 distro (`wsl -e tmux …`), i.e. a real Linux tmux. Claude runs on the Linux side; paths are translated at the boundary (`C:\…` ↔ `/mnt/c/…`, distro paths surface as `\\wsl.localhost\…`), so the file browser and worktree attribution keep working. Needs tmux + your agents installed in the distro (`HEARTHBAY_WSL_DISTRO` picks one). A middle ground when you want a native server but tmux semantics.
-- **`tmux`** (default) — tmux-windows over ConPTY. Fine for plain shells; **crashes on Claude's TUI** (#102), so don't pick it for agent work on native Windows. It stays the default only because tmux is the correct default everywhere tmux actually works (Linux, macOS, inside WSL) — a native Windows `.env` should set `HEARTHBAY_ENGINE` explicitly.
+- **`tmux`** — tmux-windows over ConPTY, used only when you ask for it (`HEARTHBAY_ENGINE=tmux`, or an existing `HEARTHBAY_TMUX`). Fine for plain shells; **crashes on Claude's TUI** (#102), so don't pick it for agent work.
+
+### Shells
+
+A new terminal can run any shell found on the machine. On Windows that is Windows PowerShell, PowerShell 7, Command Prompt, Git Bash and every installed WSL distro. A distro that isn't running is listed with a note and starts only when you open it, so a native install never needs WSL. `HEARTHBAY_SHELLS` adds, changes or hides entries. Agents are started with the right syntax for the shell you pick.
+
+### Administrator terminals (Windows)
+
+Off until you set it up. From an **elevated** PowerShell in the checkout:
+
+```powershell
+node bin\hearth admin install
+```
+
+It asks for a new passphrase (at least 8 characters), copies the terminal service to `C:\Program Files\Hearthbay\Admin\<user>`, where an ordinary program can't change it, and registers a Scheduled Task that runs it elevated at logon. After that:
+
+- **+ → Run as administrator** opens an elevated terminal. The first time on a device it asks for the passphrase; after 15 minutes without use it locks again everywhere. Wrong guesses are slowed down.
+- A device that hasn't unlocked them sees that such terminals exist, not what is in them. The header carries an orange bar while one is open.
+- `hearth --admin attach administrator:0` reaches the same terminal at the desk.
+- `hearth admin status`, `passphrase` and `uninstall` do what they say. `HEARTHBAY_ADMIN=0` hides them from the app.
+
+**What this trades away:** anyone who has both a way into your tailnet and the passphrase has full control of the computer, and while a terminal is unlocked a program running as you could type into it. Windows itself doesn't treat elevation within one account as a security boundary. Leave it off on a machine where that matters. The WSL and tmux engines don't offer it.
 
 ### Windows via WSL2
 
@@ -382,20 +456,26 @@ Copy `.env.example` to `.env` and adjust as needed. All values have sensible def
 |---|---|---|
 | `HEARTHBAY_PORT` | `7682` | Dashboard server port |
 | `HEARTHBAY_TERM` | `native` | Terminal backend: `native` (first-party xterm.js + node-pty WebSocket) or `ttyd` (legacy proxied-iframe fallback) |
-| `HEARTHBAY_ENGINE` | `tmux` | Multiplexer engine: `tmux` (default everywhere), `zellij` (native Windows — tmux-windows crashes on the Claude TUI, see [Native Windows engines](#native-windows-engines)), or `wsl` (native Windows server driving a real Linux tmux inside WSL2) |
-| `HEARTHBAY_ZELLIJ` | auto-detected | Path to the zellij binary (`HEARTHBAY_ENGINE=zellij` only) |
-| `HEARTHBAY_ZELLIJ_SHELL` | engine default (`cmd.exe` on Windows) | Pane shell for zellij sessions, e.g. `powershell` or `pwsh` |
+| `HEARTHBAY_ENGINE` | `native` on Windows, else `tmux` | Terminal engine: `tmux`, `native` (alias `hearthd`; Hearthbay's own pass-through session daemon, on any OS — see [Native Windows engines](#native-windows-engines)), or `wsl` (native Windows server driving a real Linux tmux inside WSL2). `zellij` was removed: the server refuses to start with it |
+| `HEARTHBAY_SHELLS` | — | JSON merged over the shells found on the machine: `{"id": {"label", "cmd", "args"}}` adds or changes one, `{"cmd": {"cmd": null}}` hides one. See [Shells](#shells) |
+| `HEARTHBAY_ADMIN` | on when installed | `0` hides administrator terminals from the app. See [Administrator terminals](#administrator-terminals-windows) |
+| `HEARTHBAY_PUBLIC_URL` | — | The address other devices use, for links and QR codes when the page itself is open as `localhost` |
+| `HEARTHBAY_HEARTHD_SHELL` | `powershell.exe`, or `$SHELL` | Default program a new window runs under `HEARTHBAY_ENGINE=native`, e.g. `powershell`, `pwsh`, `cmd.exe` or a full path. PowerShell gets `-NoLogo` |
+| `HEARTHBAY_HEARTHD_NS` | `HEARTHD_NS`, else `default` | hearthd namespace (one daemon and pipe per namespace). Give a staging server its own so it never shares windows with production; set `HEARTHD_NS` to the same value for the `hearth` CLI |
+| `HEARTHBAY_HEARTHD_SCROLLBACK` | `5000` | Lines of history hearthd keeps per terminal (about 2 MB per 1000 lines once full). Applies when the daemon next starts |
+| `HEARTHBAY_HEARTHD_ATTACH_SCROLLBACK` | `1000` | Lines of history a browser gets when it attaches under `HEARTHBAY_ENGINE=native`, so it can scroll back past the screen it opened on |
 | `HEARTHBAY_WSL_DISTRO` | WSL default | Distro for `HEARTHBAY_ENGINE=wsl` (e.g. `Ubuntu`) |
-| `HEARTHBAY_ZELLIJ_TIMEOUT_MS` | `10000` | Ceiling on any single zellij CLI call. Healthy calls take milliseconds; the timeout exists so a hung one can't wedge the bell watcher (#121). Minimum 1000 |
-| `HEARTHBAY_CONPTY_DLL` | `1` (Windows) | Use node-pty's bundled ConPTY (`conpty.dll` + `OpenConsole.exe`) instead of the system one. On by default because the system path forks a console-list helper that dies with `AttachConsole failed` on every PTY teardown (#106). Set to `0` to revert — harmless but noisy. Ignored off Windows |
-| `TMUX_SESSIONS` | `claude-hub,claude-yolo-hub,gemini-hub,copilot-hub` | Comma-separated hub session names to monitor (any engine) |
+| `HEARTHBAY_CONPTY_DLL` | by program (Windows) | Which Windows console (ConPTY) terminals run on. Unset: shells on the system's, which draws the screen again after a resize; a program started directly (`hearth new claude`) on the one node-pty ships (`conpty.dll` + `OpenConsole.exe`), which passes on what the program sets before its first text. `0`: the system's for everything. `1`: the shipped one for everything. Applies when the daemon next starts. Ignored off Windows |
+| `TMUX_SESSIONS` | `claude-hub,gemini-hub,copilot-hub` | Comma-separated hub session names to monitor (any engine) |
 | `TTYD_PATH` | auto-detected | Path to ttyd binary (ttyd fallback only) |
 | `TTYD_PORT_RANGE_START` | `7690` | First port for per-session ttyd instances (ttyd fallback only) |
 | `TTYD_FONT_SIZE` | `14` | Terminal font size, tune for your phone (ttyd fallback only) |
 | `HEARTHBAY_SESSION_CWD` | `$HOME` | Working directory new sessions/windows start in — see [Default workspace](#default-workspace) |
 | `HEARTHBAY_HOST` | `0.0.0.0` | Bind interface. `127.0.0.1` = reachable only via `tailscale serve` (recommended); `tailscale` = bind the Tailscale IP. See [Security](#security) |
 | `HEARTHBAY_REQUIRE_TS_USER` | (empty) | Require this tailnet login's `Tailscale-User-Login` header on every request + the terminal WS. See [Security](#security) |
-| `HEARTHBAY_ALLOWED_HOSTS` | (auto) | Extra Host/Origin allowlist entries (CSV); `*` disables validation. See [Security](#security) |
+| `HEARTHBAY_ALLOWED_HOSTS` | (auto) | Extra Host/Origin allowlist entries (CSV): `name`, `name:port` or a full origin; `*` disables validation. See [Security](#security) |
+| `HEARTHBAY_AGENTS_FILE` | `~/.hearthbay/agents.json` | Custom AI coding CLIs for the phone chat view — see [Custom agents](#custom-agents) |
+| `HEARTHBAY_AGENTS` | (empty) | The same, as inline JSON, merged over the file |
 | `UPLOAD_DIR` | `~/.hearthbay/uploads` | Where uploaded images are written |
 | `UPLOAD_MAX_BYTES` | `10485760` (10 MB) | Reject larger uploads with `413` |
 | `UPLOAD_RETENTION_DAYS` | `7` | Files older than this are swept on startup and every 6h |
@@ -404,11 +484,58 @@ Copy `.env.example` to `.env` and adjust as needed. All values have sensible def
 | `FILEBROWSER_INLINE_MAX` | `1048576` (1 MiB) | Text inline-view cap; larger files return `413` (download instead) |
 | `FILEBROWSER_IMAGE_MAX` | `26214400` (25 MiB) | Image lightbox cap; larger images download only |
 | `FILEBROWSER_MODEL_MAX` | `52428800` (50 MiB) | 3D model viewer cap (`.stl`/`.obj`/`.ply`/`.3mf`/`.glb`/`.gltf`); larger models download only |
+| `FILEBROWSER_ECAD_MAX` | `20971520` (20 MiB) | KiCad viewer cap (`.kicad_pcb`/`.kicad_sch`/`.kicad_pro`/`.kicad_wks`) |
+| `FILEBROWSER_VIEW_MAX` | `104857600` (100 MiB) | Cap for every other viewer (CAD, Gerber, layouts, waveforms, PDF, Office, …). Video and audio stream and have none |
 | `FILEBROWSER_LIST_MAX` | `2000` | Max directory entries returned per listing |
 | `FILEBROWSER_DENY` | (empty) | Extra deny-list globs (CSV), merged with built-in secret patterns |
+| `HEARTHBAY_PREVIEW_NETWORK` | `0` | `1` lets previewed HTML pages use the network. By default they reach only their own files and the common library CDNs |
 | `FILEBROWSER_GIT` | `1` | Set `0` to disable the git review surface (`/api/git/*` → `503`) |
 | `FILEBROWSER_DIFF_MAX` | `1048576` (1 MiB) | Per-file diff cap; larger diffs come back clipped on a line boundary and flagged `truncated` |
 | `FILEBROWSER_WORKTREES` | `1` | Offer the repo's git worktrees as extra browse roots; `0` confines to the terminal cwd |
+
+## Custom agents
+
+The phone chat view knows Claude Code, Gemini CLI, Copilot CLI, Codex, OpenCode,
+Qwen Code and Crush. What it can't turn into buttons (a help page, a settings
+list) is shown as it is, with large keys to drive it. Any other terminal AI
+coding CLI can be added in `~/.hearthbay/agents.json`, with
+no code changes and no restart (the file is re-read when it changes). The
+CLI then gets the linked composer (your typing goes into its input line),
+its slash commands as suggestions, its numbered choices as tap-to-answer
+cards, its busy line as status, and a button in the New window picker.
+
+```json
+{
+  "aider": {
+    "label": "Aider",
+    "cmd": "aider",
+    "prompt": ">",
+    "box": "line",
+    "choice": "enter",
+    "commands": ["/add  Add files to the chat", "/drop  Remove files", "/undo  Undo the last commit", "/help  Help"]
+  }
+}
+```
+
+| Key | Default | Meaning |
+|---|---|---|
+| `label` | the id | Display name |
+| `cmd` | none | Launch command; adds a New window button |
+| `process` | `cmd`'s program | How it shows in the process list: a program name or `"/regex/"`. Lets a hand-started copy be recognised (macOS/Linux) |
+| `prompt` | `❯›>` | Glyph(s) its input line starts with |
+| `box` | `rule round square half` | How the input line is drawn: `rule` (─── above and below), `round` (╭╮╰╯), `square` (┌┐└┘), `half` (▀▄), `line` (a bare prompt row), or `any` |
+| `screen` | none | `"/regex/"` for text only it shows: lets the screen alone identify it (Windows, or started under another name) |
+| `working` | an "esc to interrupt/cancel" line | `"/regex/"` for its busy line |
+| `mode` | none | `"/regex/"`; the first group is shown as its mode |
+| `footer` | none | `"/regex/"` for rows under the input that are never suggestions |
+| `commands` | none | Slash commands: `"/name  description"` strings or `{ "name", "desc" }` |
+| `choice` | `key` | Answering a numbered choice: `key` (the digit, as full-screen TUIs take it) or `enter` (digit and Enter, for line-based CLIs) |
+
+Ids are lowercase (`a-z`, `0-9`, `-`, `_`); the built-in ones (`claude`,
+`gemini`, `copilot`, `codex`) can't be redefined. Mistakes are logged by the
+server as `[agents] ...` and that entry is skipped. Custom agents have no
+conversation (bubble) view: the chat view shows their screen. The browser
+receives the patterns but never the launch commands.
 
 ## Security
 
@@ -430,6 +557,8 @@ Notes:
 ## Continuous deployment (optional)
 
 `.github/workflows/ci-cd.yml` runs the e2e smoke test on every push and PR, and — on pushes to `main` — deploys to one or more [self-hosted runners](https://docs.github.com/en/actions/hosting-your-own-runners). Each deploy job refreshes a live checkout to `origin/main`, installs production dependencies, and restarts the service. All deploy jobs are gated on `test` passing and run in parallel, so a Linux box, a Mac, and a Windows host stay in sync from the same merge.
+
+The Windows suites (`test-win`) run on the `hearthbay-win` runner too, on every push and PR, next to the live install: each uses its own daemon namespace and temp folders. The one that installs administrator terminals for real (`test-win-admin`) only runs by hand, on a GitHub-hosted machine.
 
 ### Linux runner (`deploy`)
 
@@ -462,11 +591,11 @@ Windows has neither `systemctl` nor `launchctl`, so it gets its own job on a run
 
 > **Restart the service with `scripts/restart-service.ps1`, never a bare `Stop-ScheduledTask`.** The task's process is `cmd.exe`, and node is its *child* — so stopping the task reaps the shell and leaves the server running. The orphan holds the port (a health check would pass against the stale process, so a deploy looks successful while changing nothing) and holds the log file open, which makes the relaunched instance die on its own redirect with nothing logged. The script stops the task, reaps whatever still holds the port, restarts, and waits for a real response.
 
-This deploys the **native** Windows backend — `node server.js` on Windows driving the engine in the live checkout's `.env` (zellij on the reference host) — not the WSL2 path from [Windows](#windows). One script installs both; `-Native` picks the Windows one. They register the same task name, so a host runs one or the other, not both.
+This deploys the **native** Windows backend — `node server.js` on Windows driving the engine in the live checkout's `.env` (`HEARTHBAY_ENGINE=native`) — not the WSL2 path from [Windows](#windows). One script installs both; `-Native` picks the Windows one. They register the same task name, so a host runs one or the other, not both.
 
 To run your own:
 
-1. Install the prereqs on the host: Git, Node.js 20+, and the multiplexer for your engine — `winget install Zellij.Zellij` for `HEARTHBAY_ENGINE=zellij` (recommended, see [Native Windows engines](#native-windows-engines)), or `winget install arndawg.tmux-windows` for the tmux engine. The installer resolves the engine from `HEARTHBAY_ENGINE` (env or the checkout's `.env`) and needs its binary either **on PATH** or named by `HEARTHBAY_ZELLIJ`/`HEARTHBAY_TMUX`; it refuses to register the task if neither resolves. If you rely on PATH, note winget adds it to your user PATH but **already-open shells keep their old environment** — start a fresh terminal first, or the check fails even though the binary is installed.
+1. Install the prereqs on the host: Git and Node.js 20+. `HEARTHBAY_ENGINE=native` (recommended, see [Native Windows engines](#native-windows-engines)) needs nothing else; the tmux engine also needs `winget install arndawg.tmux-windows`. The installer resolves the engine from `HEARTHBAY_ENGINE` (env or the checkout's `.env`); for the tmux engine it needs the binary either **on PATH** or named by `HEARTHBAY_TMUX`, and refuses to register the task if neither resolves. If you rely on PATH, note winget adds it to your user PATH but **already-open shells keep their old environment** — start a fresh terminal first, or the check fails even though the binary is installed.
 2. Register a self-hosted runner labeled `hearthbay-win` — **without** `--runasservice` (see the caveat below). Grab a token from Settings → Actions → Runners, or straight from the CLI so it never touches your clipboard:
    ```powershell
    $tok = gh api -X POST repos/<owner>/hearthbay/actions/runners/registration-token --jq .token
@@ -552,19 +681,65 @@ Defaults: 10 MB cap, `image/png|jpeg|webp|gif|heic|heif` allowlist, 7-day retent
 
 ### File browser (📁)
 
-Tap **📁** in the session header to retrieve files the agent generated. The browser is **rooted at that window's working directory** (the path tmux reports as `pane_current_path`) — so it shows *what this agent just made*, not your whole filesystem. Tap a folder to descend; the breadcrumb jumps to any ancestor, and the **back arrow (←) walks up one folder at a time** — only once you're at the root does another tap return you to the terminal (you can't navigate above the root). Tap a file:
+Tap **📁** in the session header to retrieve files the agent generated. The browser is **rooted at that window's working directory** (the path tmux reports as `pane_current_path`) — so it shows *what this agent just made*, not your whole filesystem. Tap a folder to descend; the breadcrumb jumps to any ancestor, and the **back arrow (←) walks up one folder at a time** — only once you're at the root does another tap return you to the terminal (you can't navigate above the root). Tap a file to look at it. The **clock button** lists the files under this folder that changed last, newest first, whatever folder they are in: after "make the bracket 5 mm longer" the file that was just written is on top. (Hidden folders and dependencies such as `node_modules` are left out; on a very large tree it stops after a moment and says so.)
 
-- **Images** open in a full-screen lightbox with a Download button.
-- **3D models** open in an interactive WebGL viewer — **1-finger drag to rotate, 2-finger pinch to zoom, 2-finger drag to pan** (three.js `OrbitControls`). Supported: `.stl` (binary or ASCII), `.obj`, `.ply` (both encodings; a face-less scan renders as a point cloud), `.3mf`, `.glb`, and the self-contained subset of `.gltf`. A Download button still pulls the file into a phone MCAD app, and a **Source** button drops to the text/hex viewer. The viewer is a **vendored** three.js (no CDN, pinned r160), lazy-loaded only on the first model tap — and each loader only when that format is first opened — so it never weighs down the dashboard; the mesh is parsed and rendered **entirely on-device** — nothing is uploaded. Models larger than `FILEBROWSER_MODEL_MAX` (50 MiB) fall back to a download. A `.gltf` that references a separate `.bin`, or a Draco/meshopt/KTX2-compressed glTF, is refused inside the overlay with a message naming why (re-export as `.glb`) rather than a blank canvas; `.step`/`.iges` need a geometry kernel no browser loader has, so they download.
-- **Text/code** (js, py, md, json, `.scad`, …) open in a monospace viewer with **Copy-path** (tap-to-copy) and Download. HTML/SVG are shown as plain text, never rendered.
-- **PDFs** open in an in-app overlay (an `<iframe>` with its own × and Download), so they stay inside the dashboard chrome instead of being hijacked into iOS's Quick Look with no way back. PDFs over `FILEBROWSER_INLINE_MAX` fall back to a download.
-- **Everything else** (`.gcode`, archives, office docs, other binaries) downloads via the phone's native *Save to Files / Open in…* sheet, with a "Downloading…" toast so the action isn't silent.
+#### What opens
+
+| For | Files | What you can do |
+|---|---|---|
+| Parts and assemblies | `.stl` `.obj` `.ply` `.3mf` `.glb` `.gltf`, `.step` `.stp` `.iges` `.igs` `.brep` `.FCStd` | Turn, standard views, section cut, measure, sizes, edges, x-ray; a parts list for assemblies |
+| Drawings | `.dxf` | Layers, layouts, measure |
+| CNC and 3D print | `.gcode` `.gco` `.nc` `.ngc` `.tap` `.cnc` | The toolpath, with a slider through the layers or the program |
+| Schematics and boards | `.kicad_sch` `.kicad_pcb` `.kicad_pro` `.kicad_wks` (KiCad 6 and later) | Sheets, layers, nets, footprints, properties |
+| PCB fabrication | Gerber (`.gbr`, `.gtl` … `.gko`, `.gm1`–`.gm3`, `.g1`–`.g8`, `.art`, `.pho`, …), drill files (`.drl` `.xln` `.exc` `.drd`), a `.zip` of them | One layer, or the whole board from the files next to it; finished look, both sides, measure. Any other `.zip` shows its listing |
+| Chip layout | `.gds` `.oas` `.lef` `.def` | Layers, cells, labels, measure; uses a `.lyp` next to it for the colours |
+| Waveforms | `.vcd` `.fst` | Pick signals, cursors, hex or analog |
+| Netlists | Yosys JSON (`.yosys`, or a `.json` that is one) | The schematic; follow a net from a port or a cell |
+| Curves | Touchstone `.s1p`–`.s4p`, SPICE `.raw` | Markers, dB, phase, Smith chart, group delay |
+| Tool reports | `.rpt` `.twr` `.par` | Timing and use at the top, the worst paths, the full text |
+| Documents | `.pdf` `.docx` `.pptx` `.md` `.ipynb` | Search, contents, notes; links in Markdown open the file they point to |
+| Tables | `.csv` `.tsv` `.xlsx` | Sort, filter, a quick chart |
+| Pictures and media | `.png` `.jpg` `.webp` `.gif` …, `.svg`, `.mp4` `.webm` `.mov` `.mp3` `.wav` … | Zoom; media streams |
+| Pages and code | `.html`, and any text or source file | A page runs in a sandbox at phone or desktop width. Code has colours; a link such as `a.ts:12` opens at its line. Anything else shows as text or hex |
+
+All of it is read and drawn **on the device**, by code that ships with Hearthbay. **Source** shows the text or a hex dump, **Download** hands the file to an app on the phone.
+
+**Live update.** An open file is checked every two seconds. When the agent has finished writing it, the view changes in place and keeps its camera, page, layers or scroll position. A file caught half-written says so and comes back, at the same place, with the next version. A previewed web page reloads from its top, and only when the page's own file changes, not its CSS or scripts.
+
+**Ask.** The Ask button takes a picture of the view. Mark something on it if you like, write what should change, and send. The agent gets your words, the path of the file, the picture and what was on screen ("sheet Power", "layers metal1, via1", "lines 40–72 of 310"). It goes to an agent only: right before typing, the server checks that this agent is in front in that window and not waiting for an answer, and refuses otherwise. It is never typed into a shell.
+
+**Limits.** Sizes: meshes 50 MiB, KiCad 20 MiB, pictures 25 MiB, text 1 MiB, everything else 100 MiB (see [Configuration](#configuration)); above that there is Download. A `.gltf` that keeps its data in separate files, or uses Draco, meshopt or KTX2 compression, is refused with the reason: export a plain `.glb`. The colours of an `.obj` (`.mtl`) are not loaded. Files of KiCad 5 and older open as text. Sub-sheets of a schematic are found when they are in the same folder. A FreeCAD file shows the shapes saved in it; nothing is recomputed.
+
+**Looked at and left out**, and what to ask the agent for instead:
+
+| Not shown | Why | Instead |
+|---|---|---|
+| DWG | No open reader that is good enough to rely on | Export DXF |
+| SolidWorks, Inventor, Fusion files | Closed formats | Export STEP |
+| Parasolid, JT | Need a licensed kernel or toolkit | Export STEP |
+| Altium, Eagle projects | Proprietary, or tied to one program's versions | Export Gerber, or import into KiCad |
+| IFC (buildings) | A reader of its own, several MB, for one format | Export GLB |
+| VTK and FEA results | Too many variants, and the picture depends on the question | Have the agent render a PNG, or export GLB |
+| HDF5, MAT | Containers; what to plot is not in the file | Have the agent export CSV or a PNG |
+| Old `.doc` `.xls` `.ppt` | Binary formats without a good reader in a browser | Save as `.docx` `.xlsx` `.pptx`, or PDF |
 
 **Worktree roots.** If the agent's directory is a git repo with worktrees (e.g. the throwaway worktree an agent builds in), a **root switcher** appears in the header. The terminal's directory is the default; each worktree is listed by branch and tagged with which window owns it — *this agent*, another window, or unclaimed. Ownership is figured out server-side by matching each window's process-tree working directories (via `/proc`) against the worktree paths; the optional Tier 3 hook (`scripts/hooks/worktree-notify.js`, wired to `PostToolUse` on `EnterWorktree`/`ExitWorktree` in `~/.claude/settings.json`) makes it exact and instant. Picking a worktree only ever selects from a server-computed allowlist — the client can never point the browser at an arbitrary path. Disable the whole feature with `FILEBROWSER_WORKTREES=0`.
 
 **Git review.** If the selected root is a git repository, a **branch button** appears in the header with the number of changed files. Tap it for the changed-file list — status letter, path, `+`/`−` counts, renames showing their origin — and tap a file for its **colored diff**: added/removed lines tinted in the active theme, line numbers, sticky hunk headers, long lines wrapped by default (a Wrap/Scroll toggle switches). Deleted, untracked and renamed files all diff correctly; a binary file says so; a diff over `FILEBROWSER_DIFF_MAX` comes back clipped on a line boundary rather than failing. Combined with the worktree switcher, this is the "review what the agent did on its branch, from the couch" path. There is no staging, committing, discarding or checkout — no endpoint exists that could mutate a repo, and every `git` call carries `--no-optional-locks` so even the index stat-cache isn't rewritten. Disable it with `FILEBROWSER_GIT=0`.
 
-It is strictly **read-only**. Because hearthbay has no auth (it relies on Tailscale), the browser is hardened against path traversal: every request is resolved with `realpath` and confined to the selected root's subtree (`..` and escaping symlinks are rejected), and a deny-list hard-blocks secrets (`.env`, `.ssh`, `*.pem`/`*.key`, `~/.hearthbay`, …) regardless of how they're reached. See [file-browser.md](file-browser.md) for the full design and security model. Tunable via the `FILEBROWSER_*` env vars in the [Configuration](#configuration) table.
+It is strictly **read-only**. Because hearthbay has no auth (it relies on Tailscale), the browser is hardened against path traversal: every request is resolved with `realpath` and confined to the selected root's subtree (`..` and escaping symlinks are rejected; the one exception is a single file outside that you said "Open" to), and a deny-list hard-blocks secrets (`.env`, `.ssh`, `*.pem`/`*.key`, `~/.hearthbay`, …) regardless of how they're reached. See [file-browser.md](file-browser.md) for the full design and security model. Tunable via the `FILEBROWSER_*` env vars in the [Configuration](#configuration) table.
+
+### Files an agent mentions
+
+"Wrote `cad/bracket v2.step`, the drawings are in `exports/`": both are links. Tap one and it opens in its viewer, a folder in the file browser; Back returns to the same place in the chat. Hold it for more: its changes, its folder, putting it in your next message.
+
+- **What is a link.** Whatever exists: files and folders, names with spaces and in any script, `file://` addresses, Markdown links, line numbers (`src/a.ts:12-30`). The server is asked first; what isn't there stays plain text and is looked for again after a while.
+- **Relative names.** An agent rarely works where its terminal is. A name is tried in the folder the agent was in when it wrote the message, the terminal's folder now, the project and its worktrees, the folders its commands touched in that turn, and last by its ending in the whole project (`plate.step` finds `hw/cad/plate.step`). If several places fit equally, you choose from their full paths; also when the agent has just worked on another file of that name, or a build folder has a copy. The viewer's title names the folder.
+- **Outside the project** (`/tmp/out/b.stl`): you see the full path and are asked first. *Open* allows that one file, not its folder, in this window, until it has not been used for 30 minutes. Logins and keys never open.
+- **In the terminal view** too: a click on a computer, Ctrl+click (Cmd on a Mac) while a program there uses the mouse; on a touch screen links are underlined and a tap opens them. Links that programs print as such (OSC 8) work as well.
+- **Cards.** Under an agent's message that names something to look at (models, boards, drawings, waveforms, slides, documents, images; not source code) there is a row of them, with thumbnails for images.
+
+On Windows the terminal's folder is known when the shell reports it in its prompt; Hearthbay adds that to PowerShell, cmd and Git Bash without touching your profile. In a WSL window there it stays the folder the window was opened in.
 
 ### Settings drawer (long-press `×`)
 
@@ -581,9 +756,11 @@ A bottom-sheet drawer for tailoring the bar to your hub. Hidden keys vanish from
 ```bash
 npm run screenshot     # capture iPhone-emulated PNGs of every keybar state → screenshots/
 npm run e2e            # smoke + key-endpoint assertions (Playwright)
+npm run e2e:viewers    # every file viewer: open, change the file, Ask the agent
+npm run monkey -- --seed=7 --profile=desk   # random taps, typing and outages, everything checked after each step (options: e2e/monkey.js)
 ```
 
-The e2e suite (~80 assertions) covers the UI (list view, swipe-to-delete, session view), the create-session modal (+ button → modal → POST → tmux window exists), the kill flow (swipe → Kill → confirm modal → Cancel preserves / Confirm deletes, plus a synthetic-`TouchEvent` regression that catches iOS WebKit's tap-on-revealed-Kill-button silently dropping the click), PWA install criteria (manifest reachable + correct `application/manifest+json` MIME + required fields, service worker becomes active with scope `/`, offline page reachable), every `key-*` endpoint, the chord-endpoint allowlist (including malicious-input rejection), the macro endpoint (length + control-char rejection), the image upload endpoint (happy path, adversarial filename sanitization, MIME rejection, 10 MB cap, HEIC byte-for-byte round-trip), the file browser endpoints (listing with secret/symlink exclusion, path-traversal and symlink-escape rejection, deny-list enforcement, image/SVG content-type safety, per-format 3D-model inline byte round-trip + download-fallback, the lazily imported three.js model-viewer module loading in-browser and parsing a generated unit-cube fixture in each supported format to a correct bounding box — plus refusing an external-reference `.gltf`, a Draco `.glb` and a `.step` with an explicit message — inline size cap, session/index validation), and round-trips for `Ctrl+C` / `Ctrl+R` / `Ctrl+W` / `/plan-test-xyz` against a throwaway tmux window that's killed on exit.
+The e2e suite (~80 assertions) covers the UI (list view, swipe-to-delete, session view), the create-session modal (+ button → modal → POST → tmux window exists), the kill flow (swipe → Kill → confirm modal → Cancel preserves / Confirm deletes, plus a synthetic-`TouchEvent` regression that catches iOS WebKit's tap-on-revealed-Kill-button silently dropping the click), PWA install criteria (manifest reachable + correct `application/manifest+json` MIME + required fields, service worker becomes active with scope `/`, offline page reachable), every `key-*` endpoint, the chord-endpoint allowlist (including malicious-input rejection), the macro endpoint (length + control-char rejection), the image upload endpoint (happy path, adversarial filename sanitization, MIME rejection, 10 MB cap, HEIC byte-for-byte round-trip), the file browser endpoints (listing with secret/symlink exclusion, path-traversal and symlink-escape rejection, deny-list enforcement, image/SVG content-type safety, per-format model byte round-trip + download-fallback, the lazily imported three.js model-viewer module loading in-browser and parsing a generated unit-cube fixture in each supported format to a correct bounding box — plus refusing an external-reference `.gltf`, a Draco `.glb` and a `.step` with an explicit message — inline size cap, session/index validation), and round-trips for `Ctrl+C` / `Ctrl+R` / `Ctrl+W` / `/plan-test-xyz` against a throwaway tmux window that's killed on exit.
 
 Every throwaway tmux window the suite creates runs `scripts/lib/fixture-shell.sh` rather than your login shell: `env -i` + `bash --noprofile --norc`, a two-character `PS1`, and completion disabled via `scripts/lib/fixture.inputrc`. The pane's contents *are* the assertion surface here, so it has to be the same pane on every machine — inheriting the developer's bash left the suite with a 7-failure floor on macOS (a hostname prompt that wrapped upload paths at 80 columns, and readline 5.2 turning an S-Tab into a blocking "Display all 2528 possibilities?"), which made it useless as a local pre-push gate (#125).
 

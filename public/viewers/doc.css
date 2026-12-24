@@ -1,0 +1,14 @@
+/* Word documents. The document itself lives in a shadow root (doc.js has its
+   style), so its styles and the dashboard's never meet. */
+.dx-scroll { background: color-mix(in srgb, var(--text) 9%, var(--bg)); touch-action: pan-x pan-y; }
+.dx-sizer { position: relative; overflow: hidden; }
+.dx-host { position: absolute !important; left: 0; top: 0; display: block !important; contain: layout paint !important; transform-origin: 0 0; }
+.dx-read .dx-scroll { background: #fff; }
+.dx-read .dx-sizer { overflow: visible; }
+.dx-read .dx-host { position: relative !important; max-width: 48rem; margin: 0 auto; }
+.dx-dark .dx-host { filter: invert(0.92) hue-rotate(180deg); }
+.dx-read.dx-dark .dx-scroll { background: #141414; }
+.dx-comment { padding: var(--space-10) var(--space-16); border-bottom: 1px solid var(--border); }
+.dx-comment b { font-size: var(--fs-sm); } .dx-comment time { float: right; font-size: var(--fs-xs); color: var(--text-dim); }
+.dx-comment p { margin: var(--space-4) 0 0; font-size: var(--fs-md); white-space: pre-wrap; overflow-wrap: anywhere; }
+button.dx-comment { display: block; width: 100%; font: inherit; color: inherit; text-align: left; background: none; border-width: 0 0 1px; cursor: pointer; }

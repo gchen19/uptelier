@@ -1,0 +1,3 @@
+Real: lib/netguard.js:327-331 and e2e/fixtures/preview/index.html
+Missing: docs/does-not-exist.md
+Web: https://example.com/docs and http://localhost:5173/

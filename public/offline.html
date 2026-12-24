@@ -3,15 +3,15 @@
 <head>
   <meta charset="UTF-8">
   <meta name="viewport" content="width=device-width, initial-scale=1, viewport-fit=cover">
-  <meta name="theme-color" content="#1a1a2e">
+  <meta name="theme-color" content="#12100e">
   <title>Hearthbay — offline</title>
   <style>
     :root {
-      --bg: #1a1a2e;
-      --surface: #16213e;
-      --text: #e0e0e0;
-      --text-dim: #9a9a9a;
-      --accent: #4a9eff;
+      --bg: #12100e;
+      --surface: #1c1917;
+      --text: #efe9e1;
+      --text-dim: #b3a99b;
+      --accent: #ff8a4c;
     }
     html, body { margin: 0; padding: 0; background: var(--bg); color: var(--text); height: 100%; }
     body {
@@ -58,13 +58,22 @@
         nord:      ['#2e3440', '#3b4252', '#eceff4', '#aab2c0', '#88c0d0'],
         solarized: ['#fdf6e3', '#eee8d5', '#51686f', '#5f6b6b', '#1d6ba2'],
         paper:     ['#faf7f2', '#ffffff', '#1f2024', '#6b6f76', '#2563eb'],
+        ember:     ['#12100e', '#1c1917', '#efe9e1', '#b3a99b', '#ff8a4c'],
+        daylight:  ['#f5f3ee', '#ffffff', '#1c222b', '#56606e', '#1f5fbf'],
       };
       try {
-        var pref = localStorage.getItem('hearthbay:theme') || 'midnight';
-        if (pref === 'auto') {
-          pref = (window.matchMedia &&
-            window.matchMedia('(prefers-color-scheme: dark)').matches) ? 'midnight' : 'paper';
+        // Same resolution as index.html's pre-paint script.
+        var LIGHT = { solarized: 1, paper: 1, daylight: 1 };
+        var mode = localStorage.getItem('hearthbay:mode');
+        var light = localStorage.getItem('hearthbay:theme-light') || 'daylight';
+        var dark = localStorage.getItem('hearthbay:theme-dark') || 'ember';
+        if (!mode) {
+          var old = localStorage.getItem('hearthbay:theme');
+          if (old && old !== 'auto') { if (LIGHT[old]) { mode = 'light'; light = old; } else { mode = 'dark'; dark = old; } }
+          else mode = 'auto';
         }
+        var pref = (mode === 'dark' || (mode === 'auto' && !!(window.matchMedia &&
+          window.matchMedia('(prefers-color-scheme: dark)').matches))) ? dark : light;
         var c = T[pref];
         if (!c) return;
         var s = document.documentElement.style;
@@ -73,7 +82,7 @@
         s.setProperty('--text', c[2]);
         s.setProperty('--text-dim', c[3]);
         s.setProperty('--accent', c[4]);
-        s.setProperty('color-scheme', (pref === 'solarized' || pref === 'paper') ? 'light' : 'dark');
+        s.setProperty('color-scheme', LIGHT[pref] ? 'light' : 'dark');
         var meta = document.querySelector('meta[name="theme-color"]');
         if (meta) meta.setAttribute('content', c[0]);
       } catch (e) {}

@@ -1,0 +1,35 @@
+.nb-page { max-width: 54rem; margin: 0 auto; padding: var(--space-16) max(var(--space-14), env(safe-area-inset-right)) 4rem max(var(--space-14), env(safe-area-inset-left)); }
+@media (min-width: 900px) { .nb-page { padding-top: var(--space-24); } }
+.nb-cell { margin: 0 0 var(--space-18); content-visibility: auto; contain-intrinsic-size: auto 160px; }
+.nb-cell.nb-now { scroll-margin-top: var(--space-12); }
+.nb-in, .nb-res { display: grid; grid-template-columns: minmax(0, 1fr); }
+.nb-label { display: flex; align-items: center; justify-content: space-between; min-height: 24px; font-family: var(--font-mono); font-size: var(--fs-xs); color: var(--text-dim); }
+.nb-label .nb-bad { color: var(--st-stop); }
+/* On a wide screen the numbers move into a margin, as in Jupyter. */
+@media (min-width: 900px) {
+  .nb-in, .nb-res { grid-template-columns: 4.2rem minmax(0, 1fr); }
+  .nb-label { align-items: flex-start; padding-top: 0.95em; }
+  .nb-text { padding-left: 4.2rem; }
+}
+/* Cells bring their own spacing. */
+.pr .nb-text > :first-child { margin-top: 0; }
+.pr .nb-text > :last-child { margin-bottom: 0; }
+.pr .nb-text > h1:first-child, .pr .nb-text > h2:first-child { margin-top: 0.4em; }
+@media (max-width: 899px) { .nb-label:has(> span:empty) { display: none; } }
+.nb-src .pr-code { margin: 0; }
+.nb-src pre { border-left: 3px solid color-mix(in srgb, var(--accent-hub) 55%, var(--border)); }
+.nb-res { margin-top: var(--space-6); }
+.nb-outs { min-width: 0; }
+.nb-out { margin: 0 0 var(--space-8); overflow-x: auto; overscroll-behavior-x: contain; }
+.nb-out img { max-width: 100%; height: auto; }
+/* Plots are usually made for a white page. */
+.nb-plot { display: inline-block; max-width: 100%; padding: var(--space-6); background: #fff; border-radius: var(--radius-md); line-height: 0; }
+.pr pre.nb-term { padding: var(--space-8) var(--space-12); background: none; border: 0; border-radius: 0; white-space: pre; }
+.pr pre.nb-term.nb-err { background: color-mix(in srgb, var(--st-stop) 9%, transparent); border-radius: var(--radius-md); }
+.nb-clip { max-height: 26rem; overflow: auto; }
+.nb-more { display: inline-flex; align-items: center; min-height: 32px; padding: 0 var(--space-12); font: inherit; font-size: var(--fs-sm); color: var(--accent-hub-text); background: none; border: 1px solid var(--border); border-radius: var(--radius-md); cursor: pointer; }
+.nb-note { padding: var(--space-10) var(--space-12); font-size: var(--fs-sm); color: var(--text-dim); border: 1px dashed var(--border); border-radius: var(--radius-md); }
+@media (pointer: coarse) { .nb-more { min-height: 44px; } }
+/* ANSI colours: readable on both kinds of background */
+.nb-term { --a0: #6b7280; --a1: #f07178; --a2: #7ec87e; --a3: #e0b450; --a4: #6cb1f5; --a5: #d08bf0; --a6: #56c2cc; --a7: var(--text); }
+[data-theme="daylight"] .nb-term, [data-theme="paper"] .nb-term, [data-theme="solarized"] .nb-term { --a0: #4b5563; --a1: #b3261e; --a2: #1c6e30; --a3: #835400; --a4: #1557b0; --a5: #7a2fc0; --a6: #0b6473; }

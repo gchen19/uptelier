@@ -1,0 +1,1 @@
+polygon-clipping 0.15.7 (dist/polygon-clipping.umd.min.js, unmodified), https://www.npmjs.com/package/polygon-clipping, MIT (bundles splaytree MIT, robust-predicates Unlicense, tslib helpers 0BSD/Apache-2.0)

@@ -1,0 +1,1 @@
+katex 0.19.1, https://www.npmjs.com/package/katex, MIT. dist/katex.min.js, katex.min.css and the woff2 fonts, unchanged.

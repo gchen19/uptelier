@@ -2,10 +2,9 @@
 //
 // Lazy-loaded (dynamic import) the first time a user taps a .kicad_pcb /
 // .kicad_sch / .kicad_pro, so the ~470 KB KiCanvas bundle never weighs down the
-// dashboard's initial load — the same deal as stlviewer.js and three.js.
+// dashboard's initial load — the same deal as modelviewer.js and three.js.
 //
-// Exposes mount(container, files) -> { dispose }, mirroring stlviewer.js so the
-// overlay open/teardown in index.html reads identically for both viewers.
+// public/viewers/ecad.js puts it into the common viewer overlay.
 //
 // KiCad files are plain text (s-expressions; JSON for .kicad_pro) and the parse
 // happens in JS inside KiCanvas — never eval, never injected as markup — so
@@ -18,7 +17,7 @@
 let kicanvasPromise = null;
 function loadKicanvas() {
   if (!kicanvasPromise) {
-    kicanvasPromise = import('/vendor/kicanvas/kicanvas.js')
+    kicanvasPromise = import('/vendor/kicanvas/kicanvas.js?v=5')
       .then(() => customElements.whenDefined('kicanvas-embed'));
   }
   return kicanvasPromise;
@@ -38,11 +37,19 @@ function loadKicanvas() {
 // canvas. Inline sources take an explicit `name`, which sidesteps that entirely
 // and keeps every byte flowing through the existing jailed endpoint.
 //
-// Returns a handle whose dispose() tears the viewer down. The caller MUST call
-// it when closing the overlay — see the note on WebGL contexts in dispose().
+// Resolves once the tapped file is drawn:
+//   { dispose(),
+//     app()               the board or schematic app on screen
+//     page()              what it shows: { type, filename, name, page, project_path }
+//     pages()             every sheet and board
+//     show(project_path)  go to one, resolves when it is drawn }
+// The caller MUST call dispose() when closing the overlay — see the note on
+// WebGL contexts there.
 //
-// Throws if the bundle fails to load; the caller catches and falls back.
-export async function mount(container, files) {
+// Throws when KiCanvas can't load or can't read a file. It parses after its
+// element is connected and lets the error go unhandled, so without the watch
+// below a damaged file would be an empty canvas and no word about it.
+export async function mount(container, files, { signal } = {}) {
   if (!Array.isArray(files) || files.length === 0) {
     throw new Error('No KiCad files to render');
   }
@@ -78,42 +85,99 @@ export async function mount(container, files) {
     embed.appendChild(source);
   }
 
-  container.appendChild(embed);
+  function dispose() {
+    // Removing the element runs KiCanvas's disconnectedCallback, which
+    // disposes the viewer and its renderer. What that chain does NOT do is
+    // release the WebGL context — upstream never calls WEBGL_lose_context, so
+    // the context lives until the canvas is garbage-collected. Browsers cap
+    // live contexts at ~16, after which new viewers silently fail to render,
+    // so we drop them explicitly. Same hazard the STL viewer's dispose()
+    // exists to avoid; here we have to reach in and do it ourselves.
+    let canvases = [];
+    try { canvases = Array.from(embed.querySelectorAll('canvas')); } catch (_) {}
+    // Shadow DOM: KiCanvas renders its canvases inside shadow roots, so the
+    // light-DOM query above finds nothing on its own. Walk the roots too.
+    try {
+      const walk = (node) => {
+        if (!node) return;
+        if (node.shadowRoot) {
+          canvases.push(...node.shadowRoot.querySelectorAll('canvas'));
+          node.shadowRoot.querySelectorAll('*').forEach(walk);
+        }
+      };
+      walk(embed);
+      embed.querySelectorAll('*').forEach(walk);
+    } catch (_) {}
 
-  return {
-    dispose() {
-      // Removing the element runs KiCanvas's disconnectedCallback, which
-      // disposes the viewer and its renderer. What that chain does NOT do is
-      // release the WebGL context — upstream never calls WEBGL_lose_context, so
-      // the context lives until the canvas is garbage-collected. Browsers cap
-      // live contexts at ~16, after which new viewers silently fail to render,
-      // so we drop them explicitly. Same hazard the STL viewer's dispose()
-      // exists to avoid; here we have to reach in and do it ourselves.
-      let canvases = [];
-      try { canvases = Array.from(embed.querySelectorAll('canvas')); } catch (_) {}
-      // Shadow DOM: KiCanvas renders its canvases inside shadow roots, so the
-      // light-DOM query above finds nothing on its own. Walk the roots too.
+    try { embed.remove(); } catch (_) {}
+
+    for (const canvas of canvases) {
       try {
-        const walk = (node) => {
-          if (!node) return;
-          if (node.shadowRoot) {
-            canvases.push(...node.shadowRoot.querySelectorAll('canvas'));
-            node.shadowRoot.querySelectorAll('*').forEach(walk);
-          }
-        };
-        walk(embed);
-        embed.querySelectorAll('*').forEach(walk);
-      } catch (_) {}
+        const gl = canvas.getContext('webgl2') || canvas.getContext('webgl');
+        const lose = gl && gl.getExtension('WEBGL_lose_context');
+        if (lose) lose.loseContext();
+      } catch (_) { /* best effort — a dead context throws, and that's fine */ }
+    }
+  }
 
-      try { embed.remove(); } catch (_) {}
+  const deep = (el, sel) => (el && el.shadowRoot ? el.shadowRoot.querySelector(sel) : null);
+  const appFor = (type) => deep(embed, type === 'pcb' ? 'kc-board-app' : 'kc-schematic-app');
+  const project = () => { const a = appFor('pcb') || appFor('schematic'); return a && a.project; };
+  const page = () => { const p = project(); return (p && p.active_page) || null; };
+  const app = () => { const p = page(); return p && appFor(p.type); };
 
-      for (const canvas of canvases) {
-        try {
-          const gl = canvas.getContext('webgl2') || canvas.getContext('webgl');
-          const lose = gl && gl.getExtension('WEBGL_lose_context');
-          if (lose) lose.loseContext();
-        } catch (_) { /* best effort — a dead context throws, and that's fine */ }
-      }
-    },
+  let failed = null;
+  const onReject = (e) => {
+    const mine = /kicanvas/.test(String((e.reason && e.reason.stack) || '')) || (embed.loaded === false && embed.loading === false);
+    if (!mine) return;
+    e.preventDefault();
+    failed = e.reason instanceof Error ? e.reason : new Error(String(e.reason));
   };
+  async function until(ready) {
+    for (;;) {
+      if (signal && signal.aborted) throw new DOMException('closed', 'AbortError');
+      if (failed) throw failed;
+      const v = ready();
+      if (v) return v;
+      await new Promise((r) => { setTimeout(r, 25); });
+    }
+  }
+  // The viewer's `loaded` opens with its first page and stays open; every page
+  // sends the event.
+  async function show(path) {
+    const target = Array.from(project().pages()).find((p) => p.project_path === path);
+    if (!target) return;
+    const a = await until(() => appFor(target.type));
+    const v = await until(() => a.viewer);
+    let drawn = false;
+    const on = () => { drawn = true; };
+    v.addEventListener('kicanvas:load', on);
+    try {
+      project().set_active_page(path);
+      await until(() => drawn);
+    } finally { v.removeEventListener('kicanvas:load', on); }
+  }
+
+  window.addEventListener('unhandledrejection', onReject);
+  try {
+    container.appendChild(embed);
+    const own = await until(() => {
+      if (!embed.loaded || embed.loading) return null;
+      const p = project();
+      return p && { page: Array.from(p.pages()).find((x) => x.filename === files[0].name) };
+    });
+    // It starts on the project's first page.
+    let open = false;
+    const v = await until(() => { const a = app(); return a && a.viewer; });
+    v.loaded.then(() => { open = true; });
+    await until(() => open);
+    if (own.page && own.page !== page()) await show(own.page.project_path);
+  } catch (e) {
+    dispose();
+    throw e;
+  } finally {
+    window.removeEventListener('unhandledrejection', onReject);
+  }
+
+  return { dispose, app, page, show, pages: () => Array.from(project().pages()) };
 }

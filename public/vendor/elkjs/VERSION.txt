@@ -1,0 +1,1 @@
+elkjs 0.12.2 (lib/elk-worker.min.js, unmodified), https://www.npmjs.com/package/elkjs, source https://github.com/kieler/elkjs, EPL-2.0 OR GPL-3.0-or-later (used under EPL-2.0)

@@ -5,7 +5,7 @@ Status: draft. Phase 0 is shipped; everything below is design.
 ## Why
 
 `hearthbay` serves a mobile-first web shell over a tmux-backed terminal
-(`claude-hub`, `claude-yolo-hub`, `gemini-hub`, `copilot-hub`). The OS soft
+(`claude-hub`, `gemini-hub`, `copilot-hub`). The OS soft
 keyboard on iOS/Android exposes letters, digits, punctuation, Enter, and
 Backspace. That's not enough to drive Claude Code's TUI (or Gemini/Copilot
 CLIs): they all depend on Esc, Tab, Shift+Tab, arrows, Ctrl-chords, and

@@ -1,0 +1,6 @@
+[{"step":0,"key":"start","cols":43,"rows":30,"end":3846},
+{"step":1,"key":"after \"\\r\"","cols":43,"rows":30,"end":3932},
+{"step":2,"key":"after \"/mo\"","cols":43,"rows":30,"end":4262},
+{"step":3,"key":"after \"\\u0015hello there\"","cols":43,"rows":30,"end":4775},
+{"step":4,"key":"after \"\\u0015/permissions\"","cols":43,"rows":30,"end":5302},
+{"step":5,"key":"after \"\\r\"","cols":43,"rows":30,"end":6524}]

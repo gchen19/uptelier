@@ -1,0 +1,17 @@
+[Version] 2.0
+# GHz S MA R 50
+[Number of Ports] 2
+[Two-Port Data Order] 12_21
+[Number of Frequencies] 3
+[Number of Noise Frequencies] 2
+[Reference] 50
+ 75
+[Matrix Format] Full
+[Network Data]
+1 0.30 -20 0.05 40 4.0 150 0.40 -30
+2 0.25 -45 0.06 35 3.5 120 0.38 -50
+3 0.22 -80 0.07 30 3.0 95 0.35 -75
+[Noise Data]
+1 0.6 0.4 60 0.12
+2 0.8 0.35 80 0.13
+[End]

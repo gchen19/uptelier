@@ -5,7 +5,14 @@
 # always attach to the window you just created.
 
 claude() {
-  # If already inside tmux, just run claude directly
+  # In a Hearthbay (hearthd) window, run claude right here -- otherwise the
+  # pane would bounce it out into tmux -- with the chat view's hook settings
+  # (HEARTHBAY_CLAUDE_SETTINGS, set in every hearthd window), so the phone shows
+  # the conversation as messages, as for a window started from the app.
+  if [ -n "$HEARTH_WINDOW" ]; then
+    command claude ${HEARTHBAY_CLAUDE_SETTINGS:+--settings "$HEARTHBAY_CLAUDE_SETTINGS"} "$@"
+    return
+  fi
   if [ -n "$TMUX" ]; then
     command claude "$@"
     return
@@ -31,41 +38,15 @@ claude() {
     tmux new-session -d -s "$session" -n "$dir_name" -c "$PWD"
     windex=$(tmux display-message -t "$session" -p '#{window_index}')
   fi
-  tmux send-keys -t "$session:$windex" "command claude $*" Enter
+  # With the chat view's hook settings, when the server has written them, the
+  # phone shows this conversation as messages. %q keeps arguments intact.
+  local settings="${HEARTHBAY_AGENT_SESSIONS_DIR:-$HOME/.hearthbay}/claude-chat-settings.json"
+  local line="command claude"
+  [ -f "$settings" ] && line="$line --settings $(printf '%q' "$settings")"
+  [ $# -gt 0 ] && line="$line$(printf ' %q' "$@")"
+  tmux send-keys -t "$session:$windex" "$line" Enter
 
   # Grouped session for independent window sizing
-  local gsess="${session}-$$"
-  tmux new-session -d -t "$session" -s "$gsess"
-  tmux select-window -t "$gsess:$windex"
-  tmux attach-session -t "$gsess" \; set-option destroy-unattached on
-}
-
-claude-yolo() {
-  if [ -n "$TMUX" ]; then
-    command claude --dangerously-skip-permissions "$@"
-    return
-  fi
-
-  if [ "$TERM_PROGRAM" = "vscode" ]; then
-    command claude --dangerously-skip-permissions "$@"
-    return
-  fi
-
-  # Start dashboard if not running
-  pgrep -f "hearthbay/server.js" > /dev/null 2>&1 || hearth-start
-
-  local dir_name=$(basename "$PWD")
-  local session="claude-yolo-hub"
-
-  local windex
-  if tmux has-session -t "$session" 2>/dev/null; then
-    windex=$(tmux new-window -t "$session" -n "$dir_name" -c "$PWD" -P -F '#{window_index}')
-  else
-    tmux new-session -d -s "$session" -n "$dir_name" -c "$PWD"
-    windex=$(tmux display-message -t "$session" -p '#{window_index}')
-  fi
-  tmux send-keys -t "$session:$windex" "command claude --dangerously-skip-permissions $*" Enter
-
   local gsess="${session}-$$"
   tmux new-session -d -t "$session" -s "$gsess"
   tmux select-window -t "$gsess:$windex"
@@ -76,7 +57,6 @@ claude-yolo() {
 claude-ls() {
   echo "Running Claude sessions:"
   tmux list-windows -t claude-hub 2>/dev/null | sed 's/^/  [hub] /' || true
-  tmux list-windows -t claude-yolo-hub 2>/dev/null | sed 's/^/  [yolo] /' || true
   echo "(end)"
 }
 
@@ -95,8 +75,10 @@ claude-attach() {
 }
 
 # --- Gemini CLI in tmux ---
+# (In a hearthd window Gemini needs nothing more: the window's environment
+# carries GEMINI_CLI_SYSTEM_DEFAULTS_PATH, which adds the chat view's hook.)
 gemini() {
-  if [ -n "$TMUX" ]; then
+  if [ -n "$TMUX" ] || [ -n "$HEARTH_WINDOW" ]; then
     command gemini "$@"
     return
   fi
@@ -111,7 +93,7 @@ gemini() {
     tmux new-session -d -s "$session" -n "$dir_name" -c "$PWD"
     windex=$(tmux display-message -t "$session" -p '#{window_index}')
   fi
-  tmux send-keys -t "$session:$windex" "command gemini $*" Enter
+  tmux send-keys -t "$session:$windex" "command gemini$([ $# -gt 0 ] && printf ' %q' "$@")" Enter
 
   local gsess="${session}-$$"
   tmux new-session -d -t "$session" -s "$gsess"
@@ -139,7 +121,7 @@ gemini-attach() {
 
 # --- GitHub Copilot CLI in tmux ---
 copilot() {
-  if [ -n "$TMUX" ]; then
+  if [ -n "$TMUX" ] || [ -n "$HEARTH_WINDOW" ]; then
     command copilot "$@"
     return
   fi
@@ -154,7 +136,7 @@ copilot() {
     tmux new-session -d -s "$session" -n "$dir_name" -c "$PWD"
     windex=$(tmux display-message -t "$session" -p '#{window_index}')
   fi
-  tmux send-keys -t "$session:$windex" "command copilot $*" Enter
+  tmux send-keys -t "$session:$windex" "command copilot$([ $# -gt 0 ] && printf ' %q' "$@")" Enter
 
   local gsess="${session}-$$"
   tmux new-session -d -t "$session" -s "$gsess"

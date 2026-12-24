@@ -1,0 +1,22 @@
+/* PDF viewer (pdf.js). */
+.pd-scroll { background: color-mix(in srgb, var(--text) 9%, var(--bg)); touch-action: pan-x pan-y; }
+.pd-pages { position: relative; transform-origin: 0 0; }
+.pd-page { position: absolute; overflow: hidden; background: #fff; box-shadow: 0 1px 6px rgba(0, 0, 0, 0.28); }
+.pd-page > canvas { position: absolute; left: 0; top: 0; width: 100%; height: 100%; }
+.pd-page > canvas.pd-sharp { width: auto; height: auto; }
+.pd-dark .pd-page > canvas { filter: invert(0.92) hue-rotate(180deg); }
+.pd-dark .pd-page { background: #141414; }
+/* Invisible text over the picture, so it can be selected and copied. The rules
+   are pdf.js's, without the nesting older Safari can't read. */
+.pd-text { position: absolute; inset: 0; overflow: clip; line-height: 1; text-align: initial; letter-spacing: normal; word-spacing: normal; -webkit-text-size-adjust: none; text-size-adjust: none; forced-color-adjust: none; transform-origin: 0 0; --min-font-size: 1; --text-scale-factor: calc(var(--total-scale-factor) * var(--min-font-size)); --min-font-size-inv: calc(1 / var(--min-font-size)); }
+.pd-text span, .pd-text br { position: absolute; color: transparent; white-space: pre; cursor: text; transform-origin: 0% 0%; user-select: text; -webkit-user-select: text; }
+.pd-text > :not(.markedContent), .pd-text .markedContent span:not(.markedContent) { z-index: 1; --font-height: 0; font-size: calc(var(--text-scale-factor) * var(--font-height)); --scale-x: 1; --rotate: 0deg; transform: rotate(var(--rotate)) scaleX(var(--scale-x)) scale(var(--min-font-size-inv)); }
+.pd-text .markedContent { display: contents; }
+.pd-text ::selection { background: rgba(40, 110, 255, 0.35); }
+.pd-link { position: absolute; z-index: 2; padding: 0; background: none; border: 0; border-radius: 2px; cursor: pointer; }
+@media (hover: hover) { .pd-link:hover { background: rgba(40, 110, 255, 0.14); } }
+.pd-hit { position: absolute; z-index: 1; pointer-events: none; background: rgba(255, 205, 0, 0.42); border-radius: 2px; }
+.pd-hit.pd-now { background: rgba(255, 120, 0, 0.5); box-shadow: 0 0 0 2px rgba(255, 120, 0, 0.8); }
+.pd-pass { position: absolute; inset: 0; display: grid; place-content: center; gap: var(--space-12); padding: var(--space-24); text-align: center; }
+.pd-pass .fb-tool { justify-content: center; }
+.pd-bad { position: absolute; inset: 0; display: grid; place-content: center; margin: 0; color: #666; font-size: 14px; }

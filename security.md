@@ -31,6 +31,14 @@ against confused-deputy and injection bugs; it is not access control.
 So the security question is never "what can an endpoint do" — it is "who can
 reach the port."
 
+## Administrator terminals (Windows)
+
+Opt-in (`hearth admin install`, from an elevated prompt). They change what a connection is worth: from "this user" to "this computer". What stands in between:
+
+- A passphrase, stored as a scrypt hash where only administrators can write. Each browser has to give it; the answer is an HttpOnly, SameSite=Strict cookie, and every route and WebSocket that names the administrator session returns 423 without it. Wrong guesses are delayed progressively, and 15 idle minutes lock every device.
+- The elevated daemon runs from its own copy under `Program Files`, not from the checkout, so a program running as you can't swap its code. It starts with `NODE_OPTIONS` and `NODE_PATH` cleared, and agents' hook files (which you can write) are never handed to it.
+- It does **not** protect against a program already running as you: that program can wait until you unlock, or read what you type. Windows treats elevation within one account the same way.
+
 ## Current posture
 
 | Layer | State |
@@ -51,6 +59,37 @@ the Host/Origin allowlist is on by default (self-healing; staging also pins
 `HEARTHBAY_REQUIRE_TS_USER`, the identity gate (Tier 1 of the roadmap below) — so
 both instances now require the owner's tailnet identity on every route and the
 terminal WebSocket.
+
+### A file outside the project
+
+The file browser stays inside the folders of a window. A link in a message may
+name a file elsewhere (`/tmp/out/b.stl`), and that can be opened after a
+question. What others could do with it:
+
+- **A hostile web page** can't ask for a file or learn whether one exists:
+  requests with another `Origin` are refused, and so are those of a page in the
+  HTML preview.
+- **An agent that was talked into it** can print any path. The person sees the
+  real path (symlinks followed), not the label the agent chose, and what opens is
+  shown to them alone. The agent gains nothing: it could read the file itself.
+  Before the question the page only learns "exists, outside", for paths that are
+  on the screen anyway. Files on the deny-list (keys, logins, `.env`) are
+  reported as missing.
+- **A name made to look like another**: line breaks, control characters and marks
+  that turn text around are spelled out in the question (`<U+202E>`).
+- **A file swapped after the question**: the grant is for one real path, looked up
+  again at every read. If a link leads elsewhere by then, it is refused, also if
+  it was put there between the look and the reading: the open file has to be the
+  one at that path. Its neighbours and its folder never open. A second name of a
+  shut file (a hard link) can't be told from a file of its own.
+- **A grant that leaks** is 24 random bytes, works in one window only (not in a later
+  one of the same number) and not from other sites, and ends after 30 minutes
+  without use, 12 hours at most, and with the server.
+- **Administrator terminals**: every route that names such a window is locked until
+  its passphrase was given, these too; and the server reads with its own rights,
+  not the administrator's.
+
+An HTML page opened this way is shown alone, without the files beside it.
 
 ## Is Tailscale enough?
 
@@ -129,6 +168,18 @@ every request until a restart — it **self-heals**: a miss on a plausibly-legit
 host (a `*.ts.net` name or a CGNAT IP, never an attacker's arbitrary `Host`)
 triggers a rate-limited re-detection until the Tailscale identity resolves once,
 then stops. `HEARTHBAY_ALLOWED_HOSTS` pins extra names belt-and-suspenders.
+
+An `Origin` must be the address the request was sent to, port included: a page
+served from another port of the same machine (a dev server an agent started) is
+refused, both for HTTP and for the terminal WebSocket. `tailscale serve` passes
+`Host` on unchanged, so it needs nothing. A reverse proxy that rewrites `Host`
+does: name the address people open in `HEARTHBAY_ALLOWED_HOSTS`, as
+`proxy.example` (ports 443 and 80), `proxy.example:8443` or
+`https://proxy.example:8443`, or set `HEARTHBAY_PUBLIC_URL`.
+
+Where the browser sends `Sec-Fetch-Site` (https and localhost), requests from
+other sites are refused too, except the user following a link here. All app
+responses carry `frame-ancestors 'self'`, so no other site can frame the app.
 
 ### 3. Serve over `tailscale serve` (TLS + identity for free)
 

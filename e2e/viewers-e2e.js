@@ -1,0 +1,711 @@
+#!/usr/bin/env node
+// Browser checks of the file viewers, along the way they are used: a file is
+// tapped in the list, something real is drawn, the file changes on disk, the
+// view follows and stays where it was, and "Ask" reaches the agent -- and never
+// a shell. One file of every kind; nothing in the page may fail, log an error or
+// be stopped by the content policy meanwhile. Self-contained: its own server,
+// engine, agent (e2e/fake-agent.js) and files in a temp folder.
+//
+//   node e2e/viewers-e2e.js [--engine=native|tmux] [--only=regexp] [--shots=DIR]
+
+const fs = require('fs');
+const net = require('net');
+const os = require('os');
+const path = require('path');
+const zlib = require('zlib');
+const { spawn, spawnSync } = require('child_process');
+const { chromium, devices } = require('playwright');
+
+const ROOT = path.resolve(__dirname, '..');
+const args = Object.fromEntries(process.argv.slice(2).map((a) => { const [k, v] = a.replace(/^--/, '').split('='); return [k, v === undefined ? true : v]; }));
+const ENGINE = args.engine || 'native';
+const S = 'claude-hub';
+const DIR = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'hb-ve-')));
+const PROJ = path.join(DIR, 'proj');
+const NS = `ve-${process.pid}`;
+const FIX = path.join(__dirname, 'fixtures', 'viewers');
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+async function until(fn, ms = 10000) { const end = Date.now() + ms; for (;;) { let v; try { v = await fn(); } catch (_) { v = null; } if (v || Date.now() > end) return v; await sleep(80); } }
+const write = (rel, data) => { const f = path.join(PROJ, rel); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, data); };
+const read = (rel) => fs.readFileSync(path.join(PROJ, rel));
+
+// ---- files that are not in e2e/fixtures/viewers ------------------------------
+
+const V = [[0, 0, 0], [1, 0, 0], [1, 1, 0], [0, 1, 0], [0, 0, 1], [1, 0, 1], [1, 1, 1], [0, 1, 1]].map((p) => p.map((c, i) => c * [40, 25, 10][i]));
+const T = [[0, 2, 1], [0, 3, 2], [4, 5, 6], [4, 6, 7], [0, 1, 5], [0, 5, 4], [1, 2, 6], [1, 6, 5], [2, 3, 7], [2, 7, 6], [3, 0, 4], [3, 4, 7]];
+const stl = (long = 1) => `solid box\n${T.map((t) => `facet normal 0 0 0\nouter loop\n${t.map((i) => `vertex ${V[i][0] * long} ${V[i][1]} ${V[i][2]}`).join('\n')}\nendloop\nendfacet`).join('\n')}\nendsolid box\n`;
+const obj = `o box\n${V.map((v) => `v ${v.join(' ')}`).join('\n')}\n${T.map((t) => `f ${t.map((i) => i + 1).join(' ')}`).join('\n')}\n`;
+const ply = `ply\nformat ascii 1.0\nelement vertex 8\nproperty float x\nproperty float y\nproperty float z\nelement face 12\nproperty list uchar int vertex_indices\nend_header\n${V.map((v) => v.join(' ')).join('\n')}\n${T.map((t) => `3 ${t.join(' ')}`).join('\n')}\n`;
+function gltf(uri) {
+  const buf = Buffer.concat([Buffer.from(new Float32Array(V.flat()).buffer), Buffer.from(new Uint16Array(T.flat()).buffer)]);
+  const buffer = { byteLength: buf.length };
+  if (uri) buffer.uri = `data:application/octet-stream;base64,${buf.toString('base64')}`;
+  return { buf, json: JSON.stringify({
+    asset: { version: '2.0' }, scene: 0, scenes: [{ nodes: [0] }], nodes: [{ mesh: 0 }], meshes: [{ primitives: [{ attributes: { POSITION: 0 }, indices: 1 }] }],
+    accessors: [{ bufferView: 0, componentType: 5126, count: 8, type: 'VEC3', min: [0, 0, 0], max: [40, 25, 10] }, { bufferView: 1, componentType: 5123, count: 36, type: 'SCALAR' }],
+    bufferViews: [{ buffer: 0, byteOffset: 0, byteLength: 96 }, { buffer: 0, byteOffset: 96, byteLength: 72 }], buffers: [buffer],
+  }) };
+}
+function glb() {
+  const { buf, json } = gltf(false);
+  const j = Buffer.from(json.padEnd(Math.ceil(json.length / 4) * 4));
+  const u32 = (...n) => Buffer.from(new Uint32Array(n).buffer);
+  return Buffer.concat([u32(0x46546c67, 2, 28 + j.length + buf.length, j.length, 0x4e4f534a), j, u32(buf.length, 0x004e4942), buf]);
+}
+function zip(files) {
+  const out = [], dir = [];
+  let at = 0;
+  for (const [name, text] of Object.entries(files)) {
+    const n = Buffer.from(name), d = Buffer.from(text), h = Buffer.alloc(30), c = Buffer.alloc(46);
+    h.writeUInt32LE(0x04034b50, 0); h.writeUInt16LE(20, 4); h.writeUInt32LE(zlib.crc32(d), 14); h.writeUInt32LE(d.length, 18); h.writeUInt32LE(d.length, 22); h.writeUInt16LE(n.length, 26);
+    c.writeUInt32LE(0x02014b50, 0); h.copy(c, 6, 4, 30); c.writeUInt32LE(at, 42);
+    out.push(h, n, d); dir.push(c, n);
+    at += 30 + n.length + d.length;
+  }
+  const d = Buffer.concat(dir), e = Buffer.alloc(22), k = Object.keys(files).length;
+  e.writeUInt32LE(0x06054b50, 0); e.writeUInt16LE(k, 8); e.writeUInt16LE(k, 10); e.writeUInt32LE(d.length, 12); e.writeUInt32LE(at, 16);
+  return Buffer.concat([...out, d, e]);
+}
+const mf3 = zip({
+  '[Content_Types].xml': '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="model" ContentType="application/vnd.ms-package.3dmanufacturing-3dmodel+xml"/></Types>',
+  '_rels/.rels': '<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="r" Target="/3D/3dmodel.model" Type="http://schemas.microsoft.com/3dmanufacturing/2013/01/3dmodel"/></Relationships>',
+  '3D/3dmodel.model': `<?xml version="1.0"?><model unit="millimeter" xmlns="http://schemas.microsoft.com/3dmanufacturing/core/2015/02"><resources><object id="1" type="model"><mesh><vertices>${V.map((v) => `<vertex x="${v[0]}" y="${v[1]}" z="${v[2]}"/>`).join('')}</vertices><triangles>${T.map((t) => `<triangle v1="${t[0]}" v2="${t[1]}" v3="${t[2]}"/>`).join('')}</triangles></mesh></object></resources><build><item objectid="1"/></build></model>`,
+});
+const wav = (() => {
+  const n = 8000, b = Buffer.alloc(44 + n * 2);
+  b.write('RIFF', 0); b.writeUInt32LE(36 + n * 2, 4); b.write('WAVEfmt ', 8); b.writeUInt32LE(16, 16); b.writeUInt16LE(1, 20); b.writeUInt16LE(1, 22);
+  b.writeUInt32LE(8000, 24); b.writeUInt32LE(16000, 28); b.writeUInt16LE(2, 32); b.writeUInt16LE(16, 34); b.write('data', 36); b.writeUInt32LE(n * 2, 40);
+  for (let i = 0; i < n; i++) b.writeInt16LE(Math.round(9000 * Math.sin(i / 3)), 44 + i * 2);
+  return b;
+})();
+function png(w, h, [r, g, b]) {
+  const chunk = (t, d) => { const x = Buffer.concat([Buffer.from(t), d]), l = Buffer.alloc(4), c = Buffer.alloc(4); l.writeUInt32BE(d.length); c.writeUInt32BE(zlib.crc32(x)); return Buffer.concat([l, x, c]); };
+  const head = Buffer.alloc(13); head.writeUInt32BE(w, 0); head.writeUInt32BE(h, 4); head[8] = 8; head[9] = 2;
+  const row = (y) => Buffer.concat([Buffer.from([0]), ...Array.from({ length: w }, (_, x) => Buffer.from(((x >> 4) + (y >> 4)) & 1 ? [r, g, b] : [20, 20, 30]))]);
+  return Buffer.concat([Buffer.from('89504e470d0a1a0a', 'hex'), chunk('IHDR', head), chunk('IDAT', zlib.deflateSync(Buffer.concat(Array.from({ length: h }, (_, y) => row(y))))), chunk('IEND', Buffer.alloc(0))]);
+}
+const sheet = (uuid, items, inst = '(sheet_instances (path "/" (page "1")))') => `(kicad_sch (version 20230121) (generator eeschema) (uuid ${uuid}) (paper "A4")\n (lib_symbols)\n${items}\n ${inst})\n`;
+const ROOT_ID = '11111111-0000-4000-8000-000000000001', SUB = '11111111-0000-4000-8000-0000000000aa';
+const wires = (y) => Array.from({ length: 12 }, (_, i) => ` (wire (pts (xy ${40 + i * 12} ${y}) (xy ${40 + i * 12} ${y + 40})) (stroke (width 0.5) (type default)) (uuid 22222222-0000-4000-8000-${String(y * 100 + i).padStart(12, '0')}))`).join('\n');
+const sch = {
+  'main.kicad_sch': (label) => sheet(ROOT_ID, `${wires(60)}\n (text "${label}" (at 60 50 0) (effects (font (size 6 6))) (uuid 33333333-0000-4000-8000-000000000001))
+ (sheet (at 180 60) (size 40 30) (stroke (width 0.2) (type solid)) (fill (color 0 0 0 0)) (uuid ${SUB})
+  (property "Sheetname" "Power" (at 180 58 0) (effects (font (size 2 2)))) (property "Sheetfile" "power.kicad_sch" (at 180 92 0) (effects (font (size 2 2))))
+  (instances (project "main" (path "/${ROOT_ID}" (page "2")))))`),
+  'power.kicad_sch': () => sheet('11111111-0000-4000-8000-000000000002', `${wires(100)}\n (text "POWER" (at 60 90 0) (effects (font (size 6 6))) (uuid 33333333-0000-4000-8000-000000000002))`, ''),
+};
+const wks = `(kicad_wks (version 20210606) (generator pl_editor)
+  (setup (textsize 1.5 1.5) (linewidth 0.5) (textlinewidth 0.3) (left_margin 10) (right_margin 10) (top_margin 10) (bottom_margin 10))
+  (rect (name "") (start 0 0 ltcorner) (end 0 0) (linewidth 1)) (rect (name "") (start 110 34) (end 2 2) (linewidth 1))
+  (line (name "") (start 110 18) (end 2 18) (linewidth 1)) (tbtext "ACME ROBOTICS" (name "") (pos 100 26) (font (size 5 5) bold)))\n`;
+const page = (h) => `<!doctype html><meta charset="utf-8"><title>p</title><style>h1{color:#c02020;font-size:60px}</style><h1 id="h">${h}</h1>`;
+
+const COPY = ['bracket.step', 'bracket.FCStd', 'plate.dxf', 'print.gcode', 'blinky-fab.zip', 'chip.gds', 'chip.oas', 'cells.lef', 'chain.def', 'uart.vcd', 'uart-zlib.fst', 'blinker.yosys', 'blinker.v',
+  'filter.s2p', 'rc-ngspice.raw', 'datasheet.pdf', 'review.pptx', 'report.docx', 'scope.csv', 'rails.xlsx', 'notes.md', 'cycling.ipynb', 'nextpnr.rpt', 'phase.png'];
+function makeFiles() {
+  for (const f of COPY) write(f, fs.readFileSync(path.join(FIX, f)));
+  write('f_cu.gtl', fs.readFileSync(path.join(FIX, 'fab', 'blinky-F_Cu.gbr')));
+  write('holes.drl', fs.readFileSync(path.join(FIX, 'fab', 'blinky-PTH.drl')));
+  write('synth.json', fs.readFileSync(path.join(FIX, 'blinker.yosys')));
+  write('settings.json', '{\n  "speed": 12,\n  "name": "gripper"\n}\n');
+  write('board.kicad_pcb', fs.readFileSync(path.join(__dirname, 'fixtures', 'board.kicad_pcb')));
+  write('sch/main.kicad_sch', sch['main.kicad_sch']('MOTOR DRIVER')); write('sch/power.kicad_sch', sch['power.kicad_sch']());
+  write('sch/main.kicad_pro', '{ "meta": { "filename": "main.kicad_pro", "version": 1 } }');
+  write('frame.kicad_wks', wks);
+  write('box.stl', stl()); write('box.obj', obj); write('box.ply', ply); write('box.glb', glb()); write('box.gltf', gltf(true).json); write('box.3mf', mf3);
+  write('logo.svg', '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 100"><rect width="200" height="100" fill="#fff"/><circle cx="60" cy="50" r="35" fill="#c33"/><path d="M110 20h70v60h-70z" fill="#36c"/></svg>');
+  write('tone.wav', wav); write('page.html', page('First'));
+  write('tail.md', `# Long\n\n${Array.from({ length: 80 }, (_, i) => `Paragraph ${i}.`).join('\n\n')}\n`);
+  write('long.py', Array.from({ length: 300 }, (_, i) => `width_${i} = ${i}  # step ${i}`).join('\n') + '\n');
+}
+
+// Every kind: the file, what its viewer must show besides a picture that is not
+// blank, and whether to move the view and see that a new version keeps it.
+const KINDS = [
+  ['box.stl', { keep: true }], ['box.obj', {}], ['box.ply', {}], ['box.glb', {}], ['box.gltf', {}], ['box.3mf', {}],
+  ['bracket.step', { keep: true }], ['bracket.FCStd', {}], ['plate.dxf', { keep: true }], ['print.gcode', { keep: true }],
+  ['f_cu.gtl', { keep: true }], ['holes.drl', {}], ['blinky-fab.zip', {}],
+  ['chip.gds', { keep: true }], ['chip.oas', {}], ['cells.lef', {}], ['chain.def', {}],
+  ['uart.vcd', { keep: true }], ['uart-zlib.fst', {}], ['blinker.yosys', { keep: true }], ['synth.json', { module: 'netlist' }],
+  ['filter.s2p', { keep: true }], ['rc-ngspice.raw', {}], ['logo.svg', { keep: true }],
+  ['board.kicad_pcb', { keep: true, canvas: true }], ['sch/main.kicad_sch', { keep: true, canvas: true }], ['sch/power.kicad_sch', { canvas: true }], ['sch/main.kicad_pro', { canvas: true }], ['frame.kicad_wks', { canvas: true }],
+  ['datasheet.pdf', { keep: true }], ['review.pptx', { keep: true }], ['report.docx', { keep: true }], ['scope.csv', { keep: true, text: /\d/ }], ['rails.xlsx', { text: /3V3/ }],
+  ['tail.md', { keep: true, text: /Paragraph 3\./ }], ['cycling.ipynb', { keep: true }], ['nextpnr.rpt', { keep: true, text: /MHz/ }], ['tone.wav', { media: true }],
+];
+
+// ---- running it --------------------------------------------------------------
+
+const env = {
+  ...process.env, HEARTHBAY_ENGINE: ENGINE, HEARTHBAY_HOST: '127.0.0.1', HEARTHBAY_HEARTHD_NS: NS, HEARTHBAY_TMUX_MIRROR: '0', HEARTHD_STATE_DIR: path.join(DIR, 'state'), TMUX_TMPDIR: DIR,
+  UPLOAD_DIR: path.join(DIR, 'up'), PUSH_ENABLED: '0', HEARTHBAY_AGENT_SESSIONS_DIR: path.join(DIR, 'rec'), HEARTHBAY_SESSION_CWD: PROJ, HOME: DIR, USERPROFILE: DIR, HEARTHBAY_STATUS_POLL_MS: '500',
+  // On Windows the daemon is normally started outside this process's environment.
+  HEARTHD_SPAWN: 'detached',
+  SHELL: '/bin/bash', TMUX_SESSIONS: S, HEARTHBAY_PUBLIC_URL: '', HEARTHBAY_REQUIRE_TS_USER: '',
+};
+for (const k of ['TMUX', 'TMUX_PANE', 'HEARTH_WINDOW', 'HEARTHD_NS']) delete env[k];
+
+const results = [];
+let pg;
+const problems = []; // page errors, console errors and blocked requests since the last check
+const closeAll = () => pg.evaluate(() => { closeOverlays((n) => n === 'session'); document.querySelectorAll('.toast').forEach((t) => t.remove()); });
+async function check(name, fn, { expect = null } = {}) {
+  if (args.only && !new RegExp(args.only).test(name)) return;
+  problems.length = 0;
+  let err = null;
+  try { await fn(); } catch (e) { err = e; }
+  const bad = problems.filter((p) => !(expect && expect.test(p)));
+  if (!err && bad.length) err = new Error(bad.slice(0, 4).join('\n'));
+  results.push(!err);
+  console.log(err ? `FAIL ${name}\n     ${String(err.stack || err).split('\n').slice(0, 6).join('\n     ')}` : `PASS ${name}`);
+  if (!err) return;
+  if (args.shots) await pg.screenshot({ path: path.join(args.shots, `fail-${results.length}.png`) }).catch(() => {});
+  await closeAll().catch(() => {}); // or the next one starts under this one's viewer
+}
+const eq = (a, b, m) => { if (JSON.stringify(a) !== JSON.stringify(b)) throw new Error(`${m || 'not equal'}: got ${JSON.stringify(a)}, want ${JSON.stringify(b)}`); };
+const ok = (v, m) => { if (!v) throw new Error(m || 'expected something truthy'); };
+
+async function main() {
+  makeFiles();
+  fs.mkdirSync(path.join(DIR, 'bin'));
+  // The name the process list knows it by: a link called claude, or on Windows
+  // (where links need a permission) the path npm installs it under.
+  const win = process.platform === 'win32';
+  const fake = path.join(__dirname, 'fake-agent.js');
+  const claude = win ? path.join(DIR, 'node_modules', '@anthropic-ai', 'claude-code', 'cli.js') : path.join(DIR, 'bin', 'claude');
+  if (win) {
+    fs.mkdirSync(path.dirname(claude), { recursive: true });
+    fs.writeFileSync(claude, `require(${JSON.stringify(fake)});\n`);
+  } else fs.symlinkSync(fake, claude);
+  const startAgent = win ? `$env:FAKE_WORK_MS='400'; & '${process.execPath}' '${claude}'` : `FAKE_WORK_MS=400 ${process.execPath} ${claude}`;
+  const port = await new Promise((r) => { const s = net.createServer().listen(0, '127.0.0.1', () => { const n = s.address().port; s.close(() => r(n)); }); });
+  const srv = spawn(process.execPath, [path.join(ROOT, 'server.js')], { cwd: ROOT, env: { ...env, HEARTHBAY_PORT: String(port) }, stdio: ['ignore', 'pipe', 'pipe'] });
+  let log = '';
+  for (const s of [srv.stdout, srv.stderr]) s.on('data', (d) => { log += d; });
+  let browser = null;
+  try {
+    const base = `http://127.0.0.1:${port}`;
+    ok(await until(() => fetch(`${base}/api/hostname`).then((r) => r.ok), 20000), log);
+    const post = (p, body) => fetch(base + p, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) });
+    const screen = (i) => fetch(`${base}/api/capture/${S}/${i}`).then((r) => r.text());
+    const open = async (cmd) => { const { index } = await (await post(`/api/session/${S}`, { tool: 'shell', cwd: PROJ })).json(); await until(async () => (await screen(index)).trim()); if (cmd) await post(`/api/paste/${S}/${index}`, { text: cmd, submit: true }); return index; };
+    const shell = await open();
+    const agent = await open(startAgent);
+    ok(await until(() => fetch(`${base}/api/windows`).then((r) => r.json()).then((l) => l.some((w) => w.index === agent && w.agent === 'claude'))), 'the stand-in agent was not recognised');
+
+    browser = await chromium.launch({ args: ['--use-gl=swiftshader', '--enable-unsafe-swiftshader', '--ignore-gpu-blocklist'] });
+    const phone = await browser.newContext({ ...devices['iPhone 13'], defaultBrowserType: undefined });
+    // The app is used on private networks: a viewer must not need, or tell, anyone else.
+    await phone.route((u) => u.hostname !== '127.0.0.1' && /^http/.test(u.protocol), (r) => { problems.push(`request to ${r.request().url().slice(0, 200)}`); return r.abort(); });
+    pg = await phone.newPage();
+    pg.setDefaultTimeout(8000);
+    pg.on('pageerror', (e) => problems.push(`page error: ${e.message}`));
+    pg.on('console', (m) => { if (m.type() === 'error' || /Content Security Policy/i.test(m.text())) problems.push(`console: ${m.text().slice(0, 300)}`); });
+    await pg.goto(base);
+    await until(() => pg.evaluate(() => lastWindows.length > 1));
+    // Tells pictures apart: a PNG shrunk to a grid of colours.
+    const lab = await (await browser.newContext()).newPage();
+    const pixels = (buf) => lab.evaluate(async (b64) => {
+      const im = await createImageBitmap(await (await fetch(`data:image/png;base64,${b64}`)).blob());
+      const c = new OffscreenCanvas(im.width, im.height), g = c.getContext('2d', { willReadFrequently: true });
+      g.drawImage(im, 0, 0);
+      const d = g.getImageData(0, 0, im.width, im.height).data, seen = new Map(), out = [];
+      for (let i = 0; i < d.length; i += 4) { const k = ((d[i] >> 3) << 10) | ((d[i + 1] >> 3) << 5) | (d[i + 2] >> 3); seen.set(k, (seen.get(k) || 0) + 1); }
+      const s = new OffscreenCanvas(48, 64), q = s.getContext('2d', { willReadFrequently: true });
+      q.imageSmoothingQuality = 'high'; q.drawImage(im, 0, 0, 48, 64);
+      const e = q.getImageData(0, 0, 48, 64).data;
+      for (let i = 0; i < e.length; i += 4) out.push(e[i], e[i + 1], e[i + 2]);
+      return { ink: 1 - Math.max(...seen.values()) / (d.length / 4), colors: seen.size, grid: out };
+    }, buf.toString('base64'));
+    const diff = (a, b) => a.grid.reduce((n, x, i) => n + Math.abs(x - b.grid[i]), 0) / a.grid.length;
+    // KiCanvas puts its own buttons around the drawing; they are not the drawing.
+    const shotOf = async (sel) => {
+      await pg.evaluate(() => document.querySelectorAll('.toast').forEach((t) => t.remove()));
+      const b = await pg.locator(sel).boundingBox();
+      const clip = await pg.$(`${sel} kicanvas-embed`) ? { x: b.x, y: b.y + 60, width: b.width - 50, height: b.height - 130 } : b;
+      return pixels(await pg.screenshot({ clip, animations: 'disabled' }));
+    };
+    const keepShot = async (name) => { if (args.shots) await pg.screenshot({ path: path.join(args.shots, `${name.replace(/\W+/g, '-')}.png`) }); };
+
+    const inWindow = async (i) => { await pg.evaluate(([s, n]) => pickWindow(s, n), [S, i]); await until(() => pg.evaluate((n) => currentIndex === n, i)); };
+    // Through the list, as a finger would.
+    const tapFile = async (rel) => {
+      const parts = rel.split('/');
+      await pg.evaluate(() => openFiles());
+      for (const p of parts) await pg.locator('#files-list .file-row').filter({ has: pg.locator(`.file-name:text-is("${p}")`) }).tap();
+    };
+    const BODY = '#fb-viewer-body';
+    // Drawn: neither loading nor an error, and the picture has come to rest.
+    const drawn = async (sel = BODY) => {
+      ok(await until(() => pg.evaluate((q) => { const b = document.querySelector(q); return b.childElementCount > 0 && !b.querySelector(':scope > .loading-state, :scope > .error-state'); }, sel), 20000),
+        await pg.evaluate((q) => `not drawn: ${document.querySelector(q).innerText.slice(0, 200)}`, sel));
+      let last = await shotOf(sel);
+      for (let n = 0; n < 25; n++) { await sleep(150); const now = await shotOf(sel); if (now.ink > 0.002 && diff(last, now) < 0.05) return now; last = now; }
+      return last;
+    };
+    const updated = async (what) => ok(await until(() => pg.evaluate(() => [...document.querySelectorAll('.toast')].some((t) => /^Updated/.test(t.textContent))), 12000), `${what}: the view did not follow the file`);
+    const text = (sel) => pg.evaluate((q) => document.querySelector(q).innerText, sel);
+
+    await inWindow(agent);
+    for (const [rel, o] of KINDS) {
+      const name = rel.split('/').pop();
+      await check(`${name}: opens${o.keep ? ', follows its file and keeps the view' : ''}`, async () => {
+        try {
+          await tapFile(rel);
+          ok(await until(() => pg.isVisible('#fb-viewer')), 'the viewer did not open');
+          const first = await drawn();
+          await keepShot(name);
+          eq(await text('#fb-viewer-name'), name);
+          ok(first.colors >= 2 && (o.media || first.ink > 0.003), `blank: ${JSON.stringify({ ink: first.ink, colors: first.colors })}`);
+          if (o.text) ok(o.text.test(await text(BODY)), (await text(BODY)).slice(0, 300));
+          if (o.media) ok(await until(() => pg.evaluate(() => { const m = document.querySelector('#fb-viewer-body audio, #fb-viewer-body video'); return m && m.readyState > 0 && m.duration > 0.5; })), 'the sound did not load');
+          if (!o.keep) return;
+          const box = await pg.locator(BODY).boundingBox();
+          const turn = async (by, times) => {
+            await pg.mouse.move(box.x + box.width * 0.6, box.y + box.height * 0.6);
+            for (let n = 0; n < times; n++) await pg.mouse.wheel(0, by);
+            await sleep(100);
+            await pg.mouse.move(2, 2); // no pointer over a plot: that shows a reading
+          };
+          await turn(o.canvas ? -120 : -240, 4);
+          let moved = await drawn();
+          if (diff(first, moved) < 0.2) { await turn(200, 3); moved = await drawn(); }
+          ok(diff(first, moved) >= 0.2, `the view could not be moved (${diff(first, moved).toFixed(2)})`);
+          write(rel, read(rel)); // written again, as an agent's export does
+          await updated(name);
+          const after = await drawn();
+          await keepShot(`${name}-after`);
+          ok(diff(moved, after) < Math.max(0.35, diff(first, moved) * 0.25), `the view was lost: ${diff(moved, after).toFixed(2)} from where it was, ${diff(first, moved).toFixed(2)} from the start`);
+        } finally { await closeAll(); }
+      });
+    }
+
+    // ---- what a change on disk does ---------------------------------------------
+
+    await check('a new version is drawn, not just loaded', async () => {
+      await tapFile('box.stl');
+      const before = await drawn();
+      write('box.stl', stl(3));
+      await updated('box.stl');
+      ok(diff(before, await drawn()) > 0.5, 'the picture stayed the same');
+      await closeAll();
+      await tapFile('sch/main.kicad_sch');
+      const was = await drawn();
+      write('sch/main.kicad_sch', sch['main.kicad_sch']('STEPPER DRIVER').replace(wires(60), `${wires(60)}\n${wires(120)}`));
+      await updated('main.kicad_sch');
+      const now = await drawn(); // twice as many wires
+      ok(now.ink > was.ink + 0.002, `the sheet stayed the same (${was.ink} ${now.ink})`);
+      await closeAll();
+    });
+
+    await check('KiCad sheets in folders of their own belong to the drawing', async () => {
+      const inner = (file, id) => `\n (sheet (at 180 60) (size 40 30) (uuid ${id})\n  (property "Sheetname" "Usb" (at 180 58 0) (effects (font (size 2 2)))) (property "Sheetfile" "${file}" (at 180 92 0) (effects (font (size 2 2)))))`;
+      write('deep/main.kicad_sch', sch['main.kicad_sch']('TOP').replace('"power.kicad_sch"', '"sheets/power.kicad_sch"'));
+      write('deep/sheets/power.kicad_sch', sch['power.kicad_sch']().replace('(lib_symbols)', `(lib_symbols)${inner('io/usb.kicad_sch', '44444444-0000-4000-8000-000000000001')}`));
+      write('deep/sheets/io/usb.kicad_sch', sch['power.kicad_sch']().replace(/11111111/g, '55555555').replace('POWER', 'USB'));
+      const got = [];
+      const note = (r) => { const p = new URL(r.url()).searchParams.get('path') || ''; if (/kicad_sch$/.test(p) && r.ok()) got.push(p.replace(/^.*deep\//, '')); };
+      pg.on('response', note);
+      await tapFile('deep/main.kicad_sch');
+      ok((await drawn()).ink > 0.003, 'the sheet is blank');
+      const inPages = () => pg.evaluate(() => {
+        const all = [];
+        const walk = (n) => { for (const e of n.querySelectorAll('*')) { if (e.shadowRoot) walk(e.shadowRoot); if (/PROJECT-PANEL/.test(e.tagName) && e.shadowRoot) all.push(e.shadowRoot.textContent); } };
+        walk(document);
+        return all.join(' ');
+      });
+      pg.off('response', note);
+      for (const f of ['sheets/power.kicad_sch', 'sheets/io/usb.kicad_sch']) ok(got.includes(f), `${f} was not read: ${got}`);
+      ok(/Power/.test(await inPages()), `the pages: ${await inPages()}`);
+      await closeAll();
+    });
+
+    await check('a half-written file says so and the next version comes back to the same view', async () => {
+      await tapFile('board.kicad_pcb');
+      const first = await drawn();
+      const box = await pg.locator(BODY).boundingBox();
+      await pg.mouse.move(box.x + 120, box.y + 200);
+      for (let n = 0; n < 4; n++) await pg.mouse.wheel(0, -120);
+      const at = await drawn();
+      ok(diff(first, at) > 0.2, 'not moved');
+      const whole = read('board.kicad_pcb');
+      write('board.kicad_pcb', whole.subarray(0, whole.length * 0.7));
+      ok(await until(async () => /cut off/.test(await text(BODY)), 12000), await text(BODY));
+      ok(await pg.isVisible('#fb-viewer-source'));
+      write('board.kicad_pcb', whole);
+      await updated('board.kicad_pcb');
+      const back = await drawn();
+      ok(diff(at, back) < 0.35, `the view was lost (${diff(at, back).toFixed(2)})`);
+      await closeAll();
+    }, { expect: /viewer ecad/ });
+
+    await check('damaged files: a message instead of an empty canvas; a broken sheet does not take the good one along', async () => {
+      write('bad/cut.kicad_sch', sch['main.kicad_sch']('X').slice(0, 900));
+      write('bad/odd.kicad_pcb', '(kicad_pcb (version 20221018) (generator pcbnew) (layers (0 "F.Cu" signal)) (net 0 "") (segment (start a b)))');
+      write('bad/old.kicad_sch', 'EESchema Schematic File Version 4\nEELAYER 30 0\n');
+      write('mix/main.kicad_sch', sch['main.kicad_sch']('GOOD')); write('mix/power.kicad_sch', sch['power.kicad_sch']().slice(0, 700));
+      write('bad/broken.png', read('phase.png').subarray(0, 60));
+      for (const [f, re] of [['bad/cut.kicad_sch', /cut off/], ['bad/odd.kicad_pcb', /could not be drawn/]]) {
+        await tapFile(f);
+        ok(await until(async () => re.test(await text(BODY)), 15000), `${f}: ${await text(BODY)}`);
+        await closeAll();
+      }
+      await tapFile('mix/main.kicad_sch');
+      ok((await drawn()).ink > 0.003, 'the good sheet is blank');
+      await closeAll();
+      await tapFile('bad/old.kicad_sch');
+      ok(await until(() => pg.isVisible('#fb-codeview')), 'KiCad 5 did not fall back to the text');
+      await closeAll();
+      await tapFile('bad/broken.png');
+      ok(await until(async () => /damaged/.test(await text('.fb-lightbox-body'))), 'nothing said about the broken image');
+      write('bad/broken.png', read('phase.png'));
+      await updated('broken.png');
+      ok(await pg.evaluate(() => document.getElementById('fb-lightbox-img').naturalWidth > 0 && !document.querySelector('.fb-lightbox-body .error-state')), 'the repaired image is not shown');
+      await closeAll();
+    }, { expect: /viewer ecad|KiCanvas/ });
+
+    // ---- code, pages, pictures -----------------------------------------------------
+
+    await check('code: coloured, follows its file and stays at the line', async () => {
+      await tapFile('long.py');
+      ok(await until(() => pg.$('#fb-codeview-pre .hl-c')), 'no colours');
+      eq(await pg.evaluate(() => document.getElementById('fb-codeview-pre').textContent), read('long.py').toString());
+      await pg.evaluate(() => { document.getElementById('fb-codeview-pre').scrollTop = 2000; });
+      write('long.py', read('long.py').toString().replace('width_120 = 120', 'width_120 = 999'));
+      await updated('long.py');
+      ok(await until(() => pg.$('#fb-codeview-pre .hl-c')), 'no colours after the update');
+      ok(/width_120 = 999/.test(await pg.evaluate(() => document.getElementById('fb-codeview-pre').textContent)));
+      eq(await pg.evaluate(() => Math.round(document.getElementById('fb-codeview-pre').scrollTop)), 2000);
+      await closeAll();
+      // A link to lines marks them, over the colours.
+      await pg.evaluate(() => openCodeView('long.py', 'long.py', { line: 100, endLine: 102 }));
+      ok(await until(() => pg.$('#fb-codeview-pre mark.fb-hl .hl-c')), 'no mark with colours in it');
+      eq(await pg.evaluate(() => document.querySelector('mark.fb-hl').textContent.trim().split('\n').map((l) => l.split(' ')[0])), ['width_99', 'width_100', 'width_101']);
+      await closeAll();
+    });
+
+    await check('.json: a netlist is drawn also above the text limit, Source stays text; other .json is text', async () => {
+      const big = JSON.parse(read('synth.json'));
+      big.padding = 'x'.repeat(1.5e6);
+      write('big.json', JSON.stringify(big));
+      await tapFile('big.json');
+      ok(await until(() => pg.isVisible('#fb-viewer')), 'the netlist viewer did not open');
+      ok((await drawn()).ink > 0.003);
+      await closeAll();
+      await tapFile('synth.json');
+      await drawn();
+      await pg.tap('#fb-viewer-source');
+      ok(await until(async () => /"modules"/.test(await text('#fb-codeview-pre'))), 'Source is not the text');
+      await sleep(400);
+      ok(!(await pg.isVisible('#fb-viewer')), 'Source went back to the viewer');
+      await closeAll();
+      await tapFile('settings.json');
+      ok(await until(async () => /gripper/.test(await text('#fb-codeview-pre'))));
+      await closeAll();
+    }, { expect: /413/ });
+
+    await check('a page and a picture follow their files', async () => {
+      await tapFile('page.html');
+      await pg.tap('#fb-codeview-preview');
+      const h = () => { const f = pg.frames().find((x) => /\/preview\//.test(x.url())); return f ? f.evaluate(() => document.getElementById('h').textContent) : ''; };
+      ok(await until(async () => (await h()) === 'First'), 'no preview');
+      const steps = await pg.evaluate(() => history.length);
+      write('page.html', page('Second'));
+      ok(await until(async () => (await h()) === 'Second', 12000), 'the page did not follow');
+      eq(await pg.evaluate(() => history.length), steps, 'reloading added steps to the history');
+      await pg.goBack();
+      ok(await until(async () => !(await pg.isVisible('#fb-htmlview')) && await pg.isVisible('#files-list')), 'Back does not lead to the files');
+      await closeAll();
+      // Again, right away: the frame's own steps must not end up between ours.
+      await tapFile('page.html');
+      await pg.tap('#fb-codeview-preview');
+      ok(await until(async () => (await h()) === 'Second'), 'no second preview');
+      await pg.goBack();
+      ok(await until(async () => !(await pg.isVisible('#fb-htmlview')) && await pg.isVisible('#files-list')), 'Back does not lead to the files, the second time');
+      await closeAll();
+      write('render.png', png(320, 200, [200, 60, 60]));
+      await tapFile('render.png');
+      await sleep(400);
+      await pg.evaluate(() => { fbZoomAt(180, 330, 3); fbZoomClamp(); fbZoomApply(); });
+      const [red, tf] = [await shotOf('.fb-lightbox-body'), await pg.evaluate(() => document.getElementById('fb-lightbox-img').style.transform)];
+      write('render.png', png(320, 200, [60, 90, 220]));
+      await updated('render.png');
+      ok(diff(red, await shotOf('.fb-lightbox-body')) > 10, 'still the old picture');
+      eq(await pg.evaluate(() => document.getElementById('fb-lightbox-img').style.transform), tf, 'the zoom');
+      await closeAll();
+    });
+
+    // ---- around the viewers --------------------------------------------------------
+
+    await check('a link in a document opens its file, Back returns to the place in it; nothing outside opens', async () => {
+      write('docs/guide.md', `# Guide\n\n${'Text.\n\n'.repeat(40)}[the part](../box.stl) and [code](../long.py), [away](../../../etc/passwd)\n\n${'More.\n\n'.repeat(40)}`);
+      await tapFile('docs/guide.md');
+      await drawn();
+      const link = (t) => pg.locator(`${BODY} a`, { hasText: t });
+      await link('the part').scrollIntoViewIfNeeded();
+      const at = await drawn();
+      await link('the part').tap();
+      ok(await until(async () => (await text('#fb-viewer-name')) === 'box.stl'), 'the part did not open');
+      await drawn();
+      await pg.goBack();
+      ok(await until(async () => (await text('#fb-viewer-name')) === 'guide.md'), 'Back did not return');
+      ok(diff(at, await drawn()) < 0.35, 'not at the same place');
+      await link('code').tap();
+      ok(await until(() => pg.isVisible('#fb-codeview')), 'the code did not open');
+      await pg.goBack();
+      ok(await until(async () => !(await pg.isVisible('#fb-codeview')) && await pg.isVisible('#fb-viewer')), 'Back left the document');
+      await link('away').tap();
+      ok(await until(() => pg.evaluate(() => [...document.querySelectorAll('.toast')].some((t) => /Can't open passwd/.test(t.textContent)))), 'no word about the link outside');
+      await closeAll();
+    }, { expect: /status of 40[034]/ });
+
+    await check('keys go to the viewer, not to the terminal; Escape closes it', async () => {
+      await tapFile('tail.md');
+      await drawn();
+      ok(await pg.evaluate(() => document.getElementById('fb-viewer').contains(document.activeElement)), 'the focus is elsewhere');
+      await pg.keyboard.type('typed-into-viewer');
+      await pg.keyboard.press('Escape');
+      ok(await until(async () => !(await pg.isVisible('#fb-viewer'))), 'Escape did not close it');
+      ok(await pg.isVisible('#files-view'), 'Escape closed the files too');
+      ok(!/typed-into-viewer/.test(await screen(agent)), 'the terminal got the keys');
+      // The toolbar of the next file starts at its beginning.
+      await closeAll();
+      await tapFile('box.stl'); await drawn();
+      await pg.evaluate(() => { document.getElementById('fb-viewer-tools').scrollLeft = 500; });
+      await closeAll();
+      await tapFile('plate.dxf'); await drawn();
+      eq(await pg.evaluate(() => document.getElementById('fb-viewer-tools').scrollLeft), 0);
+      await closeAll();
+    });
+
+    await check('recently changed: the file just written is on top, one tap opens it', async () => {
+      write('cad/out/bracket_v2.stl', stl(2));
+      write('node_modules/pkg/index.js', 'x');
+      await pg.evaluate(() => openFiles());
+      await pg.waitForSelector('#files-list .file-row');
+      await pg.tap('#files-recent');
+      ok(await until(async () => /Changed last/.test(await text('#files-list'))));
+      await keepShot('recent');
+      const rows = await pg.$$eval('#files-list .file-row', (r) => r.map((x) => x.innerText));
+      ok(/bracket_v2\.stl/.test(rows[0]) && /cad\/out/.test(rows[0]) && /just now/.test(rows[0]), rows[0]);
+      ok(!rows.some((r) => /node_modules/.test(r)));
+      await pg.locator('#files-list .file-row').first().tap();
+      ok((await drawn()).ink > 0.003);
+      eq(await text('#fb-viewer-name'), 'bracket_v2.stl');
+      await closeAll();
+    });
+
+    await check('a message over a viewer does not take the taps meant for its bar', async () => {
+      await tapFile('logo.svg');
+      await drawn();
+      await pg.evaluate(() => showToast('Updated: the file changed', { ttl: 5000 }));
+      const hit = await pg.evaluate(() => ['ask', 'source', 'close'].map((b) => { const e = document.getElementById(`fb-viewer-${b}`), r = e.getBoundingClientRect(); return e.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)); }));
+      eq(hit, [true, true, true]);
+      await closeAll();
+    });
+
+    await check('a slow write, seen half done, leaves the 3D view where it was', async () => {
+      await tapFile('bracket.step');
+      const first = await drawn();
+      const box = await pg.locator(BODY).boundingBox();
+      await pg.mouse.move(box.x + 150, box.y + 200);
+      for (let n = 0; n < 4; n++) await pg.mouse.wheel(0, -120);
+      const at = await drawn(), whole = read('bracket.step');
+      ok(diff(first, at) > 0.2, 'not moved');
+      write('bracket.step', whole.subarray(0, whole.length >> 1));
+      ok(await until(() => pg.$(`${BODY} .error-state`), 15000), 'the half was not seen');
+      write('bracket.step', whole);
+      await updated('bracket.step');
+      const back = await drawn();
+      ok(diff(at, back) < 0.1, `the view was lost (${diff(at, back).toFixed(2)})`);
+      await closeAll();
+    }, { expect: /viewer cad/ });
+
+    await check('a new version that lies elsewhere is shown, not the empty place it left', async () => {
+      const far = stl().replace(/vertex (\S+)/g, (_, x) => `vertex ${+x + 5000}`);
+      const dxf = (d) => `0\nSECTION\n2\nENTITIES\n${[[0, 0, 10, 0], [10, 0, 10, 10], [10, 10, 0, 0]].map((l) => `0\nLINE\n8\n0\n${l.map((n, i) => `${[10, 20, 11, 21][i]}\n${n + d}\n`).join('')}`).join('')}0\nENDSEC\n0\nEOF\n`;
+      for (const [rel, before, after] of [['far.stl', stl(), far], ['far.dxf', dxf(0), dxf(9000)]]) {
+        write(rel, before);
+        await tapFile(rel);
+        await drawn();
+        const box = await pg.locator(BODY).boundingBox();
+        await pg.mouse.move(box.x + box.width / 2, box.y + box.height / 2);
+        await pg.mouse.wheel(0, -240);
+        const was = await drawn();
+        write(rel, after);
+        await updated(rel);
+        const now = await drawn();
+        ok(now.ink > was.ink / 4, `${rel}: an empty view (${was.ink} ${now.ink})`);
+        await closeAll();
+        await sleep(300); // a look at the file may be on its way
+        fs.unlinkSync(path.join(PROJ, rel));
+      }
+    });
+
+    await check('a file deleted while open: the view stays and says so', async () => {
+      write('gone.svg', read('logo.svg'));
+      await tapFile('gone.svg');
+      await drawn();
+      await sleep(2300); // seen there once
+      fs.unlinkSync(path.join(PROJ, 'gone.svg'));
+      ok(await until(() => pg.evaluate(() => [...document.querySelectorAll('.toast')].some((t) => /no longer there/.test(t.textContent))), 12000), 'nothing was said');
+      ok((await drawn()).ink > 0.002);
+      await closeAll();
+    }, { expect: /404/ });
+
+    await check('bars on a phone: Close stays on the first line, and only buttons that do something', async () => {
+      await tapFile('page.html');
+      await until(() => pg.isVisible('#fb-codeview-preview'));
+      const top = (q) => pg.evaluate((x) => { const r = document.querySelector(x).getBoundingClientRect(); return Math.round(r.top + r.height / 2); }, q);
+      ok(Math.abs(await top('#fb-codeview-name') - await top('#fb-codeview [aria-label="Close"]')) < 12, 'Close wrapped');
+      await closeAll();
+      await tapFile('tone.wav');
+      await until(() => pg.$(`${BODY} audio`));
+      ok(!(await pg.isVisible('#fb-viewer-source')), 'Source is offered for a sound');
+      await closeAll();
+    });
+
+    // ---- Ask -------------------------------------------------------------------------
+
+    await check('Ask reaches the agent, with the picture and the place', async () => {
+      await tapFile('board.kicad_pcb');
+      await drawn();
+      await pg.tap('#fb-viewer-ask');
+      ok(await until(() => pg.isVisible('.ask-pic canvas')), 'no picture of the view');
+      await keepShot('ask');
+      ok((await shotOf('.ask-pic')).ink > 0.003, 'the picture is blank');
+      ok(/board board\.kicad_pcb/.test(await text('.ask-context')), await text('.ask-context'));
+      await pg.fill('.ask-text', 'make the outline 5 mm longer');
+      await until(() => pg.isEnabled('.ask-send'));
+      await pg.tap('.ask-send');
+      // Wrapped to the phone's width there, so compared without the spaces.
+      const got = await until(async () => { const t = (await screen(agent)).replace(/\s+/g, ''); return /maketheoutline5mmlonger/.test(t) && t; }, 12000);
+      ok(got, await screen(agent));
+      for (const part of [/Aboutthefile(?:\/|[A-Z]:).*[\\/]proj[\\/]board\.kicad_pcb/, /onmyscreen:boardboard\.kicad_pcb/, /Apictureofthatview:/, /[\\/]up[\\/][\w-]+\.(png|jpg)/]) ok(part.test(got), `${part} is missing: ${got}`);
+      ok(await until(async () => !(await pg.isVisible('.ask-card'))), 'the sheet stayed open');
+      ok(await pg.isVisible('#fb-viewer'), 'the viewer closed with it');
+      ok(fs.readdirSync(path.join(DIR, 'up')).some((f) => /\.(png|jpe?g)$/.test(f)), 'the picture was not uploaded');
+      await closeAll();
+      // From the code, with the lines that are on screen.
+      await tapFile('long.py');
+      await until(() => pg.$('#fb-codeview-pre .hl-c'));
+      await pg.evaluate(() => { document.getElementById('fb-codeview-pre').scrollTop = 900; });
+      await pg.tap('#fb-codeview-ask');
+      await pg.waitForSelector('.ask-context');
+      ok(/^lines \d+–\d+ of 301/.test(await text('.ask-context')), await text('.ask-context'));
+      await closeAll();
+      await tapFile('phase.png');
+      await sleep(300);
+      await pg.tap('#fb-lightbox-ask');
+      ok(await until(() => pg.isVisible('.ask-pic canvas')), 'no picture of the picture');
+      await closeAll();
+    });
+
+    await check('KiCad: Ask names the part or net that is highlighted, also after the file changed', async () => {
+      const pad = (n, x, net) => `(pad "${n}" smd rect (at ${x} 0) (size 2 2) (layers "F.Cu") (net ${net}))`;
+      write('part.kicad_pcb', read('board.kicad_pcb').toString().replace('(net 0 "")', `(net 0 "") (net 1 "VBUS") (net 2 "GND")
+  (footprint "R" (layer "F.Cu") (uuid 44444444-0000-4000-8000-000000000001) (at 115 100) (property "Reference" "R7" (at 0 -3) (layer "F.SilkS")) (property "Value" "10k" (at 0 3) (layer "F.Fab")) ${pad(1, -3, '1 "VBUS"')} ${pad(2, 3, '2 "GND"')})`));
+      await tapFile('part.kicad_pcb');
+      await drawn();
+      const [x, y] = await pg.evaluate(() => {
+        const find = (r) => { for (const e of r.querySelectorAll('*')) { const f = e.tagName === 'KC-BOARD-VIEWER' ? e.viewer : e.shadowRoot && find(e.shadowRoot); if (f) return f; } return null; };
+        const v = find(document), b = v.canvas.getBoundingClientRect(), s = v.viewport.camera.world_to_screen(v.board.footprints[0].bbox.center);
+        return [s.x + b.x, s.y + b.y];
+      });
+      const said = async () => { await pg.tap('#fb-viewer-ask'); await pg.waitForSelector('.ask-context'); const t = await text('.ask-context'); await pg.keyboard.press('Escape'); await until(async () => !(await pg.isVisible('.ask-card'))); return t; };
+      const pick = async (what) => { await pg.touchscreen.tap(x, y); const m = pg.locator('.menu-item:visible', { hasText: what }).first(); if (await until(() => m.isVisible(), 1500)) await m.tap(); };
+      const rewrite = async () => { write('part.kicad_pcb', `${read('part.kicad_pcb')}\n`); await updated('part.kicad_pcb'); await drawn(); };
+      await pick('Footprint: R7');
+      ok((await said()).includes('selected: R7 10k'), await said());
+      await rewrite();
+      ok((await said()).includes('selected: R7 10k'), `after the change: ${await said()}`);
+      await pg.locator('kc-ui-button[name="nets"]').tap();
+      await pg.locator('kc-board-nets-panel kc-ui-menu-item', { hasText: 'VBUS' }).first().tap();
+      ok((await said()).includes('highlighted: net VBUS'), await said());
+      ok(!/selected/.test(await said()), 'the part is not highlighted any more');
+      await closeAll();
+      fs.unlinkSync(path.join(PROJ, 'part.kicad_pcb'));
+    });
+
+    await check('Ask: Send pressed before the view is pictured still sends the picture', async () => {
+      await tapFile('logo.svg');
+      await drawn();
+      await pg.evaluate(() => { const f = HTMLCanvasElement.prototype.toBlob; window.fastBlob = f; HTMLCanvasElement.prototype.toBlob = function (cb, ...a) { f.call(this, (b) => setTimeout(cb, 1500, b), ...a); }; });
+      await pg.tap('#fb-viewer-ask');
+      await pg.fill('.ask-text', 'sent at once');
+      await until(() => pg.isEnabled('.ask-send'));
+      ok(!(await pg.isVisible('.ask-pic canvas')), 'the picture was already there');
+      await pg.tap('.ask-send');
+      const got = await until(async () => { const t = (await screen(agent)).replace(/\s+/g, ''); return /sentatonce/.test(t) && t; }, 15000);
+      await pg.evaluate(() => { HTMLCanvasElement.prototype.toBlob = window.fastBlob; });
+      ok(/logo\.svg.*Apictureofthatview:.*sentatonce/.test(got || ''), got || await screen(agent));
+      await closeAll();
+    });
+
+    await check('Ask is refused when the agent closed and a new one got its number', async () => {
+      const first = await open(startAgent);
+      const listed = () => fetch(`${base}/api/windows`).then((r) => r.json()).then((l) => l.find((w) => w.index === first && w.agent === 'claude'));
+      const was = await until(listed);
+      await until(() => pg.evaluate((i) => (lastWindows.find((w) => w.index === i) || {}).agent === 'claude', first));
+      await tapFile('box.stl');
+      await drawn();
+      await pg.tap('#fb-viewer-ask');
+      await pg.selectOption('.ask-card select', `${S}:${first}`);
+      await pg.fill('.ask-text', 'for the first one');
+      ok(await until(() => pg.isEnabled('.ask-send')), 'the agent was not offered');
+      await fetch(`${base}/api/session/${S}/${first}`, { method: 'DELETE' });
+      eq(await open(startAgent), first, 'the number was not used again');
+      ok((await until(listed)).uid !== was.uid);
+      eq((await post(`/api/paste/${S}/${first}`, { text: 'for the first one', submit: true, requireAgent: 'claude', uid: was.uid })).status, 409);
+      if (await pg.isEnabled('.ask-send')) await pg.tap('.ask-send');
+      const note = () => pg.evaluate(() => (document.querySelector('.ask-note') || { innerText: 'the sheet is closed: it was sent' }).innerText);
+      ok(await until(async () => /has closed/.test(await note())), await note());
+      // However often the list comes: nobody else is chosen in its place.
+      for (let n = 0; n < 3; n++) await pg.waitForResponse((r) => r.url().includes('/api/windows'));
+      await sleep(300);
+      eq([await pg.inputValue('.ask-card select'), await pg.isEnabled('.ask-send'), /has closed/.test(await note())], ['', false, true], 'after three more lists: chosen, can send, says why');
+      ok(!/for the first/.test(await screen(agent)), 'another agent got it');
+      ok(!/for the first/.test(await screen(first)), 'the new agent got it');
+      eq(await pg.inputValue('.ask-text'), 'for the first one', 'the words');
+      await closeAll();
+      await fetch(`${base}/api/session/${S}/${first}`, { method: 'DELETE' });
+    }, { expect: /409|404/ });
+
+    await check('Ask is refused, in words, when a shell is in front; nothing runs there', async () => {
+      const refused = await post(`/api/paste/${S}/${shell}`, { text: 'touch ran-here', submit: true, requireAgent: 'claude' });
+      eq(refused.status, 409);
+      ok(/shell/.test((await refused.json()).error));
+      // The page still believes in an agent: it quit a moment ago.
+      await tapFile('box.stl');
+      await drawn();
+      await pg.tap('#fb-viewer-ask');
+      await pg.fill('.ask-text', '$(touch ran-here)');
+      await until(() => pg.isEnabled('.ask-send'));
+      const list = await (await fetch(`${base}/api/windows`)).text();
+      const shown = await screen(agent);
+      await pg.route('**/api/windows*', (r) => r.fulfill({ contentType: 'application/json', body: list }));
+      await pg.route(`**/api/capture/${S}/${agent}*`, (r) => r.fulfill({ contentType: 'text/plain', body: shown }));
+      await post(`/api/paste/${S}/${agent}`, { text: '/exit', submit: true });
+      ok(await until(async () => (await post(`/api/paste/${S}/${agent}`, { text: 'x', requireAgent: 'claude' })).status === 409), 'the agent did not quit');
+      await pg.tap('.ask-send');
+      ok(await until(async () => /shell/.test(await text('.ask-note'))), await text('.ask-note'));
+      await keepShot('refused');
+      eq(await pg.inputValue('.ask-text'), '$(touch ran-here)', 'the words');
+      await sleep(500);
+      ok(!fs.existsSync(path.join(PROJ, 'ran-here')), 'it ran in the shell');
+      await pg.unroute('**/api/windows*');
+      await closeAll();
+    }, { expect: /409/ });
+  } finally {
+    if (browser) await browser.close().catch(() => {});
+    srv.kill('SIGTERM');
+    if (ENGINE === 'tmux') spawnSync('tmux', ['kill-server'], { env });
+    else spawnSync(process.execPath, [path.join(ROOT, 'bin', 'hearth'), `--ns=${NS}`, `--state-dir=${path.join(DIR, 'state')}`, 'shutdown'], { env });
+    await sleep(300);
+    await fs.promises.rm(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
+  }
+  const failed = results.filter((r) => !r).length;
+  console.log(`\n${results.length - failed} passed, ${failed} failed`);
+  process.exit(failed ? 1 : 0);
+}
+
+main().catch((e) => { console.error(e); process.exit(1); });

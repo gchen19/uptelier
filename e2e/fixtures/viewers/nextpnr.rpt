@@ -1,0 +1,73 @@
+Info: Device utilisation:
+Info: 	         ICESTORM_LC:     442/   1280    34%
+Info: 	        ICESTORM_RAM:       2/     16    12%
+Info: 	               SB_IO:      38/     72    52%
+Info: 	               SB_GB:       1/      8    12%
+Info: 	         SB_WARMBOOT:       0/      1     0%
+
+Info: Max frequency for clock 'clk$SB_IO_IN_$glb_clk': 73.52 MHz (FAIL at 100.00 MHz)
+
+Info: Max delay <async>                       -> posedge clk$SB_IO_IN_$glb_clk: 10.57 ns
+Info: Max delay posedge clk$SB_IO_IN_$glb_clk -> <async>                      : 2.70 ns
+Info: Critical path report for clock 'clk$SB_IO_IN_$glb_clk' (posedge -> posedge):
+Info:       type curr  total name
+Info:   clk-to-q  2.15  2.15 Source mem.0.1_RAM.RDATA_0
+Info:    routing  0.59  2.73 Net mem.0.1_RDATA_1[2] (3,9) -> (4,9)
+Info:                          Sink n0_SB_LUT4_O.I3
+Info:                          Defined in:
+Info:                               /share/ice40/cells_map.v:6.21-6.22
+Info:      logic  0.31  3.05 Source n1_SB_LUT4_O.O
+Info:    routing  1.27  4.32 Net n2_SB_LUT4_O (4,9) -> (2,8)
+Info:                          Sink n3_SB_LUT4_O.I3
+Info:                          Defined in:
+Info:                               /share/ice40/cells_map.v:6.21-6.22
+Info:      logic  0.31  4.64 Source n4_SB_LUT4_O.O
+Info:    routing  0.59  5.23 Net n5_SB_LUT4_O (2,8) -> (2,8)
+Info:                          Sink n6_SB_LUT4_O.I0
+Info:                          Defined in:
+Info:                               /share/ice40/cells_map.v:6.21-6.22
+Info:      logic  0.45  5.67 Source n7_SB_LUT4_O.O
+Info:    routing  1.27  6.95 Net n8_SB_LUT4_O (2,8) -> (5,10)
+Info:                          Sink n9_SB_LUT4_O.I3
+Info:                          Defined in:
+Info:                               /share/ice40/cells_map.v:6.21-6.22
+Info:      logic  0.31  7.26 Source n10_SB_LUT4_O.O
+Info:    routing  1.27  8.54 Net n11_SB_LUT4_O (5,10) -> (2,9)
+Info:                          Sink n12_SB_LUT4_O.I1
+Info:                          Defined in:
+Info:                               /share/ice40/cells_map.v:6.21-6.22
+Info:      logic  0.40  8.94 Source n13_SB_LUT4_O.O
+Info:    routing  1.27  10.21 Net n14_SB_LUT4_O (2,9) -> (4,10)
+Info:                          Sink n15_SB_LUT4_O.I3
+Info:                          Defined in:
+Info:                               /share/ice40/cells_map.v:6.21-6.22
+Info:      logic  0.31  10.52 Source n16_SB_LUT4_O.O
+Info:    routing  0.59  11.11 Net n17_SB_LUT4_O (4,10) -> (4,9)
+Info:                          Sink n18_SB_LUT4_O.I3
+Info:                          Defined in:
+Info:                               /share/ice40/cells_map.v:6.21-6.22
+Info:      logic  0.31  11.43 Source n19_SB_LUT4_O.O
+Info:    routing  1.13  12.56 Net acc_SB_DFF_Q_2_D_SB_LUT4_O_I2[1] (4,9) -> (4,4)
+Info:                          Sink acc_SB_DFF_Q_2_D_SB_LUT4_O_LC.I1
+Info:                          Defined in:
+Info:                               /share/ice40/arith_map.v:62.5-70.4
+Info:                               /share/ice40/cells_map.v:6.21-6.22
+Info:      logic  0.26  12.81 Source acc_SB_DFF_Q_2_D_SB_LUT4_O_LC.COUT
+Info:    routing  0.20  13.01 Net acc_SB_DFF_Q_1_D_SB_LUT4_O_I3 (4,4) -> (4,5)
+Info:                          Sink acc_SB_DFF_Q_1_D_SB_LUT4_O_LC.CIN
+Info:                          Defined in:
+Info:                               /share/ice40/arith_map.v:62.5-70.4
+Info:                               /share/ice40/cells_map.v:6.21-6.22
+Info:      logic  0.13  13.14 Source acc_SB_DFF_Q_1_D_SB_LUT4_O_LC.COUT
+Info:    routing  0.26  13.40 Net acc_SB_DFF_Q_D_SB_LUT4_O_I2[3] (4,5) -> (4,5)
+Info:                          Sink acc_SB_DFF_Q_D_SB_LUT4_O_LC.I3
+Info:                          Defined in:
+Info:                               /share/ice40/arith_map.v:62.5-70.4
+Info:                               /share/ice40/abc9_model.v:4.9-4.11
+Info:      setup  0.34  13.73 Source acc_SB_DFF_Q_D_SB_LUT4_O_LC.I3
+Info: 5.29 ns logic, 8.44 ns routing
+
+Warning: Max frequency for clock 'clk$SB_IO_IN_$glb_clk': 72.83 MHz (FAIL at 100.00 MHz)
+
+Info: Max delay <async>                       -> posedge clk$SB_IO_IN_$glb_clk: 11.07 ns
+Info: Max delay posedge clk$SB_IO_IN_$glb_clk -> <async>                      : 3.11 ns
