@@ -215,6 +215,32 @@ async function main() {
     ok(got.split('CLAUDE-ARGS:').pop().includes(project.replace(/ /g, '')), got);
   });
 
+  // One Hearthbay didn't start: no hook tells its session, and nothing is sent.
+  await check('a Claude that was already running shows its messages, not the terminal', async () => {
+    if (WIN) return; // (no way there to give a stand-in its name)
+    const id = '5e55105e-0000-4000-8000-00000000c1a0';
+    const w = await (await fetch(`${base}/api/session/${S}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ tool: 'shell', name: 'By hand' }) })).json();
+    await until(async () => (await screen(S, w.index)).trim());
+    const type = (text) => fetch(`${base}/api/paste/${S}/${w.index}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ text, submit: true }) });
+    await type(`bash -c 'echo "PID:$$:"; exec -a claude sleep 300'`);
+    const m = await until(async () => /PID:(\d+):/.exec(await screen(S, w.index)));
+    ok(m, await screen(S, w.index));
+    const conf = path.join(DIR, 'claude');
+    const say = (role, content) => JSON.stringify({ type: role, uuid: role, sessionId: id, cwd: '/w/by hand', timestamp: new Date().toISOString(), message: { role, content } });
+    fs.mkdirSync(path.join(conf, 'projects', '-w-by-hand'), { recursive: true });
+    fs.writeFileSync(path.join(conf, 'projects', '-w-by-hand', `${id}.jsonl`), [say('user', 'asked at the desk'), say('assistant', [{ type: 'text', text: 'answered there' }])].join('\n') + '\n');
+    fs.mkdirSync(path.join(conf, 'sessions'), { recursive: true });
+    fs.writeFileSync(path.join(conf, 'sessions', `${m[1]}.json`), JSON.stringify({ pid: Number(m[1]), sessionId: id, cwd: '/w/by hand', kind: 'interactive', startedAt: Date.now() }));
+    const p2 = await phone.newPage();
+    try {
+      await p2.goto(`${base}/?s=${S}&i=${w.index}`);
+      const seen = await until(() => p2.evaluate(() => { const t = document.getElementById('cc-transcript'); return ccMode() && /asked at the desk[\s\S]*answered there/.test(t.innerText); }));
+      ok(seen, await p2.evaluate(() => JSON.stringify([ccMode(), chat.target, nativeTerm.pane])));
+      ok(await until(() => p2.evaluate(() => document.getElementById('cc-attach-btn').hidden)), '"Link transcript" is still offered');
+    } finally { await p2.close(); }
+    await fetch(`${base}/api/session/${S}/${w.index}`, { method: 'DELETE' });
+  });
+
   await check('an unknown conversation id is refused', async () => {
     const r = await fetch(`${base}/api/session/${S}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ resume: '$(id)' }) });
     eq(r.status, 404);

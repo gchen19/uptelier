@@ -1530,6 +1530,9 @@ async function chatWindow(session, index) {
 async function chatRecord(session, index) {
   const w = await chatWindow(session, index);
   const rows = await agents.processRows();
+  let pids = null;
+  if (!rows && backend.localScrollback) { try { pids = ((await backend.paneFacts(session, index)) || {}).pids; } catch (_) { /* gone */ } }
+  agents.linkRunning(w.files, { rootPid: w.pid, rows, pids });
   const rec = agents.readRecord(w.files);
   // No record (an agent started by hand), or one whose agent has gone: say
   // which agent, if any, runs under the pane now, for the composer.

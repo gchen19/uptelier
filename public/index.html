@@ -4151,6 +4151,8 @@
             // A new hint changes the composer (label, kind) with no new output
             // to redraw it: redraw now.
             if ((j.agent || null) !== chat.agentHint) { chat.agentHint = j.agent || null; chat.commandsKey = ''; scheduleChatRender(); }
+            // (So does "Link transcript", which shows while there is none.)
+            if (chat.chatAvail !== !!j.available) scheduleChatRender();
             chat.chatAvail = !!j.available;
           }
           if (!j) next = 3000;
