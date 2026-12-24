@@ -353,6 +353,7 @@ sudo tailscale serve --https=443 off
 **Notes:**
 
 - iOS treats the installed PWA as a separate browser context from Safari — cookies and localStorage don't sync. (Hearthbay has no login flow today, so this doesn't affect anything yet.)
+- If the top of the installed app looks blurred, or there is an empty strip below it (iOS 26), it was added while Hearthbay still drew under the status bar. Close it and open it again; if that is not enough, remove it from the home screen and add it again. That resets what the app remembers on the phone: appearance, drafts, notifications. Terminals are not affected.
 - iOS keyboard handling in standalone mode is subtly different from a Safari tab. If the keybar position regresses in standalone mode, that's the cause and it's solvable.
 - The service worker uses `skipWaiting` + `clients.claim`, so a server-side change triggers the live-reload event → the installed app picks up the new SW on next launch. No app-store updates.
 - Push notifications need iOS 16.4+ *and* require the PWA to be installed; once it is, the rest of the push pipeline is a separate piece of work. Design and architecture in [push.md](push.md).
@@ -558,7 +559,7 @@ Notes:
 
 `.github/workflows/ci-cd.yml` runs the e2e smoke test on every push and PR, and — on pushes to `main` — deploys to one or more [self-hosted runners](https://docs.github.com/en/actions/hosting-your-own-runners). Each deploy job refreshes a live checkout to `origin/main`, installs production dependencies, and restarts the service. All deploy jobs are gated on `test` passing and run in parallel, so a Linux box, a Mac, and a Windows host stay in sync from the same merge.
 
-Before a job changes or stops anything, it asks the new version whether it would start with the live checkout's `.env` (`scripts/check-settings.js`: an engine that was removed, a port that is none). If not, the job fails, names the setting, and the server that runs is left as it is. If a server doesn't come back after an update, the job shows the last lines of its log.
+Before a job changes or stops anything, it asks the new version whether it would start with the live checkout's `.env` (`scripts/check-settings.js`: an engine that was removed, a port that is none). If not, the job fails, names the setting and where it is set, and the server that runs is left as it is. If a server doesn't come back after an update, the job shows the last lines of its log.
 
 The Windows suites (`test-win`) run on the `hearthbay-win` runner too, on every push and PR, next to the live install: each uses its own daemon namespace and temp folders. The one that installs administrator terminals for real (`test-win-admin`) only runs by hand, on a GitHub-hosted machine.
 

@@ -1489,25 +1489,27 @@ scenarios.notch = async (page, h, w) => {
   const P = 'notch:';
   const ctx = await page.context().browser().newContext({ viewport: { width: 402, height: 812 }, hasTouch: true, isMobile: true, serviceWorkers: 'block' });
   try {
-    for (const app of [false, true]) {
-      const how = app ? 'home-screen app' : 'browser';
+    // (An app added when it still drew under the status bar may keep doing so.)
+    for (const [how, app, top] of [['browser', false, 62], ['home-screen app', true, 0], ['home-screen app, under the clock', true, 62]]) {
       const p = await ctx.newPage();
       const cdp = await ctx.newCDPSession(p).catch(() => null); // Chromium only
       if (!cdp) return;
-      await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { top: 62, topMax: 62, bottom: 34, bottomMax: 34, left: 0, right: 0 } });
+      await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { top, topMax: top, bottom: 34, bottomMax: 34, left: 0, right: 0 } });
       // (Nothing emulates this media feature.)
       if (app) await p.route('**/style.css*', async (r) => { const x = await r.fetch(); await r.fulfill({ response: x, body: (await x.text()).replaceAll('(display-mode: standalone)', 'all') }); });
       await p.goto(BASE);
       await p.waitForFunction(() => document.querySelector('.window-title'), null, { timeout: 10000 });
+      const list = await p.evaluate(() => [...document.querySelectorAll('.header button')].filter((b) => b.offsetHeight).map((b) => Math.round(b.getBoundingClientRect().top)));
+      await check(p, `${P} ${how}: the list's buttons are clear of the top`, list.length > 0 && list.every((y) => y >= Math.max(4, top)), JSON.stringify(list));
       await helpers(p).openWindow('e2e-shell');
       const at = await p.evaluate(() => {
         const b = (q) => { const r = document.querySelector(q).getBoundingClientRect(); return { top: Math.round(r.top), bottom: Math.round(r.bottom), left: r.left, right: r.right }; };
         return { header: b('.session-header'), terminal: b('#terminal-wrapper'), menu: b('#drawer-btn'), title: b('#session-title'), files: b('.btn-files') };
       });
       await check(p, `${P} ${how}: the header does not cover the terminal`, at.header.bottom <= at.terminal.top, JSON.stringify(at));
-      await check(p, `${P} ${how}: its buttons are below the clock`, at.menu.top >= 62 && at.files.top >= 62, JSON.stringify(at));
+      await check(p, `${P} ${how}: its buttons are below the clock`, at.menu.top >= top + 4 && at.files.top >= top + 4, JSON.stringify(at));
       await check(p, `${P} ${how}: the name is between them`, at.title.left >= at.menu.right && at.title.right <= at.files.left && at.title.top < at.menu.bottom, JSON.stringify(at));
-      try { await p.screenshot({ path: path.join(OUT, `notch-${app ? 'app' : 'browser'}.png`) }); } catch (_) {}
+      try { await p.screenshot({ path: path.join(OUT, `notch-${app ? 'app' : 'browser'}-${top}.png`) }); } catch (_) {}
       await p.close();
     }
   } finally {

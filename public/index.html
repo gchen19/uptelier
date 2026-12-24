@@ -8,7 +8,9 @@
        staging diagnostics attributed it to the native callout/data-detector. -->
   <meta name="format-detection" content="telephone=no, date=no, address=no, email=no">
   <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent">
+  <!-- No apple-mobile-web-app-status-bar-style "black-translucent": from iOS 26
+       on the system blurs the top of an app that draws under the status bar, and
+       makes its page shorter than the screen by the height of that bar. -->
   <meta name="theme-color" content="#12100e">
   <title>Hearthbay</title>
   <link rel="manifest" href="/manifest.webmanifest">
@@ -53,7 +55,7 @@
       } catch (e) {}
     })();
   </script>
-  <link rel="stylesheet" href="style.css?v=50">
+  <link rel="stylesheet" href="style.css?v=51">
   <link rel="stylesheet" href="terminals.css?v=1">
   <script>
     // Reading fonts (#144): applied before first paint, so the page doesn't

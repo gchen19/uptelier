@@ -2061,7 +2061,7 @@ body.chat-on .keybar { display: none; }
      and intercepts taps there, so pulling up into that zone makes the +
      and refresh buttons inaccessible. */
   .header {
-    padding: env(safe-area-inset-top) var(--space-14) var(--space-6);
+    padding: max(var(--space-6), env(safe-area-inset-top)) var(--space-14) var(--space-6);
   }
   .header h1 {
     font-size: var(--fs-lg);
