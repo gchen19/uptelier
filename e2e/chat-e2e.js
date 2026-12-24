@@ -1495,8 +1495,14 @@ scenarios.notch = async (page, h, w) => {
       const cdp = await ctx.newCDPSession(p).catch(() => null); // Chromium only
       if (!cdp) return;
       await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { top, topMax: top, bottom: 34, bottomMax: 34, left: 0, right: 0 } });
-      // (Nothing emulates this media feature.)
-      if (app) await p.route('**/style.css*', async (r) => { const x = await r.fetch(); await r.fulfill({ response: x, body: (await x.text()).replaceAll('(display-mode: standalone)', 'all') }); });
+      // (Nothing emulates this media feature, iOS, or its page that ends too early.)
+      const short = top ? 59 : 0;
+      if (app) {
+        await p.route('**/style.css*', async (r) => {
+          const x = await r.fetch();
+          await r.fulfill({ response: x, body: (await x.text()).replaceAll('(display-mode: standalone)', 'all').replaceAll('(-webkit-touch-callout: none)', '(display: block)').replaceAll('100lvh', `(100% + ${short}px)`) });
+        });
+      }
       await p.goto(BASE);
       await p.waitForFunction(() => document.querySelector('.window-title'), null, { timeout: 10000 });
       const list = await p.evaluate(() => [...document.querySelectorAll('.header button')].filter((b) => b.offsetHeight).map((b) => Math.round(b.getBoundingClientRect().top)));
@@ -1509,9 +1515,44 @@ scenarios.notch = async (page, h, w) => {
       await check(p, `${P} ${how}: the header does not cover the terminal`, at.header.bottom <= at.terminal.top, JSON.stringify(at));
       await check(p, `${P} ${how}: its buttons are below the clock`, at.menu.top >= top + 4 && at.files.top >= top + 4, JSON.stringify(at));
       await check(p, `${P} ${how}: the name is between them`, at.title.left >= at.menu.right && at.title.right <= at.files.left && at.title.top < at.menu.bottom, JSON.stringify(at));
+      const edge = () => p.evaluate(() => {
+        const e = document.elementFromPoint(innerWidth / 2, 4), c = getComputedStyle(e), r = e.getBoundingClientRect();
+        const end = (q) => Math.round(document.querySelector(q).getBoundingClientRect().bottom - innerHeight);
+        return { id: e.id, fixed: c.position === 'fixed', color: c.backgroundColor, bar: getComputedStyle(document.querySelector('.session-header')).backgroundColor, wide: r.width === innerWidth, height: r.height, view: end('#session-view'), composer: end('#chat-view') };
+      });
+      if (app) {
+        // What keeps iOS from blurring the top, and the strip at the bottom filled.
+        const e = await edge();
+        await check(p, `${P} ${how}: a solid strip of its own along the top`, e.id === 'top-edge' && e.fixed && e.wide && e.height >= Math.max(12, top) && e.height <= Math.max(12, top) + 1 && /^rgb\(/.test(e.color) && e.color === e.bar, JSON.stringify(e));
+        await check(p, `${P} ${how}: it reaches the lower edge of the screen`, e.view === short && e.composer === short, JSON.stringify(e));
+        await p.evaluate(() => document.documentElement.classList.add('kb-over'));
+        const k = await edge();
+        await check(p, `${P} ${how}: and only the page's with the keyboard up`, k.view === 0, JSON.stringify(k));
+        await p.evaluate(() => document.documentElement.classList.remove('kb-over'));
+      } else {
+        await check(p, `${P} ${how}: no strip in a browser`, await p.evaluate(() => !document.getElementById('top-edge').getClientRects().length));
+      }
       try { await p.screenshot({ path: path.join(OUT, `notch-${app ? 'app' : 'browser'}-${top}.png`) }); } catch (_) {}
       await p.close();
     }
+    // An app that slept through an update: the connection is made again, and
+    // the server names another version.
+    const p = await ctx.newPage();
+    let version = 'one', loads = 0;
+    p.on('load', () => { loads++; });
+    await p.route('**/api/reload-events', (r) => r.fulfill({ contentType: 'text/event-stream', body: `retry: 200\nevent: version\ndata: ${version}\n\n` }));
+    await p.goto(BASE);
+    // (It opens the terminal that was open last.)
+    await p.waitForFunction(() => currentSession !== null && !document.getElementById('chat-view').hidden, null, { timeout: 15000 });
+    await sleep(600);
+    await p.fill('#chat-input', 'half a sentence');
+    version = 'two';
+    await sleep(1500);
+    await check(p, 'update: an open page is not reloaded while something is being written', loads === 1, String(loads));
+    await p.fill('#chat-input', '');
+    await check(p, 'update: and is once it is not', await waitFor(() => loads === 2, 6000), String(loads));
+    await sleep(1500);
+    await check(p, 'update: once', loads === 2, String(loads));
   } finally {
     await ctx.close();
   }

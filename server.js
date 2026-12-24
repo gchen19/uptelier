@@ -1020,12 +1020,23 @@ app.post('/api/push/test', async (req, res) => {
 // Dev live-reload: SSE endpoint + fs.watch on public/.
 // Any save to public/* fans out a "reload" event to every connected client.
 const reloadClients = new Set();
+// What the page is made of, by content: the same after a restart without changes.
+let publicRead = { stamps: '', version: '' };
+function publicVersion() {
+  const stamps = [...publicStamps].join();
+  if (stamps !== publicRead.stamps) {
+    const h = crypto.createHash('sha256');
+    for (const f of [...publicStamps.keys()].sort()) { try { h.update(`${f}\0`).update(fs.readFileSync(path.join(publicDir, f))); } catch (_) { /* a folder, or gone */ } }
+    publicRead = { stamps, version: h.digest('hex').slice(0, 16) };
+  }
+  return publicRead.version;
+}
 app.get('/api/reload-events', (req, res) => {
   res.setHeader('Content-Type', 'text/event-stream');
   res.setHeader('Cache-Control', 'no-cache');
   res.setHeader('Connection', 'keep-alive');
   res.flushHeaders();
-  res.write('retry: 1000\n\n');
+  res.write(`retry: 1000\nevent: version\ndata: ${publicVersion()}\n\n`);
   reloadClients.add(res);
   req.on('close', () => reloadClients.delete(res));
 });

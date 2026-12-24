@@ -3916,3 +3916,59 @@ body:not(.chat-on) .session-header .btn-grab { display: none; }
 .size-step-val { min-width: 4.2em; text-align: center; font-variant-numeric: tabular-nums; font-weight: 600; }
 .size-step-val small { color: var(--text-dim); font-weight: 400; margin-left: 2px; }
 .size-step-reset { margin-left: auto; font-weight: 500; color: var(--text-dim); }
+
+/* ---------------------------------------------------------------------------
+   The app on an iPhone's or iPad's home screen, iOS 26 and later.
+
+   1. The system blurs the top of the page (some 80px of it), except where it
+      finds an element of its own there: position fixed, an opaque
+      background-color, (nearly) the full width, more than 10px high, and not
+      the whole screen. #top-edge is that element; the views don't count, nor
+      does a pseudo-element. Its colour continues the bar below it.
+   2. An app that draws under the status bar gets a page that is shorter than
+      the screen by the height of that bar. --page-below is what is missing:
+      0 wherever the page is as high as it should be, and while the keyboard
+      is up, which covers that part.
+   Whether an app draws under the status bar was settled when it was added to
+   the home screen, so both cases have to work.
+   --------------------------------------------------------------------------- */
+#top-edge { display: none; }
+@supports (-webkit-touch-callout: none) {
+  @media (display-mode: standalone) {
+    :root {
+      --top-edge: max(12px, env(safe-area-inset-top));
+      --page-below: clamp(0px, calc(100lvh - 100%), env(safe-area-inset-top));
+    }
+    .kb-over { --page-below: 0px; }
+
+    #top-edge {
+      display: block;
+      position: fixed;
+      top: 0;
+      left: 0;
+      right: 0;
+      height: var(--top-edge);
+      z-index: calc(var(--z-drawer) + 1);
+      background-color: var(--bg);
+    }
+    body:not(.has-need):has(#files-view.active) #top-edge,
+    body:has(.fb-overlay:not([hidden])) #top-edge { background-color: var(--surface); }
+    .header { padding-top: var(--top-edge); }
+    .session-header, .files-header { padding-top: max(var(--top-edge), calc(var(--space-6) + env(safe-area-inset-top))); }
+    .fb-overlay-bar, body.no-session .home-empty { padding-top: max(var(--top-edge), calc(var(--space-8) + env(safe-area-inset-top))); }
+
+    .sheet, .rotate-prompt, .drawer-scrim, .fb-overlay, #list-view, #session-view.active, #files-view.active, body.no-session .home-empty {
+      bottom: calc(-1 * var(--page-below));
+      height: auto;
+    }
+    .keybar { margin-bottom: calc(-1 * var(--page-below)); }
+  }
+  @media (display-mode: standalone) and (max-width: 899.98px) {
+    body.has-need #top-edge { background-color: color-mix(in srgb, var(--st-ask) 12%, var(--surface)); }
+    .need-banner { padding-top: max(var(--top-edge), calc(var(--space-4) + env(safe-area-inset-top))); }
+    body.has-need .session-header, body.has-need .files-header, body.has-need.no-session .home-empty { padding-top: var(--space-8); }
+  }
+  @media (display-mode: standalone) and (min-width: 900px) {
+    .need-banner { bottom: calc(-1 * var(--page-below)); }
+  }
+}

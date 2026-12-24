@@ -55,7 +55,7 @@
       } catch (e) {}
     })();
   </script>
-  <link rel="stylesheet" href="style.css?v=51">
+  <link rel="stylesheet" href="style.css?v=52">
   <link rel="stylesheet" href="terminals.css?v=1">
   <script>
     // Reading fonts (#144): applied before first paint, so the page doesn't
@@ -121,6 +121,9 @@
       <p class="rotate-prompt-sub">Hearthbay is portrait-only on phones</p>
     </div>
   </div>
+
+  <!-- What an iPhone looks for at the top of an installed app: see the end of style.css. -->
+  <div id="top-edge" aria-hidden="true"></div>
 
   <!-- List View -->
   <div id="list-view" class="view active">
@@ -5970,7 +5973,9 @@
       const wrap = chatEl('terminal-wrapper').getBoundingClientRect();
       const vv = window.visualViewport;
       const bottom = vv ? vv.offsetTop + vv.height : window.innerHeight;
-      const inset = Math.max(0, Math.round(wrap.bottom - bottom));
+      // (Nothing in the way when it reaches the page's end. The view may reach
+      // further: --page-below in style.css.)
+      const inset = bottom >= window.innerHeight - 1 ? 0 : Math.max(0, Math.round(wrap.bottom - bottom));
       view.style.setProperty('--chat-inset', inset + 'px');
       // With the keyboard up it covers the home-indicator area: no safe-area
       // padding under the composer then.
@@ -10586,7 +10591,20 @@
 
     // Dev live-reload: server pushes "reload" on any public/ change.
     try {
-      new EventSource('/api/reload-events').onmessage = () => location.reload();
+      const events = new EventSource('/api/reload-events');
+      events.onmessage = () => location.reload();
+      // An installed app is kept for days, asleep: it misses that message, and
+      // the restart of an update. So the server names its version whenever the
+      // connection is made again. Not while something is being written.
+      let version = null, waiting = 0;
+      const renew = () => {
+        const writing = [...document.querySelectorAll('textarea:not(.xterm-helper-textarea), input:not([type="checkbox"]):not([type="radio"])')].some((e) => e.value && e.getClientRects().length);
+        if (!writing && !document.querySelector('.sheet.open')) location.reload();
+      };
+      events.addEventListener('version', (e) => {
+        if (version === null) version = e.data;
+        else if (version !== e.data && !waiting) { waiting = setInterval(renew, 3000); renew(); }
+      });
     } catch (_) {}
 
     // PWA service worker. See public/sw.js — handles the navigate-while-
