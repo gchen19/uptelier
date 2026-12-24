@@ -335,7 +335,22 @@ scenarios.ask = async (page, h, w) => {
   await page.click('#cc-menu-opts button[data-n="1"]');
   const resumed = await waitFor(async () => /approved/.test(await h.screen()), 4000);
   await check(page, 'ask: answer reaches the agent', resumed);
-  await waitFor(async () => /Done\./.test(await h.screen()), 6000);
+  // (Not an earlier turn's "Done.": typing while it works is dropped.)
+  await waitFor(async () => /\(approved\)[\s\S]*Done\./.test(await h.screen()), 6000);
+
+  // A question left open. A tap on it over another terminal would answer that one.
+  const card = () => page.evaluate(() => { const m = document.getElementById('cc-menu'); return !m.hidden && m.textContent.trim(); });
+  await h.type('ask me once more');
+  await page.keyboard.press('Enter');
+  await waitFor(card, 5000);
+  await h.openWindow('e2e-agent2');
+  await waitFor(async () => (await h.agentBox()) !== null, 4000);
+  await sleep(500);
+  await check(page, 'ask: an open question does not follow to another terminal', !(await card()), await card());
+  await h.openWindow('e2e-agent');
+  // (By key: without its box this stand-in, a "node", is not known as an agent.)
+  await page.evaluate(() => ntSend('1'));
+  await waitFor(async () => /once more[\s\S]*\(approved\)[\s\S]*Done\./.test(await h.screen()), 8000);
 };
 
 scenarios.attention = async (page, h, w) => {
@@ -1340,6 +1355,7 @@ scenarios.fonts = async (page, h) => {
 // 166-column screen in its own width (each box rule wrapped into four lines).
 // (hearthd's own client is the other screen here: native only.)
 scenarios.sharedsize = async (page, h, w) => {
+  if (ENGINE === 'tmux') return desktopTmux(page, h);
   if (ENGINE !== 'native') return;
   const P = 'sharedsize:';
   const target = `${S}:${w.size}`;
@@ -1421,6 +1437,82 @@ scenarios.sharedsize = async (page, h, w) => {
   await clearComposer(page);
   await h.type('/exit'); await sleep(300); await page.tap('.chat-send');
   await waitFor(() => page.evaluate(() => composerKind() === 'shell'), 8000, 200);
+};
+
+// The same with tmux: a terminal at the desk, 80x24, that shows the window too.
+// It has fewer rows than the phone, whose rest tmux used to fill with dots.
+async function desktopTmux(page, h) {
+  const P = 'sharedsize (tmux):';
+  const { index } = (await api('/api/windows')).find((x) => x.name === 'e2e-size');
+  const env = { ...process.env, TMUX_TMPDIR: path.join(OUT, `tmux-${process.pid}`) };
+  delete env.TMUX;
+  const size = () => execFileSync('tmux', ['display-message', '-p', '-t', `=${S}:${index}`, '#{window_width}x#{window_height}'], { env, encoding: 'utf8' }).trim();
+  const look = () => page.evaluate(() => {
+    const b = nativeTerm.term.buffer.active;
+    let dots = 0;
+    for (let y = 0; y < b.length; y++) if (/(?:\u00b7|\.){12}|~{12}/.test(b.getLine(y).translateToString(true))) dots++;
+    return { size: `${nativeTerm.term.cols}x${nativeTerm.term.rows}`, away: document.body.classList.contains('size-away'), dots };
+  });
+  const both = async () => JSON.stringify([size(), await look()]);
+  const phoneHasIt = (ms = 5000) => waitFor(async () => { const l = await look(); return !l.away && l.dots === 0 && l.size === size() && !/^80x/.test(l.size); }, ms, 100);
+  const deskHasIt = (ms = 5000) => waitFor(async () => { const l = await look(); return size() === '80x23' && l.away && l.size === '80x23'; }, ms, 100);
+  const desk = require('node-pty').spawn('tmux', ['new-session', '-t', S, '-s', 'e2e-desk', ';', 'select-window', '-t', `e2e-desk:${index}`], { name: 'xterm-256color', cols: 80, rows: 24, cwd: ROOT, env });
+  desk.onData(() => {});
+  try {
+    await waitFor(() => size() === '80x23', 5000);
+    await h.openWindow('e2e-size');
+    await check(page, `${P} opened on the phone, the window fills it`, await phoneHasIt(), await both());
+    await sleep(2500);
+    await check(page, `${P} ... and stays so`, await phoneHasIt(300), await both());
+    try { await page.screenshot({ path: path.join(OUT, 'desk-tmux.png') }); } catch (_) {}
+    desk.write('#');
+    await check(page, `${P} typing at the desk takes the size, and the phone says so`, await deskHasIt(), await both());
+    await page.tap('#size-away');
+    await check(page, `${P} a tap fits it to the phone again`, await phoneHasIt(), await both());
+    desk.write('\x7f');
+    await deskHasIt();
+    await clearComposer(page);
+    await h.type('echo from-the-phone'); await sleep(200); await page.tap('.chat-send');
+    await check(page, `${P} so does sending from the phone`, await phoneHasIt(), await both());
+    await check(page, `${P} ... and the command has run`, await waitFor(async () => /^from-the-phone$/m.test(await capture(index)), 5000), await capture(index));
+    await page.evaluate(() => { if (currentSession !== null) goBack(); });
+    await check(page, `${P} with the phone back at its list, the desk has its size`, await waitFor(() => size() === '80x23', 5000), size());
+  } finally {
+    try { desk.kill(); } catch (_) {}
+  }
+}
+
+// ---- a phone with a notch -------------------------------------------------------
+// In the browser and as a home-screen app: what is above covers no terminal.
+scenarios.notch = async (page, h, w) => {
+  if (AGENTS.length) return;
+  const P = 'notch:';
+  const ctx = await page.context().browser().newContext({ viewport: { width: 402, height: 812 }, hasTouch: true, isMobile: true, serviceWorkers: 'block' });
+  try {
+    for (const app of [false, true]) {
+      const how = app ? 'home-screen app' : 'browser';
+      const p = await ctx.newPage();
+      const cdp = await ctx.newCDPSession(p).catch(() => null); // Chromium only
+      if (!cdp) return;
+      await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { top: 62, topMax: 62, bottom: 34, bottomMax: 34, left: 0, right: 0 } });
+      // (Nothing emulates this media feature.)
+      if (app) await p.route('**/style.css*', async (r) => { const x = await r.fetch(); await r.fulfill({ response: x, body: (await x.text()).replaceAll('(display-mode: standalone)', 'all') }); });
+      await p.goto(BASE);
+      await p.waitForFunction(() => document.querySelector('.window-title'), null, { timeout: 10000 });
+      await helpers(p).openWindow('e2e-shell');
+      const at = await p.evaluate(() => {
+        const b = (q) => { const r = document.querySelector(q).getBoundingClientRect(); return { top: Math.round(r.top), bottom: Math.round(r.bottom), left: r.left, right: r.right }; };
+        return { header: b('.session-header'), terminal: b('#terminal-wrapper'), menu: b('#drawer-btn'), title: b('#session-title'), files: b('.btn-files') };
+      });
+      await check(p, `${P} ${how}: the header does not cover the terminal`, at.header.bottom <= at.terminal.top, JSON.stringify(at));
+      await check(p, `${P} ${how}: its buttons are below the clock`, at.menu.top >= 62 && at.files.top >= 62, JSON.stringify(at));
+      await check(p, `${P} ${how}: the name is between them`, at.title.left >= at.menu.right && at.title.right <= at.files.left && at.title.top < at.menu.bottom, JSON.stringify(at));
+      try { await p.screenshot({ path: path.join(OUT, `notch-${app ? 'app' : 'browser'}.png`) }); } catch (_) {}
+      await p.close();
+    }
+  } finally {
+    await ctx.close();
+  }
 };
 
 // ---- where the text goes ------------------------------------------------------

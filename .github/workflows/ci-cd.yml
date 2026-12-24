@@ -60,7 +60,10 @@ jobs:
       - name: Shared terminal size (phone + a second terminal on one window)
         # The chat-view suite's sharedsize scenario: its own server and
         # hearthd namespace, a scripted stand-in agent, nothing else touched.
-        run: node e2e/chat-e2e.js --only=sharedsize
+        # With tmux: a second tmux client. notch: what the header may cover.
+        run: |
+          node e2e/chat-e2e.js --only=sharedsize,notch
+          node e2e/chat-e2e.js --engine=tmux --only=sharedsize
 
       - name: Theme-matrix visual regression
         # Pixel-baseline check of the app chrome across all 6 themes. Baselines

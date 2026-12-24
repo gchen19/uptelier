@@ -927,8 +927,9 @@ button, input, select, textarea { font-family: inherit; }
   padding-top: calc(var(--space-8) + env(safe-area-inset-top));
   background: var(--surface);
   border-bottom: 1px solid var(--border);
-  position: sticky;
-  top: env(safe-area-inset-top, 0);
+  /* The notch is in the padding. (Moved down by it as well, it covered the
+     first rows of the terminal.) */
+  position: relative;
   z-index: var(--z-session-header);
 }
 
@@ -2043,14 +2044,9 @@ body.chat-on .keybar { display: none; }
   background: var(--bg);
 }
 
-/* PWA standalone mode — no browser chrome, so reclaim vertical pixels.
-   Critical layout decision: on Dynamic Island / notch devices, the centered
-   island/notch occupies the top-center, but the LEFT and RIGHT edges of the
-   safe-area zone are clear. We pull the header up via a smaller padding-top
-   (max(6px, sai - 36px)) so buttons sit *beside* the island instead of below
-   it. For the session view, a 2-row grid puts the title below the buttons so
-   it doesn't fight the island for center space. Layout adapts to safe-area
-   automatically — no JS, no device-specific overrides. */
+/* PWA standalone mode — no browser chrome, so reclaim vertical pixels. The
+   headers start below the status bar: the clock and the battery are beside the
+   island, and iOS takes the taps there. */
 @media (display-mode: standalone) {
   /* NOTE: --btn-tap is deliberately NOT shrunk here (#55) — see its definition.
      The pixels standalone reclaims come from the header padding rules below. */
@@ -2063,8 +2059,7 @@ body.chat-on .keybar { display: none; }
   /* List view: keep buttons below the full safe-area-inset. iOS shows a
      hostname banner over the safe-area zone for non-HTTPS / .local PWAs
      and intercepts taps there, so pulling up into that zone makes the +
-     and refresh buttons inaccessible. The session view can pull up
-     because its buttons are at the screen edges (clear of the banner). */
+     and refresh buttons inaccessible. */
   .header {
     padding: env(safe-area-inset-top) var(--space-14) var(--space-6);
   }
@@ -2072,26 +2067,8 @@ body.chat-on .keybar { display: none; }
     font-size: var(--fs-lg);
   }
 
-  /* Session view: 2-row grid. Buttons flank the island; title sits below. */
   .session-header {
-    display: grid;
-    grid-template-columns: auto 1fr auto;
-    grid-template-rows: auto auto;
-    grid-template-areas:
-      "back .     scroll"
-      "title title title";
-    column-gap: var(--space-8);
-    row-gap: var(--space-2);
-    padding: max(var(--space-6), calc(env(safe-area-inset-top) - 36px)) var(--space-10) var(--space-6);
-    align-items: center;
-  }
-  .btn-back { grid-area: back; }
-  .scroll-controls { grid-area: scroll; }
-  .session-title {
-    grid-area: title;
-    font-size: var(--fs-xs);
-    color: var(--text-dim);
-    text-align: center;
+    padding: calc(var(--space-6) + env(safe-area-inset-top)) var(--space-10) var(--space-6);
   }
 
   .btn-header,

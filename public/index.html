@@ -3723,7 +3723,7 @@
       rbActive: false, // a completion's read-back is under way
       adoptUntil: 0,   // text of ours is on its way to the app's line (chatLineAdded)
       forceTerm: false, // the terminal is shown for a full-screen program only
-      cc: null, ccTimer: 0, ccMenuSig: '', // transcript mode (#144 phase 2)
+      cc: null, ccTimer: 0, ccMenuSig: null, // transcript mode (#144 phase 2)
       // Linked composer: { kind: 'shell'|'agent', sent, promptLen } while the
       // composer's text is mirrored into the app's input line.
       // Agent adapters (public/agents.js): agentHint is the agent the server
@@ -3888,7 +3888,7 @@
       clearTimeout(chat.quietTimer); clearTimeout(chat.recTimer); clearTimeout(chat.badTimer);
       chatFocusOut();
       chat.shellBusy = false; chat.shellQueue = []; chat.agentSeen = null; chat.focusIn = false;
-      chat.workStart = 0; chat.doneUntil = 0; chat.asking = false; chat.ccMenuSig = ''; chat.ccPicked = null;
+      chat.workStart = 0; chat.doneUntil = 0; chat.asking = false; chat.ccMenuSig = null; chat.ccPicked = null;
       if (chat.statusTimer) { clearInterval(chat.statusTimer); chat.statusTimer = 0; }
       const pl = chatEl('chat-pending');
       if (pl) pl.textContent = '';
@@ -4122,7 +4122,7 @@
     function ccStop() {
       if (chat.ccTimer) { clearTimeout(chat.ccTimer); chat.ccTimer = 0; }
       if (chat.cc) chat.cc.reset();
-      chat.ccMenuSig = '';
+      chat.ccMenuSig = null;
       const v = chatEl('chat-view');
       if (v) v.classList.remove('cc-mode', 'cc-screen');
       const t = chatEl('cc-transcript'); if (t) t.hidden = true;
@@ -4199,7 +4199,7 @@
       chatEl('cc-transcript').hidden = !on;
       // (the card shows for any agent; ccUpdateCard decides)
       chatEl('cc-screen-btn').setAttribute('aria-pressed', 'false');
-      chat.ccMenuSig = '';
+      chat.ccMenuSig = null;
       chat.stick = true;
       renderChat();
       const sc = chatEl('chat-scroll');
