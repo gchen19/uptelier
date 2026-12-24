@@ -15,7 +15,10 @@
 
   The net effect is a deploy that reports success and changes nothing. So: stop
   the task, reap whatever still holds the port, start it again, then poll until
-  the server actually answers.
+  the server actually answers. If it doesn't, show what it wrote to its log.
+
+  Before anything is stopped, the settings are checked (check-settings.js): a
+  server that runs is not given up for one that would refuse to start.
 
   Used by the `deploy-win` CI job and by `hearth-restart`; keeping it in one file
   means the interactive and automated paths cannot drift.
@@ -76,6 +79,38 @@ if (-not (Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue)) 
   throw "No Scheduled Task named '$TaskName'. Install it first: scripts\install-service.ps1 -Native"
 }
 
+# --- would it start again? ----------------------------------------------------
+$check = Join-Path $RepoPath 'scripts\check-settings.js'
+if (-not $StopOnly -and (Test-Path -LiteralPath $check) -and (Get-Command node -ErrorAction SilentlyContinue)) {
+  & node $check $RepoPath
+  if ($LASTEXITCODE -ne 0) { throw "Not restarting '$TaskName': see the settings named above." }
+}
+
+# --- the log the task writes --------------------------------------------------
+# Named in the launcher the task runs (install-service.ps1: cmd /c "run.cmd").
+# What is in it already is not about this start.
+$log = $null
+$logFrom = 0
+try {
+  $launcher = [regex]::Match([string]@((Get-ScheduledTask -TaskName $TaskName).Actions)[0].Arguments, '"([^"]+\.cmd)"').Groups[1].Value
+  if ($launcher) { $log = [regex]::Match([IO.File]::ReadAllText($launcher), '>>\s*"([^"]+)"').Groups[1].Value }
+  if ($log -and (Test-Path -LiteralPath $log)) { $logFrom = (Get-Item -LiteralPath $log).Length }
+} catch { $log = $null }
+
+function Show-NewLog {
+  if (-not $log -or -not (Test-Path -LiteralPath $log)) { return }
+  try {
+    # The server may have it open for writing.
+    $stream = [IO.File]::Open($log, 'Open', 'Read', 'ReadWrite')
+    try {
+      if ($stream.Length -gt $logFrom) { [void]$stream.Seek($logFrom, 'Begin') } else { return }
+      $lines = (New-Object IO.StreamReader($stream)).ReadToEnd().TrimEnd() -split "`r?`n"
+    } finally { $stream.Dispose() }
+    Write-Host "What the server wrote to $log since:"
+    $lines | Select-Object -Last 15 | ForEach-Object { Write-Host "  $_" }
+  } catch { Write-Host "(could not read ${log}: $($_.Exception.Message))" }
+}
+
 # --- stop ---------------------------------------------------------------------
 Stop-ScheduledTask -TaskName $TaskName
 foreach ($i in 1..30) {
@@ -130,6 +165,7 @@ foreach ($i in 1..$TimeoutSec) {
   Start-Sleep -Seconds 1
 }
 
+Show-NewLog
 $result = (Get-ScheduledTaskInfo -TaskName $TaskName).LastTaskResult
 Write-Error "service did not come back up on $Port within ${TimeoutSec}s (task LastTaskResult=$result)"
 exit 1

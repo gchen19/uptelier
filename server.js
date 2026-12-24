@@ -9,39 +9,27 @@ const { execFileSync } = require('child_process');
 const os = require('os');
 const fs = require('fs');
 
-// Load .env file if present (simple key=value parser, no dependency).
-// This MUST run before any ./lib require: getBackend() picks the multiplexer
-// engine from HEARTHBAY_ENGINE at construction time — and worktrees.js
-// constructs it at require time — so a loader placed after those lines makes
-// every engine/binary variable in .env silently inert (the live-service bug:
-// HEARTHBAY_ENGINE in .env was ignored and the tmux engine booted instead).
-const envPath = path.join(__dirname, '.env');
-if (fs.existsSync(envPath)) {
-  for (const line of fs.readFileSync(envPath, 'utf8').split('\n')) {
-    const trimmed = line.trim();
-    if (!trimmed || trimmed.startsWith('#')) continue;
-    const eq = trimmed.indexOf('=');
-    if (eq > 0) {
-      const key = trimmed.slice(0, eq).trim();
-      const val = trimmed.slice(eq + 1).trim();
-      if (!process.env[key]) process.env[key] = val;
-    }
-  }
-}
+// Load .env if present. This MUST run before any other ./lib require:
+// getBackend() picks the multiplexer engine from HEARTHBAY_ENGINE at
+// construction time — and worktrees.js constructs it at require time — so a
+// loader placed after those lines makes every engine/binary variable in .env
+// silently inert (the live-service bug: HEARTHBAY_ENGINE in .env was ignored
+// and the tmux engine booted instead).
+const { loadDotEnv, settingsProblems } = require('./lib/settings');
+loadDotEnv(path.join(__dirname, '.env'));
 
 const handoff = require('./lib/handoff');
 const { ShellRegistry, publicShells, syntaxOf } = require('./lib/shells');
 const { getBackend, engineName, windowsPty, PARK_WINDOW, SENTINEL_WINDOW } = require('./lib/terminal-backend');
 
-// Fail fast on an engine that no longer exists (HEARTHBAY_ENGINE=zellij) rather
-// than booting a different one. Checked here, before ./lib/worktrees constructs
-// the backend at require time, so the operator sees one line, not a stack.
-try {
-  engineName();
-} catch (e) {
-  if (e.code !== 'EENGINEREMOVED') throw e;
-  console.error(`hearthbay: ${e.message}`);
-  process.exit(1);
+// Fail fast on a setting that can't work, such as an engine that no longer exists
+// (HEARTHBAY_ENGINE=zellij), rather than booting something else. Checked here,
+// before ./lib/worktrees constructs the backend at require time, so the operator
+// sees one line, not a stack.
+{
+  const problems = settingsProblems();
+  for (const p of problems) console.error(`hearthbay: ${p}`);
+  if (problems.length) process.exit(1);
 }
 
 // Hidden windows the engine keeps for bookkeeping — never shown to the client.

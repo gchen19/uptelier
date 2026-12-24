@@ -17,7 +17,8 @@ name: CI/CD
 #                 (%USERPROFILE%\hearthbay-live) and restart the Hearthbay
 #                 logon Scheduled Task (label: hearthbay-win).
 # All deploy jobs are gated on `test` passing (deploy-win also on `test-win`)
-# and run in parallel.
+# and run in parallel. Each first asks the new version whether it would start
+# with the live .env (scripts/check-settings.js), before it changes anything.
 on:
   push:
     branches: [main]
@@ -126,7 +127,7 @@ jobs:
         run: node --test --test-concurrency=1 "lib/hearthd/*.test.js"
 
       - name: Server, engines and shells on Windows
-        run: node --test --test-concurrency=1 lib/admin.test.js lib/shells.test.js lib/handoff.test.js lib/win-procs.test.js lib/terminal-backend.test.js lib/hearthd-backend.test.js lib/hearthd-backend.integration.test.js lib/shell-cwd.integration.test.js
+        run: node --test --test-concurrency=1 lib/admin.test.js lib/settings.test.js lib/restart-service.test.js lib/deploy-check.test.js lib/shells.test.js lib/handoff.test.js lib/win-procs.test.js lib/terminal-backend.test.js lib/hearthd-backend.test.js lib/hearthd-backend.integration.test.js lib/shell-cwd.integration.test.js
 
       - name: deploy-win guard (npm ci succeeds while a staged hearthd runs)
         env:
@@ -168,6 +169,18 @@ jobs:
         # operator's home path never appears in this committed file or the logs.
         run: echo "DEPLOY_DIR=${DEPLOY_DIR:-$HOME/hearthbay-live}" >> "$GITHUB_ENV"
 
+      - name: Check the live settings against the new version
+        # Before anything changes: a setting the new version refuses (a removed
+        # engine, say) must not cost a server that runs. The new version's own
+        # check, from a copy, asked about the live folder's .env.
+        run: |
+          cd "$DEPLOY_DIR"
+          git fetch --prune origin
+          new="$(mktemp -d)"
+          trap 'rm -rf "$new"' EXIT
+          git archive origin/main lib scripts | tar -x -C "$new"
+          node "$new/scripts/check-settings.js" "$DEPLOY_DIR"
+
       - name: Update live checkout
         run: |
           cd "$DEPLOY_DIR"
@@ -194,7 +207,9 @@ jobs:
             fi
             sleep 1
           done
-          echo "service did not come back up on ${port}" >&2
+          echo "service did not come back up on ${port}; its last lines:" >&2
+          export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+          journalctl --user -u "$SERVICE_NAME" --since "-2min" -n 15 --no-pager -o cat >&2 || true
           exit 1
 
   deploy-macos:
@@ -209,6 +224,19 @@ jobs:
         # resolves a $HOME-relative path on the Mac runner, so the operator's
         # home never appears in this committed file or the logs.
         run: echo "DEPLOY_DIR=$HOME/hearthbay-live" >> "$GITHUB_ENV"
+
+      - name: Check the live settings against the new version
+        # Before anything changes: a setting the new version refuses (a removed
+        # engine, say) must not cost a server that runs. The new version's own
+        # check, from a copy, asked about the live folder's .env.
+        run: |
+          export PATH="/opt/homebrew/bin:$PATH"
+          cd "$DEPLOY_DIR"
+          git fetch --prune origin
+          new="$(mktemp -d)"
+          trap 'rm -rf "$new"' EXIT
+          git archive origin/main lib scripts | tar -x -C "$new"
+          node "$new/scripts/check-settings.js" "$DEPLOY_DIR"
 
       - name: Update live checkout
         run: |
@@ -241,7 +269,9 @@ jobs:
             fi
             sleep 1
           done
-          echo "service did not come back up on ${port}" >&2
+          echo "service did not come back up on ${port}; its last lines:" >&2
+          # Where scripts/install-launchagent.sh sends them.
+          tail -n 15 /tmp/hearthbay.err >&2 || true
           exit 1
 
   deploy-win:
@@ -263,6 +293,23 @@ jobs:
         run: |
           "DEPLOY_DIR=$env:USERPROFILE\hearthbay-live" |
             Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
+
+      - name: Check the live settings against the new version
+        # As in the other two jobs: before anything changes or stops.
+        run: |
+          Set-Location -LiteralPath $env:DEPLOY_DIR
+          git fetch --prune origin
+          if ($LASTEXITCODE -ne 0) { throw "git fetch failed ($LASTEXITCODE)" }
+          $new = Join-Path $env:RUNNER_TEMP "hearthbay-check-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          git archive --format=zip -o "$new.zip" origin/main lib scripts
+          if ($LASTEXITCODE -ne 0) { throw "git archive failed ($LASTEXITCODE)" }
+          # (Expand-Archive is a script module, which does not load everywhere.)
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          [IO.Compression.ZipFile]::ExtractToDirectory("$new.zip", $new)
+          node "$new/scripts/check-settings.js" $env:DEPLOY_DIR
+          $code = $LASTEXITCODE
+          Remove-Item -LiteralPath $new, "$new.zip" -Recurse -Force -ErrorAction SilentlyContinue
+          if ($code -ne 0) { throw "the live server was left running as it is: see the settings named above" }
 
       - name: Update live checkout
         # The `powershell` shell only propagates the *last* command's exit code,
