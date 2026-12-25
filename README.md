@@ -80,7 +80,7 @@ A terminal lives on the computer, not in the browser, so any number of devices c
 
 ### Several devices, one tmux session
 
-On the tmux engine each browser gets its own *view* of the session (a grouped session named `_hearthbay-view-…`, gone when the page closes). Picking a window on one device never switches another, there is no tmux status bar or prefix key in the way, and your own `tmux attach` and `~/.tmux.conf` are untouched.
+On the tmux engine each browser gets its own *view* of the session (a grouped session named `zz-hearthbay-view-…`, gone when the page closes). Picking a window on one device never switches another, there is no tmux status bar or prefix key in the way, and your own `tmux attach` and `~/.tmux.conf` are untouched.
 
 Two things come from tmux itself and do not happen on the `native` engine:
 
