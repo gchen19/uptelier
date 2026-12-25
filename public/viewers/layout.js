@@ -9,15 +9,19 @@ import { createErrors, pickLayout, pickReports } from './layout-errors.js';
 
 const MAX_LEF = 30 * 1024 * 1024;
 
+// chip.gds.gz is a layout too: 'gds'.
+const extOf = (name) => (/\.([^.]+?)(?:\.gz)?$/i.exec(name) || ['', ''])[1].toLowerCase();
+
 // The files next to a layout that explain it: KLayout colours, cell libraries,
 // and what a rule check found. name: the layout, when the open file is a report.
 export async function findSiblings(ctx, list, name = ctx.name) {
-  const stem = name.replace(/\.[^.]*$/, '').toLowerCase();
+  const stem = name.replace(/\.gz$/i, '').replace(/\.[^.]*$/, '').toLowerCase();
+  const ext = extOf(ctx.name);
   const named = (ext) => list.filter((f) => f.name.toLowerCase().endsWith(ext) && f.name !== name);
   const lyps = named('.lyp');
   const lyp = lyps.find((f) => f.name.toLowerCase().startsWith(stem)) || (lyps.length === 1 ? lyps[0] : null);
   let lefs = [];
-  if (ctx.ext === 'def') {
+  if (ext === 'def') {
     // Technology first: it defines the layers in process order.
     lefs = [...named('.tlef'), ...named('.lef')].sort((a, b) => /tech|\.tlef$/i.test(b.name) - /tech|\.tlef$/i.test(a.name));
     let sum = 0;
@@ -26,7 +30,7 @@ export async function findSiblings(ctx, list, name = ctx.name) {
   return {
     lyp: lyp && await ctx.sibling(lyp.name), lypName: lyp && lyp.name,
     lefs: (await Promise.all(lefs.map((f) => ctx.sibling(f.name)))).filter(Boolean),
-    reports: /^(gds|gdsii|gds2|oas|oasis)$/.test(ctx.ext) ? pickReports(list, name) : [],
+    reports: /^(gds|gdsii|gds2|oas|oasis)$/.test(ext) ? pickReports(list, name) : [],
   };
 }
 
@@ -56,7 +60,7 @@ export async function mount(body, ctx) {
       else if (m.type === 'pixels' || m.type === 'failed') { if (onPixels) onPixels(m); } else if (m.type === 'answer') { const f = waiting.get(m.id); waiting.delete(m.id); if (f) f(m); }
     };
     (async () => {
-      let ext = ctx.ext;
+      let ext = extOf(ctx.name);
       if (ext === 'lyrdb') { // a rule-check report: shown on the layout it is about
         report = await readReport(bytes);
         layoutName = pickLayout(list, ctx.name, report.original);
@@ -524,7 +528,9 @@ export async function mount(body, ctx) {
     if (!layoutName) { ctx.status(`Only the places are shown: ${report.original ? report.original.split(/[\\/]/).pop() : 'the layout'} is not next to this report.`); return; }
     const c = cells[root], w = c.size ? c.size[0] * um : c.box ? (c.box[2] - c.box[0]) * um : 0, h = c.size ? c.size[1] * um : c.box ? (c.box[3] - c.box[1]) * um : 0;
     const parts = [...(layoutName !== ctx.name ? [layoutName] : []), c.name, `${c.loose ? '≈ ' : ''}${len(w)} × ${len(h)}`];
-    if (info.stats) parts.push(`${info.stats.components.toLocaleString('en-US')} cells`, `${info.stats.nets.toLocaleString('en-US')} nets`); else parts.push(`${big(c.flat)} shapes`);
+    if (info.stats) for (const [n, one] of [[info.stats.components, 'cell'], [info.stats.nets, 'net']]) parts.push(`${n.toLocaleString('en-US')} ${one}${n === 1 ? '' : 's'}`); else parts.push(`${big(c.flat)} shapes`);
+    // Often a library, or a file that was cut off: what is open is one of many.
+    if (info.tops.length > 1 && info.tops.includes(root)) parts.push(`${info.tops.length - 1} more under Cells`);
     if (info.missingCount) parts.push(`${info.missingCount} cell${info.missingCount === 1 ? '' : 's'} not in this file (${info.missing.slice(0, 2).join(', ')}${info.missingCount > 2 ? ', …' : ''})`);
     ctx.status(parts.join(' · '));
   }

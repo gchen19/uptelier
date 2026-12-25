@@ -314,7 +314,7 @@ export function parseDef(text, lefs = [], progress) {
   const viaFromLef = lefVias(lb, names, lef, units);
   const ident = () => lb.matrix(1, 0, 0, 1);
   const stats = { components: 0, unplaced: 0, nets: 0, pins: 0, rows: 0, routed: 0 };
-  let noWidth = false, known = false;
+  let noWidth = false, known = false, whole = false, said = 0;
   const warnVia = new Set();
   const viaCell = (name) => {
     if (defVias.has(name)) return defVias.get(name);
@@ -335,7 +335,7 @@ export function parseDef(text, lefs = [], progress) {
   const points = () => { const out = []; let last = [0, 0]; while (w.peek() === '(') { w.next(); last = point(last); out.push(last[0], last[1]); } return out; };
   const area = (li, xy, ci = top) => { if (xy.length === 4) lb.rect(ci, li, xy[0], xy[1], xy[2], xy[3]); else lb.poly(ci, li, xy); };
 
-  try { read(); } catch (e) { if (!(e instanceof Broken) || !known) throw e; lb.note(readable(e)); }
+  try { read(); } catch (e) { if (!(e instanceof Broken) || !known) throw e; lb.note(readable(e)); whole = true; }
   function read() {
     for (let t = w.next(); t !== null; t = w.next()) {
       switch (t) {
@@ -350,7 +350,7 @@ export function parseDef(text, lefs = [], progress) {
           break;
         }
         case 'VIAS': section(viaDef); break;
-        case 'COMPONENTS': known = true; section(component); break;
+        case 'COMPONENTS': known = true; said = Number(w.peek()) || 0; section(component); break;
         case 'PINS': section(pin); break;
         case 'BLOCKAGES': section(blockage); break;
         case 'FILLS': section(fill); break;
@@ -361,15 +361,20 @@ export function parseDef(text, lefs = [], progress) {
           for (let u = w.next(); u !== null; u = w.next()) if (u === 'END' && w.peek() === t) { w.next(); break; }
           break;
         }
-        case 'END': w.next(); break;
+        case 'END': if (w.next() === 'DESIGN') whole = true; break;
         default: w.skip();
       }
     }
   }
   if (!known) throw Object.assign(new Error('No die area or components found in this DEF file.'), { useSource: true });
+  const count = (n, one) => `${n.toLocaleString('en-US')} ${one}${n === 1 ? '' : 's'}`;
+  if (!whole) {
+    const of = said > stats.components ? ` It says it has ${count(said, 'cell')}; ${stats.components.toLocaleString('en-US')} are here.` : '';
+    lb.note(`The file stops before its end (no END DESIGN): it is cut off, or still being written.${of}`);
+  }
   finishRows();
   finishComponents();
-  if (stats.unplaced) lb.note(stats.unplaced === stats.components ? 'The cells in this file are not placed yet, so only the outline and pins are drawn.' : `${stats.unplaced.toLocaleString('en-US')} cells are not placed yet and not drawn.`);
+  if (stats.unplaced) lb.note(stats.unplaced === stats.components ? 'The cells in this file are not placed yet, so only the outline and pins are drawn.' : `${count(stats.unplaced, 'cell')} ${stats.unplaced === 1 ? 'is' : 'are'} not placed yet and not drawn.`);
   if (noWidth) lb.note('Signal wires are drawn as thin lines: put the technology .lef next to this file to see their width.');
   if (warnVia.size) lb.note(`${warnVia.size} via type${warnVia.size === 1 ? ' is' : 's are'} not defined here and left out.`);
   const lay = lb.finish();
@@ -418,10 +423,11 @@ export function parseDef(text, lefs = [], progress) {
   }
   function component(name) {
     const macro = w.next();
-    let at = null;
-    for (let t = w.next(); t !== null && t !== ';'; t = w.next()) {
+    let at = null, t = w.next();
+    for (; t !== null && t !== ';'; t = w.next()) {
       if (PLACED.has(t) && w.peek() === '(') { w.next(); const p = point([0, 0]); at = { x: p[0], y: p[1], o: w.next() }; }
     }
+    if (t === null && !at) return; // the file ends within it
     stats.components++;
     if (at) comps.push({ name, macro, ...at }); else stats.unplaced++;
   }
@@ -569,25 +575,39 @@ export function parseDef(text, lefs = [], progress) {
   }
   // Without a LEF nobody says how big a cell is. In a placed row the distance to
   // the next cell bounds it, and over all copies of a cell the smallest distance
-  // is close to the truth (filled rows abut).
+  // is close to the truth (filled rows abut). No cell reaches past its row's end.
+  // While most cells wait for their place, those distances say nothing: then
+  // every cell is drawn a few sites wide.
   function estimate(unknown, all) {
     const h = rowHeight() || Math.max(1, Math.round(units));
     const byRow = new Map();
     for (const c of comps) { let r = byRow.get(c.y); if (!r) byRow.set(c.y, (r = [])); r.push(c); }
     const gap = new Map();
-    for (const r of byRow.values()) {
+    const ends = new Map(); // y -> [from, to] of its rows
+    for (const r of rows) if (r.nx > 1 && r.sx > 0) { if (!ends.has(r.y)) ends.set(r.y, []); ends.get(r.y).push([r.x, r.x + r.nx * r.sx]); }
+    const least = (c, d) => { if (d > 0 && !(gap.get(c.macro) <= d)) gap.set(c.macro, d); };
+    for (const [y, r] of byRow) {
       r.sort((a, b) => a.x - b.x);
-      for (let i = 0; i + 1 < r.length; i++) { const d = r[i + 1].x - r[i].x; if (d > 0 && !(gap.get(r[i].macro) <= d)) gap.set(r[i].macro, d); }
+      const of = ends.get(y) || [];
+      for (let i = 0; i < r.length; i++) {
+        if (i + 1 < r.length) least(r[i], r[i + 1].x - r[i].x);
+        const row = of.find(([a, b]) => r[i].x >= a && r[i].x < b);
+        if (row) least(r[i], row[1] - r[i].x);
+      }
     }
+    const early = stats.unplaced > stats.components / 2;
+    const site = rows.reduce((s, r) => (r.sx > 0 && (!s || r.sx < s) ? r.sx : s), 0);
+    const few = site ? Math.min(3 * site, h) : Math.max(1, Math.round(h / 2));
     const li = names.special('Cell outline', 1);
     for (const m of unknown) {
-      const e = { w: Math.min(gap.get(m) || h, h * 40), h };
+      const e = { w: Math.min(gap.get(m) || h, early ? few : h * 40), h };
       est.set(m, e);
       const ci = lb.cell(m);
       lb.cells[ci].defined = true; lb.cells[ci].kind = 'macro';
       lb.rect(ci, li, 0, 0, e.w, e.h);
     }
-    lb.note(unknown.length === all
+    if (early) lb.note(`Most cells are not placed yet, so nothing tells how wide ${unknown.length === all ? 'the cells are' : 'those without a .lef are'}: they are drawn narrow.${unknown.length === all ? ' Put the .lef next to this file to see their real size.' : ''}`);
+    else lb.note(unknown.length === all
       ? 'Cell sizes are estimated from the spacing: put the .lef next to this file to see the real cells and pins.'
       : `${unknown.length} cell type${unknown.length === 1 ? ' is' : 's are'} not in the .lef files here; their size is estimated.`);
   }

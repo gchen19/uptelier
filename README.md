@@ -701,7 +701,7 @@ Tap **📁** in the session header to retrieve files the agent generated. The br
 | CNC and 3D print | `.gcode` `.gco` `.nc` `.ngc` `.tap` `.cnc` | The toolpath, with a slider through the layers or the program |
 | Schematics and boards | `.kicad_sch` `.kicad_pcb` `.kicad_pro` `.kicad_wks` (KiCad 6 and later) | Sheets, layers, nets, footprints, properties |
 | PCB fabrication | Gerber (`.gbr`, `.gtl` … `.gko`, `.gm1`–`.gm3`, `.g1`–`.g8`, `.art`, `.pho`, …), drill files (`.drl` `.xln` `.exc` `.drd`), a `.zip` of them | One layer, or the whole board from the files next to it; finished look, both sides, measure. Any other `.zip` shows its listing |
-| Chip layout | `.gds` `.oas` `.lef` `.def` | Layers, cells, labels, measure; uses a `.lyp` next to it for the colours |
+| Chip layout | `.gds` `.oas` `.lef` `.def`, also packed (`.gds.gz`) | Layers, cells, labels, measure; uses a `.lyp` next to it for the colours |
 | Rule check (DRC) | `.lyrdb` | KLayout's report on the layout next to it: errors by rule, each one marked and measured. Opening the layout offers them too |
 | Waveforms | `.vcd` `.fst` | Pick signals, cursors, hex or analog |
 | Netlists | Yosys JSON (`.yosys`, or a `.json` that is one) | The schematic; follow a net from a port or a cell |

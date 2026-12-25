@@ -113,6 +113,7 @@ function makeFiles() {
   write('sch/main.kicad_sch', sch['main.kicad_sch']('MOTOR DRIVER')); write('sch/power.kicad_sch', sch['power.kicad_sch']());
   write('sch/main.kicad_pro', '{ "meta": { "filename": "main.kicad_pro", "version": 1 } }');
   write('frame.kicad_wks', wks);
+  write('packed.gds.gz', require('zlib').gzipSync(fs.readFileSync(path.join(FIX, 'chip.gds'))));
   write('alone/forms.lyrdb', fs.readFileSync(path.join(FIX, 'report-forms.lyrdb')));
   write('run/chip.gds', fs.readFileSync(path.join(FIX, 'chip.gds')));
   write('run/drc/result.lyrdb', fs.readFileSync(path.join(FIX, 'report-forms.lyrdb'), 'utf8').replace('other.gds', 'chip.gds'));
@@ -130,7 +131,7 @@ const KINDS = [
   ['box.stl', { keep: true }], ['box.obj', {}], ['box.ply', {}], ['box.glb', {}], ['box.gltf', {}], ['box.3mf', {}],
   ['bracket.step', { keep: true }], ['bracket.FCStd', {}], ['plate.dxf', { keep: true }], ['print.gcode', { keep: true }],
   ['f_cu.gtl', { keep: true }], ['holes.drl', {}], ['blinky-fab.zip', {}],
-  ['chip.gds', { keep: true }], ['chip.oas', {}], ['cells.lef', {}], ['chain.def', {}], ['chip-drc.lyrdb', { keep: true, at: 0.25 }],
+  ['chip.gds', { keep: true }], ['chip.oas', {}], ['packed.gds.gz', { module: 'layout' }], ['cells.lef', {}], ['chain.def', {}], ['chip-drc.lyrdb', { keep: true, at: 0.25 }],
   ['uart.vcd', { keep: true }], ['uart-zlib.fst', {}], ['blinker.yosys', { keep: true }], ['synth.json', { module: 'netlist' }], ['routed.json', { module: 'netlist', keep: true }], ['vivado.floorplan', { keep: true }],
   ['filter.s2p', { keep: true }], ['rc-ngspice.raw', {}], ['logo.svg', { keep: true }],
   ['board.kicad_pcb', { keep: true, canvas: true }], ['sch/main.kicad_sch', { keep: true, canvas: true }], ['sch/power.kicad_sch', { canvas: true }], ['sch/main.kicad_pro', { canvas: true }], ['frame.kicad_wks', { canvas: true }],
