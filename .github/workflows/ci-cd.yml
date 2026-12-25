@@ -195,6 +195,18 @@ jobs:
       - name: Restart service
         run: |
           export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+          # Installed before scripts/install-systemd.sh said KillMode=process, the
+          # unit has systemd's default: a restart ends all the service has started,
+          # a tmux server with every terminal in it too. A setting beside the unit
+          # puts that right, and counts from this restart on.
+          if [ "$(systemctl --user show -p KillMode --value "$SERVICE_NAME")" != process ]; then
+            dir="${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/${SERVICE_NAME%.service}.service.d"
+            mkdir -p "$dir"
+            printf '[Service]\nKillMode=process\nOOMPolicy=continue\n' > "$dir/keep-terminals.conf"
+            systemctl --user daemon-reload
+            echo "the service's unit ended the terminals with it: added $dir/keep-terminals.conf"
+          fi
+          echo "KillMode: $(systemctl --user show -p KillMode --value "$SERVICE_NAME")"
           systemctl --user restart "$SERVICE_NAME"
 
       - name: Verify the new version is serving

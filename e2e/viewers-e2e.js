@@ -15,6 +15,7 @@ const path = require('path');
 const zlib = require('zlib');
 const { spawn, spawnSync } = require('child_process');
 const { chromium, devices } = require('playwright');
+const { endTmux } = require('../scripts/lib/end-tmux');
 
 const ROOT = path.resolve(__dirname, '..');
 const args = Object.fromEntries(process.argv.slice(2).map((a) => { const [k, v] = a.replace(/^--/, '').split('='); return [k, v === undefined ? true : v]; }));
@@ -805,7 +806,7 @@ async function main() {
   } finally {
     if (browser) await browser.close().catch(() => {});
     srv.kill('SIGTERM');
-    if (ENGINE === 'tmux') spawnSync('tmux', ['kill-server'], { env });
+    if (ENGINE === 'tmux') endTmux(env);
     else spawnSync(process.execPath, [path.join(ROOT, 'bin', 'hearth'), `--ns=${NS}`, `--state-dir=${path.join(DIR, 'state')}`, 'shutdown'], { env });
     await sleep(300);
     await fs.promises.rm(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });

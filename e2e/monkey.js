@@ -27,6 +27,7 @@ const { chromium, devices } = require('playwright');
 const { hashPassphrase } = require('../lib/hearthd/guard');
 const { adminPaths } = require('../lib/hearthd/admin');
 const { makeFiles, FOLDERS } = require('./monkey-files');
+const { endTmux } = require('../scripts/lib/end-tmux');
 
 if (process.platform === 'win32') { console.error('The monkey needs a restricted bash: Linux or macOS only.'); process.exit(2); }
 
@@ -913,7 +914,7 @@ function cleanUp() {
   cleaning = cleaning || (async () => {
     if (browser) await Promise.race([browser.close().catch(() => {}), sleep(5000)]);
     await stopServer('SIGTERM');
-    if (ENGINE === 'tmux') spawnSync('tmux', ['kill-server'], { env, stdio: 'ignore' });
+    if (ENGINE === 'tmux') endTmux(env);
     else spawnSync(process.execPath, [path.join(ROOT, 'bin', 'hearth'), `--ns=${NS}`, `--state-dir=${env.HEARTHD_STATE_DIR}`, 'shutdown'], { env, timeout: 10000, stdio: 'ignore' });
     if (adminDaemon) adminDaemon.kill();
     await sleep(300);

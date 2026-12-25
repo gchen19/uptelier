@@ -19,6 +19,7 @@ const fs = require('fs');
 const os = require('os');
 const { spawn, execFileSync } = require('child_process');
 const playwright = require('playwright');
+const { endTmux } = require('../scripts/lib/end-tmux');
 const { devices } = playwright;
 const proxy = require('./latency-proxy');
 
@@ -2365,7 +2366,7 @@ let curScenario = '';
     if (browser) await browser.close();
     if (px) px.close();
     if (srv) srv.kill('SIGTERM');
-    if (ENGINE === 'tmux') { try { execFileSync('tmux', ['kill-server'], { stdio: 'ignore', env: { ...process.env, TMUX: '', TMUX_TMPDIR: path.join(OUT, `tmux-${process.pid}`) } }); } catch (_) {} }
+    if (ENGINE === 'tmux') endTmux({ ...process.env, TMUX_TMPDIR: path.join(OUT, `tmux-${process.pid}`) });
     try { execFileSync(process.execPath, [path.join(ROOT, 'bin/hearth'), `--ns=${NS}`, 'shutdown'], { stdio: 'ignore', timeout: 10000 }); } catch (_) {}
   }
   let fails = 0;

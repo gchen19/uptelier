@@ -30,6 +30,7 @@ const os = require('os');
 const path = require('path');
 const { spawn, spawnSync, execFileSync } = require('child_process');
 const WebSocket = require('ws');
+const { endTmux } = require('./lib/end-tmux');
 
 const opt = (k, d) => {
   const a = process.argv.find((x) => x === `--${k}` || x.startsWith(`--${k}=`));
@@ -184,7 +185,7 @@ async function main() {
   const bye = async () => {
     if (page) await page.close().catch(() => {});
     try { probe.ws.terminate(); } catch (_) { /* never opened */ }
-    if (ENGINE === 'tmux') spawnSync('tmux', ['kill-server'], { env }); else hearth('shutdown');
+    if (ENGINE === 'tmux') endTmux(env); else hearth('shutdown');
     server.kill();
     await sleep(500);
     await fs.promises.rm(DIR, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }).catch((e) => console.error(`left behind: ${DIR} (${e.code})`));

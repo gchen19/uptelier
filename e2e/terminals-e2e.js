@@ -14,6 +14,7 @@ const { spawn, spawnSync } = require('child_process');
 const { chromium, devices } = require('playwright');
 const { hashPassphrase } = require('../lib/hearthd/guard');
 const { adminPaths } = require('../lib/hearthd/admin');
+const { endTmux } = require('../scripts/lib/end-tmux');
 
 const ROOT = path.resolve(__dirname, '..');
 const args = Object.fromEntries(process.argv.slice(2).map((a) => { const [k, v] = a.replace(/^--/, '').split('='); return [k, v === undefined ? true : v]; }));
@@ -385,7 +386,7 @@ async function main() {
 }
 
 main().catch((e) => { console.error(e); results.push(false); }).finally(async () => {
-  if (ENGINE === 'tmux') spawnSync('tmux', ['kill-server'], { env });
+  if (ENGINE === 'tmux') endTmux(env);
   else spawnSync(process.execPath, [path.join(ROOT, 'bin', 'hearth'), `--ns=${NS}`, `--state-dir=${env.HEARTHD_STATE_DIR}`, 'shutdown'], { env, timeout: 10000 });
   for (const k of kids) k.kill();
   await sleep(500);
