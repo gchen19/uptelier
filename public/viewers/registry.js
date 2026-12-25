@@ -13,6 +13,7 @@ export const VIEWERS = {
   layout: { module: './layout.js', label: 'Chip layout', icon: 'layers' },
   wave: { module: './wave.js', label: 'Waveforms', icon: 'wave' },
   netlist: { module: './netlist.js', label: 'Netlist', icon: 'circuit' },
+  floorplan: { module: './floorplan.js', label: 'Floorplan', icon: 'layers' },
   plot: { module: './plot.js', label: 'Plot', icon: 'chart' },
   svg: { module: './svg.js', label: 'Vector image', icon: 'image' },
   pdf: { module: './pdf.js', label: 'PDF', icon: 'file-pdf' },

@@ -101,7 +101,7 @@ const wks = `(kicad_wks (version 20210606) (generator pl_editor)
 const page = (h) => `<!doctype html><meta charset="utf-8"><title>p</title><style>h1{color:#c02020;font-size:60px}</style><h1 id="h">${h}</h1>`;
 
 const COPY = ['bracket.step', 'bracket.FCStd', 'plate.dxf', 'print.gcode', 'blinky-fab.zip', 'chip.gds', 'chip.oas', 'cells.lef', 'chain.def', 'uart.vcd', 'uart-zlib.fst', 'blinker.yosys', 'blinker.v',
-  'filter.s2p', 'rc-ngspice.raw', 'datasheet.pdf', 'review.pptx', 'report.docx', 'scope.csv', 'rails.xlsx', 'notes.md', 'cycling.ipynb', 'nextpnr.rpt', 'vivado-drc.rpt', 'phase.png'];
+  'filter.s2p', 'rc-ngspice.raw', 'datasheet.pdf', 'review.pptx', 'report.docx', 'scope.csv', 'rails.xlsx', 'notes.md', 'cycling.ipynb', 'nextpnr.rpt', 'vivado-drc.rpt', 'routed.json', 'routed-report.json', 'vivado.floorplan', 'phase.png'];
 function makeFiles() {
   for (const f of COPY) write(f, fs.readFileSync(path.join(FIX, f)));
   write('f_cu.gtl', fs.readFileSync(path.join(FIX, 'fab', 'blinky-F_Cu.gbr')));
@@ -126,7 +126,7 @@ const KINDS = [
   ['bracket.step', { keep: true }], ['bracket.FCStd', {}], ['plate.dxf', { keep: true }], ['print.gcode', { keep: true }],
   ['f_cu.gtl', { keep: true }], ['holes.drl', {}], ['blinky-fab.zip', {}],
   ['chip.gds', { keep: true }], ['chip.oas', {}], ['cells.lef', {}], ['chain.def', {}],
-  ['uart.vcd', { keep: true }], ['uart-zlib.fst', {}], ['blinker.yosys', { keep: true }], ['synth.json', { module: 'netlist' }],
+  ['uart.vcd', { keep: true }], ['uart-zlib.fst', {}], ['blinker.yosys', { keep: true }], ['synth.json', { module: 'netlist' }], ['routed.json', { module: 'netlist', keep: true }], ['vivado.floorplan', { keep: true }],
   ['filter.s2p', { keep: true }], ['rc-ngspice.raw', {}], ['logo.svg', { keep: true }],
   ['board.kicad_pcb', { keep: true, canvas: true }], ['sch/main.kicad_sch', { keep: true, canvas: true }], ['sch/power.kicad_sch', { canvas: true }], ['sch/main.kicad_pro', { canvas: true }], ['frame.kicad_wks', { canvas: true }],
   ['datasheet.pdf', { keep: true }], ['review.pptx', { keep: true }], ['report.docx', { keep: true }], ['scope.csv', { keep: true, text: /\d/ }], ['rails.xlsx', { text: /3V3/ }],
@@ -380,6 +380,38 @@ async function main() {
       await pg.evaluate(() => openCodeView('long.py', 'long.py', { line: 100, endLine: 102 }));
       ok(await until(() => pg.$('#fb-codeview-pre mark.fb-hl .hl-c')), 'no mark with colours in it');
       eq(await pg.evaluate(() => document.querySelector('mark.fb-hl').textContent.trim().split('\n').map((l) => l.split(' ')[0])), ['width_99', 'width_100', 'width_101']);
+      await closeAll();
+    });
+
+    await check('floorplan: the slowest path from the report beside it, a cell, the schematic and back', async () => {
+      const tool = (t) => pg.locator('#fb-viewer-tools .fb-tool', { hasText: t }).first();
+      await tapFile('routed.json');
+      await drawn();
+      await tool('Slowest paths').tap();
+      ok(await until(async () => /From routed-report\.json/.test(await text('.pcb-panel'))), await text('.pcb-panel'));
+      await pg.locator('.pcb-panel .net-row').first().tap();
+      ok(await until(async () => /88\.0 MHz/.test(await text('.pcb-card'))), 'the path has no speed');
+      await pg.locator('.pcb-card .net-row').nth(2).tap();
+      ok(await until(async () => /Place\s+X\d+ Y\d+/.test(await text('.pcb-card'))), 'a step does not lead to its cell');
+      const cell = await text('.pcb-card strong');
+      await tool('Schematic').tap();
+      ok(await until(() => pg.isVisible('.net-over, .pcb-stage canvas')), 'no schematic');
+      ok(await until(() => tool('Floorplan').isVisible()), 'no way back');
+      eq(await pg.evaluate(() => document.querySelectorAll('.pz-canvas:not([hidden])').length <= 1 && [...document.querySelectorAll('#fb-viewer-tools .fb-tool')].filter((b) => b.textContent === 'Fit').length), 1);
+      await tool('Floorplan').tap();
+      ok(await until(async () => (await pg.isVisible('.pcb-card')) && (await text('.pcb-card strong')) === cell), 'the floorplan forgot what was picked');
+      await closeAll();
+    });
+
+    await check('.floorplan: the paths Vivado gave, and a cell by its place', async () => {
+      const tool = (t) => pg.locator('#fb-viewer-tools .fb-tool', { hasText: t }).first();
+      await tapFile('vivado.floorplan');
+      await drawn();
+      await tool('Slowest paths').tap();
+      eq((await text('.pcb-panel')).replace(/\s+/g, ' ').trim(), 'Slowest paths \u00d7 \u22123.701 ns slack acc_reg/CLK \u2192 hit_reg/D 6.11 of 2.50 ns');
+      await tool('Find').tap();
+      await pg.fill('.net-find input', 'RAMB18_X0Y2');
+      ok(await until(async () => /^mem_reg/.test(await text('.pcb-panel .net-row'))), 'not found by its place');
       await closeAll();
     });
 

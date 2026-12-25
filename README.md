@@ -703,12 +703,18 @@ Tap **📁** in the session header to retrieve files the agent generated. The br
 | Chip layout | `.gds` `.oas` `.lef` `.def` | Layers, cells, labels, measure; uses a `.lyp` next to it for the colours |
 | Waveforms | `.vcd` `.fst` | Pick signals, cursors, hex or analog |
 | Netlists | Yosys JSON (`.yosys`, or a `.json` that is one) | The schematic; follow a net from a port or a cell |
+| FPGA floorplans | A netlist `nextpnr --write` made after place and route (`.json`); `.floorplan` from Vivado, see below | Where every cell is, by kind or by block; the slowest paths drawn on the chip; find a cell and what it is connected to |
 | Curves | Touchstone `.s1p`–`.s4p`, SPICE `.raw` | Markers, dB, phase, Smith chart, group delay |
 | Tool reports | `.rpt` `.twr` `.par` | Timing and use at the top, the worst paths, the full text |
 | Documents | `.pdf` `.docx` `.pptx` `.md` `.ipynb` | Search, contents, notes; links in Markdown open the file they point to |
 | Tables | `.csv` `.tsv` `.xlsx` | Sort, filter, a quick chart |
 | Pictures and media | `.png` `.jpg` `.webp` `.gif` …, `.svg`, `.mp4` `.webm` `.mov` `.mp3` `.wav` … | Zoom; media streams |
 | Pages and code | `.html`, and any text or source file | A page runs in a sandbox at phone or desktop width. Code has colours; a link such as `a.ts:12` opens at its line. Anything else shows as text or hex |
+
+For an FPGA floorplan:
+
+- **nextpnr**: add `--write routed.json --report timing.json`. The report in the same folder gives the slowest paths; one of another run is noticed and not used.
+- **Vivado**: with a placed or routed design open, `source <hearthbay>/scripts/vivado-floorplan.tcl`, then `hearthbay_floorplan`. It only reads the design and writes `<top>.floorplan` with the places and the 50 slowest paths. In a build script it goes after `route_design`. What is connected to a cell is not in that file.
 
 All of it is read and drawn **on the device**, by code that ships with Hearthbay. **Source** shows the text or a hex dump, **Download** hands the file to an app on the phone.
 

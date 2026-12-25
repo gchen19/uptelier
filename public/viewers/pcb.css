@@ -89,6 +89,7 @@
   border-radius: 999px;
   cursor: pointer;
 }
+.pcb-chip:disabled { opacity: 0.45; cursor: default; }
 .pcb-chip[aria-pressed="true"] { background: var(--text); color: var(--bg); border-color: var(--text); }
 .pcb-swatches { display: flex; flex-wrap: wrap; margin: 0 -5px; }
 .pcb-swatch { width: 40px; height: 40px; display: grid; place-items: center; background: none; border: 0; cursor: pointer; padding: 0; }

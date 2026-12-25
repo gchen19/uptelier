@@ -190,7 +190,7 @@
 
   const KINDS = {
     image: 'Image', svg: 'Image', model: '3D model', mesh: '3D model', cad: '3D model', ecad: 'Board', dxf: 'Drawing', gcode: 'Toolpath',
-    gerber: 'Board layers', layout: 'Chip layout', wave: 'Waveform', netlist: 'Netlist', plot: 'Plot', pdf: 'PDF', slides: 'Slides',
+    gerber: 'Board layers', layout: 'Chip layout', wave: 'Waveform', netlist: 'Netlist', floorplan: 'Floorplan', plot: 'Plot', pdf: 'PDF', slides: 'Slides',
     doc: 'Document', table: 'Table', markdown: 'Document', notebook: 'Notebook', report: 'Report', media: 'Audio or video',
   };
   const kindOf = (v) => {

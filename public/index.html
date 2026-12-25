@@ -3565,8 +3565,8 @@
         .then(() => Promise.all([
           window.FitAddon ? null : loadScriptRetry('/vendor/xterm/addon-fit.js'),
           window.WebglAddon ? null : loadScriptRetry('/vendor/xterm/addon-webgl.js'),
-          window.HearthChat ? null : loadScriptRetry('/chat-view.js?v=27').catch(() => {}),
-          window.HearthLinks ? null : loadScriptRetry('/file-links.js?v=4').catch(() => {}),
+          window.HearthChat ? null : loadScriptRetry('/chat-view.js?v=28').catch(() => {}),
+          window.HearthLinks ? null : loadScriptRetry('/file-links.js?v=5').catch(() => {}),
           window.HearthAgents ? null : loadScriptRetry('/agents.js?v=4').catch(() => {}),
           window.HearthPredict ? null : loadScriptRetry('/predict-echo.js?v=1').catch(() => {}),
           window.HearthFling ? null : loadScriptRetry('/fling.js?v=1').catch(() => {}),
@@ -8288,7 +8288,7 @@
 
     // Row icons per viewer, so a list doesn't have to load the viewers' registry.
     const VIEWER_ICONS = {
-      mesh: 'cube', cad: 'cube', gcode: 'cube', ecad: 'circuit', dxf: 'ruler', svg: 'image', pdf: 'file-pdf', gerber: 'circuit', netlist: 'circuit', layout: 'layers',
+      mesh: 'cube', cad: 'cube', gcode: 'cube', ecad: 'circuit', dxf: 'ruler', svg: 'image', pdf: 'file-pdf', gerber: 'circuit', netlist: 'circuit', floorplan: 'layers', layout: 'layers',
       wave: 'wave', plot: 'chart', report: 'chart', slides: 'slides', table: 'table', media: 'play',
     };
     function fbIcon(kind, viewer) {

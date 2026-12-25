@@ -53,6 +53,7 @@ const netguard = require('./lib/netguard');
 const tools = require('./lib/tools');
 const transcript = require('./lib/claude-transcript');
 const agents = require('./lib/agents');
+const { ScreenFolders } = require('./lib/screen-folder');
 const windowStatus = require('./lib/window-status');
 const windowMeta = require('./lib/window-meta');
 const { WindowRecords } = require('./lib/window-records');
@@ -246,7 +247,7 @@ const kindSwitchers = new Map();   // window key -> HearthTui.Switcher (screen-o
 const windowFiles = new Map();     // window key -> record/meta file names
 const lastStatusPush = new Map();  // window key -> ms of the last status notification
 const watched = new Set();         // shells to announce once when their output stops
-const screenCwd = new Map();       // window key -> folder read off the screen (Windows)
+const screenCwd = new ScreenFolders(); // folders read off the screen (Windows)
 
 // A window made here, until the first pass sees it: window key ->
 // { files, state }. Kept out of the tracker, whose first sighting of a window
@@ -423,17 +424,8 @@ async function statusTick() {
       // No live cwd for a ConPTY window: PowerShell's own prompt says where a
       // shell is, and an agent's hook record where it was started.
       if (process.platform === 'win32') {
-        let where = '';
-        if (agent) {
-          const r = agents.readRecord(wf.files);
-          where = (r && r.rec && typeof r.rec.cwd === 'string' && r.rec.cwd) || screenCwd.get(key) || '';
-        } else if (screen && screen.lines) {
-          for (let y = screen.lines.length - 1; y >= 0 && !where; y--) {
-            const m = /^PS ((?:[A-Za-z]:|\\\\)[^>]*)>/.exec(screen.lines[y]);
-            if (m) where = m[1].trim();
-          }
-        }
-        if (where) screenCwd.set(key, where);
+        const r = agent && agents.readRecord(wf.files);
+        screenCwd.note(key, w, { agent, recordCwd: (r && r.rec && typeof r.rec.cwd === 'string' && r.rec.cwd) || '', lines: (screen && screen.lines) || [] });
       }
       // "Tell me when it goes quiet": one announcement, then disarmed.
       const quiet = !agent && watched.has(key) && !!prev && prev.running && !w.isRunning;
@@ -495,7 +487,7 @@ function decorateWindow(w) {
   const meta = windowMeta.read(transcript.sessionsDir(), windowFiles.get(key) || made.files || []);
   return {
     ...w,
-    path: screenCwd.get(key) || w.path,
+    path: screenCwd.of(key, w),
     title: (meta && meta.title) || '',
     description: (meta && meta.description) || '',
     watch: watched.has(key),

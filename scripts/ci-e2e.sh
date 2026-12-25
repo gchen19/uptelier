@@ -128,24 +128,30 @@ run_suite() {
   node "$REPO_DIR/server.js" &
   SERVER_PID=$!
 
-  local ready=""
+  # 127.0.0.1, not localhost: that is tried as ::1 first, where the port was not
+  # checked to be free and some other program may listen.
+  local url="http://127.0.0.1:$port" ready="" seen="$WORK/seen" rc
   for _ in $(seq 1 40); do
     if ! kill -0 "$SERVER_PID" 2>/dev/null; then
       echo "✗ server exited before becoming ready (could not bind port $port?)" >&2
       return 1
     fi
-    if curl -fs "http://localhost:$port/api/windows" 2>/dev/null | grep -q '"hbshell"'; then
+    curl -sS -m 10 -w '\nHTTP %{http_code} from %{remote_ip}\n' "$url/api/windows" >"$seen" 2>&1; rc=$?
+    if grep -q '"hbshell"' "$seen"; then
       ready=1; break
     fi
     sleep 0.5
   done
   if [ -z "$ready" ]; then
     echo "✗ server did not become ready, or a foreign server holds port $port (no hbshell window seen)" >&2
+    echo "  the last answer (curl $rc): $(head -c 600 "$seen")" >&2
+    echo "  the windows tmux has: $(tmux -S "$SOCK" list-windows -a -F '#S:#W' 2>&1 | head -5 | tr '\n' ' ')" >&2
+    kill "$SERVER_PID" 2>/dev/null; wait "$SERVER_PID" 2>/dev/null; SERVER_PID=""
     return 1
   fi
 
-  ( cd "$HOME" && URL="http://localhost:$port" node "$REPO_DIR/scripts/e2e.js" )
-  local rc=$?
+  ( cd "$HOME" && URL="$url" node "$REPO_DIR/scripts/e2e.js" )
+  rc=$?
 
   kill "$SERVER_PID" 2>/dev/null
   wait "$SERVER_PID" 2>/dev/null

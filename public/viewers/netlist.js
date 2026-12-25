@@ -40,7 +40,47 @@ function client(worker, signal) {
   };
 }
 
+// A netlist nextpnr wrote after place and route is two pictures: where the
+// cells are, which opens first, and the schematic.
+const isRouted = (bytes) => {
+  if (!/Next Generation Place and Route/.test(new TextDecoder().decode(new Uint8Array(bytes, 0, Math.min(4096, bytes.byteLength))))) return false;
+  return new TextDecoder().decode(bytes).includes('"NEXTPNR_BEL"');
+};
 export async function mount(body, ctx) {
+  if (!isRouted(await ctx.bytes())) return schematic(body, ctx);
+  const { mount: floorplan } = await import('./floorplan.js');
+  const saved = ctx.state || {}, states = { floor: saved.floor || null, wires: saved.wires || null };
+  let which = saved.which === 'wires' ? 'wires' : 'floor', cur = null, off = null, gone = false;
+  async function show(name) {
+    if (cur) { states[which] = cur.state(); cur.dispose(); cur = null; }
+    if (off) off();
+    which = name;
+    body.replaceChildren();
+    const own = new AbortController(), stop = () => own.abort(), buttons = [];
+    ctx.signal.addEventListener('abort', stop);
+    off = () => { ctx.signal.removeEventListener('abort', stop); own.abort(); for (const b of buttons) b.remove(); };
+    const mine = own.signal, live = () => !mine.aborted;
+    const sub = {
+      ...ctx, signal: mine, state: states[name],
+      button: (o) => { const b = live() ? ctx.button(o) : document.createElement('button'); buttons.push(b); return b; },
+      status: (t) => { if (live()) ctx.status(t); }, toast: (t) => { if (live()) ctx.toast(t); },
+    };
+    const h = await (name === 'floor' ? floorplan : schematic)(body, sub);
+    if (gone || !live()) { h.dispose(); return; }
+    cur = h;
+    const other = name === 'floor' ? 'wires' : 'floor';
+    sub.button({ label: name === 'floor' ? 'Schematic' : 'Floorplan', icon: name === 'floor' ? 'circuit' : 'layers', title: name === 'floor' ? 'The netlist as a schematic' : 'Where the cells are on the chip', onClick: () => show(other).catch((e) => { if (e.name !== 'AbortError') { ctx.toast(e.message); if (other === 'wires') show('floor').catch(() => {}); } }) });
+  }
+  await show(which);
+  return {
+    dispose() { gone = true; if (cur) cur.dispose(); if (off) off(); },
+    state: () => ({ ...states, [which]: cur ? cur.state() : states[which], which }),
+    get snapshot() { return cur && cur.snapshot; },
+    context: () => (cur ? cur.context() : ''),
+  };
+}
+
+async function schematic(body, ctx) {
   await ctx.css('pcb.css');
   const saved = ctx.state || {};
   const data = client(new Worker(new URL('./netlist-worker.js', import.meta.url), { type: 'module' }), ctx.signal);

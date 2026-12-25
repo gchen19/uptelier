@@ -580,7 +580,9 @@ async function runShellChecks({ browser, url, assert, only = '' }) {
     });
 
     await check('the wheel over the raw terminal', async (openPage) => {
-      const page = await openPage(DESK);
+      const sent = []; // to the terminal, for a failure
+      const t0 = Date.now();
+      const page = await openPage(DESK, { before: (p) => p.on('websocket', (ws) => ws.on('framesent', (f) => sent.push(`${Date.now() - t0} ${JSON.stringify(String(f.payload)).slice(0, 80)}`))) });
       await pick(page, a);
       if (await page.evaluate(() => termBackend !== 'native')) { console.log('  • skipping — ttyd scrolls by itself'); return; }
       if (await page.evaluate(() => localScrollback)) { console.log('  • skipping — this engine scrolls in the browser'); return; }
@@ -594,7 +596,7 @@ async function runShellChecks({ browser, url, assert, only = '' }) {
       const seen = async () => JSON.stringify(await page.evaluate(() => {
         const t = nativeTerm.term, b = t.buffer.active;
         return { index: currentIndex, buffer: b.type, rows: t.rows, mouse: t.modes.mouseTrackingMode, pane: nativeTerm.pane, inCopyMode, copyHeld, wheelTodo, wheelBusy, ws: nativeTerm.ws && nativeTerm.ws.readyState };
-      })) + `\n    asked: ${asked.join(', ')}\n    ${(await text()).split('\n').filter(Boolean).slice(-12).join('\n    ')}`;
+      })) + `\n    sent: ${sent.slice(0, 12).join(', ')}\n    asked: ${asked.join(', ')}\n    ${(await text()).split('\n').filter(Boolean).slice(-12).join('\n    ')}`;
       const until = async (re, yes = true) => { for (let i = 0; i < 40 && re.test(await text()) !== yes; i++) await page.waitForTimeout(100); return re.test(await text()) === yes; };
       await page.evaluate(() => { ntSend('seq 1 200; echo done\r'); });
       await until(/^done$/m);
