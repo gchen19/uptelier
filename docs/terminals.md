@@ -1,0 +1,77 @@
+# Terminals and devices
+
+How terminals run, how several devices share one, and how many a machine takes.
+
+```
+┌─────────────────────────────────────────┐
+│  Express server (:7682)                 │
+│  ├── GET  /                   Dashboard │
+│  ├── GET  /api/windows        List tmux │
+│  ├── POST /api/terminal/:s/:i Spawn     │
+│  ├── POST /api/action/:s/:i/… Key/Scroll│
+│  ├── POST /api/key/:s/:i      Chord seq │
+│  ├── POST /api/macro/:s/:i    Literal   │
+│  ├── POST /api/upload/:s/:i   Image up  │
+│  ├── GET  /api/files/:s/:i    File list │
+│  ├── GET  /api/files/:s/:i/raw File read│
+│  ├── GET  /api/git/status/:s/:i Changed │
+│  ├── GET  /api/git/diff/:s/:i   Diff    │
+│  ├── GET  /api/reload-events  Dev SSE   │
+│  ├── WS   /ws/term/:s/:i      Native ────► node-pty ──► tmux attach-session
+│  └── /term/:port/*            Proxy ──────► ttyd (:7690+, localhost, fallback)
+│                                         │     └── tmux attach-session
+└─────────────────────────────────────────┘
+```
+
+- **Native backend (default)** — the dashboard opens a WebSocket to `/ws/term/:session/:index`; the server bridges it to a `node-pty` running the engine's attach client (`tmux attach-session`; under `HEARTHBAY_ENGINE=native` the server connects to the hearthd daemon directly), and a first-party xterm.js client renders it in-page. No iframe, no ttyd, no per-session ports
+- **ttyd fallback** (`HEARTHBAY_TERM=ttyd`) — per-session ttyd instances are spawned on demand (ports 7690+) and proxied through the main server in an iframe — single port exposure
+- Touch overlay on the dashboard intercepts swipe gestures and sends scroll commands via the tmux API
+- The keybar routes taps to one of three endpoints: `/api/action/:s/:i/key-*` (single keys, allowlisted), `/api/key/:s/:i` (chord sequences like `S-Tab`, `C-r`, `Escape Escape` — token-allowlisted), or `/api/macro/:s/:i` (literal text via `tmux send-keys -l`, length-capped, control chars rejected)
+- In the ttyd fallback, the proxy injects `touch-scroll.js` into ttyd's HTML response at runtime — no build step, edits to the script apply on server restart
+
+## Moving between devices
+
+A terminal lives on the computer, not in the browser, so any number of devices can have it open at once. The one you typed on last sets its size.
+
+- **From the phone to the computer.** Tap the terminal's title, then **Open somewhere else…**. It shows the command to paste into any terminal on the computer, for the engine in use: `tmux attach -t claude-hub:3`, `hearth attach claude-hub:3`, or `wsl -e tmux attach …`. Ctrl-B d leaves; the terminal keeps running.
+- **To another browser.** The same sheet has a link and a QR code that open that very terminal. (A page opened as `localhost` can't be reached from elsewhere; the link then uses the machine's tailnet name, or `HEARTHBAY_PUBLIC_URL`.)
+- **From the computer to the phone.** Claude Code conversations started in any terminal or editor on the computer are listed under **+ → Continue a Claude conversation…** for 30 days. Picking one runs `claude --resume` in its own folder, in a new Hearthbay terminal. If it is still open at the computer the app says so first: two copies would write to one history.
+- **Start at the computer, in Hearthbay.** `hearth new -a -- claude` opens a terminal the phone sees too. `hearth ls`, `attach`, `new`, `kill`, `screen` and `log` work the same on the native and tmux engines. Run `npm link` in the checkout to have `hearth` on your PATH.
+
+## Several devices, one tmux session
+
+On the tmux engine each browser gets its own *view* of the session (a grouped session named `zz-hearthbay-view-…`, gone when the page closes). Picking a window on one device never switches another, there is no tmux status bar or prefix key in the way, and your own `tmux attach` and `~/.tmux.conf` are untouched.
+
+Two things come from tmux itself and do not happen on the `native` engine:
+
+- When a terminal gets wider (from the phone to the desk) and its prompt was long enough to wrap on the phone, bash redraws the prompt over the last line or lines of output above it. tmux joins the wrapped rows before bash knows of the new width. A short prompt avoids it, and `HEARTHBAY_ENGINE=native` does not have it.
+- With the ttyd terminal type (`HEARTHBAY_TERM=ttyd`) all devices look at the terminal through one view, so they share its size.
+
+## Reaching the same terminals from tmux (tmux mirror)
+
+With `HEARTHBAY_ENGINE=tmux` (the default on macOS/Linux) every terminal in the app is a tmux window already: `tmux attach -t claude-hub`.
+
+With `HEARTHBAY_ENGINE=native` Hearthbay runs the terminals itself (hearthd) and tmux knows nothing about them. If tmux is installed, the server then keeps a **mirror**: one tmux session per Hearthbay session, named `hearth-<session>` (`hearth-<namespace>-<session>` outside the default namespace), with one window per terminal, numbered and named as in the app.
+
+```
+tmux attach -t hearth-claude-hub
+```
+
+- Each mirror window is a second view of the same terminal (`hearth attach --passive --no-prefix <target>`), not a copy. Closing the mirror, or tmux itself, ends no terminal; the mirror is rebuilt within seconds.
+- Looking at a terminal from tmux does not resize it under the phone. Typing there does, and typing on the phone takes the size back.
+- Terminals opened, renamed or closed in the app follow in tmux. Windows you add to a mirror session yourself are left alone, but a window created in tmux is a tmux window, not a Hearthbay terminal: create terminals in the app or with `hearth new`.
+- `HEARTHBAY_TMUX_MIRROR=0` turns it off; `=1` logs why when it cannot run (no tmux, or a hearthd older than the checkout: `hearth upgrade`). `HEARTHBAY_TMUX_BIN` names the tmux binary. Not available on Windows.
+
+Without tmux, `hearth ls` and `hearth attach <target>` do the same job one terminal at a time.
+
+## How many terminals
+
+More than you will have agents for: memory for the agents themselves runs out first. Measured on a 4-core Linux machine with 16 GB, and for Windows on a Windows 11 PC:
+
+| | Memory per idle shell | With a full history | Tried |
+|---|---|---|---|
+| Linux, `tmux` | about 1 MB | about 4 MB | 200 that print all the time, 300 with a full history, 800 idle: typing stays under a tenth of a second |
+| Linux, `native` | about 1.3 MB | about 11 MB | 200 that print all the time, 300 with a full history, 800 idle: typing stays under 20 ms. At 1,600 it broke down |
+| Windows, `native` | about 77 MB (PowerShell) | about 100 MB | 100 |
+
+A Claude Code process takes roughly 300 MB on top, so 16 GB holds about 40 of them. `node scripts/stress-terminals.js` measures your own machine: it starts a server of its own and leaves your terminals alone.

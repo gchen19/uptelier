@@ -1153,7 +1153,7 @@ scenarios.links_files = async (page, h) => {
   const pointer = () => d.evaluate(() => !!document.querySelector('#terminal-native .xterm-cursor-pointer'));
   await d.bringToFront();
   // tmux and bash together lose the lines above a prompt that was wrapped when
-  // the terminal gets wider (README, "Several devices").
+  // the terminal gets wider (docs/terminals.md, "Several devices").
   if (ENGINE === 'tmux') { await paste(i, 'clear; cat say.txt osc.txt'); await sleep(1200); }
   const c1 = await hover('hw/cad/bracket v2.stl');
   await check(d, `${P} desktop: a link under the mouse`, c1 && await pointer());

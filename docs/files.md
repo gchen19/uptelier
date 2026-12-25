@@ -1,0 +1,73 @@
+# Files and viewers
+
+Everything about looking at what an agent made. The design and its security model are in [file-browser.md](../file-browser.md).
+
+## File browser (📁)
+
+Tap **📁** in the session header to retrieve files the agent generated. The browser is **rooted at that window's working directory** (the path tmux reports as `pane_current_path`) — so it shows *what this agent just made*, not your whole filesystem. Tap a folder to descend; the breadcrumb jumps to any ancestor, and the **back arrow (←) walks up one folder at a time** — only once you're at the root does another tap return you to the terminal (you can't navigate above the root). Tap a file to look at it. The **clock button** lists the files under this folder that changed last, newest first, whatever folder they are in: after "make the bracket 5 mm longer" the file that was just written is on top. (Hidden folders and dependencies such as `node_modules` are left out; on a very large tree it stops after a moment and says so.)
+
+### What opens
+
+| For | Files | What you can do |
+|---|---|---|
+| Parts and assemblies | `.stl` `.obj` `.ply` `.3mf` `.glb` `.gltf`, `.step` `.stp` `.iges` `.igs` `.brep` `.FCStd` | Turn, standard views, section cut, measure, sizes, edges, x-ray; a parts list for assemblies |
+| Drawings | `.dxf` | Layers, layouts, measure |
+| CNC and 3D print | `.gcode` `.gco` `.nc` `.ngc` `.tap` `.cnc` | The toolpath, with a slider through the layers or the program |
+| Schematics and boards | `.kicad_sch` `.kicad_pcb` `.kicad_pro` `.kicad_wks` (KiCad 6 and later) | Sheets, layers, nets, footprints, properties |
+| PCB fabrication | Gerber (`.gbr`, `.gtl` … `.gko`, `.gm1`–`.gm3`, `.g1`–`.g8`, `.art`, `.pho`, …), drill files (`.drl` `.xln` `.exc` `.drd`), a `.zip` of them | One layer, or the whole board from the files next to it; finished look, both sides, measure. Any other `.zip` shows its listing |
+| Chip layout | `.gds` `.oas` `.lef` `.def`, also packed (`.gds.gz`) | Layers, cells, labels, measure; uses a `.lyp` next to it for the colours |
+| Rule check (DRC) | `.lyrdb` | KLayout's report on the layout next to it: errors by rule, each one marked and measured. Opening the layout offers them too |
+| Waveforms | `.vcd` `.fst` | Pick signals, cursors, hex or analog |
+| Netlists | Yosys JSON (`.yosys`, or a `.json` that is one) | The schematic; follow a net from a port or a cell |
+| FPGA floorplans | A netlist `nextpnr --write` made after place and route (`.json`); `.floorplan` from Vivado, see below | Where every cell is, by kind or by block; the slowest paths drawn on the chip; find a cell and what it is connected to |
+| Curves | Touchstone `.s1p`–`.s4p`, SPICE `.raw` | Markers, dB, phase, Smith chart, group delay |
+| Tool reports | `.rpt` `.twr` `.par` | Timing and use at the top, the worst paths, the full text |
+| Tool logs | `.log` `.vds` `.vdi` | How the run went, the first error, messages by kind, the full text. Vivado, Vitis HLS, Yosys, nextpnr, OpenROAD, Quartus, Verilator, Icarus Verilog, GHDL, Questa, cocotb, UVM, Netgen and ngspice; any other `.log` opens as text |
+| Documents | `.pdf` `.docx` `.pptx` `.md` `.ipynb` | Search, contents, notes; links in Markdown open the file they point to |
+| Tables | `.csv` `.tsv` `.xlsx` | Sort, filter, a quick chart |
+| Pictures and media | `.png` `.jpg` `.webp` `.gif` …, `.svg`, `.mp4` `.webm` `.mov` `.mp3` `.wav` … | Zoom; media streams |
+| Pages and code | `.html`, and any text or source file | A page runs in a sandbox at phone or desktop width. Code has colours; a link such as `a.ts:12` opens at its line. Anything else shows as text or hex |
+
+For an FPGA floorplan:
+
+- **nextpnr**: add `--write routed.json --report timing.json`. The report in the same folder gives the slowest paths; one of another run is noticed and not used.
+- **Vivado**: with a placed or routed design open, `source <hearthbay>/scripts/vivado-floorplan.tcl`, then `hearthbay_floorplan`. It only reads the design and writes `<top>.floorplan` with the places and the 50 slowest paths. In a build script it goes after `route_design`. What is connected to a cell is not in that file.
+
+All of it is read and drawn **on the device**, by code that ships with Hearthbay. **Source** shows the text or a hex dump, **Download** hands the file to an app on the phone.
+
+**Live update.** An open file is checked every two seconds. When the agent has finished writing it, the view changes in place and keeps its camera, page, layers or scroll position. A file caught half-written says so and comes back, at the same place, with the next version. A previewed web page reloads from its top, and only when the page's own file changes, not its CSS or scripts.
+
+**Ask.** The Ask button takes a picture of the view. Mark something on it if you like, write what should change, and send. The agent gets your words, the path of the file, the picture and what was on screen ("sheet Power", "layers metal1, via1", "lines 40–72 of 310"). It goes to an agent only: right before typing, the server checks that this agent is in front in that window and not waiting for an answer, and refuses otherwise. It is never typed into a shell.
+
+**Limits.** Sizes: meshes 50 MiB, KiCad 20 MiB, pictures 25 MiB, text 1 MiB, everything else 100 MiB (see [Configuration](configuration.md)); above that there is Download. A `.gltf` that keeps its data in separate files, or uses Draco, meshopt or KTX2 compression, is refused with the reason: export a plain `.glb`. The colours of an `.obj` (`.mtl`) are not loaded. Files of KiCad 5 and older open as text. Sub-sheets of a schematic are found when they are in the same folder. A FreeCAD file shows the shapes saved in it; nothing is recomputed.
+
+**Looked at and left out**, and what to ask the agent for instead:
+
+| Not shown | Why | Instead |
+|---|---|---|
+| DWG | No open reader that is good enough to rely on | Export DXF |
+| SolidWorks, Inventor, Fusion files | Closed formats | Export STEP |
+| Parasolid, JT | Need a licensed kernel or toolkit | Export STEP |
+| Altium, Eagle projects | Proprietary, or tied to one program's versions | Export Gerber, or import into KiCad |
+| IFC (buildings) | A reader of its own, several MB, for one format | Export GLB |
+| VTK and FEA results | Too many variants, and the picture depends on the question | Have the agent render a PNG, or export GLB |
+| HDF5, MAT | Containers; what to plot is not in the file | Have the agent export CSV or a PNG |
+| Old `.doc` `.xls` `.ppt` | Binary formats without a good reader in a browser | Save as `.docx` `.xlsx` `.pptx`, or PDF |
+
+**Worktree roots.** If the agent's directory is a git repo with worktrees (e.g. the throwaway worktree an agent builds in), a **root switcher** appears in the header. The terminal's directory is the default; each worktree is listed by branch and tagged with which window owns it — *this agent*, another window, or unclaimed. Ownership is figured out server-side by matching each window's process-tree working directories (via `/proc`) against the worktree paths; the optional Tier 3 hook (`scripts/hooks/worktree-notify.js`, wired to `PostToolUse` on `EnterWorktree`/`ExitWorktree` in `~/.claude/settings.json`) makes it exact and instant. Picking a worktree only ever selects from a server-computed allowlist — the client can never point the browser at an arbitrary path. Disable the whole feature with `FILEBROWSER_WORKTREES=0`.
+
+**Git review.** If the selected root is a git repository, a **branch button** appears in the header with the number of changed files. Tap it for the changed-file list — status letter, path, `+`/`−` counts, renames showing their origin — and tap a file for its **colored diff**: added/removed lines tinted in the active theme, line numbers, sticky hunk headers, long lines wrapped by default (a Wrap/Scroll toggle switches). Deleted, untracked and renamed files all diff correctly; a binary file says so; a diff over `FILEBROWSER_DIFF_MAX` comes back clipped on a line boundary rather than failing. Combined with the worktree switcher, this is the "review what the agent did on its branch, from the couch" path. There is no staging, committing, discarding or checkout — no endpoint exists that could mutate a repo, and every `git` call carries `--no-optional-locks` so even the index stat-cache isn't rewritten. Disable it with `FILEBROWSER_GIT=0`.
+
+It is strictly **read-only**. Because hearthbay has no auth (it relies on Tailscale), the browser is hardened against path traversal: every request is resolved with `realpath` and confined to the selected root's subtree (`..` and escaping symlinks are rejected; the one exception is a single file outside that you said "Open" to), and a deny-list hard-blocks secrets (`.env`, `.ssh`, `*.pem`/`*.key`, `~/.hearthbay`, …) regardless of how they're reached. See [file-browser.md](../file-browser.md) for the full design and security model. Tunable via the `FILEBROWSER_*` env vars in the [Configuration](configuration.md) table.
+
+## Files an agent mentions
+
+"Wrote `cad/bracket v2.step`, the drawings are in `exports/`": both are links. Tap one and it opens in its viewer, a folder in the file browser; Back returns to the same place in the chat. Hold it for more: its changes, its folder, putting it in your next message.
+
+- **What is a link.** Whatever exists: files and folders, names with spaces and in any script, `file://` addresses, Markdown links, line numbers (`src/a.ts:12-30`). The server is asked first; what isn't there stays plain text and is looked for again after a while.
+- **Relative names.** An agent rarely works where its terminal is. A name is tried in the folder the agent was in when it wrote the message, the terminal's folder now, the project and its worktrees, the folders its commands touched in that turn, and last by its ending in the whole project (`plate.step` finds `hw/cad/plate.step`). If several places fit equally, you choose from their full paths; also when the agent has just worked on another file of that name, or a build folder has a copy. The viewer's title names the folder.
+- **Outside the project** (`/tmp/out/b.stl`): you see the full path and are asked first. *Open* allows that one file, not its folder, in this window, until it has not been used for 30 minutes. Logins and keys never open.
+- **In the terminal view** too: a click on a computer, Ctrl+click (Cmd on a Mac) while a program there uses the mouse; on a touch screen links are underlined and a tap opens them. Links that programs print as such (OSC 8) work as well.
+- **Cards.** Under an agent's message that names something to look at (models, boards, drawings, waveforms, slides, documents, images; not source code) there is a row of them, with thumbnails for images.
+
+On Windows the terminal's folder is known when the shell reports it in its prompt; Hearthbay adds that to PowerShell, cmd and Git Bash without touching your profile. In a WSL window there it stays the folder the window was opened in.

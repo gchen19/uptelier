@@ -1,0 +1,175 @@
+# Setup
+
+Install Hearthbay, reach it from your other devices, and start agents into it. On Windows, start with [windows.md](windows.md).
+
+## Requirements
+
+- macOS, Linux (Ubuntu/Debian), or Windows — natively or via **WSL2** (see [Windows](windows.md))
+- [Node.js](https://nodejs.org/) 18+ (plus `make`/`g++`/`python` so `npm ci` can build node-pty's native addon)
+- A terminal engine: [tmux](https://github.com/tmux/tmux) on macOS/Linux/WSL. Native Windows needs none — it runs Hearthbay's own `native` engine (see [Native Windows engines](windows.md#native-windows-engines))
+- [Tailscale](https://tailscale.com/) (for remote/phone access)
+- [ttyd](https://github.com/nicedining/ttyd) — **optional**, only for the `HEARTHBAY_TERM=ttyd` fallback backend
+
+### Installing dependencies
+
+**macOS:**
+```bash
+brew install tmux node tailscale
+brew install ttyd   # optional — only for the ttyd fallback backend
+```
+
+**Ubuntu/Debian:**
+```bash
+sudo apt install tmux
+curl -fsSL https://deb.nodesource.com/setup_lts.x | sudo -E bash -
+sudo apt install -y nodejs
+curl -fsSL https://tailscale.com/install.sh | sh
+sudo apt install ttyd   # optional — only for the ttyd fallback backend
+```
+
+**Windows:** two supported paths — see [Windows](windows.md) for the full picture.
+- *Native* (what the reference Windows deployment runs): install Node (`winget install OpenJS.NodeJS.LTS`) and Git, set `HEARTHBAY_ENGINE=native` in the checkout's `.env`, and install the service with `scripts\install-service.ps1 -Native`.
+- *WSL2*: run the whole app unchanged *inside* a WSL2 Linux distro (install WSL2 with `wsl --install` in an elevated PowerShell, then follow the **Ubuntu/Debian** steps above inside the distro) while Tailscale runs on the Windows host.
+
+### Setting up Tailscale
+
+Tailscale creates a private network between your devices so you can access the dashboard from your phone without exposing it to the internet.
+
+1. **Create an account** at [tailscale.com](https://tailscale.com/) (free for personal use)
+
+2. **Start and authenticate on your server (macOS or Linux):**
+   ```bash
+   sudo tailscale up
+   ```
+   This opens a browser to log in.
+
+3. **Install on your phone:**
+   - iOS: [Tailscale on App Store](https://apps.apple.com/app/tailscale/id1470499037)
+   - Android: [Tailscale on Play Store](https://play.google.com/store/apps/details?id=com.tailscale.ipn)
+
+   Log in with the same account.
+
+4. **Let your devices in.** Hearthbay itself listens only on the computer it runs on. Once it is [set up](notifications.md#setup), run this there (without `sudo` on Windows):
+   ```bash
+   sudo tailscale serve --bg http://localhost:7682
+   ```
+   It prints the address to open on your phone, `https://<computer>.<tailnet>.ts.net`. The first time, Tailscale may ask you to turn on HTTPS certificates.
+
+Both devices must be signed into the same Tailscale account. No port forwarding or firewall rules needed, and the certificate is Tailscale's.
+
+**Another VPN** works too: set `HEARTHBAY_HOST` to this computer's address on it, and open `http://<that address>:7682`. Everyone on that VPN can then open your terminals, because the check of who you are (`HEARTHBAY_REQUIRE_TS_USER`) needs `tailscale serve`.
+
+## Setup
+
+```bash
+git clone git@github.com:gchen19/hearthbay.git
+cd hearthbay
+npm run setup
+```
+
+This installs dependencies and installs a service for auto-start on login (LaunchAgent on macOS, systemd user service on Linux). On **Windows**, use `scripts\install-service.ps1` instead — natively with `-Native`, or run setup inside WSL first for the in-distro path — see [Windows](windows.md).
+
+Or step by step:
+
+```bash
+npm install
+bash scripts/install-service.sh  # auto-detects macOS vs Linux
+```
+
+### Starting the service
+
+**macOS:**
+```bash
+launchctl load ~/Library/LaunchAgents/com.hearthbay.plist
+```
+
+**Linux:**
+```bash
+systemctl --user start hearthbay
+```
+
+Restarting the service leaves your terminals running. If you installed it before that was so, run `npm run install-systemd` once more before the next restart.
+
+**Windows (native or WSL2):** from PowerShell on the host —
+```powershell
+Start-ScheduledTask -TaskName Hearthbay
+```
+
+## Usage
+
+```bash
+hearth-start    # start the dashboard
+hearth-stop     # stop it
+hearth-restart  # restart
+```
+
+Then open `http://localhost:7682`, or the `tailscale serve` address from a phone (see [Setting up Tailscale](#setting-up-tailscale)).
+
+### Bash helpers
+
+See [`bashrc.example`](../bashrc.example) for a complete set of shell functions that wrap `claude`, `gemini`, and `copilot` to run inside tmux hub sessions, with `hearth-start`/`hearth-stop`/`hearth-restart` helpers for both macOS and Linux. Copy what you need into your `~/.bashrc`.
+
+### PowerShell helpers (native Windows)
+
+[`profile.example.ps1`](../profile.example.ps1) is the Windows-native counterpart: it wraps `claude`, `gemini`, and `copilot` so that starting one from your PowerShell prompt runs it inside the same hub the dashboard monitors — so a session you launch locally shows up on your phone. It also provides `hearth-start`/`hearth-stop`/`hearth-restart`. Dot-source it from your `$PROFILE` (sourcing the deploy-managed live checkout keeps it current):
+
+```powershell
+. "$HOME\hearthbay-live\profile.example.ps1"
+```
+
+The wrappers drive tmux: the shell's `tmux` must be the **same binary and socket** the service uses, so set `HEARTHBAY_TMUX` to the same `tmux.exe` in both your `$PROFILE` and the service's `.env`. On the `native` engine use the [`hearth` CLI](../bin/hearth) instead — `hearth new -s claude-hub -a -- claude` opens a window in the hub and attaches (Ctrl-B d detaches).
+
+You don't need this for the dashboard itself — tapping **+** in the web app creates and launches agents server-side regardless. It only matters for surfacing agents you start from your own terminal.
+
+## Default workspace
+
+Sessions and windows you create from the web app (the **+** button, or `POST /api/session/:session`) open in a configurable working directory instead of dropping you at the root of your home folder. `$HOME` is a cluttered, somewhat unsafe place to land an agent — a dedicated workspace is a friendlier, safer starting point.
+
+Set `HEARTHBAY_SESSION_CWD` to the directory new sessions should start in:
+
+```bash
+# .env
+HEARTHBAY_SESSION_CWD=/home/you/workspace
+```
+
+Both `tmux new-session` and `tmux new-window` are launched with `-c "$HEARTHBAY_SESSION_CWD"`, so every fresh hub window begins there. It falls back to `$HOME`, then `/`, when unset — existing setups behave exactly as before until you opt in. This affects only **new** sessions started through hearthbay; attaching to an already-running tmux window leaves its directory untouched.
+
+## Install on iPhone as a PWA (optional)
+
+iOS Safari can install Hearthbay to your home screen as a standalone app — no URL bar, themed status bar, its own icon in the app switcher. It uses the manifest + service worker that ship with the dashboard; nothing extra to enable on the server side.
+
+The one prerequisite is **HTTPS**. iOS will not install a PWA served over plain HTTP, even on the LAN. The easiest path is `tailscale serve`, which fronts your local port with a valid Tailscale-issued TLS cert that iOS already trusts. No reverse proxy, no Let's Encrypt, no domain.
+
+1. **Enable HTTPS in your tailnet** (one-time): visit the [DNS page in the Tailscale admin](https://login.tailscale.com/admin/dns) and toggle *HTTPS Certificates* on if it isn't already.
+
+2. **Reverse-proxy Hearthbay over HTTPS:**
+   ```bash
+   sudo tailscale serve --bg http://localhost:7682
+   ```
+   This binds 443 on your device and forwards to the local Hearthbay server. The resulting URL is your device's MagicDNS name on `*.ts.net` — e.g. `https://your-host.tailXXXX.ts.net`. Find it with `tailscale status --json | grep DNSName`. The site is only reachable from devices on your tailnet, not the public internet.
+
+3. **Open in Safari on your iPhone** — **must be Safari**, not Brave or Chrome. Apple only exposes the install affordance through Safari; the others can browse PWAs but can't install them.
+
+4. **Add to Home Screen:**
+   - Tap **Share** (square with up arrow, bottom toolbar)
+   - Scroll past the contacts row → **Add to Home Screen**
+   - Confirm the name (Hearthbay) and tap **Add**
+
+5. **Launch from the home screen.** The icon opens in standalone mode.
+
+To undo the HTTPS serve:
+```bash
+sudo tailscale serve --https=443 off
+```
+
+**Notes:**
+
+- iOS treats the installed PWA as a separate browser context from Safari — cookies and localStorage don't sync. (Hearthbay has no login flow today, so this doesn't affect anything yet.)
+- If the top of the installed app looks blurred, or there is an empty strip below it (iOS 26 and later), it was added while Hearthbay still drew under the status bar, and iOS keeps to that. Remove it from the home screen and add it again. That resets what the app remembers on the phone: appearance, drafts, notifications. Terminals are not affected.
+- After an update the installed app reloads when you come back to it, unless you are writing something.
+- **Settings** names the version at the top, and at the bottom the machine, folder, branch and port it runs from. An app that shows an older version than you expect, or none, is opened at the address of another copy.
+- iOS keyboard handling in standalone mode is subtly different from a Safari tab. If the keybar position regresses in standalone mode, that's the cause and it's solvable.
+- The service worker uses `skipWaiting` + `clients.claim`, so a server-side change triggers the live-reload event → the installed app picks up the new SW on next launch. No app-store updates.
+- Push notifications need iOS 16.4+ *and* require the PWA to be installed; once it is, the rest of the push pipeline is a separate piece of work. Design and architecture in [push.md](../push.md).
+
+The PWA scaffolding lives in `public/manifest.webmanifest`, `public/sw.js`, `public/offline.html`, and `public/icons/`. Regenerate icons via `node scripts/generate-icons.js`. Design rationale and trade-offs in [pwa.md](../pwa.md).

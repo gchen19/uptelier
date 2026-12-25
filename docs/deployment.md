@@ -1,0 +1,81 @@
+# Continuous deployment
+
+`.github/workflows/ci-cd.yml` runs the e2e smoke test on every push and PR, and — on pushes to `main` — deploys to one or more [self-hosted runners](https://docs.github.com/en/actions/hosting-your-own-runners). Each deploy job refreshes a live checkout to `origin/main`, installs production dependencies, and restarts the service. All deploy jobs are gated on `test` passing and run in parallel, so a Linux box, a Mac, and a Windows host stay in sync from the same merge.
+
+Before a job changes or stops anything, it asks the new version whether it would start with the live checkout's `.env` (`scripts/check-settings.js`: an engine that was removed, a port that is none). If not, the job fails, names the setting and where it is set, and the server that runs is left as it is. If a server doesn't come back after an update, the job shows the last lines of its log. It also has to be the new version that answers (`scripts/check-serving.js`): an older process, or another copy that holds the port, fails the job, which names the version it found.
+
+The Windows suites (`test-win`) run on the `hearthbay-win` runner too, on every push and PR, next to the live install: each uses its own daemon namespace and temp folders. The one that installs administrator terminals for real (`test-win-admin`) only runs by hand, on a GitHub-hosted machine.
+
+## Security settings
+
+- **Updating from a version before this default** (it was `0.0.0.0`): if you open Hearthbay by the computer's IP address, or by its name with `:7682`, and `HEARTHBAY_HOST` is not set, that stops working. Run `tailscale serve` as above, or set `HEARTHBAY_HOST=tailscale`. Nothing changes if you already use `tailscale serve`.
+- Put the two [security settings](../README.md#security) in **each instance's `.env`** — the Linux, macOS *and* Windows runners all (below). `.env` is gitignored, so it survives each deploy's `git reset --hard`.
+- Find your tailnet login with `tailscale status` (the `user@…` column) — e.g. a GitHub login looks like `you@github`, a Sign-in-with-Apple one like `abc123@privaterelay.appleid.com`.
+- The CI deploy health check treats the gate's `403` (an unauthenticated loopback probe) as "service is up", so enabling the gate doesn't fail deploys.
+
+## Linux runner (`deploy`)
+
+Runs on a runner labeled `hearthbay` and restarts a `systemctl --user` unit. The target is **not hardcoded** — it reads two optional [repository variables](https://docs.github.com/en/actions/learn-github-actions/variables) (Settings → Secrets and variables → Actions → Variables), each with a sensible default so it works out of the box:
+
+| Variable | Default | Description |
+|---|---|---|
+| `DEPLOY_DIR` | `$HOME/hearthbay-live` | Live checkout the runner updates and serves from |
+| `SERVICE_NAME` | `hearthbay` | `systemctl --user` unit the deploy restarts |
+
+To run your own: register a self-hosted runner with the label `hearthbay`, create the deploy checkout (default `$HOME/hearthbay-live`) with its own `.env`, install the service via `scripts/install-service.sh`, and set the variables above if your paths differ.
+
+## macOS runner (`deploy-macos`)
+
+macOS has no `systemctl`, so the Mac gets its own job on a runner labeled `hearthbay-mac`. It refreshes `$HOME/hearthbay-live` and restarts the LaunchAgent with `launchctl kickstart -k gui/$(id -u)/com.hearthbay`. The deploy dir is resolved `$HOME`-relative **on the runner**, and the `DEPLOY_DIR` / `SERVICE_NAME` variables above are intentionally ignored — they target the Linux box, and a single repo variable can't send two machines to different paths.
+
+The Mac serves a **single** instance. Rather than running a second copy alongside your dev tree (which would double up terminal backends and push notifications against the same tmux), point the existing `com.hearthbay` LaunchAgent at the live checkout. Edits then live in your dev clone while the service runs from `~/hearthbay-live`, and each deploy `git reset --hard`s the live checkout without touching dev work. VAPID keys and push subscriptions live in `~/.hearthbay/`, so the cutover doesn't disturb them.
+
+To run your own:
+
+1. Register a self-hosted runner labeled `hearthbay-mac` and install it as a service: `./svc.sh install && ./svc.sh start`.
+2. Create `~/hearthbay-live` — a clone with its own `.env`; copy any untracked assets it references (e.g. a custom ttyd index, if you run the ttyd fallback).
+3. Repoint the LaunchAgent at it: run `scripts/install-launchagent.sh` from inside `~/hearthbay-live`, then `launchctl unload`/`load` `~/Library/LaunchAgents/com.hearthbay.plist`.
+
+> **The macOS runner is a LaunchAgent**, so it only picks up jobs while you're logged into the GUI session — which is also what lets it `kickstart` the GUI-domain `com.hearthbay`. If a merge doesn't deploy to the Mac, confirm you're logged in and the runner is up: `cd ~/actions-runner && ./svc.sh status`.
+
+## Windows runner (`deploy-win`)
+
+Windows has neither `systemctl` nor `launchctl`, so it gets its own job on a runner labeled `hearthbay-win`. It refreshes `%USERPROFILE%\hearthbay-live` and restarts the `Hearthbay` **logon Scheduled Task** via `scripts/restart-service.ps1`. As on the Mac, the deploy dir is resolved profile-relative **on the runner**, and `DEPLOY_DIR` / `SERVICE_NAME` are intentionally ignored.
+
+> **Restart the service with `scripts/restart-service.ps1`, never a bare `Stop-ScheduledTask`.** The task's process is `cmd.exe`, and node is its *child* — so stopping the task reaps the shell and leaves the server running. The orphan holds the port (a health check would pass against the stale process, so a deploy looks successful while changing nothing) and holds the log file open, which makes the relaunched instance die on its own redirect with nothing logged. The script stops the task, reaps whatever still holds the port, restarts, and waits for a real response.
+
+This deploys the **native** Windows backend — `node server.js` on Windows driving the engine in the live checkout's `.env` (`HEARTHBAY_ENGINE=native`) — not the WSL2 path from [Windows](windows.md). One script installs both; `-Native` picks the Windows one. They register the same task name, so a host runs one or the other, not both.
+
+To run your own:
+
+1. Install the prereqs on the host: Git and Node.js 20+. `HEARTHBAY_ENGINE=native` (recommended, see [Native Windows engines](windows.md#native-windows-engines)) needs nothing else; the tmux engine also needs `winget install arndawg.tmux-windows`. The installer resolves the engine from `HEARTHBAY_ENGINE` (env or the checkout's `.env`); for the tmux engine it needs the binary either **on PATH** or named by `HEARTHBAY_TMUX`, and refuses to register the task if neither resolves. If you rely on PATH, note winget adds it to your user PATH but **already-open shells keep their old environment** — start a fresh terminal first, or the check fails even though the binary is installed.
+2. Register a self-hosted runner labeled `hearthbay-win` — **without** `--runasservice` (see the caveat below). Grab a token from Settings → Actions → Runners, or straight from the CLI so it never touches your clipboard:
+   ```powershell
+   $tok = gh api -X POST repos/<owner>/hearthbay/actions/runners/registration-token --jq .token
+   .\config.cmd --url https://github.com/<owner>/hearthbay --token $tok `
+     --name hearthbay-win --labels hearthbay-win --work _work --unattended
+   ```
+3. Start the runner from your logon session with a Scheduled Task, so it returns at every login. This is the runner-side mirror of the `Hearthbay` task itself, and needs no stored password:
+   ```powershell
+   $dir = 'C:\actions-runner-hearthbay'
+   Register-ScheduledTask -TaskName 'Hearthbay Runner (interactive)' `
+     -Action (New-ScheduledTaskAction -Execute 'cmd.exe' -Argument "/c `"$dir\run.cmd`"" -WorkingDirectory $dir) `
+     -Trigger (New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME) `
+     -Settings (New-ScheduledTaskSettingsSet -ExecutionTimeLimit ([TimeSpan]::Zero) `
+       -RestartCount 3 -RestartInterval (New-TimeSpan -Minutes 1) -MultipleInstances IgnoreNew) `
+     -Principal (New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\$env:USERNAME" `
+       -LogonType Interactive -RunLevel Limited)
+   Start-ScheduledTask -TaskName 'Hearthbay Runner (interactive)'
+   ```
+4. Create `%USERPROFILE%\hearthbay-live` — a clone with its own `.env`. Give it its **own `HEARTHBAY_PORT`** if you also run a dev instance on the same host, or the two will fight over the port. Close both [Security](../README.md#security) holes here too: `HEARTHBAY_HOST=127.0.0.1` (**not** `tailscale` — that binds the tailnet IP only, and every deploy health check probes loopback) plus `HEARTHBAY_REQUIRE_TS_USER`.
+5. Install the service pointing at it — run the installer *from inside* the live checkout, which is where it defaults its repo path:
+   ```
+   cd $env:USERPROFILE\hearthbay-live
+   powershell -ExecutionPolicy Bypass -File scripts\install-service.ps1 -Native
+   ```
+
+Logs land in `%USERPROFILE%\.hearthbay\logs\hearthbay.log`, and the generated launcher (`%USERPROFILE%\.hearthbay\run.cmd`) is plain batch — run it by hand to debug a service that won't come up. If the task keeps reporting `LastTaskResult: 1` with nothing in the log, suspect an orphan holding the log file: `Get-ScheduledTaskInfo -TaskName Hearthbay` plus `Get-NetTCPConnection -LocalPort <port> -State Listen` will show it.
+
+> **Don't install the Windows runner as a service.** `--runasservice` puts it in session 0 as `NETWORK SERVICE`, where it can neither see nor start a per-user logon Scheduled Task — the deploy's restart step would fail even though the runner shows online. (`--windowslogonaccount` would fix the session but requires storing your Windows password; the logon task above achieves the same thing without one.) The trade-off is the one the macOS LaunchAgent already makes: **it only picks up jobs while that user is logged in.** If a merge doesn't deploy to Windows, confirm you're logged in and the task is up: `Get-ScheduledTask -TaskName 'Hearthbay Runner (interactive)'`.
+
+> **Push changes via a pull request, not straight to `main`.** Server-side branch protection isn't available on a free private repo, so the `test` check gates merges by convention only — a direct push to `main` skips the gate and, if it breaks the e2e, silently blocks deploys (the CI badge goes red). Land work through a PR and let `test` pass first.

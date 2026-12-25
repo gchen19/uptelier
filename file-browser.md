@@ -31,7 +31,7 @@ the agent's *current working directory* — a streamlined, session-scoped view o
    - **image** (png/jpg/webp/gif/heic/…): opens a full-screen lightbox; a
      Download button saves it to the phone.
    - **a format with a viewer** (CAD, PCB, chip, documents, tables, media; the
-     table is in the [README](README.md#what-opens)): opens in the common viewer
+     table is in the [file guide](docs/files.md#what-opens)): opens in the common viewer
      overlay, see [Viewers](#viewers). **Source** drops to the text/hex viewer.
    - **text/code** (js/py/md/json/scad/…): opens a monospace viewer with
      colours, Copy-path (tap-to-copy, like the upload toast) and Download. A
@@ -395,7 +395,7 @@ draws.
   and still as inert bytes.
 
 What was looked at and left out, with the reasons, is in the
-[README](README.md#what-opens).
+[file guide](docs/files.md#what-opens).
 
 ## KiCad (ECAD) viewer
 

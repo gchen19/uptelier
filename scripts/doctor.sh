@@ -46,8 +46,8 @@ if grep -qiE 'microsoft|wsl' /proc/version 2>/dev/null; then
     case "$p" in
       /mnt/*)
         bad "$bin resolves to a Windows binary inside WSL ($p)"
-        note "Install the Linux-native $bin in the distro (see the README"
-        note "'Windows (WSL2)' section); a /mnt/c binary breaks the native build."
+        note "Install the Linux-native $bin in the distro (see docs/windows.md,"
+        note "'Windows via WSL2'); a /mnt/c binary breaks the native build."
         ;;
     esac
   done
