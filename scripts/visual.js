@@ -207,6 +207,9 @@ async function main() {
     await r.fulfill({ response: res, json: Array.isArray(list) ? list.map((w) => ({ ...w, isRunning: false, hasBell: false })) : list });
   });
 
+  // Different for every commit and machine: without it Settings leaves it out.
+  await page.route('**/api/version', (r) => r.fulfill({ status: 404, body: '' }));
+
   console.log(`→ ${URL}  (TARGET=${TARGET}${UPDATE ? ', --update' : ''})`);
   await page.goto(URL, { waitUntil: 'load' });
   await waitListLoaded(page);

@@ -36,6 +36,7 @@ const { getBackend, engineName, windowsPty, PARK_WINDOW, SENTINEL_WINDOW } = req
 // PARK_WINDOW is the #89 bell-park; SENTINEL_WINDOW is the retired sentinel,
 // still filtered in case one lingers from a pre-upgrade run.
 const isHiddenWindow = (w) => w.name === PARK_WINDOW || w.name === SENTINEL_WINDOW;
+const version = require('./lib/version');
 const filebrowser = require('./lib/filebrowser');
 const { recentFiles } = require('./lib/recent-files');
 const { paneState } = require('./lib/pane-state');
@@ -714,6 +715,14 @@ proxy.on('proxyRes', (proxyRes, req, res) => {
 });
 
 const app = express();
+// Which version answers, for an update to check (scripts/check-serving.js).
+// Before the guard: that one has no identity to show and gets a 403.
+const VERSION = { ...version.readCommit(__dirname), folder: version.tilde(__dirname), started: new Date().toISOString(), date: null };
+version.commitDate(__dirname, VERSION.commit).then((d) => { VERSION.date = d; });
+app.use((req, res, next) => {
+  if (VERSION.commit && netguard.fromThisMachine(req)) res.setHeader(version.HEADER, VERSION.commit);
+  next();
+});
 // Host/Origin validation first so everything — static assets, /api, the
 // /term ttyd proxy — sits behind it.
 // The HTML preview's sandboxed pages request their own files with Origin:
@@ -861,6 +870,11 @@ function withJail(req, res, fn) {
     return fn(abs, root);
   });
 }
+
+// Settings shows this: it tells one copy of Hearthbay from another.
+app.get('/api/version', (req, res) => {
+  res.set('Cache-Control', 'no-store').json({ ...VERSION, machine: os.hostname(), port: PORT });
+});
 
 app.get('/api/hostname', (req, res) => {
   // defaultSession is the first monitored session. The client falls back to it
@@ -2497,6 +2511,7 @@ server.listen(PORT, BIND_HOST, () => {
   process.on('uncaughtException', (err) => console.error('UNCAUGHT', (err && err.stack) || err));
   process.on('unhandledRejection', (err) => console.error('UNHANDLED', (err && err.stack) || err));
   console.log(`hearthbay running on http://localhost:${PORT}`);
+  if (VERSION.commit) console.log(`Version: ${VERSION.commit.slice(0, 7)}${VERSION.branch ? ` (${VERSION.branch})` : ''}`);
   console.log(`Bind: ${BIND_HOST}${BIND_HOST === '0.0.0.0'
     ? ' — ALL interfaces, including your LAN; unset HEARTHBAY_HOST to restrict (see security.md)'
     : ''}`);

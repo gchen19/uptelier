@@ -289,6 +289,23 @@ async function main() {
     await page.goBack();
   });
 
+  await check('Settings says which version this is, and from where', async () => {
+    const v = await (await fetch(`${base}/api/version`)).json();
+    await page.evaluate(() => openAppearanceDrawer());
+    await page.waitForSelector('#settings-version:not([hidden])');
+    ok((await page.textContent('#settings-version')).startsWith(v.commit ? v.commit.slice(0, 7) : 'unknown'), await page.textContent('#settings-version'));
+    await sleep(500);
+    await shot('settings-top');
+    await page.click('#settings-version');
+    await sleep(300);
+    await shot('settings-version');
+    const facts = await page.$eval('#version-facts', (d) => { const b = d.getBoundingClientRect(); return { text: d.innerText, seen: b.top >= 0 && b.bottom <= innerHeight, wide: d.scrollWidth <= d.clientWidth }; });
+    ok(facts.seen && facts.wide, JSON.stringify(facts));
+    for (const t of [v.machine, v.folder, String(v.port)]) ok(facts.text.includes(t), `${t} is missing: ${facts.text}`);
+    await page.goBack();
+    ok(await until(() => page.evaluate(() => !document.querySelector('.sheet.open'))), 'still open');
+  });
+
   await check('the link opens the same terminal on another device', async () => {
     const [s, i] = await at();
     const desk = await browser.newPage({ viewport: { width: 1280, height: 800 } });

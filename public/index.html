@@ -55,7 +55,7 @@
       } catch (e) {}
     })();
   </script>
-  <link rel="stylesheet" href="style.css?v=54">
+  <link rel="stylesheet" href="style.css?v=55">
   <link rel="stylesheet" href="terminals.css?v=1">
   <script>
     // Reading fonts (#144): applied before first paint, so the page doesn't
@@ -157,6 +157,7 @@
     <div class="sheet-card sheet-card-scroll settings-content" role="dialog" aria-labelledby="appearance-title">
       <div class="settings-header">
         <h2 id="appearance-title">Settings</h2>
+        <button type="button" id="settings-version" class="settings-version" title="Which version this is" hidden></button>
         <button type="button" class="btn-close settings-close-btn appearance-close" aria-label="Close appearance">&times;</button>
       </div>
       <div class="settings-section">
@@ -201,6 +202,11 @@
       <div class="settings-section">
         <h3>Terminal accent</h3>
         <div class="termmode-row" id="termmode-row"><!-- populated by renderAppearance() --></div>
+      </div>
+      <div class="settings-section" id="version-section" hidden>
+        <h3>Version</h3>
+        <dl class="version-facts" id="version-facts"></dl>
+        <p class="settings-hint">A copy that updates don't reach shows an older version, or none.</p>
       </div>
     </div>
   </div>
@@ -1769,10 +1775,39 @@
       }
     }
 
+    // Which copy of Hearthbay this is. Asked each time: an update may have
+    // restarted the server under an open page.
+    async function renderVersion() {
+      const top = document.getElementById('settings-version');
+      const sec = document.getElementById('version-section');
+      let v = null;
+      try { const r = await fetch('/api/version'); if (r.ok) v = await r.json(); } catch (_) { /* no connection */ }
+      top.hidden = sec.hidden = !v;
+      if (!v) return;
+      const when = (iso, o) => (iso ? new Date(iso).toLocaleString([], { day: 'numeric', month: 'short', ...o }) : '');
+      const long = { year: 'numeric', hour: '2-digit', minute: '2-digit' };
+      const id = v.commit ? v.commit.slice(0, 7) : 'unknown';
+      top.textContent = [id, when(v.date)].filter(Boolean).join(' · ');
+      const facts = [
+        ['Version', [id, when(v.date, long)].filter(Boolean).join(' · ')],
+        ['Branch', v.branch],
+        ['Machine', v.machine],
+        ['Folder', v.folder],
+        ['Port', String(v.port)],
+        ['Running since', when(v.started, long)],
+      ];
+      document.getElementById('version-facts').replaceChildren(...facts.filter((f) => f[1]).flatMap(([k, t]) => {
+        const dt = document.createElement('dt'), dd = document.createElement('dd');
+        dt.textContent = k; dd.textContent = t;
+        return [dt, dd];
+      }));
+    }
+
     function openAppearanceDrawer() {
       const d = document.getElementById('appearance-drawer');
       if (!d) return;
       renderAppearance();
+      renderVersion();
       renderPushSettings();
       d.classList.add('open');
       openDialog(d);
@@ -1792,6 +1827,7 @@
       const d = document.getElementById('appearance-drawer');
       if (!d) return;
       d.addEventListener('click', (e) => {
+        if (e.target.closest('#settings-version')) { document.getElementById('version-section').scrollIntoView({ block: 'end' }); return; }
         const md = e.target.closest('[data-theme-mode]');
         if (md) { setThemeMode(md.getAttribute('data-theme-mode')); buzz(); return; }
         const sw = e.target.closest('[data-theme-pref]');

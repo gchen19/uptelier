@@ -130,7 +130,7 @@ jobs:
         run: node --test --test-concurrency=1 "lib/hearthd/*.test.js"
 
       - name: Server, engines and shells on Windows
-        run: node --test --test-concurrency=1 lib/admin.test.js lib/settings.test.js lib/restart-service.test.js lib/deploy-check.test.js lib/shells.test.js lib/handoff.test.js lib/win-procs.test.js lib/terminal-backend.test.js lib/hearthd-backend.test.js lib/hearthd-backend.integration.test.js lib/shell-cwd.integration.test.js
+        run: node --test --test-concurrency=1 lib/admin.test.js lib/settings.test.js lib/version.test.js lib/restart-service.test.js lib/deploy-check.test.js lib/shells.test.js lib/handoff.test.js lib/win-procs.test.js lib/terminal-backend.test.js lib/hearthd-backend.test.js lib/hearthd-backend.integration.test.js lib/shell-cwd.integration.test.js
 
       - name: deploy-win guard (npm ci succeeds while a staged hearthd runs)
         env:
@@ -197,20 +197,12 @@ jobs:
           export XDG_RUNTIME_DIR="/run/user/$(id -u)"
           systemctl --user restart "$SERVICE_NAME"
 
-      - name: Verify service is serving
+      - name: Verify the new version is serving
         run: |
-          port="$(grep -oP 'HEARTHBAY_PORT=\K[0-9]+' "$DEPLOY_DIR/.env" 2>/dev/null || echo 7682)"
-          # A 403 is the identity gate (HEARTHBAY_REQUIRE_TS_USER) rejecting an
-          # unauthenticated loopback probe — which still proves the server is up.
-          # Accept 200 (gate off) or 403 (gate on); only a dead port keeps retrying.
-          for _ in $(seq 1 20); do
-            code="$(curl -s -o /dev/null -w '%{http_code}' "http://localhost:${port}/" || true)"
-            if [ "$code" = "200" ] || [ "$code" = "403" ]; then
-              echo "service is serving on ${port} (HTTP $code)"; exit 0
-            fi
-            sleep 1
-          done
-          echo "service did not come back up on ${port}; its last lines:" >&2
+          # Answering is not enough: an older process or another copy that holds
+          # the port answers too. It has to be the version just put there.
+          if node "$DEPLOY_DIR/scripts/check-serving.js" "$DEPLOY_DIR"; then exit 0; fi
+          echo "the service's last lines:" >&2
           export XDG_RUNTIME_DIR="/run/user/$(id -u)"
           journalctl --user -u "$SERVICE_NAME" --since "-2min" -n 15 --no-pager -o cat >&2 || true
           exit 1
@@ -258,21 +250,12 @@ jobs:
         # served instance — its plist is repointed at $DEPLOY_DIR at setup time.
         run: launchctl kickstart -k "gui/$(id -u)/com.hearthbay"
 
-      - name: Verify service is serving
+      - name: Verify the new version is serving
         run: |
-          # BSD grep on macOS has no -P, so parse the port with sed.
-          port="$(sed -n 's/^HEARTHBAY_PORT=\([0-9][0-9]*\).*/\1/p' "$DEPLOY_DIR/.env" 2>/dev/null)"
-          port="${port:-7682}"
-          # A 403 is the identity gate rejecting an unauthenticated loopback probe
-          # — the server is still up. Accept 200 (gate off) or 403 (gate on).
-          for _ in $(seq 1 20); do
-            code="$(curl -s -o /dev/null -w '%{http_code}' "http://localhost:${port}/" || true)"
-            if [ "$code" = "200" ] || [ "$code" = "403" ]; then
-              echo "service is serving on ${port} (HTTP $code)"; exit 0
-            fi
-            sleep 1
-          done
-          echo "service did not come back up on ${port}; its last lines:" >&2
+          export PATH="/opt/homebrew/bin:$PATH"
+          # As in the Linux job: the new version has to be what answers.
+          if node "$DEPLOY_DIR/scripts/check-serving.js" "$DEPLOY_DIR"; then exit 0; fi
+          echo "the service's last lines:" >&2
           # Where scripts/install-launchagent.sh sends them.
           tail -n 15 /tmp/hearthbay.err >&2 || true
           exit 1

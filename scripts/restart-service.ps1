@@ -151,21 +151,46 @@ Start-ScheduledTask -TaskName $TaskName
 # --- wait for it to actually serve --------------------------------------------
 # A 403 is the identity gate (HEARTHBAY_REQUIRE_TS_USER) rejecting an
 # unauthenticated loopback probe - which still proves the server is up.
-# Accept 200 (gate off) or 403 (gate on); only a dead port keeps retrying.
+# Accept 200 (gate off) or 403 (gate on). And it has to be this folder's version
+# (lib/version.js; a folder of before that, or without git, names none): a process
+# that kept the port answers as well.
+$want = ''
+$versionJs = Join-Path $RepoPath 'lib\version.js'
+if ((Test-Path -LiteralPath $versionJs) -and (Get-Command node -ErrorAction SilentlyContinue)) {
+  $want = ([string](& node $versionJs)).Trim()
+}
 foreach ($i in 1..$TimeoutSec) {
+  $other = $null
+  $code = $null
+  $got = ''
   try {
-    $code = (Invoke-WebRequest "http://localhost:$Port/" -UseBasicParsing -TimeoutSec 5).StatusCode
+    $r = Invoke-WebRequest "http://localhost:$Port/" -UseBasicParsing -TimeoutSec 5
+    $code = $r.StatusCode
+    $got = [string]$r.Headers['X-Hearthbay-Version']
   } catch {
-    $code = $_.Exception.Response.StatusCode.value__
+    $r = $_.Exception.Response
+    if ($r) {
+      $code = [int]$r.StatusCode
+      # (Windows PowerShell and PowerShell 7 have different classes here.)
+      try { $got = [string]($r.Headers.GetValues('X-Hearthbay-Version')) } catch { $got = '' }
+    }
   }
   if ($code -eq 200 -or $code -eq 403) {
-    Write-Host "service is serving on $Port (HTTP $code) after ${i}s"
-    exit 0
+    if (-not $want -or $got -eq $want) {
+      $v = if ($want) { ", version $($want.Substring(0, 7))" } else { '' }
+      Write-Host "service is serving on $Port (HTTP $code)$v after ${i}s"
+      exit 0
+    }
+    $other = if ($got) { "version $($got.Substring(0, 7))" } else { 'something that names no version (an older copy?)' }
   }
   Start-Sleep -Seconds 1
 }
 
 Show-NewLog
+if ($other) {
+  Write-Error "port $Port is answered by $other, not by $($want.Substring(0, 7)) from $RepoPath. Another process holds the port."
+  exit 1
+}
 $result = (Get-ScheduledTaskInfo -TaskName $TaskName).LastTaskResult
 Write-Error "service did not come back up on $Port within ${TimeoutSec}s (task LastTaskResult=$result)"
 exit 1

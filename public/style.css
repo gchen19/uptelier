@@ -1824,6 +1824,25 @@ body.chat-on .keybar { display: none; }
   font-weight: 600;
   color: var(--text);
 }
+.settings-version {
+  margin-left: auto;
+  min-height: var(--btn-tap);
+  padding: 0 var(--space-8);
+  border: 0;
+  background: none;
+  color: var(--text-dim);
+  font-size: var(--fs-sm);
+  white-space: nowrap;
+}
+.version-facts {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: var(--space-4) var(--space-12);
+  margin: 0 0 var(--space-12);
+  font-size: var(--fs-sm);
+}
+.version-facts dt { color: var(--text-dim); }
+.version-facts dd { margin: 0; overflow-wrap: anywhere; -webkit-user-select: text; user-select: text; }
 /* .settings-close-btn / .new-session-close-btn are the bare .btn-close; they
    stay in the markup because index.html delegates clicks off them. */
 
