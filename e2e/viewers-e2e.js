@@ -101,7 +101,7 @@ const wks = `(kicad_wks (version 20210606) (generator pl_editor)
 const page = (h) => `<!doctype html><meta charset="utf-8"><title>p</title><style>h1{color:#c02020;font-size:60px}</style><h1 id="h">${h}</h1>`;
 
 const COPY = ['bracket.step', 'bracket.FCStd', 'plate.dxf', 'print.gcode', 'blinky-fab.zip', 'chip.gds', 'chip.oas', 'cells.lef', 'chain.def', 'chip-drc.lyrdb', 'uart.vcd', 'uart-zlib.fst', 'blinker.yosys', 'blinker.v',
-  'filter.s2p', 'rc-ngspice.raw', 'datasheet.pdf', 'review.pptx', 'report.docx', 'scope.csv', 'rails.xlsx', 'notes.md', 'cycling.ipynb', 'nextpnr.rpt', 'vivado-drc.rpt', 'routed.json', 'routed-report.json', 'vivado.floorplan', 'phase.png'];
+  'filter.s2p', 'rc-ngspice.raw', 'datasheet.pdf', 'review.pptx', 'report.docx', 'scope.csv', 'rails.xlsx', 'notes.md', 'cycling.ipynb', 'nextpnr.rpt', 'vivado-drc.rpt', 'vivado.log', 'vivado-failed.log', 'routed.json', 'routed-report.json', 'vivado.floorplan', 'phase.png'];
 function makeFiles() {
   for (const f of COPY) write(f, fs.readFileSync(path.join(FIX, f)));
   write('f_cu.gtl', fs.readFileSync(path.join(FIX, 'fab', 'blinky-F_Cu.gbr')));
@@ -134,7 +134,7 @@ const KINDS = [
   ['filter.s2p', { keep: true }], ['rc-ngspice.raw', {}], ['logo.svg', { keep: true }],
   ['board.kicad_pcb', { keep: true, canvas: true }], ['sch/main.kicad_sch', { keep: true, canvas: true }], ['sch/power.kicad_sch', { canvas: true }], ['sch/main.kicad_pro', { canvas: true }], ['frame.kicad_wks', { canvas: true }],
   ['datasheet.pdf', { keep: true }], ['review.pptx', { keep: true }], ['report.docx', { keep: true }], ['scope.csv', { keep: true, text: /\d/ }], ['rails.xlsx', { text: /3V3/ }],
-  ['tail.md', { keep: true, text: /Paragraph 3\./ }], ['cycling.ipynb', { keep: true }], ['nextpnr.rpt', { keep: true, text: /MHz/ }], ['vivado-drc.rpt', { keep: true, text: /7 findings, 1 critical/ }], ['tone.wav', { media: true }],
+  ['tail.md', { keep: true, text: /Paragraph 3\./ }], ['cycling.ipynb', { keep: true }], ['nextpnr.rpt', { keep: true, text: /MHz/ }], ['vivado-drc.rpt', { keep: true, text: /7 findings, 1 critical/ }], ['vivado.log', { module: 'report', keep: true, text: /Setup is violated, by the tool/ }], ['tone.wav', { media: true }],
 ];
 
 // ---- running it --------------------------------------------------------------
@@ -481,6 +481,34 @@ async function main() {
       ok(await until(async () => /gripper/.test(await text('#fb-codeview-pre'))));
       await closeAll();
     }, { expect: /413/ });
+
+    await check('a tool\u2019s log: the first error, its file at the line, the messages, the text; another log is text', async () => {
+      write('hw/build/run.log', read('vivado-failed.log'));
+      write('hw/src/sample_top.v', Array.from({ length: 90 }, (_, i) => `// line ${i + 1}`).join('\n'));
+      write('hw/server.log', '12:00:01 ERROR: no database\n');
+      const line = (n) => pg.evaluate(() => (document.querySelector('#fb-codeview-pre .fb-hl') || {}).textContent || '').then((t) => t.includes(`line ${n}`));
+      await tapFile('hw/build/run.log');
+      ok(await until(async () => /synth_design failed/.test(await text('.rep-verdict'))), 'no verdict');
+      ok(/fifo_sync/.test(await text('.rep-first')), await text('.rep-first'));
+      ok(/^Synth 8-439/.test(await text('.rep-check')), 'errors are not first');
+      // The path is of another machine: found by its end.
+      await pg.locator('.rep-first button', { hasText: 'Open sample_top.v:77' }).tap();
+      ok(await until(() => line(77)), 'the source is not at line 77');
+      await pg.goBack();
+      ok(await until(async () => !(await pg.isVisible('#fb-codeview')) && await pg.isVisible('.rep-verdict')), 'Back did not return to the log');
+      await pg.locator('.rep-first button', { hasText: 'Show in the text' }).tap();
+      ok(await until(async () => /fifo_sync/.test(await text('.rep-lines .hit'))), 'not shown in the text');
+      // The tool runs again: the log starts anew.
+      write('hw/build/run.log', String(read('vivado.log')).split('\n').slice(0, 60).join('\n'));
+      ok(await until(async () => /no end yet/.test(await text('.rep-verdict')), 15000), 'the new run is not shown');
+      write('hw/build/run.log', read('vivado.log') + '\n'.repeat(1.2e6));
+      ok(await until(async () => /Setup is violated/.test(await text('.rep-verdict')), 15000), 'not past the text limit');
+      await pg.tap('#fb-viewer-close');
+      await tapFile('hw/server.log');
+      ok(await until(async () => /no database/.test(await text('#fb-codeview-pre'))), 'another log is not text');
+      ok(!(await pg.isVisible('#fb-viewer')));
+      await closeAll();
+    }, { expect: /404/ });
 
     await check('a page and a picture follow their files', async () => {
       await tapFile('page.html');

@@ -2234,11 +2234,16 @@ app.get('/api/files/:session/:index/recent', (req, res) => {
   });
 });
 
-async function isNetlist(fh, size) {
-  const { looksLikeNetlist } = await import('./public/viewers/netlist-parse.js');
+// Files a viewer draws that their name doesn't tell from plain text; their
+// beginning does.
+const SNIFFED = {
+  netlist: { ext: /\.json$/i, is: async (buf) => (await import('./public/viewers/netlist-parse.js')).looksLikeNetlist(buf.toString('utf8')) },
+  log: { ext: /\.log$/i, is: async (buf) => { const m = await import('./public/viewers/log-parse.js'); return m.looksLikeToolLog(m.logText(buf)); } },
+};
+async function beginsAs(kind, fh, size) {
   const buf = Buffer.alloc(Math.min(size, 256 * 1024));
   const { bytesRead } = await fh.read(buf, 0, buf.length, 0);
-  return looksLikeNetlist(buf.toString('utf8', 0, bytesRead));
+  return kind.is(buf.subarray(0, bytesRead));
 }
 
 // File browser: stream one file. Inline for images (lightbox), whatever a viewer
@@ -2262,16 +2267,17 @@ app.get('/api/files/:session/:index/raw', (req, res) => {
     // (textContent / hex dump — never injected as html/svg), so any file is safe
     // to hand it inline regardless of classify(). We still cap the size and keep
     // nosniff + octet-stream so the browser never executes the bytes.
-    // ?as=netlist: a Yosys netlist is a .json like any other, and often larger
-    // than the text cap. The same inert bytes, up to the viewers' cap, but only
-    // when its beginning says that it is one.
-    const asNetlist = req.query.as === 'netlist' && /\.json$/i.test(name);
-    const wantView = asNetlist || req.query.view === '1';
+    // ?as=netlist, ?as=log: a Yosys netlist is a .json like any other and a
+    // Vivado log a .log, and both are often larger than the text cap. The same
+    // inert bytes, up to the viewers' cap, but past the text cap only when the
+    // beginning says that it is one.
+    const as = Object.hasOwn(SNIFFED, String(req.query.as)) && SNIFFED[req.query.as].ext.test(name) ? SNIFFED[req.query.as] : null;
+    const wantView = as || req.query.view === '1';
     const wantDownload = !wantView && (req.query.download === '1' || !info.inline);
 
     // Inline size caps — over the cap the client falls back to download.
-    if (asNetlist) {
-      if (st.size > FILEBROWSER_VIEW_MAX || !(await isNetlist(f.fh, st.size))) return refuse().status(413).json({ error: 'Too large to preview' });
+    if (as) {
+      if (st.size > FILEBROWSER_VIEW_MAX || (st.size > FILEBROWSER_INLINE_MAX && !(await beginsAs(as, f.fh, st.size)))) return refuse().status(413).json({ error: 'Too large to preview' });
     } else if (wantView) {
       if (st.size > FILEBROWSER_INLINE_MAX) return refuse().status(413).json({ error: 'Too large to preview' });
     } else if (!wantDownload) {

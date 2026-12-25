@@ -1,6 +1,7 @@
 // FPGA and ASIC tool reports: what matters on top, the paths under it, and the
 // whole text below. The numbers come from report-parse.js and are shown as the
 // report has them; what it doesn't say is said to be missing.
+import { logText } from './log-parse.js';
 import { parseReport } from './report-parse.js';
 import { el } from './chip-panel.js';
 
@@ -25,11 +26,11 @@ function parse(text, ctx) {
 
 export async function mount(body, ctx) {
   await ctx.css('report.css');
-  const text = await ctx.text();
+  const text = logText(await ctx.bytes());
   if (ctx.signal.aborted) throw new DOMException('closed', 'AbortError');
   let r = null;
   try { r = await parse(text, ctx); } finally { ctx.status(''); }
-  if (!r) throw Object.assign(new Error('This is not a report from a tool this view knows.'), { useSource: true });
+  if (!r) throw Object.assign(new Error(ctx.ext === 'log' ? 'This log names no tool this view knows.' : 'This is not a report from a tool this view knows.'), { useSource: true });
   const lines = text.split(/\r?\n/);
   const saved = ctx.state || {};
   const root = el('div', 'rep'), page = el('div', 'rep-in');
@@ -40,20 +41,59 @@ export async function mount(body, ctx) {
   // ---- verdict ----
   const failing = (r.setup && r.setup.met === false) || r.clocks.some((c) => c.met === false) || r.paths.some((p) => p.met === false && p.check === 'setup'), holdBad = (r.hold && r.hold.met === false) || r.paths.some((p) => p.met === false && p.check === 'hold');
   const partial = r.timing && r.missing.includes('hold timing');
-  const [state, head] = !r.timing && r.about ? [r.about.state, r.about.head] : !r.timing ? ['', r.usage.length ? 'Resource use' : r.cells ? 'Cell statistics' : 'Report']
+  let [state, head] = !r.timing && r.about ? [r.about.state, r.about.head] : !r.timing ? ['', r.usage.length ? 'Resource use' : r.cells ? 'Cell statistics' : 'Report']
     : r.met === false ? ['bad', failing && holdBad ? 'Setup and hold are violated' : holdBad ? 'Hold is violated' : failing && r.clocks.some((c) => c.met === false && c.target) && !r.setup ? 'Too slow for the clock' : failing ? 'Setup is violated' : 'Timing is not met']
       : r.met === true ? ['met', partial ? (r.setup || r.paths.some((p) => p.slack !== null) ? 'Setup is met' : 'Fast enough for the clock') : 'Timing is met'] : ['', r.unconstrained ? 'No timing constraints' : 'Timing without a verdict'];
+  // A log: how the run went comes before what it says about the design.
+  const log = r.log, many = (k, one) => `${n(k)} ${one}${k === 1 ? '' : 's'}`;
+  let went = '';
+  if (log) {
+    const guess = r.timing && r.setup && /estimate/.test(r.setup.of || '');
+    if (guess) head += ', by the tool\u2019s estimate';
+    const bad = log.failed ? `${log.failed} failed` : log.errors ? many(log.errors, 'error') : '', design = r.met === false ? head : '';
+    const talk = log.critical ? many(log.critical, 'critical warning') : log.warnings ? many(log.warnings, 'warning') : '';
+    if (log.result && log.result.state === 'bad') [state, head] = ['bad', log.result.head];
+    else if (bad) { [state, head] = ['bad', bad]; went = design; } else if (log.ended === false) {
+      [state, head] = [design ? 'bad' : '', 'The log has no end yet'];
+      went = [`The tool is still running, or it was stopped${log.at ? `. Last step named: ${log.at}` : ''}.`, design].filter(Boolean).join(' ');
+    } else if (log.result) [state, head] = [log.result.state, log.result.head];
+    else if (r.met === null) [state, head] = [log.critical ? '' : log.ended ? 'met' : '', log.ended ? `Finished${talk ? `, ${talk}` : ' without warnings'}` : talk || 'No errors or warnings in this log'];
+    r.checked = 'Messages';
+  }
   const v = el('section', `rep-card rep-verdict ${state}`), mark = el('span', 'rep-mark', state === 'met' ? '\u2713' : state === 'bad' ? '!' : 'i'), vt = el('div');
   mark.setAttribute('aria-hidden', 'true');
   const design = (r.facts.find((f) => f[0] === 'Design') || [])[1], says = r.verdict && `The tool says: ${r.verdict}`;
   vt.append(el('h2', '', head), el('p', '', [r.tools.join(' + '), design].filter(Boolean).join(' · ')));
+  if (went) vt.append(el('p', '', went));
   if (says) vt.append(el('p', '', says));
   if (r.unconstrained) vt.append(el('p', '', 'Without constraints the tool checks no slack, so this is no statement about speed.'));
   v.append(mark, vt);
   page.append(v);
+  // Where the tool says it is, and the file it is about.
+  const goTo = (line, at) => {
+    const d = el('div', 'rep-go'), j = el('button', 'rep-jump', 'Show in the text');
+    j.type = 'button';
+    j.onclick = () => jump(line);
+    d.append(j);
+    if (at && ctx.openRef) {
+      const o = el('button', 'rep-jump', `Open ${at.replace(/^.*[\\/]/, '')}`);
+      o.type = 'button'; o.title = at;
+      o.onclick = () => ctx.openRef(at);
+      d.append(o);
+    }
+    return d;
+  };
+  if (log && log.first) {
+    const c = el('section', 'rep-card rep-first');
+    c.append(el('h3', '', log.errors > 1 ? 'The first error' : 'The error'), el('p', '', log.first.text));
+    if (log.first.at) c.append(el('p', 'rep-at', log.first.at));
+    c.append(goTo(log.first.line, log.first.at));
+    page.append(c);
+  }
 
   // ---- tiles ----
   const tiles = [], tile = (label, value, unit, note, bad) => tiles.push({ label, value, unit, note, bad });
+  if (log) for (const [name, k, bad] of [['Errors', log.errors, true], ['Critical warnings', log.critical, true], ['Warnings', log.warnings, false]]) if (k || name !== 'Critical warnings') tile(name, n(k), '', '', bad && k > 0);
   for (const [k, name, a, b] of [['setup', 'Setup', 'WNS', 'TNS'], ['hold', 'Hold', 'WHS', 'THS']]) {
     const s = r[k];
     if (!s) continue;
@@ -95,9 +135,10 @@ export async function mount(body, ctx) {
   if (r.unread) page.append(el('p', 'rep-note', 'This view knows the tool, but not this kind of report. The text is below.'));
   if (r.checks.length) {
     const c = card(r.checked || 'Findings', 'the serious ones first');
-    // Critical before warnings before the rest; the tool's order otherwise.
-    const rank = (k) => (k.bad ? 0 : /^Warn/i.test(k.severity) ? 1 : 2);
-    rest(c, [...r.checks].sort((a, b) => rank(a) - rank(b)).map(finding), 12, 'rules');
+    // Critical before warnings before the rest, in a log errors before all; the
+    // tool's order otherwise.
+    const rank = (k) => (log && k.severity === 'Error' ? 0 : k.bad ? 1 : /^Warn/i.test(k.severity) ? 2 : 3);
+    rest(c, [...r.checks].sort((a, b) => rank(a) - rank(b)).map(finding), 12, log ? 'kinds' : 'rules');
   }
   function finding(k) {
     const box = el('div', 'rep-check' + (k.bad ? ' bad' : '')), b = el(k.items.length ? 'button' : 'div', 'rep-rule'), t = el('span');
@@ -114,12 +155,10 @@ export async function mount(body, ctx) {
       if (open) { open.remove(); open = null; } else {
         open = el('div', 'rep-items');
         rest(open, k.items.map((x) => {
-          const q = el('div', 'rep-item'), j = el('button', 'rep-jump', 'Show in the text');
-          j.type = 'button';
-          j.onclick = () => jump(x.line);
+          const q = el('div', 'rep-item');
           q.append(el('b', '', x.title));
           if (x.text) q.append(el('p', '', x.text));
-          q.append(j);
+          q.append(goTo(x.line, x.at));
           return q;
         }), 10, 'of these');
         if (k.count > k.items.length) open.append(el('p', 'rep-note', `The first ${n(k.items.length)} of ${n(k.count)}; all are in the text below.`));
@@ -149,7 +188,7 @@ export async function mount(body, ctx) {
     if (first < rows.length) { const b = el('button', 'rep-more', `Show ${n(rows.length - first)} more`); b.type = 'button'; b.onclick = () => { body2.append(...rows.slice(first)); b.remove(); }; c.append(b); }
   }
   for (const t of r.tables) grid(t);
-  if (r.notes.length) { const c = card('Also in the report'); for (const x of r.notes.slice(0, 20)) c.append(el('p', 'rep-note', x)); }
+  if (r.notes.length) { const c = card(log ? 'Also in the log' : 'Also in the report'); for (const x of r.notes.slice(0, 20)) c.append(el('p', 'rep-note', x)); }
 
   // ---- clocks ----
   if (r.clocks.length) {
@@ -257,7 +296,7 @@ export async function mount(body, ctx) {
 
   // ---- about, and what is missing ----
   if (r.facts.length || r.missing.length) {
-    const c = card('About this report');
+    const c = card(log ? 'About this run' : 'About this report');
     if (r.facts.length) { const dl = el('dl', 'rep-facts'); for (const [a, b] of r.facts) dl.append(el('dt', '', a), el('dd', '', b)); c.append(dl); }
     if (r.about) { const q = el('p', 'rep-note', 'These are the main parts of the report. All of it is in the text below.'); q.style.marginTop = '10px'; c.append(q); }
     if (r.missing.length) { const q = el('p', 'rep-note', `Not in this file: ${r.missing.join(', ')}.`); if (r.facts.length) q.style.marginTop = '10px'; c.append(q); }
@@ -298,7 +337,7 @@ export async function mount(body, ctx) {
   // ---- toolbar ----
   ctx.button({ label: 'Summary', icon: 'chart', title: 'Back to the summary', onClick: () => { root.scrollTop = 0; } });
   if (hasPaths) ctx.button({ label: 'Paths', icon: 'wave', title: 'The worst paths', onClick: () => to(page.querySelector('#rep-paths-head')) });
-  ctx.button({ label: 'Full text', icon: 'file', title: 'The report itself', onClick: () => to(tc) });
+  ctx.button({ label: 'Full text', icon: 'file', title: log ? 'The log itself' : 'The report itself', onClick: () => to(tc) });
 
   if (saved.open) for (const k of saved.open) { const c = cards.find((x) => key(x.p) === k); if (c && !c.isOpen()) c.flip(); }
   function key(p) { return `${p.check} ${p.from} ${p.to}`; }
@@ -310,8 +349,10 @@ export async function mount(body, ctx) {
     state: () => ({ scroll: root.scrollTop, open: cards.filter((c) => c.isOpen()).map((c) => key(c.p)) }),
     snapshot: () => snapshot(),
     context() {
-      const out = [`${r.tools.join(' + ')} report${design ? ` of ${design}` : ''}: ${head.toLowerCase()}`];
+      const out = [`${r.tools.join(' + ')} ${log ? 'log' : 'report'}${design ? ` of ${design}` : ''}: ${head.toLowerCase()}`];
       out.push(...tiles.slice(0, 10).map((t) => `${t.label} ${t.value}${t.unit ? ' ' + t.unit : ''}`));
+      if (went) out.push(went);
+      if (log && log.first) out.push(`first error (line ${log.first.line + 1}): ${log.first.at ? `${log.first.at}: ` : ''}${log.first.text.slice(0, 300)}`);
       out.push(...r.usage.filter((u) => u.main).slice(0, 6).map((u) => `${u.label} ${u.used}${u.total ? `/${u.total}` : ''}`));
       const o = cards.filter((c) => c.isOpen()).slice(0, 3);
       for (const c of o) out.push(`open path (line ${c.p.line + 1}) from ${c.p.from} to ${c.p.to}${c.p.slack === null ? '' : `, slack ${c.p.slack}`}`);

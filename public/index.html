@@ -3601,7 +3601,7 @@
         .then(() => Promise.all([
           window.FitAddon ? null : loadScriptRetry('/vendor/xterm/addon-fit.js'),
           window.WebglAddon ? null : loadScriptRetry('/vendor/xterm/addon-webgl.js'),
-          window.HearthChat ? null : loadScriptRetry('/chat-view.js?v=29').catch(() => {}),
+          window.HearthChat ? null : loadScriptRetry('/chat-view.js?v=30').catch(() => {}),
           window.HearthLinks ? null : loadScriptRetry('/file-links.js?v=6').catch(() => {}),
           window.HearthAgents ? null : loadScriptRetry('/agents.js?v=4').catch(() => {}),
           window.HearthPredict ? null : loadScriptRetry('/predict-echo.js?v=1').catch(() => {}),
@@ -5737,6 +5737,17 @@
       let j;
       try { j = await resolveRef(p, opts.place); } catch (e) { showToast(`Can't open ${p}: ${e.message}`); return; }
       return withOne(p, j, (one) => openAndName(one, opts));
+    }
+    // A file as a tool's log names it: from the folder the log is in, and by the
+    // end of its path when the log was written in another place or machine.
+    async function openLogRef(p, dir) {
+      const place = { from: fbAbs(dir.replace(/\/$/, '')) }, parts = p.split(/[\\/]+/).filter((s) => s && s !== '.' && s !== '..');
+      let j = null, err = null;
+      for (const q of new Set([p, parts.slice(-2).join('/'), parts.slice(-1)[0]])) {
+        try { j = await resolveRef(q, place); break; } catch (e) { err = err || e; }
+      }
+      if (!j) { showToast(`Can't open ${p}: ${err.message}`); return undefined; }
+      return withOne(p, j, (one) => openAndName(one, {}));
     }
     function withOne(p, j, run) {
       if (j.choices) {
@@ -8884,6 +8895,7 @@
       return {
         pushOverlay, popOverlay, replaceOverlay, closeCodeView, openPathActions, downloadFile,
         openCodeView: (rel, name) => openCodeView(rel, name, { source: true }), openFile: openDocLink,
+        openRef: openLogRef,
         showToast, icon, copyText, openDialog, closeDialog,
         loadingState: () => loadingState(), errorState: (m) => errorState(m),
         isDark: () => { const t = themeById(document.documentElement.dataset.theme); return !(t && t.scheme === 'light'); },
@@ -8913,6 +8925,13 @@
         .catch((e) => showToast('Could not open Ask: ' + e.message, { type: 'error' }));
     }
     const fbUpdated = () => showToast('Updated: the file changed', { ttl: 1800 });
+    // Kinds that only the contents tell from other text. -> null, or { as (the
+    // server's name for it), viewer, is(bytes) }
+    function fbSniffed(name) {
+      if (/\.json$/i.test(name)) return { as: 'netlist', viewer: 'netlist', is: async (b) => (await import('/viewers/netlist-parse.js')).looksLikeNetlist(new TextDecoder().decode(b)) };
+      if (/\.log$/i.test(name)) return { as: 'log', viewer: 'report', is: async (b) => { const m = await import('/viewers/log-parse.js'); return m.looksLikeToolLog(m.logText(b)); } };
+      return null;
+    }
     async function openViewer(rel, name, viewer, size) {
       let host;
       try { host = await loadViewerHost(); } catch (e) { showToast('Could not load the viewer: ' + e.message, { type: 'error' }); return; }
@@ -8920,8 +8939,8 @@
       const entries = fbEntries, dir = rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '';
       return host.open({
         rel, name, viewer, size, statUrl: fbStatUrl(rel),
-        // A netlist named .json: past the cap for text, if it is one.
-        rawUrl: (r) => fbRawUrl(r, false) + (viewer === 'netlist' && r === rel && /\.json$/i.test(r) ? '&as=netlist' : ''),
+        // A netlist named .json, a tool's .log: past the cap for text, if it is one.
+        rawUrl: (r) => { const s = r === rel && fbSniffed(r); return fbRawUrl(r, false) + (s && s.viewer === viewer ? `&as=${s.as}` : ''); },
         // The listing on screen when it is this file's folder, else ask for it
         // (a file opened from a link in the chat).
         entries: async () => {
@@ -9091,12 +9110,12 @@
         try {
           const res = await fetch(url);
           if (gen !== fbCodeGen) return true; // closed or superseded mid-load
-          // A Yosys netlist is a .json: known by what is in it, and by the
-          // server when it is too large for text.
-          const json = !again && !opts.source && !opts.line && /\.json$/i.test(name);
+          // A Yosys netlist is a .json, a Vivado log a .log: known by what is
+          // in it, and by the server when it is too large for text.
+          const sniff = !again && !opts.source && !opts.line && fbSniffed(name);
           if (!res.ok) {
             if (again && res.status !== 413) return false;
-            if (json && res.status === 413 && (await fetch(`${url}&as=netlist`, { method: 'HEAD' })).ok) return toNetlist();
+            if (sniff && res.status === 413 && (await fetch(`${url}&as=${sniff.as}`, { method: 'HEAD' })).ok) return toViewer(sniff.viewer);
             let msg = 'HTTP ' + res.status;
             try { const j = await res.json(); if (j && j.error) msg = j.error; } catch (_) {}
             if (gen !== fbCodeGen) return true;
@@ -9105,10 +9124,7 @@
             return true;
           }
           const bytes = new Uint8Array(await res.arrayBuffer());
-          if (json) {
-            const { looksLikeNetlist } = await import('/viewers/netlist-parse.js');
-            if (looksLikeNetlist(new TextDecoder().decode(bytes))) return toNetlist();
-          }
+          if (sniff && await sniff.is(bytes)) return toViewer(sniff.viewer);
           if (gen !== fbCodeGen) return true;
           const first = !fbViewBytes;
           fbViewBytes = bytes;
@@ -9123,8 +9139,8 @@
           return true;
         }
       };
-      const toNetlist = () => {
-        if (gen === fbCodeGen) handOffOverlay('codeview', () => { closeCodeView(); return openViewer(rel, name, 'netlist'); });
+      const toViewer = (viewer) => {
+        if (gen === fbCodeGen) handOffOverlay('codeview', () => { closeCodeView(); return openViewer(rel, name, viewer); });
         return true;
       };
       fbViewStop = fbWatch(rel, () => load(true));

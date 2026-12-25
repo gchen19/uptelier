@@ -1,0 +1,22 @@
+#-----------------------------------------------------------
+# Vivado v2025.1 (64-bit)
+# SW Build 6140274 on Thu May 22 00:12:29 MDT 2025
+# Start of session at: Thu Dec 24 17:20:02 2026
+# Current directory  : C:/work/chip/vivado
+# Command line       : vivado.exe -mode batch -source build.tcl
+#-----------------------------------------------------------
+source build.tcl -notrace
+Command: synth_design -top sample_top -part xc7a35tcpg236-1
+Starting synth_design
+INFO: [Common 17-349] Got license for feature 'Synthesis' and/or device 'xc7a35t'
+INFO: [Synth 8-6157] synthesizing module 'sample_top' [C:/work/chip/src/sample_top.v:5]
+WARNING: [Synth 8-689] width (8) of port connection 'din' does not match port width (4) of module 'uart_tx' [C:/work/chip/src/sample_top.v:41]
+WARNING: [Synth 8-689] width (12) of port connection 'addr' does not match port width (10) of module 'ram' [C:/work/chip/src/sample_top.v:58]
+CRITICAL WARNING: [Synth 8-6859] multi-driven net on pin led_OBUF[3] with 1st driver pin 'led_reg[3]/Q' [C:/work/chip/src/sample_top.v:71]
+ERROR: [Synth 8-439] module 'fifo_sync' not found [C:/work/chip/src/sample_top.v:77]
+ERROR: [Synth 8-6156] failed synthesizing module 'sample_top' [C:/work/chip/src/sample_top.v:5]
+INFO: [Common 17-83] Releasing license: Synthesis
+4 Infos, 2 Warnings, 1 Critical Warnings and 2 Errors encountered.
+synth_design failed
+ERROR: [Common 17-69] Command failed: Synthesis failed - please see the console or run log file for details
+INFO: [Common 17-206] Exiting Vivado at Thu Dec 24 17:20:19 2026...

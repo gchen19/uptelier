@@ -1,0 +1,9 @@
+%Warning-DECLFILENAME: good.v:1:8: Filename 'good' does not match MODULE name: 'cnt'
+    1 | module cnt #(parameter W=24)(input clk, input rst, output reg [W-1:0] q);
+      |        ^~~
+                       ... For warning description see https://verilator.org/warn/DECLFILENAME?v=5.020
+                       ... Use "/* verilator lint_off DECLFILENAME */" and lint_on around source to disable this message.
+%Error: good.v:7:61: Can't find definition of variable: 'undriven'
+    7 |   assign n = a; assign led = q[23:16] ^ (a * n); assign x = undriven;
+      |                                                             ^~~~~~~~
+%Error: Exiting due to 1 error(s), 1 warning(s)

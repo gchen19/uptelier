@@ -16,6 +16,7 @@
 //          status(text),                           one line under the toolbar ('' hides it)
 //          toast(text),
 //          openFile(path),                         another file (a link in a document),
+//          openRef(path),                          the same as a tool names it, with ":line"
 //                                                  seen from this one's folder; Back returns
 //          css(file),                              load ./<file> once, resolves when applied
 //          state }                                 what state() returned before a live
@@ -199,6 +200,8 @@ export function createHost(deps) {
       button: (o) => (live() ? button(o) : document.createElement('button')),
       status: (t) => { if (!live()) return; statusEl.textContent = t || ''; statusEl.hidden = !t; },
       toast: (t) => { if (live()) deps.showToast(t, { ttl: 4000 }); },
+      // A file as a tool wrote it, "src/top.v:12": looked for like a path in the chat.
+      openRef: deps.openRef && ((p) => { if (live()) deps.openRef(p, dir); }),
       openFile: (p) => { if (live()) deps.openFile(p.startsWith('/') ? p.slice(1) : dir + p); },
       css,
       state: state || null,

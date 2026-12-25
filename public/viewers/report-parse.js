@@ -12,10 +12,12 @@
 //   paths: [{ check, slack, met, unit, from, to, group, corner, delay, logic, route,
 //             levels, requirement, title, line, steps: [{ part, kind, what, name, incr, total }] }]
 //   about, tiles, checks, tables, notes: other Vivado reports, see report-vivado.js
+//   log: how the run went, when the text is a tool's log, see log-parse.js
 //   more: paths left out, extra: [[label, text]], missing: [text] }
 // Pure code, no DOM.
 
 import { routeStatus, vivadoMore } from './report-vivado.js';
+import { readLog } from './log-parse.js';
 
 export const MAX_PATHS = 100;
 const MAX_STEPS = 400;
@@ -33,10 +35,11 @@ export function parseReport(text, progress = () => {}) {
   }
   const r = {
     tools: [], facts: [], setup: null, hold: null, pulse: null, met: null, verdict: '', clocks: [], usage: [], cells: null, paths: [], more: 0, extra: [], missing: [],
-    timing: false, resources: false, about: null, tiles: [], checks: [], tables: [], notes: [], unread: false,
+    timing: false, resources: false, about: null, tiles: [], checks: [], tables: [], notes: [], unread: false, log: null,
   };
   const readers = [vivado, ise, quartus, nextpnr, icetime, sta, yosys];
   readers.forEach((f, i) => { progress(i / readers.length); f(lines, r); });
+  readLog(lines, r, { tool, fact });
   if (!r.tools.length) return null;
   finish(r);
   return r;
@@ -64,8 +67,8 @@ function finish(r) {
     if (all.includes(false)) r.met = false; else if (all.length) r.met = true;
   }
   const no = (cond, s) => { if (cond) r.missing.push(s); };
-  // A report on something else isn't missing its timing.
-  if (!r.timing && r.about) return;
+  // A report on something else isn't missing its timing, nor is a log.
+  if (!r.timing && (r.about || r.log)) return;
   if (!r.timing && !r.resources && !r.cells && !r.usage.length) { r.unread = true; return; }
   if (r.timing) {
     no(!r.setup && !r.paths.some((p) => p.check === 'setup') && !r.clocks.some((c) => c.fmax !== undefined && c.fmax !== null), 'setup timing');

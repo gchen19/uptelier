@@ -708,6 +708,7 @@ Tap **📁** in the session header to retrieve files the agent generated. The br
 | FPGA floorplans | A netlist `nextpnr --write` made after place and route (`.json`); `.floorplan` from Vivado, see below | Where every cell is, by kind or by block; the slowest paths drawn on the chip; find a cell and what it is connected to |
 | Curves | Touchstone `.s1p`–`.s4p`, SPICE `.raw` | Markers, dB, phase, Smith chart, group delay |
 | Tool reports | `.rpt` `.twr` `.par` | Timing and use at the top, the worst paths, the full text |
+| Tool logs | `.log` `.vds` `.vdi` | How the run went, the first error, messages by kind, the full text. Vivado, Vitis HLS, Yosys, nextpnr, OpenROAD, Quartus, Verilator, Icarus Verilog, GHDL, Questa, cocotb, UVM, Netgen and ngspice; any other `.log` opens as text |
 | Documents | `.pdf` `.docx` `.pptx` `.md` `.ipynb` | Search, contents, notes; links in Markdown open the file they point to |
 | Tables | `.csv` `.tsv` `.xlsx` | Sort, filter, a quick chart |
 | Pictures and media | `.png` `.jpg` `.webp` `.gif` …, `.svg`, `.mp4` `.webm` `.mov` `.mp3` `.wav` … | Zoom; media streams |
