@@ -356,7 +356,8 @@ sudo tailscale serve --https=443 off
 **Notes:**
 
 - iOS treats the installed PWA as a separate browser context from Safari — cookies and localStorage don't sync. (Hearthbay has no login flow today, so this doesn't affect anything yet.)
-- On iOS 26 and later the installed app keeps its top bar sharp and fills the screen by itself, however long ago it was added. After an update it reloads when you come back to it, unless you are writing something.
+- If the top of the installed app looks blurred, or there is an empty strip below it (iOS 26 and later), it was added while Hearthbay still drew under the status bar, and iOS keeps to that. Remove it from the home screen and add it again. That resets what the app remembers on the phone: appearance, drafts, notifications. Terminals are not affected.
+- After an update the installed app reloads when you come back to it, unless you are writing something.
 - iOS keyboard handling in standalone mode is subtly different from a Safari tab. If the keybar position regresses in standalone mode, that's the cause and it's solvable.
 - The service worker uses `skipWaiting` + `clients.claim`, so a server-side change triggers the live-reload event → the installed app picks up the new SW on next launch. No app-store updates.
 - Push notifications need iOS 16.4+ *and* require the PWA to be installed; once it is, the rest of the push pipeline is a separate piece of work. Design and architecture in [push.md](push.md).

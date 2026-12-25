@@ -55,7 +55,7 @@
       } catch (e) {}
     })();
   </script>
-  <link rel="stylesheet" href="style.css?v=52">
+  <link rel="stylesheet" href="style.css?v=53">
   <link rel="stylesheet" href="terminals.css?v=1">
   <script>
     // Reading fonts (#144): applied before first paint, so the page doesn't
@@ -5973,9 +5973,7 @@
       const wrap = chatEl('terminal-wrapper').getBoundingClientRect();
       const vv = window.visualViewport;
       const bottom = vv ? vv.offsetTop + vv.height : window.innerHeight;
-      // (Nothing in the way when it reaches the page's end. The view may reach
-      // further: --page-below in style.css.)
-      const inset = bottom >= window.innerHeight - 1 ? 0 : Math.max(0, Math.round(wrap.bottom - bottom));
+      const inset = Math.max(0, Math.round(wrap.bottom - bottom));
       view.style.setProperty('--chat-inset', inset + 'px');
       // With the keyboard up it covers the home-indicator area: no safe-area
       // padding under the composer then.

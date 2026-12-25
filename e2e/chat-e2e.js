@@ -1524,11 +1524,15 @@ scenarios.notch = async (page, h, w) => {
         // What keeps iOS from blurring the top, and the strip at the bottom filled.
         const e = await edge();
         await check(p, `${P} ${how}: a solid strip of its own along the top`, e.id === 'top-edge' && e.fixed && e.wide && e.height >= Math.max(12, top) && e.height <= Math.max(12, top) + 1 && /^rgb\(/.test(e.color) && e.color === e.bar, JSON.stringify(e));
-        await check(p, `${P} ${how}: it reaches the lower edge of the screen`, e.view === short && e.composer === short, JSON.stringify(e));
-        await p.evaluate(() => document.documentElement.classList.add('kb-over'));
-        const k = await edge();
-        await check(p, `${P} ${how}: and only the page's with the keyboard up`, k.view === 0, JSON.stringify(k));
-        await p.evaluate(() => document.documentElement.classList.remove('kb-over'));
+        // Below the page nothing is drawn: the message box ended up there once.
+        const send = await p.evaluate(() => Math.round(innerHeight - document.querySelector('.chat-send').getBoundingClientRect().bottom));
+        await check(p, `${P} ${how}: the message box is on the page, which it fills`, e.view === 0 && e.composer === 0 && send >= 0, JSON.stringify({ ...e, send }));
+        const doc = await p.evaluate(() => {
+          const asks = Math.round(document.documentElement.getBoundingClientRect().height - innerHeight);
+          document.getElementById('chat-input').focus(); document.getElementById('chat-input').scrollIntoView();
+          return { asks, scrolled: scrollY, body: Math.round(document.body.getBoundingClientRect().height - innerHeight) };
+        });
+        await check(p, `${P} ${how}: the document asks for the height of the screen, and does not scroll`, doc.asks === short && !doc.scrolled && !doc.body, JSON.stringify(doc));
       } else {
         await check(p, `${P} ${how}: no strip in a browser`, await p.evaluate(() => !document.getElementById('top-edge').getClientRects().length));
       }
