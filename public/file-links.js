@@ -195,7 +195,7 @@
   };
   const kindOf = (v) => {
     const what = KINDS[v.kind === 'view' ? v.viewer : v.kind] || '';
-    return what && /sch$/i.test(v.path || '') ? 'Schematic' : what;
+    return what && /sch$/i.test(v.path || '') ? 'Schematic' : what && /\.lyrdb$/i.test(v.path || '') ? 'Rule check' : what;
   };
   const CARDS = 4;
   const THUMB_MAX = 4e6; // a picture bigger than this is not fetched for a thumbnail

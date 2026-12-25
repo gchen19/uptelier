@@ -6,7 +6,7 @@
 #   nextpnr-old.rpt     parts of a log of a nextpnr without a type column in its paths
 """Regenerates the layout and waveform fixtures.
 
-Needs gdstk and klayout (pip), iverilog, and GTKWave's vcd2fst:
+Needs gdstk and klayout (pip), the klayout program, iverilog, and GTKWave's vcd2fst:
   python3 e2e/fixtures/viewers/chip-fixtures.py
 layout-forms.oas is written by hand (one of every OASIS shape and repetition a
 writer rarely emits); layout-golden.json is what KLayout reads in these files.
@@ -14,6 +14,7 @@ writer rarely emits); layout-golden.json is what KLayout reads in these files.
 import json, os, subprocess, tempfile
 import gdstk
 import klayout.db as db
+import klayout.rdb as rdb
 
 HERE = os.path.dirname(os.path.abspath(__file__))
 at = lambda n: os.path.join(HERE, n)
@@ -96,7 +97,59 @@ def waves():
             run('vcd2fst', flag, at('uart.vcd'), at(f'{name}.fst'))
 
 
+DRC = '''
+source($input)
+report("Sample rules", $output)
+deep
+m = input(8, 0); p = input(5, 0); d = input(1, 0)
+m.width(0.35.um).output("M1.W.1", "Metal 1 narrower than 0.35 µm")
+m.space(0.5.um, projection).output("M1.S.1", "Metal 1 closer than 0.5 µm")
+p.enclosed(d, 0.3.um).output("PO.E.1", "Poly less than 0.3 µm inside <diffusion>")
+m.edges.with_length(nil, 0.3.um).output("M1.L.1", "Metal 1 edge shorter than 0.3 µm")
+(m & p).output("M1.PO", "Metal 1 over poly")
+m.holes.output("M1.H", "Metal 1 with a hole")
+m.width(0.1.um).output("M1.W.2", "Metal 1 narrower than 0.1 µm")
+input(8, 1).output("TXT", "Labels")
+'''
+
+
+def reports():
+    """chip-drc.lyrdb: KLayout's own check of chip.gds, cell by cell.
+    report-forms.lyrdb: every kind of value, tag and placement a report can hold."""
+    with tempfile.TemporaryDirectory() as t:
+        with open(f'{t}/chip.drc', 'w') as f:
+            f.write(DRC)
+        subprocess.run(['klayout', '-b', '-r', 'chip.drc', '-rd', 'input=' + at('chip.gds'), '-rd', 'output=' + at('chip-drc.lyrdb')], cwd=t, check=True, env={**os.environ, 'QT_QPA_PLATFORM': 'offscreen'})
+    r, val = rdb.ReportDatabase('forms'), rdb.RdbItemValue
+    r.description, r.original_file, r.generator, r.top_cell_name = 'All forms', '/work/run 1/other.gds', 'chip-fixtures.py', 'TOP'
+    top, inv = r.create_cell('TOP'), r.create_cell('INV', '1')
+    inv.add_reference(rdb.RdbReference.new(db.DCplxTrans(1.5, 30, True, db.DVector(3, -2)), top.rdb_id()))
+    group = r.create_category('metal.1')
+    group.description = 'Group'
+    odd, plain = r.create_category(group, "width's & <x>"), r.create_category('plain')
+    odd.description = 'Too "narrow" & more'
+    P = db.DPoint
+    hole = db.DPolygon([P(0, 0), P(0, 5), P(5, 5), P(5, 0)])
+    hole.insert_hole([P(1, 1), P(2, 1), P(2, 2), P(1, 2)])
+    pair = db.DEdge(0, 0, 0, 1), db.DEdge(1, 1, 1, 0)
+    it = r.create_item(top.rdb_id(), odd.rdb_id())
+    for v in (hole, db.DBox(0, 0, 1, 2), db.DEdge(0, 0, 1, 1), db.DEdgePair(*pair), db.DEdgePair(*pair, True),
+              db.DPath([P(0, 0), P(3, 0)], 0.5, 0.1, 0.2, True), db.DText("it's; (a)|b", db.DTrans(1, False, db.DVector(1.5, 2))), 'a string; with (x)', 0.125, 1e-7):
+        it.add_value(val(v) if not isinstance(v, (str, float)) else v)
+    for tag, v in ((r.tag_id('depth'), db.DBox(1, 1, 2, 2)), (r.user_tag_id('my tag'), 'note')):
+        v = val(v)
+        v.tag_id = tag
+        it.add_value(v)
+    for name in ('waived', 'important'):
+        it = r.create_item(inv.rdb_id(), plain.rdb_id())
+        it.add_value(val(db.DPolygon(db.DBox(0, 0, 1, 1))))
+        it.add_tag(r.tag_id(name))
+        it.comment = 'seen & ok'
+    r.save(at('report-forms.lyrdb'))
+
+
 if __name__ == '__main__':
     layout()
     golden()
+    reports()
     waves()

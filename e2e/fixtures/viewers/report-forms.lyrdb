@@ -1,0 +1,114 @@
+<?xml version="1.0" encoding="utf-8"?>
+<report-database>
+ <description>All forms</description>
+ <original-file>/work/run 1/other.gds</original-file>
+ <generator>chip-fixtures.py</generator>
+ <top-cell>TOP</top-cell>
+ <tags>
+  <tag>
+   <name>depth</name>
+   <description/>
+  </tag>
+  <tag>
+   <name>my tag</name>
+   <description/>
+  </tag>
+  <tag>
+   <name>waived</name>
+   <description/>
+  </tag>
+  <tag>
+   <name>important</name>
+   <description/>
+  </tag>
+ </tags>
+ <categories>
+  <category>
+   <name>metal.1</name>
+   <description>Group</description>
+   <categories>
+    <category>
+     <name>width's &amp; &lt;x&gt;</name>
+     <description>Too "narrow" &amp; more</description>
+     <categories>
+     </categories>
+    </category>
+   </categories>
+  </category>
+  <category>
+   <name>plain</name>
+   <description/>
+   <categories>
+   </categories>
+  </category>
+ </categories>
+ <cells>
+  <cell>
+   <name>TOP</name>
+   <variant/>
+   <layout-name/>
+   <references>
+   </references>
+  </cell>
+  <cell>
+   <name>INV</name>
+   <variant>1</variant>
+   <layout-name/>
+   <references>
+    <ref>
+     <parent>TOP</parent>
+     <trans>m15 *1.5 3,-2</trans>
+    </ref>
+   </references>
+  </cell>
+ </cells>
+ <items>
+  <item>
+   <tags/>
+   <category>'metal.1'.'width\'s &amp; &lt;x&gt;'</category>
+   <cell>TOP</cell>
+   <visited>false</visited>
+   <multiplicity>1</multiplicity>
+   <comment/>
+   <image/>
+   <values>
+    <value>polygon: (0,0;0,5;5,5;5,0/1,1;2,1;2,2;1,2)</value>
+    <value>box: (0,0;1,2)</value>
+    <value>edge: (0,0;1,1)</value>
+    <value>edge-pair: (0,0;0,1)/(1,1;1,0)</value>
+    <value>edge-pair: (0,0;0,1)|(1,1;1,0)</value>
+    <value>path: (0,0;3,0) w=0.5 bx=0.1 ex=0.2 r=true</value>
+    <value>label: ('it\'s; (a)|b',r90 1.5,2)</value>
+    <value>text: 'a string; with (x)'</value>
+    <value>float: 0.125</value>
+    <value>float: 1e-07</value>
+    <value>[depth] box: (1,1;2,2)</value>
+    <value>[#'my tag'] text: note</value>
+   </values>
+  </item>
+  <item>
+   <tags>waived</tags>
+   <category>plain</category>
+   <cell>INV:1</cell>
+   <visited>false</visited>
+   <multiplicity>1</multiplicity>
+   <comment>seen &amp; ok</comment>
+   <image/>
+   <values>
+    <value>polygon: (0,0;0,1;1,1;1,0)</value>
+   </values>
+  </item>
+  <item>
+   <tags>important</tags>
+   <category>plain</category>
+   <cell>INV:1</cell>
+   <visited>false</visited>
+   <multiplicity>1</multiplicity>
+   <comment>seen &amp; ok</comment>
+   <image/>
+   <values>
+    <value>polygon: (0,0;0,1;1,1;1,0)</value>
+   </values>
+  </item>
+ </items>
+</report-database>

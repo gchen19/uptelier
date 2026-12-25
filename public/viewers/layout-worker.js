@@ -4,6 +4,8 @@
 import { parseGds, isGds } from './layout-gds.js';
 import { parseOasis, isOasis } from './layout-oasis.js';
 import { parseLef, parseDef } from './layout-lefdef.js';
+import { LayoutBuilder } from './layout-geom.js';
+import { parseLyrdb } from './lyrdb-parse.js';
 import { inflateGzip, isGzip } from './unpack.js';
 import { layerStyles, parseLyp, hex } from './layout-style.js';
 import { layerCounts, children } from './layout-geom.js';
@@ -15,12 +17,13 @@ const PLANES = 160e6; // bytes for the bit planes of one picture
 let lay = null, job = null, pending = null, running = false;
 const text = (b) => new TextDecoder('latin1').decode(b);
 
-function load({ bytes, ext, lyp, lefs }) {
+function load({ bytes, ext, lyp, lefs, name }) {
   const progress = (f) => postMessage({ type: 'progress', f });
   let b = new Uint8Array(bytes);
   if (isGzip(b)) b = inflateGzip(b);
-  if (!b.length) throw new Error('This file is empty.');
-  if (isGds(b)) lay = parseGds(b, progress);
+  // A rule-check report whose layout is not at hand: its places on an empty page.
+  if (ext === 'none') { const e = new LayoutBuilder(0.001); e.cells[e.cell(name || 'TOP')].defined = true; lay = e.finish(); } else if (!b.length) throw new Error('This file is empty.');
+  else if (isGds(b)) lay = parseGds(b, progress);
   else if (isOasis(b)) lay = parseOasis(b, progress);
   else if (ext === 'lef') lay = parseLef(text(b), progress);
   else if (ext === 'def') lay = parseDef(text(b), (lefs || []).map((x) => text(x)), progress);
@@ -83,7 +86,13 @@ onmessage = (e) => {
   const m = e.data;
   try {
     if (m.type === 'load') load(m); // -> progress*, loaded | error
-    else if (m.type === 'view') { pending = m; again(); } // -> pixels (maybe several, the last one complete)
+    else if (m.type === 'report') { // a .lyrdb -> what parseLyrdb says
+      let b = new Uint8Array(m.bytes);
+      if (isGzip(b)) b = inflateGzip(b);
+      if (b.length > 2e8) throw new Error('This report is too large to open on this device.');
+      const r = parseLyrdb(new TextDecoder().decode(b));
+      postMessage({ type: 'answer', id: m.id, value: r }, [r.cat.buffer, r.cell.buffer, r.rings.buffer, r.kinds.buffer, r.ends.buffer, r.pts.buffer]);
+    } else if (m.type === 'view') { pending = m; again(); } // -> pixels (maybe several, the last one complete)
     else if (m.type === 'counts') postMessage({ type: 'answer', id: m.id, value: [...layerCounts(lay, m.root)] });
     else if (m.type === 'children') postMessage({ type: 'answer', id: m.id, value: children(lay, m.cell).filter(([c]) => lay.cells[c].kind !== 'via') });
     else if (m.type === 'pick') {
@@ -99,7 +108,7 @@ onmessage = (e) => {
     } else if (m.type === 'snap') postMessage({ type: 'answer', id: m.id, value: snap(lay, m.root, m.visible, m.x, m.y, m.tol) });
   } catch (err) {
     const oom = err instanceof RangeError;
-    const message = oom ? 'This layout needs more memory than this device gives a page.' : (err && err.message) || String(err);
+    const message = oom ? `This ${m.type === 'report' ? 'report' : 'layout'} needs more memory than this device gives a page.` : (err && err.message) || String(err);
     postMessage(m.type === 'load' ? { type: 'error', message, useSource: !!(err && err.useSource) } : { type: 'answer', id: m.id, value: null, error: message });
   }
 };

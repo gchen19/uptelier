@@ -100,7 +100,7 @@ const wks = `(kicad_wks (version 20210606) (generator pl_editor)
   (line (name "") (start 110 18) (end 2 18) (linewidth 1)) (tbtext "ACME ROBOTICS" (name "") (pos 100 26) (font (size 5 5) bold)))\n`;
 const page = (h) => `<!doctype html><meta charset="utf-8"><title>p</title><style>h1{color:#c02020;font-size:60px}</style><h1 id="h">${h}</h1>`;
 
-const COPY = ['bracket.step', 'bracket.FCStd', 'plate.dxf', 'print.gcode', 'blinky-fab.zip', 'chip.gds', 'chip.oas', 'cells.lef', 'chain.def', 'uart.vcd', 'uart-zlib.fst', 'blinker.yosys', 'blinker.v',
+const COPY = ['bracket.step', 'bracket.FCStd', 'plate.dxf', 'print.gcode', 'blinky-fab.zip', 'chip.gds', 'chip.oas', 'cells.lef', 'chain.def', 'chip-drc.lyrdb', 'uart.vcd', 'uart-zlib.fst', 'blinker.yosys', 'blinker.v',
   'filter.s2p', 'rc-ngspice.raw', 'datasheet.pdf', 'review.pptx', 'report.docx', 'scope.csv', 'rails.xlsx', 'notes.md', 'cycling.ipynb', 'nextpnr.rpt', 'vivado-drc.rpt', 'routed.json', 'routed-report.json', 'vivado.floorplan', 'phase.png'];
 function makeFiles() {
   for (const f of COPY) write(f, fs.readFileSync(path.join(FIX, f)));
@@ -112,6 +112,9 @@ function makeFiles() {
   write('sch/main.kicad_sch', sch['main.kicad_sch']('MOTOR DRIVER')); write('sch/power.kicad_sch', sch['power.kicad_sch']());
   write('sch/main.kicad_pro', '{ "meta": { "filename": "main.kicad_pro", "version": 1 } }');
   write('frame.kicad_wks', wks);
+  write('alone/forms.lyrdb', fs.readFileSync(path.join(FIX, 'report-forms.lyrdb')));
+  write('run/chip.gds', fs.readFileSync(path.join(FIX, 'chip.gds')));
+  write('run/drc/result.lyrdb', fs.readFileSync(path.join(FIX, 'report-forms.lyrdb'), 'utf8').replace('other.gds', 'chip.gds'));
   write('box.stl', stl()); write('box.obj', obj); write('box.ply', ply); write('box.glb', glb()); write('box.gltf', gltf(true).json); write('box.3mf', mf3);
   write('logo.svg', '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 100"><rect width="200" height="100" fill="#fff"/><circle cx="60" cy="50" r="35" fill="#c33"/><path d="M110 20h70v60h-70z" fill="#36c"/></svg>');
   write('tone.wav', wav); write('page.html', page('First'));
@@ -120,12 +123,13 @@ function makeFiles() {
 }
 
 // Every kind: the file, what its viewer must show besides a picture that is not
-// blank, and whether to move the view and see that a new version keeps it.
+// blank, and whether to move the view and see that a new version keeps it
+// (at: how far down the picture is, when a panel is open below it).
 const KINDS = [
   ['box.stl', { keep: true }], ['box.obj', {}], ['box.ply', {}], ['box.glb', {}], ['box.gltf', {}], ['box.3mf', {}],
   ['bracket.step', { keep: true }], ['bracket.FCStd', {}], ['plate.dxf', { keep: true }], ['print.gcode', { keep: true }],
   ['f_cu.gtl', { keep: true }], ['holes.drl', {}], ['blinky-fab.zip', {}],
-  ['chip.gds', { keep: true }], ['chip.oas', {}], ['cells.lef', {}], ['chain.def', {}],
+  ['chip.gds', { keep: true }], ['chip.oas', {}], ['cells.lef', {}], ['chain.def', {}], ['chip-drc.lyrdb', { keep: true, at: 0.25 }],
   ['uart.vcd', { keep: true }], ['uart-zlib.fst', {}], ['blinker.yosys', { keep: true }], ['synth.json', { module: 'netlist' }], ['routed.json', { module: 'netlist', keep: true }], ['vivado.floorplan', { keep: true }],
   ['filter.s2p', { keep: true }], ['rc-ngspice.raw', {}], ['logo.svg', { keep: true }],
   ['board.kicad_pcb', { keep: true, canvas: true }], ['sch/main.kicad_sch', { keep: true, canvas: true }], ['sch/power.kicad_sch', { canvas: true }], ['sch/main.kicad_pro', { canvas: true }], ['frame.kicad_wks', { canvas: true }],
@@ -244,6 +248,7 @@ async function main() {
     };
     const updated = async (what) => ok(await until(() => pg.evaluate(() => [...document.querySelectorAll('.toast')].some((t) => /^Updated/.test(t.textContent))), 12000), `${what}: the view did not follow the file`);
     const text = (sel) => pg.evaluate((q) => document.querySelector(q).innerText, sel);
+    const tool = (t) => pg.locator('#fb-viewer-tools .fb-tool', { hasText: t }).first();
 
     await inWindow(agent);
     for (const [rel, o] of KINDS) {
@@ -261,7 +266,7 @@ async function main() {
           if (!o.keep) return;
           const box = await pg.locator(BODY).boundingBox();
           const turn = async (by, times) => {
-            await pg.mouse.move(box.x + box.width * 0.6, box.y + box.height * 0.6);
+            await pg.mouse.move(box.x + box.width * 0.6, box.y + box.height * (o.at || 0.6));
             for (let n = 0; n < times; n++) await pg.mouse.wheel(0, by);
             await sleep(100);
             await pg.mouse.move(2, 2); // no pointer over a plot: that shows a reading
@@ -384,7 +389,6 @@ async function main() {
     });
 
     await check('floorplan: the slowest path from the report beside it, a cell, the schematic and back', async () => {
-      const tool = (t) => pg.locator('#fb-viewer-tools .fb-tool', { hasText: t }).first();
       await tapFile('routed.json');
       await drawn();
       await tool('Slowest paths').tap();
@@ -403,8 +407,51 @@ async function main() {
       await closeAll();
     });
 
+    await check('rule check: from a rule to an error on the layout, the next one, and back to all', async () => {
+      const row = (t) => pg.locator('.chip-side .chip-row-main', { hasText: t }).first();
+      await tapFile('chip-drc.lyrdb');
+      await drawn();
+      ok(await until(async () => /157 errors in 5 rules, 3 other rules passed/.test(await text('.chip-side'))), await text('.chip-side'));
+      ok(/^chip\.gds · TOP/.test(await text('#fb-viewer-status')), 'not on its layout');
+      await row('M1.W.1').tap();
+      ok(await until(async () => /Metal 1 narrower than 0\.35 µm/.test(await text('.lay-rule-head'))), 'the rule did not open');
+      eq(await pg.locator('.chip-side [data-err]').count(), 5);
+      await pg.locator('.chip-side [data-err] button').last().tap();
+      ok(await until(async () => /0\.3 µm apart · at 0\.25, 1\.21/.test(await text('.lay-card:not(.lay-notes)'))), await text('.lay-card'));
+      ok(/in cell INV, so in every copy/.test(await text('.lay-card')), 'the cell is not named');
+      await pg.locator('.lay-acts button', { hasText: 'Next' }).tap();
+      ok(await until(async () => /1 of 5/.test(await text('.lay-card'))), 'no next one');
+      eq(await pg.evaluate(() => [...document.querySelectorAll('.chip-side [data-err]')].findIndex((r) => r.classList.contains('on'))), 0, 'the list does not follow');
+      // The marked error is found again by a tap on its place in the picture.
+      const spot = await pg.evaluate(() => { const c = document.querySelector('#fb-viewer .pz-canvas').getBoundingClientRect(), k = document.querySelector('.lay-card').getBoundingClientRect(); return [c.left + c.width / 2, c.top + (c.height - k.height) / 2]; });
+      await pg.locator('.lay-card .chip-x').first().tap();
+      ok(await until(async () => !(await pg.isVisible('.lay-card:not(.lay-notes)'))), 'the card stays');
+      await pg.touchscreen.tap(...spot);
+      ok(await until(async () => /M1\.W\.1/.test(await text('.lay-card'))), 'a tap does not find the error');
+      await pg.locator('.lay-back').tap();
+      ok(await until(() => row('M1.S.1').isVisible()), 'no way back');
+      await closeAll();
+    });
+    await check('rule check: offered on the layout, in a folder of its own, and without its layout', async () => {
+      await tapFile('chip.gds');
+      await drawn();
+      await tool('Errors').tap();
+      ok(await until(async () => /157 errors in 5 rules.*From chip-drc\.lyrdb/.test(await text('.chip-side'))), await text('.chip-side'));
+      await closeAll();
+      await tapFile('run/drc/result.lyrdb');
+      await drawn();
+      ok(/^chip\.gds · TOP/.test(await text('#fb-viewer-status')), await text('#fb-viewer-status'));
+      await closeAll();
+      await tapFile('alone/forms.lyrdb');
+      await drawn();
+      ok(/other\.gds is not next to this report/.test(await text('#fb-viewer-status')), await text('#fb-viewer-status'));
+      ok(!(await tool('Layers').isVisible()), 'a list of layers without a layout');
+      await pg.locator('.chip-side .chip-row-main', { hasText: 'width' }).first().tap();
+      await pg.locator('.chip-side [data-err] button').first().tap();
+      ok(await until(async () => /5 × 5 µm/.test(await text('.lay-card'))), await text('.lay-card'));
+      await closeAll();
+    }, { expect: /404/ });
     await check('.floorplan: the paths Vivado gave, and a cell by its place', async () => {
-      const tool = (t) => pg.locator('#fb-viewer-tools .fb-tool', { hasText: t }).first();
       await tapFile('vivado.floorplan');
       await drawn();
       await tool('Slowest paths').tap();

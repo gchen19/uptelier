@@ -5,15 +5,15 @@ import { PanZoom } from './panzoom.js';
 import { frame, search, el } from './chip-panel.js';
 import { PATTERNS } from './layout-raster.js';
 import { readable, hex } from './layout-style.js';
+import { createErrors, pickLayout, pickReports } from './layout-errors.js';
 
 const MAX_LEF = 30 * 1024 * 1024;
 
-// The files next to a layout that explain it: KLayout colours, cell libraries.
-export async function findSiblings(ctx) {
-  let list = [];
-  try { list = await ctx.siblings(); } catch (_) { /* no listing: do without */ }
-  const stem = ctx.name.replace(/\.[^.]*$/, '').toLowerCase();
-  const named = (ext) => list.filter((f) => f.name.toLowerCase().endsWith(ext) && f.name !== ctx.name);
+// The files next to a layout that explain it: KLayout colours, cell libraries,
+// and what a rule check found. name: the layout, when the open file is a report.
+export async function findSiblings(ctx, list, name = ctx.name) {
+  const stem = name.replace(/\.[^.]*$/, '').toLowerCase();
+  const named = (ext) => list.filter((f) => f.name.toLowerCase().endsWith(ext) && f.name !== name);
   const lyps = named('.lyp');
   const lyp = lyps.find((f) => f.name.toLowerCase().startsWith(stem)) || (lyps.length === 1 ? lyps[0] : null);
   let lefs = [];
@@ -26,13 +26,15 @@ export async function findSiblings(ctx) {
   return {
     lyp: lyp && await ctx.sibling(lyp.name), lypName: lyp && lyp.name,
     lefs: (await Promise.all(lefs.map((f) => ctx.sibling(f.name)))).filter(Boolean),
+    reports: /^(gds|gdsii|gds2|oas|oasis)$/.test(ctx.ext) ? pickReports(list, name) : [],
   };
 }
 
 export async function mount(body, ctx) {
   await Promise.all([ctx.css('chip.css'), ctx.css('layout.css')]);
-  const sib = await findSiblings(ctx);
-  const bytes = await ctx.bytes();
+  let list = [];
+  try { list = await ctx.siblings(); } catch (_) { /* no listing: do without */ }
+  let bytes = await ctx.bytes();
   if (ctx.signal.aborted) throw new DOMException('closed', 'AbortError');
 
   const worker = new Worker(new URL('./layout-worker.js', import.meta.url), { type: 'module' });
@@ -40,8 +42,9 @@ export async function mount(body, ctx) {
   ctx.signal.addEventListener('abort', kill);
   let asked = 0;
   const waiting = new Map();
-  const ask = (m) => new Promise((resolve) => { m.id = ++asked; waiting.set(m.id, resolve); worker.postMessage(m); });
-  let onPixels = null;
+  const ask = (m) => new Promise((resolve) => { m.id = ++asked; waiting.set(m.id, (a) => resolve(a.value)); worker.postMessage(m); });
+  const readReport = (b) => new Promise((resolve, reject) => { const id = ++asked; waiting.set(id, (a) => (a.value ? resolve(a.value) : reject(Object.assign(new Error(a.error), { useSource: true })))); worker.postMessage({ type: 'report', id, bytes: b }, [b]); });
+  let onPixels = null, report = null, sib = null, layoutName = ctx.name;
 
   const info = await new Promise((resolve, reject) => {
     ctx.signal.addEventListener('abort', () => reject(new DOMException('closed', 'AbortError')));
@@ -50,10 +53,25 @@ export async function mount(body, ctx) {
       if (m.type === 'progress') ctx.status(`Reading the layout… ${Math.round(m.f * 100)}%`);
       else if (m.type === 'loaded') resolve(m);
       else if (m.type === 'error') reject(Object.assign(new Error(m.message), { useSource: m.useSource }));
-      else if (m.type === 'pixels' || m.type === 'failed') { if (onPixels) onPixels(m); } else if (m.type === 'answer') { const f = waiting.get(m.id); waiting.delete(m.id); if (f) f(m.value); }
+      else if (m.type === 'pixels' || m.type === 'failed') { if (onPixels) onPixels(m); } else if (m.type === 'answer') { const f = waiting.get(m.id); waiting.delete(m.id); if (f) f(m); }
     };
-    const { lyp, lefs } = sib;
-    worker.postMessage({ type: 'load', bytes, ext: ctx.ext, lyp, lefs }, [bytes, ...(lyp ? [lyp] : []), ...lefs]);
+    (async () => {
+      let ext = ctx.ext;
+      if (ext === 'lyrdb') { // a rule-check report: shown on the layout it is about
+        report = await readReport(bytes);
+        layoutName = pickLayout(list, ctx.name, report.original);
+        bytes = layoutName ? await ctx.sibling(layoutName) : null;
+        // Reports are often kept in a folder of their own.
+        const named = report.original.split(/[\\/]/).pop();
+        if (!bytes && /\.(gds|gdsii|gds2|oas|oasis)$/i.test(named)) { layoutName = named; bytes = await ctx.sibling('../' + named); }
+        if (!bytes) { layoutName = ''; bytes = new ArrayBuffer(0); }
+        ext = layoutName ? layoutName.split('.').pop().toLowerCase() : 'none';
+      }
+      sib = await findSiblings(ctx, list, layoutName || ctx.name);
+      if (ctx.signal.aborted) return;
+      const { lyp, lefs } = sib;
+      worker.postMessage({ type: 'load', bytes, ext, lyp, lefs, name: report && report.top }, [bytes, ...(lyp ? [lyp] : []), ...lefs]);
+    })().catch(reject);
   }).catch((e) => { kill(); ctx.status(''); throw e; });
   worker.onerror = (e) => { e.preventDefault(); ctx.toast('Drawing failed: the layout may be too large for this device.'); };
 
@@ -68,6 +86,8 @@ export async function mount(body, ctx) {
 
   // ---- state ----
   let root = info.tops[0];
+  const cellNamed = (n) => cells.findIndex((c) => c && c.name === n);
+  if (report && cellNamed(report.top) >= 0) root = cellNamed(report.top);
   if (saved.cell) { const i = cells.findIndex((c) => c && c.name === saved.cell); if (i >= 0) root = i; }
   const key = (l) => (l.text ? l.name : `${l.layer}/${l.datatype}`);
   const hidden = new Set(saved.hidden || layers.filter((l) => !l.visible).map(key));
@@ -82,12 +102,12 @@ export async function mount(body, ctx) {
   let measuring = false;
 
   // ---- the picture ----
-  let bg = '#12100e', ink = '#efe9e1', dim = '#b3a99b', card = '#1c1917', accent = '#ff8a4c';
+  let bg = '#12100e', ink = '#efe9e1', dim = '#b3a99b', card = '#1c1917', accent = '#ff8a4c', mark = '#ff5a5f';
   let order = [];
   const colors = [];
   function theme() {
     const s = getComputedStyle(body), get = (n, d) => { const v = s.getPropertyValue(n).trim(); return /^#[0-9a-f]{6}$/i.test(v) ? v : d; };
-    bg = get('--bg', bg); ink = get('--text', ink); dim = get('--text-dim', dim); card = get('--surface', card); accent = get('--accent-hub', accent);
+    bg = get('--bg', bg); ink = get('--text', ink); dim = get('--text-dim', dim); card = get('--surface', card); accent = get('--accent-hub', accent); mark = readable('#ff4d55', bg, 4);
     layers.forEach((l, i) => { colors[i] = readable(l.color, bg, 3); });
     order = layers.map((l, li) => ({ li, color: hex(colors[li]), pattern: l.pattern, rank: l.rank })).sort((a, b) => a.rank - b.rank);
   }
@@ -96,7 +116,8 @@ export async function mount(body, ctx) {
   let shot = null, whole = null; // { canvas, view, k }: the last picture, and one of everything
   let notes = { labels: [], cells: [] };
   let busy = false, dirty = false, slow = false, viewId = 0, settle = 0, lastView = '';
-  const boxOf = (i) => (cells[i] && cells[i].box) || [0, 0, 1000, 1000];
+  const boxOf = (i) => (cells[i] && cells[i].box) || (!layoutName && errors && errors.extent()) || [0, 0, 1000, 1000];
+  let errors = null; // the rule check, when there is one
   const pz = new PanZoom(fr.main, { draw: paint, bounds: boxOf(root), onTap: tap });
   pz.canvas.setAttribute('aria-label', `Layout of ${ctx.name}`);
 
@@ -159,6 +180,7 @@ export async function mount(body, ctx) {
     if (shot && shot === whole) blit(g, v, shot);
     drawCells(g, v);
     drawLabels(g, v);
+    if (errors) errors.draw(g, v, selectedError(), { bg, mark, ink });
     drawSelection(g, v);
     drawRuler(g, v);
     drawScale(g, v);
@@ -226,7 +248,7 @@ export async function mount(body, ctx) {
   }
   function drawSelection(g, v) {
     const s = selection && selection.list[selection.at];
-    if (!s) return;
+    if (!s || s.err !== undefined) return;
     g.beginPath();
     for (let i = 0; i < s.xy.length; i += 2) { const [x, y] = v.toScreen(s.xy[i], s.xy[i + 1]); if (i) g.lineTo(x, y); else g.moveTo(x, y); }
     if (s.kind !== 'line') { g.closePath(); g.fillStyle = accent; g.globalAlpha = 0.22; g.fill(); g.globalAlpha = 1; }
@@ -287,15 +309,19 @@ export async function mount(body, ctx) {
       showCard(); pz.render();
       return;
     }
-    const list = await ask({ type: 'pick', root, visible, x, y, tol: (coarse ? 5 : 2) / pz.scale });
-    selection = list && list.length ? { list, at: 0, sx, sy, scale: pz.scale } : null;
+    // A marked error comes before the shapes it is about.
+    const found = errors ? errors.hit(x, y, (coarse ? 12 : 5) / pz.scale).map((err) => ({ err })) : [];
+    const list = [...found, ...await ask({ type: 'pick', root, visible, x, y, tol: (coarse ? 5 : 2) / pz.scale }) || []];
+    selection = list.length ? { list, at: 0, sx, sy, scale: pz.scale } : null;
     showCard(); pz.render();
   }
   function showCard() {
     const s = selection && selection.list[selection.at];
     cardEl.hidden = !s;
     noteEl.hidden = notesClosed || !!s;
+    if (errors) errors.follow(selectedError());
     if (!s) return;
+    if (s.err !== undefined) { showError(s.err); return; }
     const l = layers[s.li];
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
     for (let i = 0; i < s.xy.length; i += 2) { x0 = Math.min(x0, s.xy[i]); x1 = Math.max(x1, s.xy[i]); y0 = Math.min(y0, s.xy[i + 1]); y1 = Math.max(y1, s.xy[i + 1]); }
@@ -313,6 +339,36 @@ export async function mount(body, ctx) {
     act('Only this layer', () => { solo(s.li); });
     act('Hide layer', () => { toggleLayer(s.li, false); selection = null; showCard(); });
     cardEl.replaceChildren(h, x, size, at, ...(where.length ? [el('div', 'dim', `in ${where.join(' › ')}`)] : []), acts);
+  }
+
+  // ---- what a rule check found ----
+  function selectedError() { const s = selection && selection.list[selection.at]; return s && s.err !== undefined ? s.err : -1; }
+  function showError(i) {
+    const a = errors.about(i), h = el('h4'), x = el('button', 'chip-x', '\u00d7'), acts = el('div', 'lay-acts');
+    h.append(el('span', 'lay-err'), el('span', '', a.rule));
+    x.setAttribute('aria-label', 'Close');
+    x.onclick = () => { selection = null; showCard(); pz.render(); };
+    const act = (t, f) => { const b = el('button', 'chip-small', t); b.onclick = f; acts.append(b); };
+    if (a.of > 1) { act('Previous', () => goError(errors.step(i, -1))); act('Next', () => goError(errors.step(i, 1))); acts.append(el('span', 'dim lay-size', `${a.n.toLocaleString('en-US')} of ${a.of.toLocaleString('en-US')}`)); }
+    const lines = [a.description && el('div', '', a.description), el('div', 'dim lay-size', [a.measure, a.spot && `at ${a.spot}`, a.waived && 'waived'].filter(Boolean).join(' · ')),
+      a.cell && el('div', 'dim', `in cell ${a.cell}, so in every copy of it`), a.words.length && el('div', 'dim', a.words.slice(0, 4).join(' · '))];
+    cardEl.replaceChildren(h, x, ...lines.filter(Boolean), acts);
+  }
+  // Show one error: large enough to see what is wrong, above its card.
+  async function goError(i) {
+    if (!errors.boxOf(i)) {
+      const k = cellNamed(errors.home(i));
+      if (k >= 0 && k !== root) await setRoot(k);
+    }
+    selection = { list: [{ err: i }], at: 0, sx: -1e6, sy: -1e6, scale: 0 };
+    errors.openRule(i);
+    showCard();
+    const b = errors.boxOf(i);
+    if (!b) { pz.render(); return; }
+    const r = Math.max((b[2] - b[0]) * 1.25, (b[3] - b[1]) * 1.25, 250), cx = (b[0] + b[2]) / 2, cy = (b[1] + b[3]) / 2;
+    const free = 1 - Math.min(0.6, cardEl.offsetHeight / (fr.main.clientHeight || 1));
+    pz.show([cx - r, cy - r, cx + r, cy + r], Math.max(0.35, free));
+    pz.panBy(0, -cardEl.offsetHeight / 2);
   }
 
   // ---- layers ----
@@ -426,6 +482,7 @@ export async function mount(body, ctx) {
   }
   async function setRoot(i, first) {
     root = i;
+    if (errors) errors.place(cells[i].name);
     selection = null; showCard(); ruler = null; whole = null;
     if (!first) shot = null;
     notes = { labels: [], cells: [] };
@@ -441,9 +498,19 @@ export async function mount(body, ctx) {
     layers.forEach((l, li) => { if (!counts.has(li) && l.name.includes('label')) counts.set(li, 0); });
     if (layerPanel.isOpen()) fillLayers();
     if (cellPanel.isOpen()) fillCells();
+    if (errors) errors.fill();
   }
 
   // ---- the rest of the toolbar ----
+  if (report || sib.reports.length) {
+    errors = createErrors({
+      ctx, fr, pz, um, num, reports: report ? [ctx.name] : sib.reports, show: goError, selected: selectedError,
+      load: async (n) => { const b = await ctx.sibling(n); if (!b) throw new Error('it is not there any more'); return readReport(b); },
+      changed() { selection = null; showCard(); pz.render(); },
+    });
+    if (report) errors.use(report, ctx.name);
+    if (!layoutName) for (const b of [bLayers, bCells]) b.hidden = true;
+  }
   ctx.button({ label: 'Fit', title: 'Show everything', onClick: () => pz.fit() });
   const bRuler = ctx.button({
     label: 'Measure', icon: 'ruler', title: 'Measure a distance', pressed: false,
@@ -454,8 +521,9 @@ export async function mount(body, ctx) {
 
   function say() {
     if (measuring) { ctx.status(!ruler ? 'Tap the first point. It snaps to corners and edges.' : ruler.length === 1 ? 'Tap the second point.' : 'Tap again to start a new measurement.'); return; }
+    if (!layoutName) { ctx.status(`Only the places are shown: ${report.original ? report.original.split(/[\\/]/).pop() : 'the layout'} is not next to this report.`); return; }
     const c = cells[root], w = c.size ? c.size[0] * um : c.box ? (c.box[2] - c.box[0]) * um : 0, h = c.size ? c.size[1] * um : c.box ? (c.box[3] - c.box[1]) * um : 0;
-    const parts = [c.name, `${c.loose ? '≈ ' : ''}${len(w)} × ${len(h)}`];
+    const parts = [...(layoutName !== ctx.name ? [layoutName] : []), c.name, `${c.loose ? '≈ ' : ''}${len(w)} × ${len(h)}`];
     if (info.stats) parts.push(`${info.stats.components.toLocaleString('en-US')} cells`, `${info.stats.nets.toLocaleString('en-US')} nets`); else parts.push(`${big(c.flat)} shapes`);
     if (info.missingCount) parts.push(`${info.missingCount} cell${info.missingCount === 1 ? '' : 's'} not in this file (${info.missing.slice(0, 2).join(', ')}${info.missingCount > 2 ? ', …' : ''})`);
     ctx.status(parts.join(' · '));
@@ -474,19 +542,23 @@ export async function mount(body, ctx) {
 
   await setRoot(root, true);
   if (saved.view) pz.restore(saved.view);
-  if (saved.panel === 'cells') cellPanel.open();
+  const was = saved.errors;
+  if (errors && was && (report || sib.reports.includes(was.file))) { if (!report) await errors.load(was.file); errors.restore(was); pz.render(); }
+  if (errors && (saved.panel === 'errors' || (report && !ctx.state))) errors.panel.open();
+  else if (saved.panel === 'cells') cellPanel.open();
   else if (saved.panel === 'layers' || (!ctx.state && fr.wide())) (info.tops.length > 1 && !ctx.state ? cellPanel : layerPanel).open();
 
   return {
     dispose() { ctx.signal.removeEventListener('abort', kill); clearTimeout(settle); ro.disconnect(); mo.disconnect(); pz.dispose(); kill(); body.classList.remove('chip-stack', 'chip-low'); fr.root.remove(); },
-    state: () => ({ cell: cells[root].name, view: pz.state(), hidden: [...hidden], labels: showLabels, cells: showCells, panel: fr.current(), notesClosed, open: [...open].slice(0, 500) }),
+    state: () => ({ cell: cells[root].name, view: pz.state(), hidden: [...hidden], labels: showLabels, cells: showCells, panel: fr.current(), errors: errors && errors.state(), notesClosed, open: [...open].slice(0, 500) }),
     snapshot: () => pz.snapshot(),
     context() {
       const v = pz.view().visible, on = present().filter((i) => visible[i]).map((i) => layers[i].name), c = (a, b) => num((a + b) / 2 * um);
-      const out = [`cell ${cells[root].name}`, on.length === present().length ? 'all layers' : `layers ${on.slice(0, 12).join(', ')}${on.length > 12 ? ` and ${on.length - 12} more` : ''}`];
+      const out = [...(layoutName && layoutName !== ctx.name ? [`layout ${layoutName}`] : []), `cell ${cells[root].name}`, on.length === present().length ? 'all layers' : `layers ${on.slice(0, 12).join(', ')}${on.length > 12 ? ` and ${on.length - 12} more` : ''}`];
       if (!pz.fitted) out.push(`view ${num((v[2] - v[0]) * um)} x ${num((v[3] - v[1]) * um)} µm around (${c(v[0], v[2])}, ${c(v[1], v[3])}) µm`);
       const s = selection && selection.list[selection.at];
-      if (s) out.push(`selected ${layers[s.li].name} ${s.kind} at (${num(s.xy[0] * um)}, ${num(s.xy[1] * um)}) µm in ${s.inst || s.path[s.path.length - 1] || cells[root].name}`);
+      if (errors) out.push(...errors.context(selectedError()));
+      if (s && s.err === undefined) out.push(`selected ${layers[s.li].name} ${s.kind} at (${num(s.xy[0] * um)}, ${num(s.xy[1] * um)}) µm in ${s.inst || s.path[s.path.length - 1] || cells[root].name}`);
       if (ruler && ruler[1]) out.push(`measured ${len(Math.hypot(ruler[1][0] - ruler[0][0], ruler[1][1] - ruler[0][1]) * um)} from (${num(ruler[0][0] * um)}, ${num(ruler[0][1] * um)}) to (${num(ruler[1][0] * um)}, ${num(ruler[1][1] * um)})`);
       return out.join('; ');
     },
