@@ -226,9 +226,10 @@ async function main() {
     const m = await until(async () => /PID:(\d+):/.exec(await screen(S, w.index)));
     ok(m, await screen(S, w.index));
     const conf = path.join(DIR, 'claude');
-    const say = (role, content) => JSON.stringify({ type: role, uuid: role, sessionId: id, cwd: '/w/by hand', timestamp: new Date().toISOString(), message: { role, content } });
+    let said = 0;
+    const say = (role, content) => JSON.stringify({ type: role, uuid: `m${said++}`, sessionId: id, cwd: '/w/by hand', timestamp: new Date().toISOString(), message: { role, content } });
     fs.mkdirSync(path.join(conf, 'projects', '-w-by-hand'), { recursive: true });
-    fs.writeFileSync(path.join(conf, 'projects', '-w-by-hand', `${id}.jsonl`), [say('user', 'asked at the desk'), say('assistant', [{ type: 'text', text: 'answered there' }])].join('\n') + '\n');
+    fs.writeFileSync(path.join(conf, 'projects', '-w-by-hand', `${id}.jsonl`), [say('user', 'asked at the desk'), ...Array.from({ length: 40 }, (_, i) => say('assistant', [{ type: 'text', text: `line ${i}` }])), say('assistant', [{ type: 'text', text: 'answered there' }])].join('\n') + '\n');
     fs.mkdirSync(path.join(conf, 'sessions'), { recursive: true });
     fs.writeFileSync(path.join(conf, 'sessions', `${m[1]}.json`), JSON.stringify({ pid: Number(m[1]), sessionId: id, cwd: '/w/by hand', kind: 'interactive', startedAt: Date.now() }));
     const p2 = await phone.newPage();
@@ -236,7 +237,29 @@ async function main() {
       await p2.goto(`${base}/?s=${S}&i=${w.index}`);
       const seen = await until(() => p2.evaluate(() => { const t = document.getElementById('cc-transcript'); return ccMode() && /asked at the desk[\s\S]*answered there/.test(t.innerText); }));
       ok(seen, await p2.evaluate(() => JSON.stringify([ccMode(), chat.target, nativeTerm.pane])));
-      ok(await until(() => p2.evaluate(() => document.getElementById('cc-attach-btn').hidden)), '"Link transcript" is still offered');
+      // (Told apart a moment later. In a shell's window the button never shows.)
+      ok(await until(() => p2.evaluate(() => document.body.dataset.winKind === 'agent')), 'its window is taken for a shell');
+      // On screen, not just the attribute: a class that sets display wins over it.
+      ok(await until(() => p2.evaluate(() => !document.getElementById('cc-attach-btn').getClientRects().length)), '"Link transcript" is still offered');
+      const shown = await p2.evaluate(() => [...document.querySelectorAll('[hidden]')].filter((e) => e.getClientRects().length).map((e) => e.id || e.className));
+      ok(!shown.length, `hidden, but on screen: ${shown.join(', ')}`);
+      // The way back to the newest message, over a message box of any height.
+      for (const draft of ['', 'one\ntwo\nthree\nfour\nfive']) {
+        await p2.fill('#chat-input', draft);
+        const end = await p2.evaluate(() => { const c = document.getElementById('chat-scroll'); return c.scrollTop = c.scrollHeight, c.scrollTop; });
+        ok(end > 300, `nothing to scroll: ${end}`);
+        await p2.waitForTimeout(1300); // (a resize pins the end for a moment)
+        await p2.evaluate(() => { document.getElementById('chat-scroll').scrollTop = 0; });
+        const at = await until(() => p2.evaluate(() => {
+          const b = document.getElementById('chat-jump');
+          const r = b.getBoundingClientRect();
+          const on = (y) => document.elementFromPoint(r.x + r.width / 2, y) === b;
+          return !b.hidden && { all: on(r.top + 2) && on(r.bottom - 2), h: r.height, bottom: r.bottom, keys: document.getElementById('chat-keys').getBoundingClientRect().top };
+        }));
+        ok(at && at.all && at.h >= 44 && at.bottom <= at.keys, `"Latest" is covered: ${JSON.stringify(at)}`);
+        await p2.click('#chat-jump');
+        ok(await until(() => p2.evaluate(() => { const c = document.getElementById('chat-scroll'); return c.scrollHeight - c.scrollTop - c.clientHeight < 2 && document.getElementById('chat-jump').hidden; })), '"Latest" did not go to the end');
+      }
     } finally { await p2.close(); }
     await fetch(`${base}/api/session/${S}/${w.index}`, { method: 'DELETE' });
   });

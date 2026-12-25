@@ -433,6 +433,10 @@ html, body {
   width: 100%;
 }
 
+/* What the code hides is hidden, also where a class sets `display` (which
+   outranks the browser's own rule for the attribute). */
+[hidden] { display: none !important; }
+
 /* ---------------------------------------------------------------------------
    Shared component shells (#56).
 
@@ -1115,12 +1119,17 @@ button, input, select, textarea { font-family: inherit; }
   margin-top: var(--space-4);
   padding-top: var(--space-4);
 }
+/* In the row under the scroll area and lifted over its last lines, so it stays
+   clear of the keys, a question and the message box whatever their height. Its
+   height and margins add up to nothing: showing it moves nothing. */
 .chat-jump {
-  position: absolute;
-  left: 50%;
-  transform: translateX(-50%);
-  bottom: calc(var(--chat-inset, 0px) + 148px); /* above key strip + composer */
-  padding: var(--space-4) var(--space-10);
+  flex: none;
+  align-self: center;
+  position: relative;
+  z-index: 1;
+  height: var(--btn-tap);
+  margin: calc(-1 * (var(--btn-tap) + var(--space-6))) 0 var(--space-6);
+  padding: 0 var(--space-10);
   border-radius: 999px;
   border: 1px solid var(--border);
   background: var(--glass-light);
@@ -1130,7 +1139,6 @@ button, input, select, textarea { font-family: inherit; }
   backdrop-filter: blur(8px);
   box-shadow: var(--shadow-fab);
 }
-.chat-jump[hidden] { display: none; }
 /* The chat view brings its own one-row key strip, so the two-row keybar (and
  * its FAB) step aside while it is up. */
 body.chat-on .keybar { display: none; }
