@@ -101,7 +101,7 @@ const wks = `(kicad_wks (version 20210606) (generator pl_editor)
 const page = (h) => `<!doctype html><meta charset="utf-8"><title>p</title><style>h1{color:#c02020;font-size:60px}</style><h1 id="h">${h}</h1>`;
 
 const COPY = ['bracket.step', 'bracket.FCStd', 'plate.dxf', 'print.gcode', 'blinky-fab.zip', 'chip.gds', 'chip.oas', 'cells.lef', 'chain.def', 'uart.vcd', 'uart-zlib.fst', 'blinker.yosys', 'blinker.v',
-  'filter.s2p', 'rc-ngspice.raw', 'datasheet.pdf', 'review.pptx', 'report.docx', 'scope.csv', 'rails.xlsx', 'notes.md', 'cycling.ipynb', 'nextpnr.rpt', 'phase.png'];
+  'filter.s2p', 'rc-ngspice.raw', 'datasheet.pdf', 'review.pptx', 'report.docx', 'scope.csv', 'rails.xlsx', 'notes.md', 'cycling.ipynb', 'nextpnr.rpt', 'vivado-drc.rpt', 'phase.png'];
 function makeFiles() {
   for (const f of COPY) write(f, fs.readFileSync(path.join(FIX, f)));
   write('f_cu.gtl', fs.readFileSync(path.join(FIX, 'fab', 'blinky-F_Cu.gbr')));
@@ -130,7 +130,7 @@ const KINDS = [
   ['filter.s2p', { keep: true }], ['rc-ngspice.raw', {}], ['logo.svg', { keep: true }],
   ['board.kicad_pcb', { keep: true, canvas: true }], ['sch/main.kicad_sch', { keep: true, canvas: true }], ['sch/power.kicad_sch', { canvas: true }], ['sch/main.kicad_pro', { canvas: true }], ['frame.kicad_wks', { canvas: true }],
   ['datasheet.pdf', { keep: true }], ['review.pptx', { keep: true }], ['report.docx', { keep: true }], ['scope.csv', { keep: true, text: /\d/ }], ['rails.xlsx', { text: /3V3/ }],
-  ['tail.md', { keep: true, text: /Paragraph 3\./ }], ['cycling.ipynb', { keep: true }], ['nextpnr.rpt', { keep: true, text: /MHz/ }], ['tone.wav', { media: true }],
+  ['tail.md', { keep: true, text: /Paragraph 3\./ }], ['cycling.ipynb', { keep: true }], ['nextpnr.rpt', { keep: true, text: /MHz/ }], ['vivado-drc.rpt', { keep: true, text: /7 findings, 1 critical/ }], ['tone.wav', { media: true }],
 ];
 
 // ---- running it --------------------------------------------------------------

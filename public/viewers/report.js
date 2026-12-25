@@ -40,7 +40,7 @@ export async function mount(body, ctx) {
   // ---- verdict ----
   const failing = (r.setup && r.setup.met === false) || r.clocks.some((c) => c.met === false) || r.paths.some((p) => p.met === false && p.check === 'setup'), holdBad = (r.hold && r.hold.met === false) || r.paths.some((p) => p.met === false && p.check === 'hold');
   const partial = r.timing && r.missing.includes('hold timing');
-  const [state, head] = !r.timing ? ['', r.usage.length ? 'Resource use' : r.cells ? 'Cell statistics' : 'Report']
+  const [state, head] = !r.timing && r.about ? [r.about.state, r.about.head] : !r.timing ? ['', r.usage.length ? 'Resource use' : r.cells ? 'Cell statistics' : 'Report']
     : r.met === false ? ['bad', failing && holdBad ? 'Setup and hold are violated' : holdBad ? 'Hold is violated' : failing && r.clocks.some((c) => c.met === false && c.target) && !r.setup ? 'Too slow for the clock' : failing ? 'Setup is violated' : 'Timing is not met']
       : r.met === true ? ['met', partial ? (r.setup || r.paths.some((p) => p.slack !== null) ? 'Setup is met' : 'Fast enough for the clock') : 'Timing is met'] : ['', r.unconstrained ? 'No timing constraints' : 'Timing without a verdict'];
   const v = el('section', `rep-card rep-verdict ${state}`), mark = el('span', 'rep-mark', state === 'met' ? '\u2713' : state === 'bad' ? '!' : 'i'), vt = el('div');
@@ -66,6 +66,7 @@ export async function mount(body, ctx) {
   if (fastest) tile(r.clocks.filter((c) => c.fmax).length > 1 ? `Fmax, ${fastest.name}` : 'Fmax', String(fastest.fmax), 'MHz', fastest.target ? `target ${fastest.target} MHz` : '', fastest.met === false);
   for (const [a, b] of r.extra) tile(a, b, '', '', /errors/i.test(a) && b !== '0');
   if (r.cells) { if (r.cells.count !== null) tile('Cells', n(r.cells.count), ''); if (r.cells.area !== null) tile('Chip area', n(r.cells.area), ''); for (const s of r.cells.sums) tile(s.label, n(s.n), '', 'counted by cell name'); if (r.cells.lcs) tile('Logic cells, estimated', n(r.cells.lcs), ''); }
+  for (const t of r.tiles) tile(t.label, t.value.replace(/^-/, '\u2212'), t.unit, t.note, t.bad);
   if (tiles.length) {
     const g = el('section', 'rep-tiles');
     for (const t of tiles) { const q = el('div', 'rep-tile' + (t.bad ? ' bad' : '')), b = el('b', '', t.value); if (t.unit) b.append(el('small', '', t.unit)); q.append(el('span', '', t.label), b); if (t.note) q.append(el('span', '', t.note)); g.append(q); }
@@ -89,6 +90,66 @@ export async function mount(body, ctx) {
     b.onclick = () => b.replaceWith(...rows.slice(first));
     c.append(b);
   }
+
+  // ---- findings of the rule checks, and tables ----
+  if (r.unread) page.append(el('p', 'rep-note', 'This view knows the tool, but not this kind of report. The text is below.'));
+  if (r.checks.length) {
+    const c = card(r.checked || 'Findings', 'the serious ones first');
+    // Critical before warnings before the rest; the tool's order otherwise.
+    const rank = (k) => (k.bad ? 0 : /^Warn/i.test(k.severity) ? 1 : 2);
+    rest(c, [...r.checks].sort((a, b) => rank(a) - rank(b)).map(finding), 12, 'rules');
+  }
+  function finding(k) {
+    const box = el('div', 'rep-check' + (k.bad ? ' bad' : '')), b = el(k.items.length ? 'button' : 'div', 'rep-rule'), t = el('span');
+    t.append(el('b', '', k.rule), ' ', el('small', k.bad ? 'rep-bad' : '', k.severity), el('em', '', k.text));
+    b.append(t, el('span', 'rep-count', k.count === null ? '' : n(k.count)));
+    box.append(b);
+    if (!k.items.length) return box;
+    b.type = 'button';
+    b.append(el('span', 'rep-chev', '\u25b6'));
+    b.lastChild.setAttribute('aria-hidden', 'true');
+    b.setAttribute('aria-expanded', 'false');
+    let open = null;
+    b.onclick = () => {
+      if (open) { open.remove(); open = null; } else {
+        open = el('div', 'rep-items');
+        rest(open, k.items.map((x) => {
+          const q = el('div', 'rep-item'), j = el('button', 'rep-jump', 'Show in the text');
+          j.type = 'button';
+          j.onclick = () => jump(x.line);
+          q.append(el('b', '', x.title));
+          if (x.text) q.append(el('p', '', x.text));
+          q.append(j);
+          return q;
+        }), 10, 'of these');
+        if (k.count > k.items.length) open.append(el('p', 'rep-note', `The first ${n(k.items.length)} of ${n(k.count)}; all are in the text below.`));
+        box.append(open);
+      }
+      b.setAttribute('aria-expanded', String(!!open));
+    };
+    return box;
+  }
+  function grid(t) {
+    const c = card(t.title, t.note), sc = el('div', 'rep-table'), tb = el('table'), hd = el('tr');
+    // A column is a column of numbers when all it has is numbers.
+    const right = t.head.map((_, k) => k > 0 && t.rows.every((x) => /^(<?-?[\d.,]+%?|---|NA|)$/.test(x.cells[k])));
+    t.head.forEach((h, k) => { const q = el('th', right[k] ? 'num' : '', h); q.scope = 'col'; hd.append(q); });
+    const th = el('thead'), body2 = el('tbody');
+    th.append(hd); tb.append(th, body2); sc.append(tb); c.append(sc);
+    sc.tabIndex = 0;
+    sc.setAttribute('role', 'region');
+    sc.setAttribute('aria-label', t.title);
+    const rows = t.rows.map((x) => {
+      const q = el('tr');
+      x.cells.forEach((v, k) => { const d = el('td', right[k] ? 'num' : v.length > 48 ? 'long' : '', v.replace(/^-(?=\d)/, '\u2212')); if (!k && x.depth) d.style.paddingLeft = `${10 + Math.min(x.depth, 8) * 14}px`; q.append(d); });
+      return q;
+    });
+    const first = rows.length > 16 ? 12 : rows.length;
+    body2.append(...rows.slice(0, first));
+    if (first < rows.length) { const b = el('button', 'rep-more', `Show ${n(rows.length - first)} more`); b.type = 'button'; b.onclick = () => { body2.append(...rows.slice(first)); b.remove(); }; c.append(b); }
+  }
+  for (const t of r.tables) grid(t);
+  if (r.notes.length) { const c = card('Also in the report'); for (const x of r.notes.slice(0, 20)) c.append(el('p', 'rep-note', x)); }
 
   // ---- clocks ----
   if (r.clocks.length) {
@@ -198,6 +259,7 @@ export async function mount(body, ctx) {
   if (r.facts.length || r.missing.length) {
     const c = card('About this report');
     if (r.facts.length) { const dl = el('dl', 'rep-facts'); for (const [a, b] of r.facts) dl.append(el('dt', '', a), el('dd', '', b)); c.append(dl); }
+    if (r.about) { const q = el('p', 'rep-note', 'These are the main parts of the report. All of it is in the text below.'); q.style.marginTop = '10px'; c.append(q); }
     if (r.missing.length) { const q = el('p', 'rep-note', `Not in this file: ${r.missing.join(', ')}.`); if (r.facts.length) q.style.marginTop = '10px'; c.append(q); }
   }
 
@@ -253,6 +315,7 @@ export async function mount(body, ctx) {
       out.push(...r.usage.filter((u) => u.main).slice(0, 6).map((u) => `${u.label} ${u.used}${u.total ? `/${u.total}` : ''}`));
       const o = cards.filter((c) => c.isOpen()).slice(0, 3);
       for (const c of o) out.push(`open path (line ${c.p.line + 1}) from ${c.p.from} to ${c.p.to}${c.p.slack === null ? '' : `, slack ${c.p.slack}`}`);
+      out.push(...r.checks.filter((k) => k.count).slice(0, 8).map((k) => `${k.rule} (${k.severity}) ${k.count}\u00d7 ${k.text}`));
       if (r.missing.length) out.push(`not in the file: ${r.missing.join(', ')}`);
       return out.join('; ');
     },

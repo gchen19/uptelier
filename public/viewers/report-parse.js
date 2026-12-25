@@ -11,8 +11,11 @@
 //   cells: { module, count, area, list: [{ name, n }], sums: [{ label, n }] } | null
 //   paths: [{ check, slack, met, unit, from, to, group, corner, delay, logic, route,
 //             levels, requirement, title, line, steps: [{ part, kind, what, name, incr, total }] }]
+//   about, tiles, checks, tables, notes: other Vivado reports, see report-vivado.js
 //   more: paths left out, extra: [[label, text]], missing: [text] }
 // Pure code, no DOM.
+
+import { routeStatus, vivadoMore } from './report-vivado.js';
 
 export const MAX_PATHS = 100;
 const MAX_STEPS = 400;
@@ -30,7 +33,7 @@ export function parseReport(text, progress = () => {}) {
   }
   const r = {
     tools: [], facts: [], setup: null, hold: null, pulse: null, met: null, verdict: '', clocks: [], usage: [], cells: null, paths: [], more: 0, extra: [], missing: [],
-    timing: false, resources: false,
+    timing: false, resources: false, about: null, tiles: [], checks: [], tables: [], notes: [], unread: false,
   };
   const readers = [vivado, ise, quartus, nextpnr, icetime, sta, yosys];
   readers.forEach((f, i) => { progress(i / readers.length); f(lines, r); });
@@ -61,6 +64,9 @@ function finish(r) {
     if (all.includes(false)) r.met = false; else if (all.length) r.met = true;
   }
   const no = (cond, s) => { if (cond) r.missing.push(s); };
+  // A report on something else isn't missing its timing.
+  if (!r.timing && r.about) return;
+  if (!r.timing && !r.resources && !r.cells && !r.usage.length) { r.unread = true; return; }
   if (r.timing) {
     no(!r.setup && !r.paths.some((p) => p.check === 'setup') && !r.clocks.some((c) => c.fmax !== undefined && c.fmax !== null), 'setup timing');
     no(!r.hold && !r.paths.some((p) => p.check === 'hold'), 'hold timing');
@@ -75,8 +81,9 @@ function finish(r) {
 function vivado(L, r) {
   let on = false;
   for (let i = 0; i < Math.min(L.length, 4000) && !on; i++) on = /^\| Tool Version\s*: Vivado|^\| Design Timing Summary|^Slack(?: \((?:MET|VIOLATED)\))\s+:\s+-?[\d.]+ns|^Slack:\s+inf\b/.test(L[i]) || /^\|\s+Site Type\s+\| Used \|/.test(L[i]);
-  if (!on) return;
+  if (!on) { if (routeStatus(L, r)) tool(r, 'Vivado'); return; }
   tool(r, 'Vivado');
+  vivadoMore(L, r);
   let ck = 'setup', group = '';
   const periods = new Map();
   for (let i = 0; i < L.length; i++) {
@@ -520,20 +527,25 @@ function yosys(L, r) {
   const mods = [];
   for (const h of heads) {
     const m = { name: L[h].replace(/^=== | ===\s*$/g, ''), count: null, area: null, list: [], line: h, facts: {} };
-    let cells = false;
+    let cells = false, inner = false;
     for (let i = h + 1; i < L.length; i++) {
       const s = L[i];
       let x;
       if (/^=== |^\d+(\.\d+)*\. |^End of script/.test(s)) break;
-      if ((x = /^\s+Number of (wires|wire bits|cells|memories|memory bits|processes|ports|port bits):\s+(\d+)/.exec(s))) { m.facts[x[1]] = num(x[2]); if (x[1] === 'cells') { m.count = num(x[2]); cells = true; m.list = []; } } else if ((x = /^\s+(\d+)\s+(?:[\d.E+-]+\s+)?(wires|wire bits|memories|memory bits|processes|cells|ports|port bits)\s*$/.exec(s))) { m.facts[x[2]] = num(x[1]); if (x[2] === 'cells') { m.count = num(x[1]); cells = true; m.list = []; } } else if (cells && (x = /^\s+(\S+)\s+(\d+)\s*$/.exec(s)) && !/^\d/.test(x[1])) m.list.push({ name: x[1], n: num(x[2]) }); else if (cells && (x = /^\s+(\d+)\s+(?:-?[\d.]+(?:E[+-]?\d+)?\s+|-\s+)?([A-Za-z$\\]\S*)\s*$/.exec(s))) { if (x[2] !== 'submodules') m.list.push({ name: x[2], n: num(x[1]) }); else cells = false; } else if ((x = /Chip area for (?:top )?module '(.*)':\s+([\d.]+)/.exec(s))) m.area = num(x[2]); else if ((x = /Estimated number of LCs:\s+(\d+)/.exec(s))) m.lcs = num(x[1]); else if (/^\s+\d+ submodules/.test(s)) cells = false;
+      // After synthesis for a chip the library's cells stand here too (synth_ice40).
+      if (/^\s+\d+\s+(?:-?[\d.E+-]+\s+)?submodules\s*$/.test(s)) { cells = inner = true; if (m.count === null) m.count = 0; continue; }
+      if ((x = /^\s+Number of (wires|wire bits|cells|memories|memory bits|processes|ports|port bits):\s+(\d+)/.exec(s))) { m.facts[x[1]] = num(x[2]); if (x[1] === 'cells') { m.count = num(x[2]); cells = true; m.list = []; } } else if ((x = /^\s+(\d+)\s+(?:[\d.E+-]+\s+)?(wires|wire bits|memories|memory bits|processes|cells|ports|port bits)\s*$/.exec(s))) { m.facts[x[2]] = num(x[1]); if (x[2] === 'cells') { m.count = num(x[1]); cells = true; inner = false; m.list = []; } } else if (cells && (x = /^\s+(\S+)\s+(\d+)\s*$/.exec(s)) && !/^\d/.test(x[1])) m.list.push({ name: x[1], n: num(x[2]) }); else if (cells && (x = /^\s+(\d+)\s+(?:-?[\d.]+(?:E[+-]?\d+)?\s+|-\s+)?([A-Za-z$\\]\S*)\s*$/.exec(s))) m.list.push({ name: x[2], n: num(x[1]), inner }); else if ((x = /Chip area for (?:top )?module '(.*)':\s+([\d.]+)/.exec(s))) m.area = num(x[2]); else if ((x = /Estimated number of LCs:\s+(\d+)/.exec(s))) m.lcs = num(x[1]);
     }
     if (m.count !== null) mods.push(m);
   }
   if (!mods.length) return;
   tool(r, 'Yosys');
+  // What stands under "submodules" and isn't one of the design's modules is a cell.
+  const own = (c) => mods.some((m) => m.name === c.name || m.name === `$${c.name}`);
+  for (const m of mods) for (const c of m.list) if (c.inner && !own(c)) m.count += c.n;
   // The whole design if the report has it, else the last module printed.
   const all = [...mods].reverse().find((m) => m.name === 'design hierarchy'), top = all || mods[mods.length - 1];
-  const list = top.list.filter((c) => !mods.some((m) => m.name === c.name || m.name === `$${c.name}`)).sort((a, b) => b.n - a.n);
+  const list = top.list.filter((c) => !own(c)).map(({ name, n }) => ({ name, n })).sort((a, b) => b.n - a.n);
   const sums = [];
   for (const [label, yes, no] of SUMS) { const n = list.reduce((s, c) => (yes.test(c.name) && !(no && no.test(c.name)) ? s + c.n : s), 0); if (n) sums.push({ label, n }); }
   r.cells = { module: all ? '' : top.name, count: top.count, area: top.area, list, sums, lcs: top.lcs === undefined ? null : top.lcs, from: 'yosys', line: top.line };

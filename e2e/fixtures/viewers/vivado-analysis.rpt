@@ -1,0 +1,56 @@
+Copyright 1986-2022 Xilinx, Inc. All Rights Reserved. Copyright 2022-2025 Advanced Micro Devices, Inc. All Rights Reserved.
+---------------------------------------------------------------------------------------------------------------------------------------------
+| Tool Version : Vivado v.2025.1 (win64) Build 6140274 Thu May 22 00:12:29 MDT 2025
+| Date         : Thu Dec 24 17:01:01 2026
+| Host         : HOST running 64-bit major release  (build 9200)
+| Command      : report_design_analysis
+| Design       : sample_top
+| Device       : xc7a35tcpg236-1
+| Design State : Routed
+---------------------------------------------------------------------------------------------------------------------------------------------
+
+Report Design Analysis
+
+Table of Contents
+-----------------
+1. Setup Path Characteristics 1-1
+2. Logic Level Distribution
+
+1. Setup Path Characteristics 1-1
+---------------------------------
+
++-------------------+---------------------------------------------------------------------------------------------------------------------+
+| Characteristics   | Path #1                                                                                                             |
++-------------------+---------------------------------------------------------------------------------------------------------------------+
+| Requirement       | 2.500                                                                                                               |
+| Path Delay        | 6.112                                                                                                               |
+| Logic Delay       | 4.055(67%)                                                                                                          |
+| Net Delay         | 2.057(33%)                                                                                                          |
+| Clock Skew        | -0.116                                                                                                              |
+| Slack             | -3.701                                                                                                              |
+| Clock Uncertainty | 0.035                                                                                                               |
+| Logic Levels      | 12                                                                                                                  |
+| Routes            | 11                                                                                                                  |
+| Logical Path      | DSP48E1/CLK-(4)-LUT2-(1)-DSP48E1-(1)-LUT2-(1)-CARRY4-CARRY4-CARRY4-CARRY4-CARRY4-CARRY4-CARRY4-CARRY4-CARRY4-FDRE/D |
+| Start Point Clock | clk_fast                                                                                                            |
+| End Point Clock   | clk_fast                                                                                                            |
+| High Fanout       | 4                                                                                                                   |
+| Start Point Pin   | acc_reg/CLK                                                                                                         |
+| End Point Pin     | hit_reg/D                                                                                                           |
++-------------------+---------------------------------------------------------------------------------------------------------------------+
+* Bounding box calculated as % of dimensions for the target device (188, 300)
+
+
+2. Logic Level Distribution
+---------------------------
+
++-----------------+-------------+-----+----+----+----+---+---+---+---+---+----+
+| End Point Clock | Requirement |  0  |  1 |  2 |  3 | 4 | 5 | 6 | 7 | 8 | 12 |
++-----------------+-------------+-----+----+----+----+---+---+---+---+---+----+
+| clk_fast        | 2.500ns     | 226 | 31 | 64 | 20 | 8 | 8 | 8 | 8 | 3 |  1 |
+| clk_slow        | 10.000ns    |   1 | 20 |  6 |  4 | 4 | 0 | 0 | 0 | 0 |  0 |
++-----------------+-------------+-----+----+----+----+---+---+---+---+---+----+
+* Columns represent the logic levels per end point clock
+** Distribution is for top worst 412 paths
+
+

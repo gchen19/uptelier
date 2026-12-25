@@ -1,0 +1,55 @@
+Copyright 1986-2022 Xilinx, Inc. All Rights Reserved. Copyright 2022-2025 Advanced Micro Devices, Inc. All Rights Reserved.
+---------------------------------------------------------------------------------------------------------------------------------------------
+| Tool Version : Vivado v.2025.1 (win64) Build 6140274 Thu May 22 00:12:29 MDT 2025
+| Date         : Thu Dec 24 17:01:01 2026
+| Host         : HOST running 64-bit major release  (build 9200)
+| Command      : report_drc
+| Design       : sample_top
+| Device       : xc7a35tcpg236-1
+| Speed File   : -1
+| Design State : Fully Routed
+---------------------------------------------------------------------------------------------------------------------------------------------
+
+Report DRC
+
+Table of Contents
+-----------------
+1. REPORT SUMMARY
+2. REPORT DETAILS
+
+1. REPORT SUMMARY
+-----------------
+            Netlist: sample_top
+          Floorplan: design_1
+      Design limits: <entire design considered>
+           Ruledeck: default
+             Max checks: <unlimited>
+             Checks found: 7
++----------+------------------+-----------------------------------------------------+--------+
+| Rule     | Severity         | Description                                         | Checks |
++----------+------------------+-----------------------------------------------------+--------+
+| UCIO-1   | Critical Warning | Unconstrained Logical Port                          | 1      |
+| CFGBVS-1 | Warning          | Missing CFGBVS and CONFIG_VOLTAGE Design Properties | 1      |
+| DPIP-1   | Warning          | Input pipelining                                    | 1      |
+| DPOP-1   | Warning          | PREG Output pipelining                              | 2      |
+| DPREG-4  | Warning          | DSP48E1_PregDynOpmodeZmuxP:                         | 1      |
+| PLIO-3   | Warning          | Placement Constraints Check for IO constraints      | 1      |
++----------+------------------+-----------------------------------------------------+--------+
+
+2. REPORT DETAILS
+-----------------
+UCIO-1#1 Critical Warning
+Unconstrained Logical Port  
+10 out of 16 logical ports have no user assigned specific location constraint (LOC). To correct this violation, specify all pin locations.  Problem ports: busy, clk_slow, flag, led[4], led[5], led[6], led[7], mode[1:0], start.
+Related violations: <none>
+
+CFGBVS-1#1 Warning
+Missing CFGBVS and CONFIG_VOLTAGE Design Properties  
+Neither the CFGBVS nor CONFIG_VOLTAGE voltage property is set in the current_design.  It is suggested to specify these directly in the XDC file using the following syntax:
+
+ set_property CFGBVS value1 [current_design]
+ #where value1 is either VCCO or GND
+
+Refer to the device configuration user guide for more information.
+Related violations: <none>
+

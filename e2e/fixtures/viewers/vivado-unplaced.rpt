@@ -1,0 +1,18 @@
+Design Route Status
+                                               :      # nets :
+   ------------------------------------------- : ----------- :
+   # of logical nets.......................... :         581 :
+       # of nets with no placed pins.......... :         569 :
+       # of routable nets..................... :           0 :
+       # of nets with routing errors.......... :           6 :
+           # of nets with some unplaced pins.. :           6 :
+           # of nets with some unrouted pins.. :           2 :
+   ------------------------------------------- : ----------- :
+
+
+Nets with Routing Errors:
+  clk_fast_IBUF
+    Unplaced Pin: clk_fast_IBUF_BUFG_inst/I
+  led_OBUF[0]
+    Unplaced Pin: led_reg[0]/Q
+

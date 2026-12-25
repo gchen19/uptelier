@@ -1,0 +1,52 @@
+2.56. Printing statistics.
+
+=== sample_top ===
+
+        +----------Local Count, excluding submodules.
+        | 
+        464 wires
+       1083 wire bits
+        464 public wires
+       1083 public wire bits
+          8 ports
+         16 port bits
+          5 cells
+          1   SB_MAC16
+          4   SB_RAM40_4K
+        667 submodules
+        145   SB_CARRY
+         41   SB_DFF
+         45   SB_DFFESR
+        105   SB_DFFSR
+        331   SB_LUT4
+
+=== design hierarchy ===
+
+        +----------Count including submodules.
+        | 
+          5 sample_top
+
+        +----------Count including submodules.
+        | 
+        464 wires
+       1083 wire bits
+        464 public wires
+       1083 public wire bits
+          8 ports
+         16 port bits
+          - memories
+          - memory bits
+          - processes
+          5 cells
+          1   SB_MAC16
+          4   SB_RAM40_4K
+        667 submodules
+        145   SB_CARRY
+         41   SB_DFF
+         45   SB_DFFESR
+        105   SB_DFFSR
+        331   SB_LUT4
+
+2.57. Executing CHECK pass (checking for obvious problems).
+Checking module sample_top...
+Found and reported 0 problems.

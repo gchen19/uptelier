@@ -1,0 +1,44 @@
+Copyright 1986-2022 Xilinx, Inc. All Rights Reserved. Copyright 2022-2025 Advanced Micro Devices, Inc. All Rights Reserved.
+---------------------------------------------------------------------------------------------------------------------------------------------
+| Tool Version : Vivado v.2025.1 (win64) Build 6140274 Thu May 22 00:12:29 MDT 2025
+| Date         : Thu Dec 24 17:01:01 2026
+| Host         : HOST running 64-bit major release  (build 9200)
+| Command      : report_cdc -details
+| Design       : sample_top
+| Device       : 7a35t-cpg236
+| Speed File   : -1  PRODUCTION 1.23 2018-06-13
+| Design State : Routed
+---------------------------------------------------------------------------------------------------------------------------------------------
+
+CDC Report
+
+ID     Severity  Count  Description
+-----  --------  -----  ------------------------------------------
+CDC-1  Critical     17  1-bit unknown CDC circuitry
+CDC-3  Info          1  1-bit synchronized with ASYNC_REG property
+
+Source Clock: clk_fast
+Destination Clock: clk_slow
+CDC Type: No Common Primary Clock
+
+Row  ID     Severity  Description                                 Depth  Exception            Source (From)  Destination (To)
+---  -----  --------  ------------------------------------------  -----  -------------------  -------------  ----------------
+  1  CDC-3  Info      1-bit synchronized with ASYNC_REG property      2  Asynch Clock Groups  busy_r_reg/C   busy_s_reg[0]/D
+  2  CDC-1  Critical  1-bit unknown CDC circuitry                     0  Asynch Clock Groups  hit_reg/C      flag_reg/D
+  3  CDC-1  Critical  1-bit unknown CDC circuitry                     0  Asynch Clock Groups  mode[1]        led_reg[0]/D
+  4  CDC-1  Critical  1-bit unknown CDC circuitry                     0  Asynch Clock Groups  mode[1]        led_reg[1]/D
+  5  CDC-1  Critical  1-bit unknown CDC circuitry                     0  Asynch Clock Groups  mode[1]        led_reg[2]/D
+  6  CDC-1  Critical  1-bit unknown CDC circuitry                     0  Asynch Clock Groups  mode[1]        led_reg[3]/D
+  7  CDC-1  Critical  1-bit unknown CDC circuitry                     0  Asynch Clock Groups  mode[1]        led_reg[4]/D
+  8  CDC-1  Critical  1-bit unknown CDC circuitry                     0  Asynch Clock Groups  mode[1]        led_reg[5]/D
+  9  CDC-1  Critical  1-bit unknown CDC circuitry                     0  Asynch Clock Groups  mode[1]        led_reg[6]/D
+ 10  CDC-1  Critical  1-bit unknown CDC circuitry                     0  Asynch Clock Groups  mode[1]        led_reg[7]/D
+ 11  CDC-1  Critical  1-bit unknown CDC circuitry                     0  Asynch Clock Groups  acc_reg/CLK    snap_reg[0]/D
+ 12  CDC-1  Critical  1-bit unknown CDC circuitry                     0  Asynch Clock Groups  acc_reg/CLK    snap_reg[1]/D
+ 13  CDC-1  Critical  1-bit unknown CDC circuitry                     0  Asynch Clock Groups  acc_reg/CLK    snap_reg[2]/D
+ 14  CDC-1  Critical  1-bit unknown CDC circuitry                     0  Asynch Clock Groups  acc_reg/CLK    snap_reg[3]/D
+ 15  CDC-1  Critical  1-bit unknown CDC circuitry                     0  Asynch Clock Groups  acc_reg/CLK    snap_reg[4]/D
+ 16  CDC-1  Critical  1-bit unknown CDC circuitry                     0  Asynch Clock Groups  acc_reg/CLK    snap_reg[5]/D
+ 17  CDC-1  Critical  1-bit unknown CDC circuitry                     0  Asynch Clock Groups  acc_reg/CLK    snap_reg[6]/D
+ 18  CDC-1  Critical  1-bit unknown CDC circuitry                     0  Asynch Clock Groups  acc_reg/CLK    snap_reg[7]/D
+
