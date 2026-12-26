@@ -33,7 +33,7 @@ For an FPGA floorplan:
 
 - **nextpnr**: add `--write routed.json --report timing.json`. The report in the same folder gives the slowest paths; one of another run is noticed and not used.
 - **Vivado**: with a placed or routed design open, `source <hearthbay>/scripts/vivado-floorplan.tcl`, then `hearthbay_floorplan`. It only reads the design and writes `<top>.floorplan` with the places and the 50 slowest paths. In a build script it goes after `route_design`. What is connected to a cell is not in that file.
-- **Quartus**: in the project's folder, after a compile, `quartus_sta -t <hearthbay>/scripts/quartus-floorplan.tcl <project>`. It writes `<revision>.floorplan` with the places and the 50 slowest paths, each step with its delay, under the slowest of the conditions Quartus checks. It is made and checked with MAX 10; other families are read the same way, but only chips Hearthbay has a map of show their full outline and their columns of memory and DSP.
+- **Quartus**: in the project's folder, after a compile, `quartus_sta -t <hearthbay>/scripts/quartus-floorplan.tcl <project>`. It writes `<revision>.floorplan` with the places and the 50 slowest paths, each step with its delay, under the slowest of the conditions Quartus checks. It is made and checked with MAX 10, whose chips show their full outline and their columns of memory and DSP. Other families are read the same way, untested, with an outline around the part in use.
 
 All of it is read and drawn **on the device**, by code that ships with Hearthbay. **Source** shows the text or a hex dump, **Download** hands the file to an app on the phone.
 

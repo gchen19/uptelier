@@ -180,9 +180,16 @@ function quartusSlot(where, n, alms) {
   return null;
 }
 // Quartus does not say how large a chip is or what its columns hold. These were
-// read off designs that fill the chip: [first column, last, first row, last].
+// asked of its Fitter place by place, and count up to the totals in its report:
+// [first column, last, first row, last]. The logic goes around the others.
+const M08 = { size: [32, 26], logic: [[1, 10, 1, 9], [11, 30, 1, 24]], mem: [[5, 5, 1, 9], [8, 8, 1, 9], [26, 26, 1, 24]], dsp: [[21, 21, 1, 24]] };
+const M50 = { size: [79, 55], logic: [[1, 43, 1, 38], [44, 77, 1, 53]], mem: [[5, 5, 1, 38], [33, 33, 1, 38], [53, 53, 1, 53], [73, 73, 1, 53]], dsp: [[28, 28, 1, 38], [48, 48, 1, 53], [68, 68, 1, 53]] };
 const CHIPS = {
-  '10M08': { size: [32, 26], logic: [[1, 30, 1, 9], [11, 30, 10, 24]], mem: [[5, 5, 1, 9], [8, 8, 1, 9], [26, 26, 1, 24]], dsp: [[21, 21, 1, 24]] },
+  // `most`: a smaller chip that may use any place of a larger one, but not as many.
+  '10M02': { ...M08, most: 144 }, '10M04': { ...M08, most: 252 }, '10M08': M08,
+  '10M16': { size: [51, 31], logic: [[1, 25, 1, 16], [26, 49, 1, 29]], mem: [[5, 5, 1, 16], [23, 23, 1, 16], [45, 45, 1, 29]], dsp: [[18, 18, 1, 16], [40, 40, 1, 29]] },
+  '10M25': { size: [61, 37], logic: [[1, 25, 1, 20], [26, 59, 1, 35]], mem: [[5, 5, 1, 20], [23, 23, 1, 20], [55, 55, 1, 35]], dsp: [[18, 18, 1, 20], [50, 50, 1, 35]] },
+  '10M40': { ...M50, most: 2523 }, '10M50': M50,
 };
 function quartusChip(d) {
   const chip = CHIPS[d.part.slice(0, 5).toUpperCase()];
@@ -196,6 +203,10 @@ function quartusChip(d) {
     }
   }
   d.size = chip.size;
+  if (chip.most) {
+    const all = d.tiles.reduce((n, t) => n + (t.kind === LOGIC ? t.n : 0), 0);
+    d.remarks.push(`A design for this chip may use ${chip.most} of the ${all} logic blocks drawn here, and fewer of the memory and DSP blocks.`);
+  }
 }
 
 // ---- The text file of the Vivado and Quartus scripts ----
