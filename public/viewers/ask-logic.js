@@ -18,8 +18,9 @@ export function agentLabel(id) {
   return LABELS[id] || id.charAt(0).toUpperCase() + id.slice(1);
 }
 
-// What the user calls the window, else the engine's name for it.
-export const windowName = (w) => String((w && (w.title || w.name)) || '').trim() || windowKey(w);
+// What the list calls the window: the user's name for it, what its agent is on,
+// the engine's name.
+export const windowName = (w) => String((w && (w.title || w.topic || w.name)) || '').trim() || windowKey(w);
 
 export const isAgent = (w) => !!(w && w.kind === 'agent' && w.agent);
 // Blocked on a question or a menu: typed text would answer it.

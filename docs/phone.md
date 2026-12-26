@@ -5,6 +5,8 @@ The key bar, snippets, uploads and what gestures do. Files have [a page of their
 ## List view
 - **Tap** a session card — opens the terminal
 - **Swipe left** on a card — reveals kill button
+- **Tap a section's name** — collapses or opens that project
+- **⋯** on a card — name and details
 - **+** button — create a new named session (claude or bash)
 
 ## Terminal view

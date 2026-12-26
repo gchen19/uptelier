@@ -29,6 +29,24 @@ How terminals run, how several devices share one, and how many a machine takes.
 - The keybar routes taps to one of three endpoints: `/api/action/:s/:i/key-*` (single keys, allowlisted), `/api/key/:s/:i` (chord sequences like `S-Tab`, `C-r`, `Escape Escape` — token-allowlisted), or `/api/macro/:s/:i` (literal text via `tmux send-keys -l`, length-capped, control chars rejected)
 - In the ttyd fallback, the proxy injects `touch-scroll.js` into ttyd's HTML response at runtime — no build step, edits to the script apply on server restart
 
+## What a terminal is called
+
+The list, the header, notifications and the tmux mirror all use the first of these there is:
+
+1. **The name you gave it in Hearthbay** (⋯ on its row, then **Name**). Leave it empty to go back to the topic.
+2. **What Claude Code calls the session.** The same name as in the Claude desktop app, whether Claude chose it or you did with `/rename` or in the app. A rename shows here within seconds. It is read from the files Claude Code keeps on this computer; Hearthbay does not write to them, so a name given in Hearthbay stays in Hearthbay. Older versions of Claude Code have no such name.
+3. **The terminal's title**, for an agent without a name of its own: the pane title in tmux, the window title on Hearthbay's `native` engine and on Windows. A title that says only which program runs, or in which folder, is passed over.
+4. **The window's name** in the engine, e.g. in tmux.
+
+A plain shell has no topic, so it goes by 1 or 4. **Name and details** (⋯) says where a topic comes from.
+
+## How the list is sorted
+
+Agents are in one section per project: the git repository their folder is in, or the folder itself outside of one. All worktrees of a repository share its section, and the row says which worktree or subfolder it is. Plain shells are in a section of their own at the end.
+
+- **Needs you** puts what waits for you on top, whichever project it is in. **Recent** goes by what you opened last on this device, **A–Z** by name.
+- Tap a section's header to collapse it. Each device remembers its own. A collapsed header shows a mark when a terminal in it needs you, and when the open terminal is in it.
+
 ## Moving between devices
 
 A terminal lives on the computer, not in the browser, so any number of devices can have it open at once. The one you typed on last sets its size.

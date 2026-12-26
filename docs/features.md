@@ -3,6 +3,8 @@
 The full list. The [README](../README.md) has the short version.
 
 - **Session list** — shows all `claude-hub`, `gemini-hub`, and `copilot-hub` tmux windows, auto-refreshes every 3s
+- **What each agent is on** — a row is named by its topic: the name Claude Code and its desktop app show for the session, renames included, or else the terminal's own title — see [What a terminal is called](terminals.md#what-a-terminal-is-called)
+- **Sections by project** — the list is split by repository, a repo's worktrees together. Tap a header to collapse it; it still shows when something in it needs you — see [How the list is sorted](terminals.md#how-the-list-is-sorted)
 - **Bell alerts** — windows with pending bells are highlighted red (pulsing)
 - **Terminal access** — tap a session to open a full terminal: a first-party [xterm.js](https://xtermjs.org/) client streamed over a node-pty WebSocket bridge (no iframe, no ttyd in the loop). A legacy [ttyd](https://github.com/nicedining/ttyd) fallback is available via `HEARTHBAY_TERM=ttyd`
 - **New terminals** — tap +, name it, pick the folder and the shell (PowerShell, PowerShell 7, cmd, Git Bash, a WSL distro; zsh, bash, fish…) and start an agent or a plain shell. It opens right away. In a window under 80 columns, PowerShell lists folders and processes in a narrow layout: its own leaves the names out

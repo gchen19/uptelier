@@ -1,8 +1,9 @@
 #!/usr/bin/env node
 // Browser checks of starting terminals and moving between devices
 // (public/terminals.js): choosing a shell, administrator terminals and their
-// passphrase, continuing a Claude conversation, and the "Open somewhere else"
-// sheet. Self-contained: its own server, engine and records in a temp folder.
+// passphrase, continuing a Claude conversation, the "Open somewhere else"
+// sheet, and the list: what each terminal is called and which section it is in.
+// Self-contained: its own server, engine and records in a temp folder.
 //
 //   node e2e/terminals-e2e.js [--engine=native|tmux] [--only=name] [--shots=DIR]
 
@@ -77,6 +78,212 @@ const ok = (v, m) => { if (!v) throw new Error(m || 'expected something truthy')
 const adminCheck = (name, fn) => (ENGINE === 'native' ? check(name, fn) : null);
 let page;
 const shot = async (name) => { if (args.shots) { await sleep(350); await page.screenshot({ path: path.join(args.shots, `${name}.png`) }); } };
+
+// The list, against a stand-in for Claude at work: it says its process id,
+// sets its terminal's title and asks a question, each on a word typed into it.
+async function listChecks({ browser, base, errors }) {
+  if (WIN) return; // (no way there to give a stand-in its name)
+  const repo = path.join(DIR, 'gripper'), tree = path.join(DIR, 'gripper-thicker');
+  const wins = {};
+  const post = (url, body, method = 'POST') => fetch(`${base}${url}`, { method, headers: { 'content-type': 'application/json' }, body: JSON.stringify(body) }).then((r) => r.json());
+  const type = (w, text) => post(`/api/paste/${S}/${w.index}`, { text, submit: true });
+  const screen = (w) => fetch(`${base}/api/capture/${S}/${w.index}`).then((r) => r.text());
+  const note = (w) => path.join(DIR, 'claude', 'sessions', `${w.pid}.json`);
+  // What Claude Code writes about a session: its own name for it ('auto') or the user's ('user').
+  const record = (w, name, nameSource) => fs.writeFileSync(note(w), JSON.stringify({ pid: w.pid, sessionId: `5e55105e-0000-4000-8000-${String(w.pid).padStart(12, '0')}`, cwd: w.cwd, kind: 'interactive', name, nameSource }));
+  const old = page;
+  // Everything the list shows, top to bottom.
+  const list = () => page.evaluate(() => [...document.querySelectorAll('#window-list > *')].map((e) => {
+    const b = e.querySelector('.list-group-btn'), t = (q) => (e.querySelector(q) || {}).textContent;
+    return e.matches('.swipe-container') ? { row: t('.window-title'), about: t('.window-path'), index: +e.dataset.index, session: e.dataset.session }
+      : { head: t('.lg-name'), n: +t('.lg-count'), open: b ? b.getAttribute('aria-expanded') === 'true' : null, says: b ? b.getAttribute('aria-label') : '', flag: !!b && b.querySelector('.lg-need').getClientRects().length > 0 };
+  }));
+  const row = async (w) => (await list()).find((x) => x.session === S && x.index === w.index);
+  // The rows under a header.
+  const under = async (name) => { const l = await list(), at = l.findIndex((x) => x.head === name), end = l.findIndex((x, i) => i > at && x.head !== undefined); return at === -1 ? null : l.slice(at + 1, end === -1 ? undefined : end).map((x) => x.index).sort((a, b) => a - b); };
+  const head = async (name) => (await list()).find((x) => x.head === name);
+  const called = async (w, name) => ok(await until(async () => (await row(w) || {}).row === name, 15000), `want the row to say ${JSON.stringify(name)}: ${JSON.stringify(await list())}`);
+  const all = (...w) => w.map((x) => x.index).sort((a, b) => a - b);
+  const load = async () => { await page.goto(base); await page.waitForSelector('#window-list .list-group'); await page.evaluate(() => openDrawer()); };
+
+  await check('the list: a row says what Claude calls its session, and follows a rename', async () => {
+    const git = (...a) => { const r = spawnSync('git', ['-c', 'user.name=e2e', '-c', 'user.email=e2e@example.com', ...a], { env, encoding: 'utf8' }); if (r.status !== 0) throw new Error(`git ${a[0]}: ${r.stderr}`); };
+    git('init', '-q', repo); git('-C', repo, 'commit', '-q', '--allow-empty', '-m', 'x'); git('-C', repo, 'worktree', 'add', '-q', tree);
+    fs.mkdirSync(path.join(DIR, 'claude', 'sessions'), { recursive: true });
+    const agent = path.join(DIR, 'desk', 'claude');
+    fs.mkdirSync(path.dirname(agent));
+    fs.writeFileSync(agent, `#!/bin/bash
+echo "PID:$$:"
+while IFS= read -r l; do case "$l" in
+  'title '*) printf '\\033]2;%s\\007' "\${l#title }";;
+  ask) printf '\\n Bash command\\n\\n   make all\\n\\n Do you want to proceed?\\n ❯ 1. Yes\\n   2. No\\n';;
+  clear) printf '\\033[2J\\033[H';;
+esac; done
+`, { mode: 0o755 });
+    page = await (await browser.newContext({ ...devices['iPhone 13'], defaultBrowserType: undefined })).newPage();
+    page.setDefaultTimeout(6000);
+    page.on('pageerror', (e) => errors.push(e.message));
+    await page.addInitScript(() => { if (window !== top) return; if (!localStorage.getItem('hearthbay:list-sort')) localStorage.setItem('hearthbay:list-sort', 'dir'); localStorage.setItem('hearthbay:open-last', '0'); });
+    for (const [k, cwd] of [['main', repo], ['tree', tree], ['other', project]]) {
+      const w = wins[k] = { ...await post(`/api/session/${S}`, { tool: 'shell', cwd }), cwd };
+      ok(Number.isInteger(w.index), `not started: ${JSON.stringify(w)}`);
+      await until(async () => (await screen(w)).trim());
+      await type(w, agent);
+      const m = await until(async () => /PID:(\d+):/.exec(await screen(w)));
+      ok(m, await screen(w));
+      w.pid = +m[1];
+    }
+    const w = wins.main;
+    await type(w, 'title ✳ From the title');
+    record(w, 'Thicker gripper bracket', 'auto');
+    record(wins.tree, 'Try it in steel', 'auto');
+    record(wins.other, 'Wire the wrist', 'auto');
+    await load();
+    await called(w, 'Thicker gripper bracket');
+    await called(wins.tree, 'Try it in steel');
+    // The row there now is the one that changes: no reload, no new row.
+    await page.evaluate((i) => { window.theRow = document.querySelector(`.swipe-container[data-session="claude-hub"][data-index="${i}"]`); }, w.index);
+    record(w, 'Bracket, my way', 'user');
+    await called(w, 'Bracket, my way');
+    ok(await page.evaluate(() => window.theRow && window.theRow.isConnected && /my way/.test(window.theRow.textContent)), 'the row was replaced');
+    await page.evaluate(([s, i]) => openWindowSheet(s, i), [S, w.index]);
+    await page.waitForSelector('#window-sheet.open');
+    eq(await page.$eval('#ws-title', (e) => [e.value, e.placeholder]), ['', 'Bracket, my way']);
+    ok(/Bracket, my way \(the name it has in Claude\)/.test(await page.textContent('#ws-facts')), await page.textContent('#ws-facts'));
+    // The hint about it is read out only where there is a topic.
+    const hint = (topic) => page.evaluate(([s, i, topic]) => {
+      const w = lastWindows.find((x) => x.session === s && x.index === i), was = w.topic;
+      w.topic = topic; openWindowSheet(s, i); w.topic = was;
+      return [document.getElementById('ws-title').getAttribute('aria-describedby'), document.getElementById('ws-follow').hidden];
+    }, [S, w.index, topic]);
+    eq([await hint('x'), await hint('')], [['ws-follow', false], [null, true]]);
+    await page.click('#window-sheet [data-ws="cancel"]');
+  });
+
+  await check('the list: without a name from Claude, the terminal\'s title', async () => {
+    fs.unlinkSync(note(wins.main));
+    await called(wins.main, 'From the title');
+    const w = (await (await fetch(`${base}/api/windows`)).json()).find((x) => x.session === S && x.index === wins.main.index);
+    eq([w.topic, w.topicSource, 'termTitle' in w], ['From the title', 'terminal', false]);
+    // One that says only which program runs is no better than the window's name.
+    await type(wins.main, 'title ✳ Claude Code');
+    await called(wins.main, w.name);
+    await type(wins.main, 'title ✳ From the title');
+    await called(wins.main, 'From the title');
+  });
+
+  await check('the list: a name given here wins; without it the topic is back', async () => {
+    const name = async (text) => {
+      await page.click(`.swipe-container[data-session="${S}"][data-index="${wins.main.index}"] .row-more`);
+      await page.waitForSelector('#window-sheet.open');
+      await page.fill('#ws-title', text);
+      await page.click('#window-sheet [data-ws="save"]');
+    };
+    await name('The bracket');
+    await called(wins.main, 'The bracket');
+    record(wins.main, 'Something else', 'user');
+    await sleep(4000); // (a status round and a poll)
+    eq((await row(wins.main)).row, 'The bracket');
+    await name('');
+    await called(wins.main, 'Something else');
+  });
+
+  await check('the list: a repo and its worktree are one section, another folder its own', async () => {
+    ok(await until(async () => (await under('gripper') || []).length === 2), JSON.stringify(await list()));
+    eq(await under('gripper'), all(wins.main, wins.tree));
+    ok((await under('robot arm')).includes(wins.other.index), JSON.stringify(await list()));
+    eq(await head('gripper-thicker'), undefined, 'a section for the worktree');
+    ok(/ · Claude( Code)? · gripper-thicker$/.test((await row(wins.tree)).about), (await row(wins.tree)).about);
+    ok(!/gripper/.test((await row(wins.main)).about), (await row(wins.main)).about);
+    await shot('list');
+  });
+
+  await check('the list: the old "Folder" order is A–Z', async () => {
+    eq(await page.evaluate(() => localStorage.getItem('hearthbay:list-sort')), 'dir', 'what was saved');
+    eq(await page.$$eval('#drawer-sort .seg-btn', (b) => b.map((x) => [x.dataset.sort, x.getAttribute('aria-pressed')])), [['needs', 'false'], ['recent', 'false'], ['az', 'true']]);
+    const heads = (await list()).filter((x) => x.head && x.head !== 'Shells').map((x) => x.head);
+    eq(heads, heads.slice().sort((a, b) => a.localeCompare(b)));
+  });
+
+  await check('the list: a collapsed section stays so, and says what waits in it', async () => {
+    const tap = () => page.tap('.list-group-btn:has(.lg-name:text-is("gripper"))');
+    await tap();
+    eq([await under('gripper'), (await head('gripper')).open, (await head('gripper')).n], [[], false, 2]);
+    await load();
+    ok(await until(async () => (await head('gripper') || {}).open === false), 'open again after a reload');
+    eq([await under('gripper'), (await head('gripper')).flag], [[], false]);
+    ok((await under('robot arm')).includes(wins.other.index), 'the others are not closed');
+    await type(wins.tree, 'ask');
+    ok(await until(async () => (await head('gripper')).flag, 15000), `not flagged: ${JSON.stringify(await list())}`);
+    ok(/1 needs you/.test((await head('gripper')).says), (await head('gripper')).says);
+    await shot('list-collapsed');
+    // In the order that is for it, it is at the top and out of the closed section.
+    await page.tap('#drawer-sort [data-sort="needs"]');
+    ok((await under('Needs you')).includes(wins.tree.index), JSON.stringify(await list()));
+    eq((await head('gripper')).n, 1);
+    await page.tap('#drawer-sort [data-sort="az"]');
+    await tap();
+    eq(await under('gripper'), all(wins.main, wins.tree));
+    ok(/Needs permission/.test((await row(wins.tree)).about), (await row(wins.tree)).about);
+    await type(wins.tree, 'clear');
+    ok(await until(async () => !/Needs/.test((await row(wins.tree)).about), 15000), (await row(wins.tree)).about);
+  });
+
+  // These draw lists of their own: evaluate() runs between two polls.
+  const drawn = (fn) => page.evaluate(`(() => {
+    const real = lastWindows, order = getSort(), closed = localStorage.getItem(COLLAPSED_KEY);
+    const W = (index, dir, status = 'idle') => ({ session: 's', index, name: 'n' + index, title: '', topic: 'T' + index, path: dir, project: { key: dir, name: dir.split('/').pop(), sub: '' }, kind: 'agent', agent: 'claude', status, ask: null });
+    const focus = (q) => document.querySelector(q).focus();
+    const at = () => { const e = document.activeElement, r = e.closest('.swipe-container'); return e.dataset.section || (r ? +r.dataset.index : e.tagName); };
+    try { return (${fn})({ W, focus, at }); } finally {
+      if (closed === null) localStorage.removeItem(COLLAPSED_KEY); else localStorage.setItem(COLLAPSED_KEY, closed);
+      localStorage.setItem(SORT_KEY, order); renderWindows(real);
+    }
+  })()`);
+
+  await check('the list: the focus stays in it when its row or header goes', async () => {
+    eq(await drawn(({ W, focus, at }) => {
+      const seen = [];
+      localStorage.setItem(SORT_KEY, 'needs');
+      saveCollapsed({ '/x/b': Date.now() });
+      renderWindows([W(1, '/x/a'), W(2, '/x/a'), W(4, '/x/b', 'done'), W(5, '/x/b')]);
+      focus('[data-index="4"] .window-info');
+      renderWindows([W(1, '/x/a'), W(2, '/x/a'), W(4, '/x/b'), W(5, '/x/b')]);
+      seen.push(at()); // answered elsewhere: now in the closed section
+      focus('[data-section="/x/a"]');
+      renderWindows([W(1, '/x/a', 'done'), W(2, '/x/a', 'done'), W(4, '/x/b'), W(5, '/x/b')]);
+      seen.push(at()); // no section any more: the row that was next
+      focus('[data-section="/x/b"]');
+      renderWindows([W(1, '/x/a', 'done')]);
+      seen.push(at()); // nothing below it
+      return seen;
+    }), ['/x/b', 1, 1]);
+  });
+
+  await check('the list: sections collapse where storage is full', async () => {
+    eq(await drawn(({ W }) => {
+      const set = Storage.prototype.setItem, seen = [];
+      const open = () => document.querySelector('[data-section="/x/a"]').getAttribute('aria-expanded');
+      renderWindows([W(1, '/x/a')]);
+      Storage.prototype.setItem = function (k, v) { if (k === COLLAPSED_KEY) throw new Error('full'); return set.call(this, k, v); };
+      try { toggleSection('/x/a'); seen.push(open()); toggleSection('/x/a'); seen.push(open()); } finally { Storage.prototype.setItem = set; }
+      toggleSection('/x/a'); seen.push(open(), collapsedNow, Object.keys(JSON.parse(localStorage.getItem(COLLAPSED_KEY))).includes('/x/a'));
+      return seen;
+    }), ['false', 'true', 'false', null, true]);
+  });
+
+  await check('the list: projects of one name are told apart; what waits says its project first', async () => {
+    eq(await drawn(({ W }) => {
+      const names = (...keys) => [...projectNames(keys.map((k, i) => { const w = W(i, k); w.project.name = w.project.name.replace(/\.git$/, ''); return w; })).values()];
+      localStorage.setItem(SORT_KEY, 'needs');
+      renderWindows([W(1, '/x/a', 'done')]);
+      return [names('/x/p', '/x/p.git'), names('/x/p.git'), names('/x/web', '/y/web'), /^[^·]+ · a · Claude/.test(document.querySelector('[data-index="1"] .window-path').textContent)];
+    }), [['p', 'p.git'], ['p'], ['x/web', 'y/web'], true]);
+  });
+
+  for (const w of Object.values(wins)) await fetch(`${base}/api/session/${S}/${w.index}`, { method: 'DELETE' });
+  if (page !== old) { await page.context().close(); page = old; }
+}
 
 async function main() {
   const p = await setup();
@@ -380,6 +587,8 @@ async function main() {
     eq((await windows()).length, n);
     eq((await at())[0], null);
   });
+
+  await listChecks({ browser, base, errors });
 
   await check('no script errors', async () => eq(errors, []));
   await browser.close();

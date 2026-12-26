@@ -255,7 +255,8 @@ const findControls = () => {
     if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) continue;
     const hit = document.elementFromPoint(x, y);
     if (!hit || !(hit === e || e.contains(hit))) continue;
-    const label = e.getAttribute('aria-label') || e.dataset.ck || e.dataset.key || e.dataset.ws || e.dataset.tool || (e.textContent || '').trim().slice(0, 30) || e.className;
+    // (A section's own label counts its terminals: another one each time.)
+    const label = e.dataset.section || e.getAttribute('aria-label') || e.dataset.ck || e.dataset.key || e.dataset.ws || e.dataset.tool || (e.textContent || '').trim().slice(0, 30) || e.className;
     const what = e.id ? `#${e.id}` : `${e.tagName.toLowerCase()}|${label}`;
     seen[what] = (seen[what] || 0) + 1;
     out.push({ what, nth: seen[what], x, y });
@@ -760,7 +761,8 @@ async function check() {
   if (!me) { since.socket = since.screen = since.title = 0; return; }
   const locked = me.locked || s.stack.includes('admin-sheet');
   if (lasts('socket', s.socket !== 1 && !locked, 9500)) violation('socket', `${s.session}:${s.index} exists, socket ${s.socket}, loading ${s.loading}, ${s.conn}`);
-  if (lasts('title', s.name !== (me.title || me.name) && !!(me.title || me.name), 7500)) violation('title', `the header says ${j(s.name.slice(0, 60))}, it is called ${j((me.title || me.name).slice(0, 60))}`);
+  const called = me.title || me.topic || me.name;
+  if (lasts('title', s.name !== called && !!called, 7500)) violation('title', `the header says ${j(s.name.slice(0, 60))}, it is called ${j(called.slice(0, 60))}`);
   if (s.socket !== 1 || me.admin) { since.screen = 0; return; }
   const real = await fetch(`${base}/api/capture/${s.session}/${s.index}`).then((r) => (r.ok ? r.text() : null), () => null);
   const flat = (t) => t.replace(/\s+/g, '');
@@ -901,7 +903,11 @@ async function comeHome() {
   let real = null;
   for (const until = Date.now() + 7000; ; await sleep(500)) {
     real = (await terminals()).map(nameOf).sort();
-    rows = await page.evaluate(() => [...document.querySelectorAll('#window-list .swipe-container')].map((x) => `${x.dataset.session}:${x.dataset.index}`).sort()).catch(() => null);
+    // A collapsed section has no rows: open them all.
+    rows = await page.evaluate(() => {
+      for (const b of document.querySelectorAll('.list-group-btn[aria-expanded="false"]')) b.click();
+      return [...document.querySelectorAll('#window-list .swipe-container')].map((x) => `${x.dataset.session}:${x.dataset.index}`).sort();
+    }).catch(() => null);
     if (j(rows) === j(real) || Date.now() > until) break;
   }
   if (j(rows) !== j(real)) {

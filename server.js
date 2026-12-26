@@ -57,6 +57,8 @@ const agents = require('./lib/agents');
 const { ScreenFolders } = require('./lib/screen-folder');
 const windowStatus = require('./lib/window-status');
 const windowMeta = require('./lib/window-meta');
+const { topicOf, displayName } = require('./lib/window-topic');
+const { Projects } = require('./lib/window-project');
 const { WindowRecords } = require('./lib/window-records');
 const { TmuxMirror } = require('./lib/tmux-mirror');
 const HearthTui = require('./public/tui-detect.js');
@@ -247,6 +249,8 @@ const statusTracker = new windowStatus.StatusTracker();
 const kindSwitchers = new Map();   // window key -> HearthTui.Switcher (screen-only detection)
 const windowFiles = new Map();     // window key -> record/meta file names
 const lastStatusPush = new Map();  // window key -> ms of the last status notification
+const topics = new Map();          // window key -> { topic, topicSource } (lib/window-topic.js)
+const projects = new Projects();   // folder -> its repository
 const watched = new Set();         // shells to announce once when their output stops
 const screenCwd = new ScreenFolders(); // folders read off the screen (Windows)
 
@@ -323,6 +327,27 @@ function windowAgent(key, w, screen, rows, running = null) {
   return known;
 }
 
+// What a window is about. pids: its processes, where there is no tree.
+function windowTopic(key, w, { agent, pid, rows, pids }) {
+  if (!agent || w.locked) return topicOf({ agent: null });
+  const folder = screenCwd.of(key, w);
+  const project = projects.of(folder) || {};
+  const customs = agents.customs();
+  return topicOf({
+    agent,
+    session: agents.sessionName(agent, { rootPid: pid, rows, pids }),
+    title: w.termTitle,
+    host: os.hostname(),
+    words: [path.basename(folder || ''), project.name, project.sub, ...customs.flatMap((c) => [c.id, c.label])],
+    programs: customs.map((c) => c.word),
+  });
+}
+function nameOfWindow(w, meta) {
+  const key = `${w.session}:${w.index}`;
+  if (meta === undefined) meta = windowMeta.read(transcript.sessionsDir(), windowFiles.get(key));
+  return displayName(w, { title: meta && meta.title, topic: (topics.get(key) || {}).topic });
+}
+
 function sendStatusPush(w, title, body, kind) {
   const key = `${w.session}:${w.index}`;
   console.log(`Status: ${key} ${kind}; notifying`);
@@ -376,11 +401,7 @@ async function tmuxMirrorSync(windows) {
     try { tmuxMirror = await tmuxMirrorSetup(); } catch (_) { tmuxMirror = null; }
   }
   if (!tmuxMirror) return;
-  const sessDir = transcript.sessionsDir();
-  await tmuxMirror.sync(windows.map((w) => {
-    const meta = windowMeta.read(sessDir, windowFiles.get(`${w.session}:${w.index}`) || []);
-    return { session: w.session, index: w.index, title: (meta && meta.title) || w.name };
-  }));
+  await tmuxMirror.sync(windows.map((w) => ({ session: w.session, index: w.index, title: nameOfWindow(w) })));
 }
 
 async function statusTick() {
@@ -416,9 +437,9 @@ async function statusTick() {
       const maybeAgent = (process.platform === 'win32' && !w.atPrompt) || !!agents.readRecord(wf.files) || !!agents.detectAgentProcess(wf.pid, rows);
       let screen = null;
       if (maybeAgent) { try { screen = await screenState(w.session, w.index); } catch (_) { screen = null; } }
-      let running = null;
+      let running = null, facts = null;
       if (process.platform === 'win32' && !w.atPrompt) {
-        try { const facts = await backend.paneFacts(w.session, w.index); running = facts && (await paneState(facts, { quiet: false })).agent; } catch (_) { /* gone, or can't say */ }
+        try { facts = await backend.paneFacts(w.session, w.index); running = facts && (await paneState(facts, { quiet: false })).agent; } catch (_) { /* gone, or can't say */ }
       }
       const agent = w.atPrompt ? null : windowAgent(key, wf, screen, rows, running);
       const viewed = nativeTerm.isViewed(w.session, w.index);
@@ -442,7 +463,8 @@ async function statusTick() {
       });
       justMade.delete(key);
       const meta = windowMeta.read(sessDir, wf.files);
-      const name = (meta && meta.title) || w.name;
+      topics.set(key, windowTopic(key, w, { agent, pid: wf.pid, rows, pids: facts && facts.pids }));
+      const name = nameOfWindow(w, meta);
       // A prompt on a screen someone is looking at needs no notification.
       if (entered && canPush && !viewed) {
         const n = windowStatus.notification(name, state);
@@ -460,7 +482,7 @@ async function statusTick() {
       lastBellState.set(key, w.hasBell);
     }
     statusTracker.prune(live);
-    for (const m of [lastBellState, kindSwitchers, windowFiles, lastStatusPush, watched, screenCwd]) {
+    for (const m of [lastBellState, kindSwitchers, windowFiles, lastStatusPush, watched, screenCwd, topics]) {
       for (const k of m.keys()) if (!live.has(k)) m.delete(k);
     }
     pushFirstRun = false;
@@ -477,19 +499,22 @@ async function statusTick() {
 function forgetWindow(key) {
   statusTracker.forget(key);
   watched.delete(key);
-  for (const m of [justMade, lastBellState, kindSwitchers, windowFiles, lastStatusPush, screenCwd]) m.delete(key);
+  for (const m of [justMade, lastBellState, kindSwitchers, windowFiles, lastStatusPush, screenCwd, topics]) m.delete(key);
 }
 
 // A window as the client sees it: the engine's facts plus what the user
 // called it and what it is doing.
-function decorateWindow(w) {
+function decorateWindow({ termTitle, ...w }) {
   const key = `${w.session}:${w.index}`;
   const made = justMade.get(key) || {};
   const meta = windowMeta.read(transcript.sessionsDir(), windowFiles.get(key) || made.files || []);
+  const folder = screenCwd.of(key, w);
   return {
     ...w,
-    path: screenCwd.of(key, w),
+    path: folder,
     title: (meta && meta.title) || '',
+    ...(topics.get(key) || topicOf({ agent: null })),
+    project: projects.of(folder),
     description: (meta && meta.description) || '',
     watch: watched.has(key),
     ...windowStatus.publicState(statusTracker.get(key) || made.state),
@@ -1072,10 +1097,11 @@ fs.watch(publicDir, (_eventType, filename) => {
 app.get('/api/windows', async (req, res) => {
   const windows = await backend.listWindows(SESSIONS);
   const open = adminAllows(req);
+  await projects.ready(windows.map((w) => screenCwd.of(`${w.session}:${w.index}`, w)));
   res.json(windows.filter((w) => !isHiddenWindow(w)).map((w) => {
     // A device that has not unlocked them sees that they exist, not what is in them.
     if (w.session === ADMIN_SESSION && !open) {
-      return { session: w.session, index: w.index, uid: w.uid, name: w.name, title: '', description: '', path: '', hasBell: false, isRunning: false, lastActivity: w.lastActivity, admin: true, locked: true, kind: 'shell', status: 'shell' };
+      return { session: w.session, index: w.index, uid: w.uid, name: w.name, title: '', topic: '', topicSource: '', project: null, description: '', path: '', hasBell: false, isRunning: false, lastActivity: w.lastActivity, admin: true, locked: true, kind: 'shell', status: 'shell' };
     }
     return { ...decorateWindow(w), ...(w.admin ? { locked: false } : {}) };
   }));
@@ -1917,6 +1943,10 @@ app.get('/api/roots/:session/:index', (req, res, next) => {
       // Discovery is best-effort; fall back to the terminal root alone.
       roots = [{ path: cwd, kind: 'terminal', label: path.basename(cwd) || cwd, branch: null, owner: 'self', isDefault: true }];
     }
+    // Another terminal's worktree goes by what the list calls that terminal.
+    const open = adminAllows(req);
+    roots = roots.map((r) => (r.owner && r.owner.session && (r.owner.session !== ADMIN_SESSION || open)
+      ? { ...r, owner: { ...r.owner, name: nameOfWindow(r.owner) } } : r));
     res.set('Cache-Control', 'no-store');
     res.json({ roots });
   }).catch(next);
