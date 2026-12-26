@@ -102,7 +102,7 @@ const wks = `(kicad_wks (version 20210606) (generator pl_editor)
 const page = (h) => `<!doctype html><meta charset="utf-8"><title>p</title><style>h1{color:#c02020;font-size:60px}</style><h1 id="h">${h}</h1>`;
 
 const COPY = ['bracket.step', 'bracket.FCStd', 'plate.dxf', 'print.gcode', 'blinky-fab.zip', 'chip.gds', 'chip.oas', 'cells.lef', 'chain.def', 'chip-drc.lyrdb', 'uart.vcd', 'uart-zlib.fst', 'blinker.yosys', 'blinker.v',
-  'filter.s2p', 'rc-ngspice.raw', 'datasheet.pdf', 'review.pptx', 'report.docx', 'scope.csv', 'rails.xlsx', 'notes.md', 'cycling.ipynb', 'nextpnr.rpt', 'vivado-drc.rpt', 'vivado.log', 'vivado-failed.log', 'routed.json', 'routed-report.json', 'vivado.floorplan', 'phase.png'];
+  'filter.s2p', 'rc-ngspice.raw', 'datasheet.pdf', 'review.pptx', 'report.docx', 'scope.csv', 'rails.xlsx', 'notes.md', 'cycling.ipynb', 'nextpnr.rpt', 'vivado-drc.rpt', 'vivado.log', 'vivado-failed.log', 'quartus-failed.log', 'quartus-slow.log', 'librelane-late.log', 'librelane-stopped.log', 'librelane-summary.rpt', 'magic-drc.rpt', 'csynth.rpt', 'routed.json', 'routed-report.json', 'vivado.floorplan', 'phase.png'];
 function makeFiles() {
   for (const f of COPY) write(f, fs.readFileSync(path.join(FIX, f)));
   write('f_cu.gtl', fs.readFileSync(path.join(FIX, 'fab', 'blinky-F_Cu.gbr')));
@@ -113,10 +113,17 @@ function makeFiles() {
   write('sch/main.kicad_sch', sch['main.kicad_sch']('MOTOR DRIVER')); write('sch/power.kicad_sch', sch['power.kicad_sch']());
   write('sch/main.kicad_pro', '{ "meta": { "filename": "main.kicad_pro", "version": 1 } }');
   write('frame.kicad_wks', wks);
+  write('fit.summary', 'Fitter Status : Successful - Fri Dec 25 15:00:10 2026\nRevision Name : top\nDevice : 10M08SAU169C8G\nTotal logic elements : 194 / 8,064 ( 2 % )\n');
   write('packed.gds.gz', require('zlib').gzipSync(fs.readFileSync(path.join(FIX, 'chip.gds'))));
   write('alone/forms.lyrdb', fs.readFileSync(path.join(FIX, 'report-forms.lyrdb')));
   write('run/chip.gds', fs.readFileSync(path.join(FIX, 'chip.gds')));
   write('run/drc/result.lyrdb', fs.readFileSync(path.join(FIX, 'report-forms.lyrdb'), 'utf8').replace('other.gds', 'chip.gds'));
+  write('stopped/flow.log', fs.readFileSync(path.join(FIX, 'librelane-stopped.log')));
+  write('stopped/error.log', '[GPL-0301] Utilization 869.607 % exceeds 100%.\n');
+  // LibreLane: the step's folder names the layout in another step's.
+  write('ll/57-magic-streamout/chip.gds', fs.readFileSync(path.join(FIX, 'chip.gds')));
+  write('ll/65-klayout-drc/state_in.json', JSON.stringify({ gds: 'runs/x/57-magic-streamout/chip.gds', metrics: { ws: 1 } }).replace(': 1}', ': Infinity}'));
+  write('ll/65-klayout-drc/reports/drc.klayout.lyrdb', fs.readFileSync(path.join(FIX, 'chip-drc.lyrdb'), 'utf8').replace(/<original-file>[^<]*/, '<original-file>'));
   write('box.stl', stl()); write('box.obj', obj); write('box.ply', ply); write('box.glb', glb()); write('box.gltf', gltf(true).json); write('box.3mf', mf3);
   write('logo.svg', '<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 200 100"><rect width="200" height="100" fill="#fff"/><circle cx="60" cy="50" r="35" fill="#c33"/><path d="M110 20h70v60h-70z" fill="#36c"/></svg>');
   write('tone.wav', wav); write('page.html', page('First'));
@@ -136,7 +143,7 @@ const KINDS = [
   ['filter.s2p', { keep: true }], ['rc-ngspice.raw', {}], ['logo.svg', { keep: true }],
   ['board.kicad_pcb', { keep: true, canvas: true }], ['sch/main.kicad_sch', { keep: true, canvas: true }], ['sch/power.kicad_sch', { canvas: true }], ['sch/main.kicad_pro', { canvas: true }], ['frame.kicad_wks', { canvas: true }],
   ['datasheet.pdf', { keep: true }], ['review.pptx', { keep: true }], ['report.docx', { keep: true }], ['scope.csv', { keep: true, text: /\d/ }], ['rails.xlsx', { text: /3V3/ }],
-  ['tail.md', { keep: true, text: /Paragraph 3\./ }], ['cycling.ipynb', { keep: true }], ['nextpnr.rpt', { keep: true, text: /MHz/ }], ['vivado-drc.rpt', { keep: true, text: /7 findings, 1 critical/ }], ['vivado.log', { module: 'report', keep: true, text: /Setup is violated, by the tool/ }], ['tone.wav', { media: true }],
+  ['tail.md', { keep: true, text: /Paragraph 3\./ }], ['cycling.ipynb', { keep: true }], ['nextpnr.rpt', { keep: true, text: /MHz/ }], ['vivado-drc.rpt', { keep: true, text: /7 findings, 1 critical/ }], ['librelane-late.log', { module: 'report', text: /The flow did not complete: setup and hold violations/ }], ['librelane-stopped.log', { module: 'report', text: /no end yet[^]*OpenROAD\.GlobalPlacement/ }], ['stopped/flow.log', { module: 'report', text: /did not get past OpenROAD\.GlobalPlacement/ }], ['librelane-summary.rpt', { text: /Setup and hold are violated/ }], ['magic-drc.rpt', { text: /2 rules broken/ }], ['quartus-failed.log', { module: 'report', text: /Analysis & Synthesis failed/ }], ['quartus-slow.log', { module: 'report', text: /Setup is violated/ }], ['fit.summary', { text: /Fitter succeeded/ }], ['csynth.rpt', { text: /Slower than the target clock/ }], ['vivado.log', { module: 'report', keep: true, text: /Setup is violated, by the tool/ }], ['tone.wav', { media: true }],
 ];
 
 // ---- running it --------------------------------------------------------------
@@ -419,7 +426,7 @@ async function main() {
       ok(await until(async () => /Metal 1 narrower than 0\.35 µm/.test(await text('.lay-rule-head'))), 'the rule did not open');
       eq(await pg.locator('.chip-side [data-err]').count(), 5);
       await pg.locator('.chip-side [data-err] button').last().tap();
-      ok(await until(async () => /0\.3 µm apart · at 0\.25, 1\.21/.test(await text('.lay-card:not(.lay-notes)'))), await text('.lay-card'));
+      ok(await until(async () => /0\.3 µm wide · at 0\.25, 1\.21/.test(await text('.lay-card:not(.lay-notes)'))), await text('.lay-card'));
       ok(/in cell INV, so in every copy/.test(await text('.lay-card')), 'the cell is not named');
       await pg.locator('.lay-acts button', { hasText: 'Next' }).tap();
       ok(await until(async () => /1 of 5/.test(await text('.lay-card'))), 'no next one');
@@ -441,6 +448,10 @@ async function main() {
       ok(await until(async () => /157 errors in 5 rules.*From chip-drc\.lyrdb/.test(await text('.chip-side'))), await text('.chip-side'));
       await closeAll();
       await tapFile('run/drc/result.lyrdb');
+      await drawn();
+      ok(/^chip\.gds · TOP/.test(await text('#fb-viewer-status')), await text('#fb-viewer-status'));
+      await closeAll();
+      await tapFile('ll/65-klayout-drc/reports/drc.klayout.lyrdb');
       await drawn();
       ok(/^chip\.gds · TOP/.test(await text('#fb-viewer-status')), await text('#fb-viewer-status'));
       await closeAll();
@@ -506,6 +517,14 @@ async function main() {
       write('hw/build/run.log', read('vivado.log') + '\n'.repeat(1.2e6));
       ok(await until(async () => /Setup is violated/.test(await text('.rep-verdict')), 15000), 'not past the text limit');
       await pg.tap('#fb-viewer-close');
+      // Named from where the tool was started, two folders above; another part
+      // of the project has one of that name too.
+      write('hls/bad/p/s/s.log', '****** Vitis HLS - High-Level Synthesis from C, C++ and OpenCL v2025.1 (64-bit)\nERROR: [HLS 207-3777] use of undeclared identifier \'q\' (f.cpp:6:13)\n');
+      for (const w of ['bad', 'good']) write(`hls/${w}/f.cpp`, Array.from({ length: 9 }, (_, i) => `// ${w} line ${i + 1}`).join('\n'));
+      await tapFile('hls/bad/p/s/s.log');
+      await pg.locator('.rep-first button', { hasText: 'Open f.cpp:6' }).tap();
+      ok(await until(() => pg.evaluate(() => /bad line 6/.test((document.querySelector('#fb-codeview-pre .fb-hl') || {}).textContent))), 'not the f.cpp above the log');
+      await closeAll();
       await tapFile('hw/server.log');
       ok(await until(async () => /no database/.test(await text('#fb-codeview-pre'))), 'another log is not text');
       ok(!(await pg.isVisible('#fb-viewer')));

@@ -11,12 +11,15 @@
 //   cells: { module, count, area, list: [{ name, n }], sums: [{ label, n }] } | null
 //   paths: [{ check, slack, met, unit, from, to, group, corner, delay, logic, route,
 //             levels, requirement, title, line, steps: [{ part, kind, what, name, incr, total }] }]
-//   about, tiles, checks, tables, notes: other Vivado reports, see report-vivado.js
+//   about, tiles, checks, tables, notes: other reports, see report-vivado.js and
+//   report-hls.js, report-librelane.js
 //   log: how the run went, when the text is a tool's log, see log-parse.js
 //   more: paths left out, extra: [[label, text]], missing: [text] }
 // Pure code, no DOM.
 
 import { routeStatus, vivadoMore } from './report-vivado.js';
+import { hls } from './report-hls.js';
+import { librelane } from './report-librelane.js';
 import { readLog } from './log-parse.js';
 
 export const MAX_PATHS = 100;
@@ -39,6 +42,8 @@ export function parseReport(text, progress = () => {}) {
   };
   const readers = [vivado, ise, quartus, nextpnr, icetime, sta, yosys];
   readers.forEach((f, i) => { progress(i / readers.length); f(lines, r); });
+  hls(lines, r, { tool, fact, use });
+  librelane(lines, r, { tool });
   readLog(lines, r, { tool, fact });
   if (!r.tools.length) return null;
   finish(r);
@@ -297,21 +302,40 @@ function quartus(L, r) {
     tables.push({ title, head, rows, line: first });
     i = k - 1;
   }
-  const known = tables.filter((t) => /Fitter Summary|Flow Summary|Analysis & Synthesis Summary|Fmax Summary|(Timing|TimeQuest).*(Analyzer|Analysis) Summary|Model (Setup|Hold|Recovery|Removal) Summary/.test(t.title));
-  if (!known.length) return;
+  // A .summary file has the same without the lines around it.
+  const START = /^(Fitter|Flow|Analysis & Synthesis|Assembler|(?:PowerPlay )?Power Analyzer) Status : /, top = L.findIndex((s, i) => i < 10 && START.test(s));
+  if (top >= 0) {
+    const rows = [];
+    for (let i = top, m; i < L.length && (m = /^(\s*)(\S.*?) : (.*)$/.exec(L[i])); i++) rows.push({ c: [m[2], m[3].trim()], raw: ` ${m[1]}${m[2]}`, line: i });
+    tables.push({ title: `${START.exec(L[top])[1]} Summary`, head: null, rows, line: top });
+  }
+  const corners = [];
+  for (let i = 0; i + 1 < L.length; i++) {
+    const m = /^Type\s+: (.*?)\s*(?:Model )?(Setup|Hold|Recovery|Removal|Minimum Pulse Width) '(.*)'$/.exec(L[i]), s = m && /^Slack\s*: (-?[\d.]+)/.exec(L[i + 1]), t = s && /^TNS\s*: (-?[\d.]+)/.exec(L[i + 2] || '');
+    if (s) corners.push([m[2], { clock: m[3], wns: num(s[1]), tns: t ? num(t[1]) : null, corner: m[1] }]);
+  }
+  const known = tables.filter((t) => /(?:Assembler|Power Analyzer) Summary$|Fitter Summary|Flow Summary|Analysis & Synthesis Summary|Fmax Summary|(Timing|TimeQuest).*(Analyzer|Analysis) Summary|Model (Setup|Hold|Recovery|Removal) Summary/.test(t.title));
+  if (!known.length && !corners.length) return;
   tool(r, 'Quartus');
+  const version = L.slice(0, 10).map((s) => /^Quartus (?:Prime|II).* Version (\S+)/.exec(s)).find(Boolean);
   const ratio = (s) => { const m = /^([\d,]+)\s*\/\s*([\d,]+)(?:\s*\(\s*(<?)\s*(\d+)\s*%\s*\))?/.exec(s); return m ? { used: num(m[1]), total: num(m[2]), pct: num(m[4]), less: m[3] === '<' } : /^[\d,]+$/.test(s) ? { used: num(s), total: null, pct: null } : null; };
   const fm = new Map(), sums = { Setup: [], Hold: [], Recovery: [], Removal: [], 'Minimum Pulse Width': [] };
+  if (corners.length) { r.timing = true; for (const [k, s] of corners) sums[k].push(s); }
   for (const t of tables) {
     let m;
-    if (/^(Fitter|Flow|Analysis & Synthesis|(Timing|TimeQuest Timing) Analyzer|TimeQuest Timing Analyzer) Summary$/.test(t.title)) {
+    if (/^(Fitter|Flow|Analysis & Synthesis|Assembler|(PowerPlay )?Power Analyzer|(Timing|TimeQuest Timing) Analyzer|TimeQuest Timing Analyzer) Summary$/.test(t.title)) {
       const rows = t.head ? [{ c: t.head, raw: ' ' + t.head[0] }, ...t.rows] : t.rows;
       for (const { c, raw } of rows) {
         const [k, v = ''] = c;
-        if (/^(Quartus .*Version|Quartus Prime Version|Quartus II.*Version)$/.test(k)) fact(r, 'Tool', `Quartus ${v.replace(/^Version /, '').replace(/ SJ.*| Build.*/, '')}`); else if (/^(Device|Device Name)$/.test(k)) fact(r, 'Device', v); else if (/^(Top-level Entity Name|Revision Name)$/.test(k)) fact(r, 'Design', v); else if (/^(Fitter|Flow|Analysis & Synthesis) Status$/.test(k)) fact(r, 'Status', v);
+        if (/^(Quartus .*Version|Quartus Prime Version|Quartus II.*Version)$/.test(k)) fact(r, 'Tool', `Quartus ${v.replace(/^Version /, '').replace(/ SJ.*| Build.*/, '')}`); else if (/^(Device|Device Name)$/.test(k)) fact(r, 'Device', v); else if (/^(Top-level Entity Name|Revision Name)$/.test(k)) fact(r, 'Design', v); else if ((m = /^(Fitter|Flow|Analysis & Synthesis|Assembler|(?:PowerPlay )?Power Analyzer) Status$/.exec(k))) {
+          fact(r, 'Status', v);
+          const what = m[1] === 'Flow' ? 'The run' : m[1], bad = /\bfailed\b/i.test(v);
+          if (bad || /^Successful\b/.test(v)) r.about = { head: bad ? `${what} failed` : m[1] === 'Flow' ? 'The run succeeded' : `${what} succeeded`, state: bad ? 'bad' : 'met' };
+        } else if (/Power Dissipation$/.test(k)) { if ((m = /^([\d.,]+) (\S+)$/.exec(v))) r.tiles.push({ label: k.replace(/ Dissipation$/, '').replace(/^Total Thermal Power$/, 'Total power'), value: m[1], unit: m[2], note: '', bad: false }); }
+        else if (k === 'Power Estimation Confidence') r.notes.push(`Confidence of the power estimate: ${v}`);
         else if (!/Timing/.test(t.title)) {
           const q = ratio(v), depth = Math.max(0, Math.floor((raw.length - raw.trimStart().length - 1) / 4));
-          if (!q || /^(Total virtual pins|Device|Family)$/.test(k) || (q.total === null && !/registers|LUT|logic|RAM|DSP|memory|ALM/i.test(k))) continue;
+          if (!q || /^(Total virtual pins|Device|Family)$/.test(k) || (q.total === null && !/registers|LUT|logic|RAM|DSP|memory|ALM|pins|multiplier/i.test(k))) continue;
           if (r.usage.some((u) => u.label === k)) continue;
           use(r, k, q.used, q.total, q.pct, t.title.replace(' Summary', ''), /^(Logic utilization|Total logic elements|Total registers|Dedicated logic registers|Total RAM Blocks|Total DSP Blocks|Embedded Multiplier|Total (block )?memory bits|Total pins)/.test(k));
           Object.assign(r.usage[r.usage.length - 1], { depth, less: q.less });
@@ -351,6 +375,7 @@ function quartus(L, r) {
       for (const { c } of t.rows) { const name = c[n]; if (name) r.clocks.push({ name, period: num(c[P]), target: num((/^([\d.]+)/.exec(c[F] || '') || [])[1]), fmax: null, met: null }); }
     }
   }
+  if (version) fact(r, 'Tool', `Quartus ${version[1]}`); // not every report has it in its table
   delete r.seen;
   for (const [name, f] of fm) {
     let c = r.clocks.find((x) => x.name === name);
@@ -444,16 +469,25 @@ function icetime(L, r) {
 // ---- OpenSTA / OpenROAD, and other tools with the same path layout -----------
 
 function sta(L, r) {
-  if (!L.some((s) => /^\s*Startpoint:/.test(s)) && !L.some((s) => /^(?:wns|tns|worst slack)(?: (?:max|min))?\s+-?[\d.]+\s*$/.test(s))) return;
+  if (!L.some((s) => /^\s*Startpoint:/.test(s)) && !L.some((s) => /^(?:wns|tns|worst slack)(?: (?:max|min))?\s+-?[\d.]+\s*$|^(?:Worst|Total Negative|Worst Negative) Slack \((?:Setup|Hold)\)$/.test(s))) return;
   // These reports never say which unit they are in: it is the library's.
   const unit = '';
   const point = L.some((s) => /^\s*Point\s+.*\bIncr\b.*\bPath\b/.test(s)), prime = L.find((s) => /^Version\s*:\s*[A-Z]-\d{4}/.test(s));
   tool(r, point || prime ? 'Static timing report' : 'OpenSTA');
   r.timing = true;
   const agg = {};
+  let corner = '', about = null;
   for (let i = 0; i < L.length; i++) {
     const s = L[i];
     let m;
+    // LibreLane's headings: the corner, and one number for each of them.
+    if ((m = /^=+ (\S+) Corner =+$/.exec(s))) { corner = m[1]; about = null; continue; }
+    if ((m = /^(Worst|Total Negative|Worst Negative) Slack \((Setup|Hold)\)$/.exec(s))) { about = [m[2].toLowerCase(), { Worst: 'worst slack', 'Total Negative': 'tns', 'Worst Negative': 'wns' }[m[1]]]; continue; }
+    if (about && (m = /^(\S+): (-?[\d.]+)\s*$/.exec(s))) {
+      const a = agg[about[0]] = agg[about[0]] || {}, v = num(m[2]);
+      if (a[about[1]] === undefined || v < a[about[1]]) { a[about[1]] = v; a.of = m[1]; }
+      continue;
+    }
     if ((m = /^(wns|tns|worst slack)(?: (max|min))?\s+(-?[\d.]+)\s*$/.exec(s))) { const k = m[2] === 'min' ? 'hold' : 'setup'; agg[k] = agg[k] || {}; agg[k][m[1]] = num(m[3]); continue; }
     if ((m = /^(\S+) period_min = ([\d.]+) fmax = ([\d.]+)/.exec(s))) { r.clocks.push({ name: m[1], fmax: num(m[3]), target: null, period: null, met: null, note: `minimum period ${m[2]}` }); continue; }
     if ((m = /^Design area ([\d.]+) u\^2 ([\d.]+)% utilization/.exec(s))) { r.extra.push(['Design area', `${m[1]} \u00b5m\u00b2`], ['Core utilisation', `${m[2]}%`]); r.resources = true; continue; }
@@ -465,19 +499,19 @@ function sta(L, r) {
     // "worst slack" may be positive; "wns" is 0 when nothing fails.
     const w = a['worst slack'] !== undefined ? a['worst slack'] : a.wns;
     if (w === undefined && a.tns === undefined) continue;
-    r[k] = { wns: w === undefined ? null : w, tns: a.tns === undefined ? null : a.tns, failing: null, total: null, unit, met: (w !== undefined ? w : a.tns) >= 0, clipped: a['worst slack'] === undefined && a.wns === 0 };
+    r[k] = { wns: w === undefined ? null : w, tns: a.tns === undefined ? null : a.tns, failing: null, total: null, unit, of: a.of, met: (w !== undefined ? w : a.tns) >= 0, clipped: a['worst slack'] === undefined && a.wns === 0 };
   }
   for (const k of ['setup', 'hold']) if (!r[k]) { const l = r.paths.filter((p) => p.check === k && p.slack !== null && p.sta); if (l.length) r[k] = { wns: l.reduce((a, p) => Math.min(a, p.slack), Infinity), tns: null, failing: null, total: null, unit, of: 'worst path listed' }; }
 
   function path(i) {
-    const p = { sta: true, check: 'setup', slack: null, met: null, unit, from: '', to: '', group: '', corner: '', delay: null, logic: null, route: null, levels: null, requirement: null, title: '', line: i, steps: [] };
+    const p = { sta: true, check: '', slack: null, met: null, unit, from: '', to: '', group: '', corner, delay: null, logic: null, route: null, levels: null, requirement: null, title: '', line: i, steps: [] };
     let k = i, cols = null, desc = 0, m, part = 'Data path', first = true;
     for (; k < L.length; k++) {
       const s = L[k];
       if (k > i && /^\s*Startpoint:/.test(s)) { k--; break; }
       if ((m = /^\s*(Startpoint|Endpoint|Path Group|Path Type|Corner):\s+(.*)/.exec(s))) {
         const v = m[2].trim();
-        if (m[1] === 'Startpoint') p.from = v.split(/\s+\(/)[0]; else if (m[1] === 'Endpoint') p.to = v.split(/\s+\(/)[0]; else if (m[1] === 'Path Group') p.group = v; else if (m[1] === 'Corner') p.corner = v; else p.check = /^min/.test(v) ? 'hold' : 'setup';
+        if (m[1] === 'Startpoint') p.from = v.split(/\s+\(/)[0]; else if (m[1] === 'Endpoint') { p.to = v.split(/\s+\(/)[0]; const q = /\((recovery|removal) check/.exec(v); if (q) p.check = q[1]; } else if (m[1] === 'Path Group') p.group = v; else if (m[1] === 'Corner') p.corner = v; else p.check = p.check || (/^min/.test(v) ? 'hold' : 'setup');
         continue;
       }
       if (!cols && /\bDescription\b/.test(s) && /\b(Delay|Time)\b/.test(s)) {
@@ -511,6 +545,7 @@ function sta(L, r) {
       const q = /^(?:[\^v]\s+)?(.*?)\s*\((.*)\)$/.exec(name);
       if (p.steps.length < MAX_STEPS) p.steps.push({ part, kind: clock || !q ? 'other' : incr !== null && /\/(A\w*|B\w*|D\w*|CI|S\w*|RN|SN|CK|CLK|EN?)$/.test(q[1]) ? 'net' : 'cell', what: q && !clock ? q[2] : '', name: q && !clock ? q[1] : name.replace(/^[\^v]\s+/, ''), incr, total });
     }
+    p.check = p.check || 'setup';
     if (p.to || p.steps.length) addPath(r, p);
     return k;
   }

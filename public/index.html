@@ -5743,7 +5743,12 @@
     async function openLogRef(p, dir) {
       const place = { from: fbAbs(dir.replace(/\/$/, '')) }, parts = p.split(/[\\/]+/).filter((s) => s && s !== '.' && s !== '..');
       let j = null, err = null;
-      for (const q of new Set([p, parts.slice(-2).join('/'), parts.slice(-1)[0]])) {
+      // Many tools name it from where they were started, some folders above their log.
+      const up = /^(?:[\\/~]|[A-Za-z]:)/.test(p) ? [] : dir.split('/').filter(Boolean);
+      for (let n = up.length; n >= Math.max(0, up.length - 7) && up.length && !j; n--) {
+        try { j = await resolveRef(`${fbAbs(up.slice(0, n).join('/')).replace(/[\\/]$/, '')}/${p}`, place); } catch (_) { /* further up */ }
+      }
+      if (!j) for (const q of new Set([p, parts.slice(-2).join('/'), parts.slice(-1)[0]])) {
         try { j = await resolveRef(q, place); break; } catch (e) { err = err || e; }
       }
       if (!j) { showToast(`Can't open ${p}: ${err.message}`); return undefined; }

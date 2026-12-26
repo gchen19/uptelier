@@ -3,7 +3,7 @@
 // fingers while the next one is made, and runs the controls.
 import { PanZoom } from './panzoom.js';
 import { frame, search, el } from './chip-panel.js';
-import { PATTERNS } from './layout-raster.js';
+import { bitsOf } from './layout-raster.js';
 import { readable, hex } from './layout-style.js';
 import { createErrors, pickLayout, pickReports } from './layout-errors.js';
 
@@ -32,6 +32,26 @@ export async function findSiblings(ctx, list, name = ctx.name) {
     lefs: (await Promise.all(lefs.map((f) => ctx.sibling(f.name)))).filter(Boolean),
     reports: /^(gds|gdsii|gds2|oas|oasis)$/.test(ext) ? pickReports(list, name) : [],
   };
+}
+
+// LibreLane keeps each step in a folder of its own, and there a state_in.json
+// with the files the step was given: 65-klayout-drc/reports/drc.lyrdb is about
+// 57-magic-streamout/chip.gds.
+export const stateOf = (text) => JSON.parse(text.replace(/([:[,]\s*)(?:-?Infinity|NaN)(?=\s*[,}\]])/g, '$1null')); // as Python writes it
+async function fromRun(ctx, list) {
+  for (const up of list.some((f) => f.name === 'state_in.json') ? [''] : ['../']) {
+    const b = await ctx.sibling(`${up}state_in.json`);
+    if (!b) continue;
+    let state = null;
+    try { state = stateOf(new TextDecoder().decode(b)); } catch (_) { continue; }
+    const p = state && [state.gds, state.mag_gds, state.klayout_gds].find((v) => typeof v === 'string');
+    const parts = p ? p.split(/[\\/]+/) : [];
+    for (let i = 0; i < parts.length - 1; i++) {
+      const bytes = /^\d+-/.test(parts[i]) && !parts.includes('..') && await ctx.sibling(`${up}../${parts.slice(i).join('/')}`);
+      if (bytes) return { name: parts[parts.length - 1], bytes };
+    }
+  }
+  return null;
 }
 
 export async function mount(body, ctx) {
@@ -68,6 +88,10 @@ export async function mount(body, ctx) {
         // Reports are often kept in a folder of their own.
         const named = report.original.split(/[\\/]/).pop();
         if (!bytes && /\.(gds|gdsii|gds2|oas|oasis)$/i.test(named)) { layoutName = named; bytes = await ctx.sibling('../' + named); }
+        if (!bytes) {
+          const it = await fromRun(ctx, list);
+          if (it) ({ name: layoutName, bytes } = it);
+        }
         if (!bytes) { layoutName = ''; bytes = new ArrayBuffer(0); }
         ext = layoutName ? layoutName.split('.').pop().toLowerCase() : 'none';
       }
@@ -113,7 +137,7 @@ export async function mount(body, ctx) {
     const s = getComputedStyle(body), get = (n, d) => { const v = s.getPropertyValue(n).trim(); return /^#[0-9a-f]{6}$/i.test(v) ? v : d; };
     bg = get('--bg', bg); ink = get('--text', ink); dim = get('--text-dim', dim); card = get('--surface', card); accent = get('--accent-hub', accent); mark = readable('#ff4d55', bg, 4);
     layers.forEach((l, i) => { colors[i] = readable(l.color, bg, 3); });
-    order = layers.map((l, li) => ({ li, color: hex(colors[li]), pattern: l.pattern, rank: l.rank })).sort((a, b) => a.rank - b.rank);
+    order = layers.map((l, li) => ({ li, color: hex(colors[li]), frame: l.frame && hex(readable(l.frame, bg, 3)), pattern: l.pattern, rank: l.rank })).sort((a, b) => a.rank - b.rank);
   }
   theme();
 
@@ -382,11 +406,12 @@ export async function mount(body, ctx) {
     const g = c.getContext('2d'), l = layers[li];
     g.scale(2, 2);
     g.fillStyle = colors[li];
-    if (l.pattern >= 0) {
+    const bits = bitsOf(l.pattern);
+    if (bits) {
       g.globalAlpha = 0.2; g.fillRect(0, 0, W, H); g.globalAlpha = 0.85;
-      for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (PATTERNS[l.pattern][y & 15] & (1 << (x & 15))) g.fillRect(x, y, 1, 1);
+      for (let y = 0; y < H; y++) for (let x = 0; x < W; x++) if (bits[y % bits.length] & (1 << (x & 31))) g.fillRect(x, y, 1, 1);
     }
-    g.globalAlpha = 1; g.strokeStyle = colors[li]; g.lineWidth = 1.5; g.strokeRect(0.75, 0.75, W - 1.5, H - 1.5);
+    g.globalAlpha = 1; g.strokeStyle = l.frame ? readable(l.frame, bg, 3) : colors[li]; g.lineWidth = 1.5; g.strokeRect(0.75, 0.75, W - 1.5, H - 1.5);
     return c;
   }
   function changed() { setVisible(); if (whole !== shot) whole = null; if (layerPanel.isOpen()) fillLayers(); refresh(); pz.render(); }

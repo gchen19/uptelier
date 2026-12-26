@@ -161,8 +161,8 @@ export function createErrors(env) {
   function measure(i) {
     const [a, b] = ringsOf(i);
     if (a === b) return '';
-    const own = !hasPlace(i), p = own ? rep.pts : pts, u = own ? 1 : um, xy = Array.from(p.subarray(ringEnd(a) * 2, ringEnd(a + 1) * 2)), k = rep.kinds[a];
-    if (k === RING.pair) { const d = pairGap(xy) * u; return d > 1e-9 ? `${num(d)} µm apart` : 'touching edges'; }
+    const own = !hasPlace(i), p = own ? rep.pts : pts, u = own ? 1 : um, xy = Array.from(p.subarray(ringEnd(a) * 2, ringEnd(a + 1) * 2)), k = rep.kinds[a], q = rep.cats[rep.cat[i]], words = `${q.name} ${q.description}`;
+    if (k === RING.pair) { const d = pairGap(xy) * u; return d > 1e-9 ? `${num(d)} µm ${/\b(width|narrow(er)?)\b/i.test(words) && !/spac|dist|separat/i.test(words) ? 'wide' : 'apart'}` : 'touching edges'; }
     if (k === RING.edge) return `edge of ${num(Math.hypot(xy[2] - xy[0], xy[3] - xy[1]) * u)} µm`;
     if (k === RING.point) return 'a point';
     let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;

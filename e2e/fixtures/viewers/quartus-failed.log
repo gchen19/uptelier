@@ -1,0 +1,27 @@
+TBBmalloc: skip allocation functions replacement in ucrtbase.dll: unknown prologue for function _msize
+Info: *******************************************************************
+Info: Running Quartus Prime Shell
+    Info: Version 23.1std.1 Build 993 05/14/2024 SC Lite Edition
+    Info: Copyright (C) 2024  Intel Corporation. All rights reserved.
+    Info: Processing started: Fri Dec 25 14:59:20 2026
+Info: Command: quartus_sh --flow compile top
+Info: *******************************************************************
+Info: Running Quartus Prime Analysis & Synthesis
+    Info: Version 23.1std.1 Build 993 05/14/2024 SC Lite Edition
+    Info: Processing started: Fri Dec 25 14:59:22 2026
+Info: Command: quartus_map --read_settings_files=on --write_settings_files=off top -c top
+Error (10170): Verilog HDL syntax error at top.v(8) near text: "led";  expecting ";". Check for and fix [...] File: C:/work/syntax/top.v Line: 8
+Error (10112): Ignored design unit "top" at top.v(1) due to previous errors File: C:/work/syntax/top.v Line: 1
+Info (12021): Found 0 design units, including 0 entities, in source file top.v
+Error: Quartus Prime Analysis & Synthesis was unsuccessful. 2 errors, 0 warnings
+    Error: Peak virtual memory: 4721 megabytes
+    Error: Processing ended: Fri Dec 25 14:59:40 2026
+    Error: Elapsed time: 00:00:17
+    Error: Total CPU time (on all processors): 00:00:31
+Error (293001): Quartus Prime Full Compilation was unsuccessful. 4 errors, 0 warnings
+Error: Flow compile (for project C:/work/syntax/top) was not successful
+Error: ERROR: Error(s) found while running an executable. See report file(s) for error message(s). Message log indicates which executable was run last.
+
+Error (23031): Evaluation of Tcl script c:/intelfpga_lite/23.1std/quartus/common/tcl/internal/qsh_flow.tcl unsuccessful
+Error: Quartus Prime Shell was unsuccessful. 11 errors, 0 warnings
+    Error: Elapsed time: 00:00:20

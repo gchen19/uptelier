@@ -313,7 +313,7 @@ export function parseDef(text, lefs = [], progress) {
   for (const [n, m] of lef.rules) rules.set(n, new Map([...m].map(([l, v]) => [l, Math.round(v * units)])));
   const viaFromLef = lefVias(lb, names, lef, units);
   const ident = () => lb.matrix(1, 0, 0, 1);
-  const stats = { components: 0, unplaced: 0, nets: 0, pins: 0, rows: 0, routed: 0 };
+  const stats = { components: 0, unplaced: 0, nets: 0, pins: 0, pinsPlaced: 0, rows: 0, routed: 0 };
   let noWidth = false, known = false, whole = false, said = 0;
   const warnVia = new Set();
   const viaCell = (name) => {
@@ -374,7 +374,7 @@ export function parseDef(text, lefs = [], progress) {
   }
   finishRows();
   finishComponents();
-  if (stats.unplaced) lb.note(stats.unplaced === stats.components ? 'The cells in this file are not placed yet, so only the outline and pins are drawn.' : `${count(stats.unplaced, 'cell')} ${stats.unplaced === 1 ? 'is' : 'are'} not placed yet and not drawn.`);
+  if (stats.unplaced) lb.note(stats.unplaced === stats.components ? `The cells in this file are not placed yet, so only the outline ${stats.pinsPlaced ? 'and pins are' : 'is'} drawn.` : `${count(stats.unplaced, 'cell')} ${stats.unplaced === 1 ? 'is' : 'are'} not placed yet and not drawn.`);
   if (noWidth) lb.note('Signal wires are drawn as thin lines: put the technology .lef next to this file to see their width.');
   if (warnVia.size) lb.note(`${warnVia.size} via type${warnVia.size === 1 ? ' is' : 's are'} not defined here and left out.`);
   const lay = lb.finish();
@@ -446,6 +446,7 @@ export function parseDef(text, lefs = [], progress) {
     }
     ports = ports.filter((q) => q.shapes.length);
     let labelled = false;
+    if (ports.length && (ports[0].at || ports.some((q) => q.at))) stats.pinsPlaced++;
     for (const q of ports) {
       const at = q.at || (ports[0].at) || [0, 0, 'N'], m = ORIENT[at[2]] || ORIENT.N;
       for (const s of q.shapes) {

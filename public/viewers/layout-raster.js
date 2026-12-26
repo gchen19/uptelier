@@ -27,6 +27,9 @@ export const PATTERNS = P.map((f) => {
   return rows;
 });
 
+// pattern: a number, or rows of bits that a .lyp brought along. -> rows, or null
+export const bitsOf = (p) => (typeof p === 'object' ? p : p >= 0 ? PATTERNS[p] : null);
+
 const SMALL = 3; // px: below this a cell is a dot and a shape has no outline
 
 export class Raster {
@@ -112,22 +115,23 @@ export class Raster {
       act.length = o;
     }
   }
-  // Paint the planes over bg. layers: [{ li, color: [r,g,b], pattern }], bottom first.
+  // Paint the planes over bg, the bottom one first.
+  // layers: [{ li, color: [r,g,b], frame: the same for its outlines, if another, pattern }]
   // ox, oy: where the world's origin is, so patterns stick to the shapes.
   compose(layers, bg, ox = 0, oy = 0) {
     const { w, h, wpl } = this, out = new Uint8ClampedArray(w * h * 4), px = new Uint32Array(out.buffer);
     px.fill((255 << 24) | (bg[2] << 16) | (bg[1] << 8) | bg[0]);
-    const mod = (v) => ((Math.round(v) % 16) + 16) % 16;
-    const sx = mod(ox), sy = mod(oy);
+    const mod = (v, n) => ((Math.round(v) % n) + n) % n;
+    const sx = mod(ox, 32);
     for (const L of layers) {
       const p = this.planes.get(L.li);
       if (!p) continue;
-      const pat = L.pattern >= 0 ? PATTERNS[L.pattern] : null;
-      const [r, g, b] = L.color;
+      const pat = bitsOf(L.pattern), high = pat ? pat.length : 1, sy = mod(oy, high);
+      const [r0, g0, b0] = L.color, [r1, g1, b1] = L.frame || L.color;
       // Weights out of 256 for the three ways a pixel can be covered.
-      const tintA = 120, patA = L.pattern === 0 ? 150 : 135, softA = pat ? 44 : 14, edgeA = pat ? 225 : 170;
+      const tintA = 120, patA = L.pattern === 0 ? 150 : 135, softA = typeof L.pattern === 'object' ? 0 : pat ? 44 : 14, edgeA = pat ? 225 : 170;
       for (let y = 0; y < h; y++) {
-        let row = pat ? pat[(y - sy + 16) & 15] : 0;
+        let row = pat ? pat[(y - sy + high) % high] : 0;
         if (sx && pat) row = ((row << sx) | (row >>> (32 - sx))) >>> 0;
         for (let i = 0, at = y * wpl; i < wpl; i++, at++) {
           const E = p.edge[at], T = p.tint[at], F = p.fill[at];
@@ -137,8 +141,8 @@ export class Raster {
             any &= any - 1;
             const x = (i << 5) + bit;
             if (x >= w) break;
-            const m = 1 << bit;
-            const a = E & m ? edgeA : T & m ? tintA : row & m ? patA : softA;
+            const m = 1 << bit, e = E & m, r = e ? r1 : r0, g = e ? g1 : g0, b = e ? b1 : b0;
+            const a = e ? edgeA : T & m ? tintA : row & m ? patA : softA;
             const q = y * w + x, c = px[q], R = c & 255, G = (c >> 8) & 255, B = (c >> 16) & 255;
             px[q] = 0xff000000 | ((B + (((b - B) * a) >> 8)) << 16) | ((G + (((g - G) * a) >> 8)) << 8) | (R + (((r - R) * a) >> 8));
           }

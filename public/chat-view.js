@@ -123,7 +123,7 @@
     + 'stl obj ply 3mf glb gltf step stp iges igs brep brp fcstd dxf scad mtl gcode gco nc ngc tap cnc '
     + 'kicad_pcb kicad_sch kicad_pro kicad_mod kicad_sym kicad_prl kicad_dru kicad_wks sch pro brd '
     + 'gbr ger gtl gbl gts gbs gto gbo gtp gbp gko gm1 gm2 gm3 gta g1 g2 g3 g4 g5 g6 g7 g8 drl xln exc art pho gdo cmp stc sts plc drd zip '
-    + 'gds gdsii gds2 oas oasis lef def lyrdb vcd fst yosys floorplan s1p s2p s3p s4p raw rpt twr par vds vdi '
+    + 'gds gdsii gds2 oas oasis lef def lyrdb vcd fst yosys floorplan s1p s2p s3p s4p raw rpt twr par vds vdi summary '
     + 'pptx docx csv tsv xlsx md markdown ipynb mp4 m4v webm mov mp3 wav ogg m4a flac '
     + 'txt rst log json jsonc ndjson mjs cjs ts tsx jsx css scss less html htm xml vue svelte '
     + 'py rb go rs c h cc cpp hpp cxx java kt swift sh bash zsh fish ps1 bat '

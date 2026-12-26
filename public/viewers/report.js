@@ -31,6 +31,12 @@ export async function mount(body, ctx) {
   let r = null;
   try { r = await parse(text, ctx); } finally { ctx.status(''); }
   if (!r) throw Object.assign(new Error(ctx.ext === 'log' ? 'This log names no tool this view knows.' : 'This is not a report from a tool this view knows.'), { useSource: true });
+  // LibreLane stopped there if its error.log, next to this one, ends the same.
+  if (r.log && r.log.unsure) {
+    const list = await ctx.siblings().catch(() => []), e = list.some((f) => f.name === 'error.log') && await ctx.sibling('error.log');
+    if (ctx.signal.aborted) throw new DOMException('closed', 'AbortError');
+    if (e && logText(e).trimEnd().split(/\r?\n/).pop() === r.log.unsure.line) r.log.result = { head: `The flow did not get past ${r.log.unsure.step}`, state: 'bad' };
+  }
   const lines = text.split(/\r?\n/);
   const saved = ctx.state || {};
   const root = el('div', 'rep'), page = el('div', 'rep-in');
@@ -40,10 +46,11 @@ export async function mount(body, ctx) {
 
   // ---- verdict ----
   const failing = (r.setup && r.setup.met === false) || r.clocks.some((c) => c.met === false) || r.paths.some((p) => p.met === false && p.check === 'setup'), holdBad = (r.hold && r.hold.met === false) || r.paths.some((p) => p.met === false && p.check === 'hold');
-  const partial = r.timing && r.missing.includes('hold timing');
+  const others = ['recovery', 'removal'].filter((k) => r.paths.some((p) => p.met === false && p.check === k)).map((k) => NAMES[k]);
+  const partial = r.timing && r.missing.includes('hold timing'), noSetup = r.timing && r.missing.includes('setup timing') && !r.missing.includes('hold timing');
   let [state, head] = !r.timing && r.about ? [r.about.state, r.about.head] : !r.timing ? ['', r.usage.length ? 'Resource use' : r.cells ? 'Cell statistics' : 'Report']
-    : r.met === false ? ['bad', failing && holdBad ? 'Setup and hold are violated' : holdBad ? 'Hold is violated' : failing && r.clocks.some((c) => c.met === false && c.target) && !r.setup ? 'Too slow for the clock' : failing ? 'Setup is violated' : 'Timing is not met']
-      : r.met === true ? ['met', partial ? (r.setup || r.paths.some((p) => p.slack !== null) ? 'Setup is met' : 'Fast enough for the clock') : 'Timing is met'] : ['', r.unconstrained ? 'No timing constraints' : 'Timing without a verdict'];
+    : r.met === false ? ['bad', failing && holdBad ? 'Setup and hold are violated' : holdBad ? 'Hold is violated' : failing && r.clocks.some((c) => c.met === false && c.target) && !r.setup ? 'Too slow for the clock' : failing ? 'Setup is violated' : others.length ? `${others.join(' and ')} ${others.length > 1 ? 'are' : 'is'} violated` : 'Timing is not met']
+      : r.met === true ? ['met', noSetup ? 'Hold is met' : partial ? (r.setup || r.paths.some((p) => p.slack !== null) ? 'Setup is met' : 'Fast enough for the clock') : 'Timing is met'] : ['', r.unconstrained ? 'No timing constraints' : 'Timing without a verdict'];
   // A log: how the run went comes before what it says about the design.
   const log = r.log, many = (k, one) => `${n(k)} ${one}${k === 1 ? '' : 's'}`;
   let went = '';
@@ -57,7 +64,7 @@ export async function mount(body, ctx) {
       [state, head] = [design ? 'bad' : '', 'The log has no end yet'];
       went = [`The tool is still running, or it was stopped${log.at ? `. Last step named: ${log.at}` : ''}.`, design].filter(Boolean).join(' ');
     } else if (log.result) [state, head] = [log.result.state, log.result.head];
-    else if (r.met === null) [state, head] = [log.critical ? '' : log.ended ? 'met' : '', log.ended ? `Finished${talk ? `, ${talk}` : ' without warnings'}` : talk || 'No errors or warnings in this log'];
+    else if (r.met === null) [state, head] = [log.critical ? '' : log.ended ? 'met' : '', log.ended ? `${r.about && /succeeded$/.test(r.about.head) ? r.about.head : 'Finished'}${talk ? `, ${talk}` : ' without warnings'}` : talk || 'No errors or warnings in this log'];
     r.checked = 'Messages';
   }
   const v = el('section', `rep-card rep-verdict ${state}`), mark = el('span', 'rep-mark', state === 'met' ? '\u2713' : state === 'bad' ? '!' : 'i'), vt = el('div');
@@ -97,9 +104,13 @@ export async function mount(body, ctx) {
   for (const [k, name, a, b] of [['setup', 'Setup', 'WNS', 'TNS'], ['hold', 'Hold', 'WHS', 'THS']]) {
     const s = r[k];
     if (!s) continue;
-    if (s.wns !== null) tile(s.clipped ? `${name}, ${a}` : s.of === 'worst path listed' ? `${name}, worst listed path` : `${name} slack, worst (${a})`, fix(s.wns), s.unit, s.clipped ? '0 when nothing fails' : s.of && s.of !== 'worst path listed' ? s.of : '', s.wns < 0);
-    if (s.tns !== null && s.tns !== undefined) tile(`${name} slack, total (${b})`, fix(s.tns), s.unit, '', s.tns < 0);
+    if (s.wns !== null) tile(s.clipped ? `${name}, ${a}` : s.of === 'worst path listed' ? `${name}, worst listed path` : `${name} slack, worst (${a})`, fix(s.wns), s.unit, s.clipped ? ['0 when nothing fails', s.of].filter(Boolean).join(' \u00b7 ') : s.of && s.of !== 'worst path listed' ? s.of : '', s.wns < 0);
+    if (s.tns !== null && s.tns !== undefined) tile(`${name} slack, total (${b})`, fix(s.tns), s.unit, s.wns === null && s.of ? s.of : '', s.tns < 0);
     if (s.failing !== null && s.failing !== undefined && s.total) tile(`${name} endpoints failing`, n(s.failing), `of ${n(s.total)}`, '', s.failing > 0);
+  }
+  for (const k of ['recovery', 'removal']) {
+    const l = r.paths.filter((p) => p.sta && p.check === k && p.slack !== null), w = l.length ? Math.min(...l.map((p) => p.slack)) : 0;
+    if (l.length) tile(`${NAMES[k]}, worst listed path`, fix(w), l[0].unit, '', w < 0);
   }
   if (r.pulse && r.pulse.wns !== null) tile('Pulse width slack', fix(r.pulse.wns), r.pulse.unit, '', r.pulse.wns < 0);
   const fastest = r.clocks.filter((c) => c.fmax).sort((a, b) => (a.target ? a.fmax / a.target : 9) - (b.target ? b.fmax / b.target : 9))[0];

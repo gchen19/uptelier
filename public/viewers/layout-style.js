@@ -120,6 +120,7 @@ export function layerStyles(layers, { cellNames = [], lyp = null } = {}) {
     if (known && known.sub && !from) { s.pattern = HOLLOW; s.color = mix(base.color, '#ffffff', 0.25); s.rank += 1; }
     if (from) {
       if (from.color) s.color = from.color;
+      if (from.frame) s.frame = from.frame;
       if (from.pattern !== undefined) s.pattern = from.pattern;
       s.visible = from.visible;
       s.rank = 1000 + from.i;
@@ -145,11 +146,15 @@ export function parseLyp(text) {
   const out = [];
   if (!/<layer-properties/.test(text)) return out;
   const re = /<(\/?)([\w-]+)\s*(\/?)>([^<]*)/g;
-  const stack = [];
-  let m, n = 0;
+  const stack = [], own = new Map(); // the patterns the file brings along, by their number
+  let m, n = 0, pat = null;
   while ((m = re.exec(text)) && n++ < 2e6) {
     const [, close, tag, self, val] = m;
-    if (tag === 'properties' || tag === 'group-members') {
+    if (tag === 'custom-dither-pattern') {
+      if (!close) pat = self ? null : { lines: [], order: 0 }; else { if (pat && pat.order) own.set(pat.order - 1, bitsFrom(pat.lines)); pat = null; }
+    } else if (pat) {
+      if (!close && !self) { if (tag === 'line') pat.lines.push(val.trim()); else if (tag === 'order') pat.order = +val; }
+    } else if (tag === 'properties' || tag === 'group-members') {
       if (self) continue;
       if (!close) stack.push({ p: {}, parent: stack[stack.length - 1] || null });
       else {
@@ -158,7 +163,15 @@ export function parseLyp(text) {
       }
     } else if (!close && !self && stack.length) stack[stack.length - 1].p[tag] = ent(val.trim());
   }
+  for (const e of out) if (e.own !== undefined) { if (own.has(e.own)) e.pattern = own.get(e.own); delete e.own; }
   return out;
+}
+// "*..*" rows -> 0 (solid), HOLLOW, or rows of 32 bits, the left one first.
+function bitsFrom(lines) {
+  const all = lines.join('');
+  if (!all.includes('*')) return HOLLOW;
+  if (!/[^*]/.test(all)) return 0;
+  return Uint32Array.from(lines.filter(Boolean).slice(0, 64), (s) => { let v = 0; for (let x = 0; x < 32; x++) if (s[x % s.length] === '*') v |= 1 << x; return v >>> 0; });
 }
 function entry({ p, parent }) {
   const s = p.source || '';
@@ -168,10 +181,13 @@ function entry({ p, parent }) {
   let visible = p.visible !== 'false';
   for (let g = parent; g; g = g.parent) if (g.p.visible === 'false') visible = false;
   // KLayout shows "name source"; the numbers have their own column here.
-  const name = (p.name || s.slice(0, m.index)).replace(/\s*\(?\d+\/(\d+|\*)\)?(@\d+)?\s*$/, '').trim();
+  const name = (p.name || s.slice(0, m.index)).replace(/(?:\s+-)?\s*\(?\d+\/(\d+|\*)\)?(@\d+)?\s*$/, '').trim();
   const d = /^([IC])(\d+)$/.exec(p['dither-pattern'] || '');
   const e = { layer: +m[1], datatype: m[2] === '*' ? '*' : +m[2], name, visible };
+  const f = p['frame-color'] || '';
   if (c) e.color = '#' + c.slice(-6).toLowerCase();
+  if (c && /^#[0-9a-f]{6,8}$/i.test(f) && f.slice(-6).toLowerCase() !== e.color.slice(1)) e.frame = '#' + f.slice(-6).toLowerCase();
   if (d) e.pattern = d[1] === 'I' && d[2] === '0' ? 0 : d[1] === 'I' && d[2] === '1' ? HOLLOW : 1 + (+d[2] % 8);
+  if (d && d[1] === 'C') e.own = +d[2];
   return e;
 }
