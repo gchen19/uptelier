@@ -56,6 +56,12 @@ A terminal lives on the computer, not in the browser, so any number of devices c
 - **From the computer to the phone.** Claude Code conversations started in any terminal or editor on the computer are listed under **+ → Continue a Claude conversation…** for 30 days. Picking one runs `claude --resume` in its own folder, in a new Hearthbay terminal. If it is still open at the computer the app says so first: two copies would write to one history.
 - **Start at the computer, in Hearthbay.** `hearth new -a -- claude` opens a terminal the phone sees too. `hearth ls`, `attach`, `new`, `kill`, `screen` and `log` work the same on the native and tmux engines. Run `npm link` in the checkout to have `hearth` on your PATH.
 
+## Copying at a computer
+
+Drag over text in the terminal, then press Ctrl+C: it copies the text and lets go of the selection, and the next Ctrl+C stops the program as always. Ctrl+Shift+C only ever copies. On a Mac it is Cmd+C, and Ctrl+C always stops the program.
+
+A program that takes the mouse for itself (an agent on the full screen, `vim`, `htop`) gets the drag instead of you. Hold Shift while dragging, or Option on a Mac.
+
 ## Several devices, one tmux session
 
 On the tmux engine each browser gets its own *view* of the session (a grouped session named `zz-hearthbay-view-…`, gone when the page closes). Picking a window on one device never switches another, there is no tmux status bar or prefix key in the way, and your own `tmux attach` and `~/.tmux.conf` are untouched.

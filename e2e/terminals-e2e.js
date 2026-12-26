@@ -497,6 +497,69 @@ async function main() {
     await page.goBack();
   });
 
+  await check('copying with the mouse and keyboard of a computer', async () => {
+    await fetch(`${base}/api/session/${S}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name: 'copy', shell: 'plain' }) });
+    const w = await until(async () => (await windows()).find((x) => x.name === 'copy'));
+    const run = WIN ? 'ping -n 60 127.0.0.1 >nul' : 'sleep 60';
+    // [platform, a clipboard that only takes execCommand (http)]
+    for (const [platform, http] of [['Win32', false], ['Linux x86_64', true], ['MacIntel', false]]) {
+      const ctx = await browser.newContext({ viewport: { width: 1200, height: 800 }, permissions: ['clipboard-read', 'clipboard-write'] });
+      await ctx.addInitScript(([p, h]) => {
+        Object.defineProperty(navigator, 'platform', { get: () => p });
+        if (h) navigator.clipboard.writeText = () => Promise.reject(new Error('http'));
+      }, [platform, http]);
+      const d = await ctx.newPage();
+      try {
+        await d.goto(base); await d.waitForFunction(() => typeof openSession === 'function');
+        await d.evaluate(([s, i]) => openSession(s, i), [S, w.index]);
+        await d.waitForFunction(() => nativeTerm.term && nativeTerm.ws && nativeTerm.ws.readyState === 1);
+        await d.evaluate(() => { if (chatActive()) toggleChatView(); });
+        await d.click('#terminal-native');
+        const row = (re) => d.evaluate((src) => { const t = nativeTerm.term, b = t.buffer.active; for (let y = t.rows - 1; y >= 0; y--) if (new RegExp(src).test(b.getLine(b.viewportY + y).translateToString(true))) return y; return -1; }, re.source);
+        const mark = `COPY-${platform.slice(0, 3)}`, stopped = `STOPPED-${platform.slice(0, 3)}`;
+        await d.keyboard.type(`echo ${mark}-end; ${run}`.replace(/; /, WIN ? ' & ' : '; '));
+        await d.keyboard.press('Enter');
+        const line = new RegExp(`^${mark}-end`);
+        ok(await until(async () => (await row(line)) >= 0), 'the program runs');
+        const select = async (key) => {
+          const y = await row(line);
+          const at = await d.evaluate((r) => { const t = nativeTerm.term, b = document.querySelector('#terminal-native .xterm-screen').getBoundingClientRect(); return { x: b.left, w: b.width / t.cols, y: b.top + (r + 0.5) * b.height / t.rows }; }, y);
+          if (key) await d.keyboard.down(key);
+          await d.mouse.move(at.x + 1, at.y); await d.mouse.down(); await d.mouse.move(at.x + at.w * (mark.length + 0.2), at.y, { steps: 5 }); await d.mouse.up();
+          if (key) await d.keyboard.up(key);
+          return d.evaluate(() => nativeTerm.term.getSelection());
+        };
+        const clip = () => d.evaluate(() => navigator.clipboard.readText());
+        const forget = () => d.evaluate(() => { const t = document.createElement('textarea'); const a = document.activeElement; t.value = 'old'; document.body.append(t); t.select(); document.execCommand('copy'); t.remove(); a.focus(); });
+        const sent = () => d.evaluate(() => { const got = window.__sent || (window.__sent = []); if (!window.__spy) { window.__spy = true; nativeTerm.term.onData((x) => got.push(x)); } return got.splice(0).filter((x) => x === '\x03').length; });
+        await sent();
+        const press = platform === 'MacIntel' ? 'Control+Shift+C' : 'Control+C';
+        await forget(); eq(await select(), mark, 'selected');
+        // Held for a while: the repeats don't stop the program either.
+        const keys = press.split('+'), last = keys.pop().toLowerCase();
+        for (const k of keys) await d.keyboard.down(k);
+        for (let n = 0; n < 4; n++) await d.keyboard.down(last);
+        await d.keyboard.up(last); for (const k of keys) await d.keyboard.up(k);
+        eq(await until(async () => (await clip()) === mark), true, `${platform} ${press} copies`);
+        eq(await sent(), 0, `${platform}: nothing sent`);
+        eq(await d.evaluate(() => nativeTerm.term.hasSelection()), false, 'and lets go of it');
+        await forget(); eq(await select(), mark); await d.keyboard.press('Control+Shift+C');
+        eq(await until(async () => (await clip()) === mark), true, `${platform} Ctrl+Shift+C copies`);
+        await d.keyboard.press('Control+Shift+C'); eq(await sent(), 0, 'without a selection it sends nothing');
+        // Over a program that takes the mouse.
+        await d.evaluate(() => new Promise((r) => nativeTerm.term.write('\x1b[?1000h\x1b[?1006h', r)));
+        eq(await select(platform === 'MacIntel' ? 'Alt' : 'Shift'), mark, `${platform}: over a program with the mouse`);
+        await d.evaluate(() => new Promise((r) => nativeTerm.term.write('\x1b[?1000l\x1b[?1006l', r)));
+        // On a Mac Ctrl+C always stops, selected or not.
+        if (platform !== 'MacIntel') await d.evaluate(() => nativeTerm.term.clearSelection());
+        await d.keyboard.press('Control+C'); eq(await sent(), 1, `${platform}: the next Ctrl+C is one`);
+        await d.keyboard.type(`echo ${stopped}`); await d.keyboard.press('Enter');
+        ok(await until(async () => (await row(new RegExp(`^${stopped}`))) >= 0, 5000), `${platform}: it stopped the program, and typing goes on`);
+      } finally { await ctx.close(); }
+    }
+    await fetch(`${base}/api/session/${S}/${w.index}`, { method: 'DELETE' });
+  });
+
   await check('Settings says which version this is, and from where', async () => {
     const v = await (await fetch(`${base}/api/version`)).json();
     await page.evaluate(() => openAppearanceDrawer());

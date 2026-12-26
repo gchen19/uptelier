@@ -6714,6 +6714,8 @@
         // Vertical drag does our scroll/selection gestures (touch-overlay);
         // xterm shouldn't also try to select on touch.
         rightClickSelectsWord: false,
+        // Selecting over a program that takes the mouse: Shift+drag, and on a Mac this.
+        macOptionClickForcesSelection: true,
         ...(serverWindowsPty && { windowsPty: serverWindowsPty }),
       });
       if (window.HearthChat) term.onResize(() => HearthChat.trimAlternate(term)); // first: the others read the rows
@@ -6724,6 +6726,7 @@
       paintNativeTermBg(term.options.theme);
       term.open(container);
       term.attachCustomWheelEventHandler(nativeWheel);
+      term.attachCustomKeyEventHandler((e) => !copyKey(e, term));
 
       // WebGL renderer with a canvas fallback (§4.3). Context loss → drop the
       // addon so xterm falls back to the DOM/canvas renderer rather than going
@@ -8303,6 +8306,7 @@
 
     function fallbackCopy(text, onSuccess) {
       try {
+        const had = document.activeElement;
         const ta = document.createElement('textarea');
         ta.value = text;
         ta.style.position = 'fixed';
@@ -8311,6 +8315,7 @@
         ta.select();
         document.execCommand('copy');
         document.body.removeChild(ta);
+        if (had && had !== document.body) had.focus({ preventScroll: true }); // typing goes on where it was
         if (onSuccess) onSuccess();
       } catch (_) {}
     }
@@ -8326,6 +8331,27 @@
       } else {
         fallbackCopy(text, onSuccess);
       }
+    }
+
+    // Ctrl+C in the terminal copies what is selected there, as Windows Terminal
+    // does, and then lets go of it: the next one stops the program. Ctrl+Shift+C
+    // only ever copies. A Mac has Cmd+C, which the browser hands to xterm.
+    const IS_APPLE = /Mac|iP(hone|ad|od)/.test(navigator.platform);
+    let copyHeldDown = false; // still the press that copied: its repeats are no Ctrl+C
+    function copyKey(e, term) {
+      if (e.keyCode !== 67) return false; // the letter, on any layout
+      const held = copyHeldDown && (e.repeat || e.type !== 'keydown');
+      copyHeldDown = held && e.type !== 'keyup';
+      if (held) { e.preventDefault(); return true; }
+      if (e.type !== 'keydown' || !e.ctrlKey || e.altKey || e.metaKey || (IS_APPLE && !e.shiftKey)) return false;
+      const text = term.getSelection();
+      if (!text && !e.shiftKey) return false;
+      e.preventDefault(); // the browser's own Ctrl+Shift+C opens its inspector
+      copyHeldDown = true;
+      if (!text) return true;
+      copyText(text, () => showToast('Copied', { ttl: 1500 }));
+      term.clearSelection();
+      return true;
     }
 
     // 📎 button → trigger the hidden <input type="file">. On mobile this
