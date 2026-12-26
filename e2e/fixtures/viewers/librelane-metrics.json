@@ -1,0 +1,10 @@
+{
+"design__lint_error__count": 0, "design__lint_warning__count": 0, "design__inferred_latch__count": 0, "design__instance__count": 1226, "design__instance__area": 7214.42, "power__total": 0.0014772084541618824,
+"design__max_slew_violation__count": 0, "design__max_fanout_violation__count": 0, "design__max_cap_violation__count": 0,
+"timing__hold__ws": 0.28115421897528853, "timing__setup__ws": 4.10025980329734, "timing__hold__tns": 0, "timing__setup__tns": 0, "timing__hold_vio__count": 0, "timing__setup_vio__count": 0, "timing__setup_r2r__ws": Infinity,
+"timing__hold__ws__corner:nom_tt_025C_1v80": 0.5040160653717098, "timing__setup__ws__corner:nom_tt_025C_1v80": 5.985912379642106, "timing__hold__tns__corner:nom_tt_025C_1v80": 0, "timing__setup__tns__corner:nom_tt_025C_1v80": 0, "timing__hold_vio__count__corner:nom_tt_025C_1v80": 0, "timing__setup_vio__count__corner:nom_tt_025C_1v80": 0, "timing__setup_r2r__ws__corner:nom_tt_025C_1v80": Infinity,
+"timing__hold__ws__corner:max_ss_100C_1v60": 1.0671, "timing__setup__ws__corner:max_ss_100C_1v60": 4.10025980329734, "timing__hold__tns__corner:max_ss_100C_1v60": 0, "timing__setup__tns__corner:max_ss_100C_1v60": 0, "timing__hold_vio__count__corner:max_ss_100C_1v60": 0, "timing__setup_vio__count__corner:max_ss_100C_1v60": 0,
+"design__die__bbox": "0.0 0.0 96.6 107.32", "design__die__area": 10367.1, "design__core__area": 7214.42, "design__instance__utilization": 0.630246,
+"flow__warnings__count": 1, "flow__errors__count": 0, "design__power_grid_violation__count": 0, "antenna__violating__nets": 0, "route__antenna_violation__count": 0, "route__drc_errors": 0, "route__wirelength": 6535,
+"design__xor_difference__count": 0, "magic__drc_error__count": 0, "klayout__drc_error__count": 3, "design__lvs_error__count": 0
+}

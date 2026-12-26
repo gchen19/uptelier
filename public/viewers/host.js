@@ -8,14 +8,16 @@
 // ctx    { name, ext, rel, size, signal,           what to show; signal aborts on close
 //          bytes(), text(),                        the file (ArrayBuffer / string)
 //          sibling(name) -> ArrayBuffer | null,    a file next to it, null if absent
-//          siblings() -> [{name, size}],           the listing next to it
+//          siblings() -> [{name, size}],           the files next to it
+//          list(dir) -> [{name, type, size}],      what is in a folder there now ('' is its own)
 //          url,                                    its URL, for <video src>
 //          dark,                                   is the page in a dark scheme
 //          button({ label, title, icon, pressed, onClick }) -> element
 //                                                  a control in the viewer's toolbar
 //          status(text),                           one line under the toolbar ('' hides it)
 //          toast(text),
-//          openFile(path),                         another file (a link in a document),
+//          openFile(path, line),                   another file (a link in a document), as text
+//                                                  at that line when there is one
 //          openRef(path),                          the same as a tool names it, with ":line"
 //                                                  seen from this one's folder; Back returns
 //          css(file),                              load ./<file> once, resolves when applied
@@ -61,9 +63,11 @@ export const GONE = 'This file is no longer there. You see the last version.';
 // stopped changing (two equal polls), so a half-written export isn't rendered.
 // It may answer false (or a promise of it): could not be read now, ask again.
 // Returns stop(). Also used by the older viewers in index.html.
-export function watchFile(statUrl, onChange, { interval = POLL_MS, onGone = null } = {}) {
+const GROWS_MAX = 2e6; // bytes; reading a longer log again and again costs too much
+export function watchFile(statUrl, onChange, { interval = POLL_MS, onGone = null, grows = false } = {}) {
   let last = null;    // the version on screen
   let pending = null; // a newer version, seen once
+  let busy = 0;       // newer versions in a row, each longer than the one before
   let missing = 0;    // times in a row it was not there: some tools delete, then write
   let timer = 0;
   let stopped = false;
@@ -79,11 +83,15 @@ export function watchFile(statUrl, onChange, { interval = POLL_MS, onGone = null
           if ((await r.json()).error === 'Not found' && ++missing === 2 && onGone && !stopped) onGone();
         } else if (r.ok) {
           missing = 0;
-          const s = sig(await r.json());
+          const now = await r.json(), s = sig(now);
           if (last === null) last = s;
-          else if (s === last) pending = null;
-          else if (s === pending) { pending = null; if ((await onChange()) !== false) last = s; }
-          else pending = s;
+          else if (s === last) { pending = null; busy = 0; }
+          // A log that is written to all the time never comes to rest.
+          else if (s === pending || (grows && pending && now.size > parseInt(pending, 10) && now.size < GROWS_MAX && ++busy > 2)) {
+            const rest = s === pending;
+            pending = null; busy = 0;
+            if ((await onChange(!rest)) !== false) last = s;
+          } else pending = s;
         }
       } catch (_) { /* offline: try again next time */ }
     }
@@ -194,7 +202,8 @@ export function createHost(deps) {
       signal: abort.signal,
       bytes, text: async () => new TextDecoder().decode(await bytes()),
       sibling: async (n) => { try { return await get(dir + n); } catch (_) { return null; } },
-      siblings: async () => (file.entries ? file.entries() : []),
+      siblings: async () => (file.entries ? (await file.entries()).filter((e) => e.type === 'file') : []),
+      list: async (d) => { try { return file.entries ? await file.entries(d) : []; } catch (_) { return []; } },
       url: file.rawUrl(file.rel),
       dark: deps.isDark(),
       button: (o) => (live() ? button(o) : document.createElement('button')),
@@ -202,7 +211,7 @@ export function createHost(deps) {
       toast: (t) => { if (live()) deps.showToast(t, { ttl: 4000 }); },
       // A file as a tool wrote it, "src/top.v:12": looked for like a path in the chat.
       openRef: deps.openRef && ((p) => { if (live()) deps.openRef(p, dir); }),
-      openFile: (p) => { if (live()) deps.openFile(p.startsWith('/') ? p.slice(1) : dir + p); },
+      openFile: (p, line) => { if (live()) deps.openFile(p.startsWith('/') ? p.slice(1) : dir + p, line); },
       css,
       state: state || null,
     };
@@ -249,14 +258,15 @@ export function createHost(deps) {
     body.innerHTML = deps.loadingState();
     const my = gen;
     const first = render(file, state);
-    const stop = watchFile(file.statUrl, () => reload(file), { onGone: () => deps.showToast(GONE, { ttl: 6000 }) });
+    const stop = watchFile(file.statUrl, (busy) => reload(file, busy), { grows: /\.log$/i.test(file.name), onGone: () => deps.showToast(GONE, { ttl: 6000 }) });
     if (gen === my && cur) cur.stopWatch = stop; else stop();
     await first;
   }
 
   // The file changed on disk: render the new version where the old one was. The
   // old one stays until the new bytes are here.
-  async function reload(file) {
+  // busy: and it is still being written, so more of these will come.
+  async function reload(file, busy) {
     const old = cur;
     if (!old || old.file !== file || ov.hidden) return undefined;
     let data = null;
@@ -275,7 +285,8 @@ export function createHost(deps) {
     await render(file, state, data);
     if (cur && cur.file === file && cur.handle) {
       tools.scrollLeft = at;
-      deps.showToast('Updated: the file changed', { ttl: 1800 });
+      // A log that goes on for minutes: not each time.
+      if (!busy && !(/\.log$/i.test(file.name) && Date.now() - file.told < 60000)) { file.told = Date.now(); deps.showToast('Updated: the file changed', { ttl: 1800 }); }
     }
     return true;
   }

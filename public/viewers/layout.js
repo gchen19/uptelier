@@ -3,6 +3,7 @@
 // fingers while the next one is made, and runs the controls.
 import { PanZoom } from './panzoom.js';
 import { frame, search, el } from './chip-panel.js';
+import { stateOf, inRun } from './librelane-run.js';
 import { bitsOf } from './layout-raster.js';
 import { readable, hex } from './layout-style.js';
 import { createErrors, pickLayout, pickReports } from './layout-errors.js';
@@ -37,19 +38,15 @@ export async function findSiblings(ctx, list, name = ctx.name) {
 // LibreLane keeps each step in a folder of its own, and there a state_in.json
 // with the files the step was given: 65-klayout-drc/reports/drc.lyrdb is about
 // 57-magic-streamout/chip.gds.
-export const stateOf = (text) => JSON.parse(text.replace(/([:[,]\s*)(?:-?Infinity|NaN)(?=\s*[,}\]])/g, '$1null')); // as Python writes it
 async function fromRun(ctx, list) {
   for (const up of list.some((f) => f.name === 'state_in.json') ? [''] : ['../']) {
     const b = await ctx.sibling(`${up}state_in.json`);
     if (!b) continue;
     let state = null;
     try { state = stateOf(new TextDecoder().decode(b)); } catch (_) { continue; }
-    const p = state && [state.gds, state.mag_gds, state.klayout_gds].find((v) => typeof v === 'string');
-    const parts = p ? p.split(/[\\/]+/) : [];
-    for (let i = 0; i < parts.length - 1; i++) {
-      const bytes = /^\d+-/.test(parts[i]) && !parts.includes('..') && await ctx.sibling(`${up}../${parts.slice(i).join('/')}`);
-      if (bytes) return { name: parts[parts.length - 1], bytes };
-    }
+    const p = state && inRun([state.gds, state.mag_gds, state.klayout_gds].find((v) => typeof v === 'string'));
+    const bytes = p && await ctx.sibling(`${up}../${p}`);
+    if (bytes) return { name: p.slice(p.lastIndexOf('/') + 1), bytes };
   }
   return null;
 }

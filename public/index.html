@@ -5827,7 +5827,8 @@
       return openCodeView(f.rel, f.name, { line: f.line, endLine: f.endLine });
     }
     // A link in a document on screen. rel: from the same root, maybe with "..".
-    async function openDocLink(rel) {
+    // line: show it there, as text.
+    async function openDocLink(rel, line) {
       const parts = [];
       for (const s of rel.split('/')) { if (s === '..') { if (!parts.length) { parts.push('..'); break; } parts.pop(); } else if (s && s !== '.') parts.push(s); }
       const path = parts.join('/'), name = rel.slice(rel.lastIndexOf('/') + 1);
@@ -5842,7 +5843,7 @@
         openFiles({ root: fbRootPath, rel: path });
         return;
       }
-      openResolved({ ...j, rel: path, name, root: fbRootPath || fbRoot });
+      openResolved({ ...j, rel: path, name, line, root: fbRootPath || fbRoot }, { source: !!line });
     }
     // The file's uncommitted change in git review; the file itself if it has
     // none (committed already, or not in a repo).
@@ -8563,12 +8564,16 @@
 
     function renderFiles(data) {
       renderBreadcrumb(data.path);
+      // The folder of a LibreLane run: its log opens as the summary of it all.
+      const log = data.entries.findIndex((e) => e.name === 'flow.log' && e.type === 'file');
+      const run = log >= 0 && data.entries.some((e) => e.name === 'resolved.json' || (e.type === 'dir' && /^\d+-[a-z]/.test(e.name)));
       renderRows(data.entries, {
+        top: run ? `<div class="file-item run-row"><button type="button" class="file-row" data-idx="${log}"><span class="file-icon">${icon('chart')}</span><span class="file-name">Run summary<span class="file-dir">LibreLane: checks, timing, layout and steps</span></span></button></div>` : '',
         meta: (e) => (e.type === 'dir' ? '' : fbFmtSize(e.size)), empty: 'Empty folder',
         more: data.truncated ? 'Listing truncated — showing first results' : '',
       });
     }
-    function renderRows(entries, { meta, sub, head, empty, more }) {
+    function renderRows(entries, { meta, sub, head, top, empty, more }) {
       fbEntries = entries;
       const list = document.getElementById('files-list');
       if (!entries.length) {
@@ -8585,6 +8590,7 @@
           + `<span class="file-meta">${escapeHtml(meta(e))}</span>`
           + `</button><button type="button" class="file-more" data-more="${i}" title="Path options" aria-label="Path options">&#8943;</button></div>`;
       });
+      if (top) rows.unshift(top);
       if (head) rows.unshift(`<div class="files-note">${head}</div>`);
       if (more) rows.push(`<div class="empty-state">${more}</div>`);
       list.innerHTML = rows.join('');
@@ -8948,11 +8954,12 @@
         rawUrl: (r) => { const s = r === rel && fbSniffed(r); return fbRawUrl(r, false) + (s && s.viewer === viewer ? `&as=${s.as}` : ''); },
         // The listing on screen when it is this file's folder, else ask for it
         // (a file opened from a link in the chat).
-        entries: async () => {
-          if (!fbRecent && fbPath === dir && entries.some((e) => e.name === name)) return entries.filter((e) => e.type === 'file');
+        // sub: a folder in there ('' is this one), as it is now.
+        entries: async (sub) => {
+          if (sub === undefined && !fbRecent && fbPath === dir && entries.some((e) => e.name === name)) return entries;
           const root = fbRootPath ? `&root=${encodeURIComponent(fbRootPath)}` : '';
-          const r = await fetch(`/api/files/${fbSession}/${fbIndex}?path=${encodeURIComponent(dir)}${root}`);
-          return r.ok ? (await r.json()).entries.filter((e) => e.type === 'file') : [];
+          const r = await fetch(`/api/files/${fbSession}/${fbIndex}?path=${encodeURIComponent([dir, sub].filter(Boolean).join('/'))}${root}`);
+          return r.ok ? (await r.json()).entries : [];
         },
       });
     }
@@ -9061,7 +9068,8 @@
       mark.className = 'fb-hl';
       mark.append(range.extractContents());
       range.insertNode(mark);
-      if (scroll) requestAnimationFrame(() => { pre.scrollTop = Math.max(0, mark.offsetTop - pre.clientHeight / 3); });
+      // By then the colours may have put another mark in its place.
+      if (scroll) requestAnimationFrame(() => { const m = pre.querySelector('.fb-hl'); if (m) pre.scrollTop = Math.max(0, m.offsetTop - pre.clientHeight / 3); });
     }
     // Which lines Ask is about: the selected ones, else those on screen.
     function fbCodeContext(pre) {

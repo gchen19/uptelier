@@ -120,6 +120,25 @@ function makeFiles() {
   write('run/drc/result.lyrdb', fs.readFileSync(path.join(FIX, 'report-forms.lyrdb'), 'utf8').replace('other.gds', 'chip.gds'));
   write('stopped/flow.log', fs.readFileSync(path.join(FIX, 'librelane-stopped.log')));
   write('stopped/error.log', '[GPL-0301] Utilization 869.607 % exceeds 100%.\n');
+  // LibreLane: a whole run, and one that stopped in its sixth step.
+  const step = (f, x) => `Running '${f[0]}' at 'runs/good/${f[1]}'…\n${x ? `Logging subprocess to [repr.filename]'runs/good/${f[1]}/${x}'[/repr.filename]…\n` : ''}`;
+  const lane = [[['Verilator.Lint', '01-verilator-lint'], 'verilator-lint.log'], [['OpenROAD.GeneratePDN', '21-openroad-generatepdn'], 'openroad-generatepdn.log'], [['OpenROAD.DetailedRouting', '44-openroad-detailedrouting'], 'openroad-detailedrouting.log'], [['OpenROAD.STAPostPNR', '55-openroad-stapostpnr'], 'nom_tt_025C_1v80/sta.log'], [['Magic.StreamOut', '57-magic-streamout'], 'magic-streamout.log'], [['KLayout.DRC', '65-klayout-drc'], 'klayout-drc.log'], [['Checker.KLayoutDRC', '67-checker-klayoutdrc'], ''], [['Netgen.LVS', '70-netgen-lvs'], 'netgen-lvs.log'], [['Misc.ReportManufacturability', '76-misc-reportmanufacturability'], '']];
+  write('lane/good/flow.log', `Starting…\n${lane.map((x) => step(...x)).join('')}Saving views to '/work/good/runs/good/final'…\nFlow complete.\n`);
+  for (const [[id, f], log] of lane) { write(`lane/good/${f}/config.json`, '{}'); if (log) write(`lane/good/${f}/${log}`, `the log of ${id}\n`); }
+  write('lane/good/55-openroad-stapostpnr/max_ss_100C_1v60/checks.rpt', `${'a path\n'.repeat(120)}max slew\n\nthe worst pin\nmax slew violation count 7\n`);
+  write('lane/good/55-openroad-stapostpnr/nom_tt_025C_1v80/sta.log', fs.readFileSync(path.join(FIX, 'vivado.log')));
+  write('lane/good/resolved.json', '{}'); write('lane/good/error.log', '');
+  write('lane/good/55-openroad-stapostpnr/summary.rpt', fs.readFileSync(path.join(FIX, 'librelane-summary.rpt')));
+  write('lane/good/65-klayout-drc/state_in.json', JSON.stringify({ gds: '/work/good/runs/good/57-magic-streamout/chip.gds' }));
+  write('lane/good/57-magic-streamout/chip.gds', fs.readFileSync(path.join(FIX, 'chip.gds')));
+  write('lane/good/65-klayout-drc/reports/drc.klayout.lyrdb', fs.readFileSync(path.join(FIX, 'chip-drc.lyrdb'), 'utf8').replace(/<original-file>[^<]*/, '<original-file>'));
+  write('lane/good/final/metrics.json', fs.readFileSync(path.join(FIX, 'librelane-metrics.json')));
+  write('lane/good/final/gds/chip.gds', fs.readFileSync(path.join(FIX, 'chip.gds')));
+  write('lane/good/final/render/chip.png', png(250, 278, [120, 150, 210]));
+  write('lane/tinydie/flow.log', fs.readFileSync(path.join(FIX, 'librelane-stopped.log')));
+  write('lane/tinydie/error.log', '[GPL-0301] Utilization 869.607 % exceeds 100%.\n');
+  write('lane/tinydie/28-openroad-globalplacement/openroad-globalplacement.log', '[ERROR GPL-0301] Utilization 869.607 % exceeds 100%.\n');
+  write('lane/tinydie/28-openroad-globalplacement/state_in.json', '{"def": "/work/t/runs/tinydie/26-odb-customioplacement/spm.def", "metrics": {"timing__setup__ws": 5.329698166988428, "timing__setup_vio__count": 0, "timing__setup_r2r__ws": Infinity, "design__max_slew_violation__count": 130, "design__die__bbox": "0.0 0.0 40.0 40.0", "design__instance__utilization": 7.09946}}');
   // LibreLane: the step's folder names the layout in another step's.
   write('ll/57-magic-streamout/chip.gds', fs.readFileSync(path.join(FIX, 'chip.gds')));
   write('ll/65-klayout-drc/state_in.json', JSON.stringify({ gds: 'runs/x/57-magic-streamout/chip.gds', metrics: { ws: 1 } }).replace(': 1}', ': Infinity}'));
@@ -464,6 +483,76 @@ async function main() {
       ok(await until(async () => /5 × 5 µm/.test(await text('.lay-card'))), await text('.lay-card'));
       await closeAll();
     }, { expect: /404/ });
+    await check('LibreLane run: the summary from its folder, every check leads to its file, Back returns', async () => {
+      const rule = (t) => pg.locator('#fb-viewer .rep-rule', { hasText: t }), tap = async (p, seen) => { await p.tap(); ok(await until(seen), 'nothing opened'); };
+      const back = async () => { await pg.goBack(); ok(await until(() => rule('Setup timing').isVisible()), 'Back does not return'); };
+      await tapFile('lane/good/flow.log');
+      ok(await until(() => rule('Setup timing').isVisible()), await text('#fb-viewer'));
+      const all = (await text('#fb-viewer')).replace(/\s+/g, ' ');
+      for (const w of ['The flow completed LibreLane With findings: KLayout design rules', 'Setup slack, worst 4.1003', 'Die 96.6 × 107.32µm', 'Core in use 63%', 'Power 1.48mW', 'max_ss_100C_1v60', 'Open the layout', 'Show all 9 steps']) ok(all.includes(w), `${w} is missing: ${all.slice(0, 900)}`);
+      ok(/KLayout design rules 3/.test((await text('#fb-viewer .rep-check')).replace(/\s+/g, ' ')), 'the check with findings is not first');
+      eq(await pg.evaluate(() => { const i = document.querySelector('.rep-chip img'); return [i.naturalWidth, i.getBoundingClientRect().width > 100]; }), [250, true]);
+      await keepShot('run-good');
+      await tap(rule('Setup timing'), async () => /summary\.rpt/.test(await text('#fb-viewer-name')));
+      await back();
+      await tap(rule('KLayout').first(), async () => /drc\.klayout\.lyrdb/.test(await text('#fb-viewer-name')));
+      await drawn();
+      await back();
+      await tap(pg.locator('.rep-chip'), async () => /chip\.gds/.test(await text('#fb-viewer-name')));
+      await drawn();
+      await back();
+      // All its steps stay open when the log goes on.
+      await pg.locator('.rep-more', { hasText: 'Show all 9 steps' }).tap();
+      // Some steps down, and numbers come above it: it stays where it was.
+      await rule('KLayout.DRC').scrollIntoViewIfNeeded();
+      await pg.evaluate(() => { const r = document.querySelector('.rep'), q = [...document.querySelectorAll('.rep-check')].find((x) => /KLayout\.DRC/.test(x.textContent)); r.scrollTop += q.getBoundingClientRect().top - r.getBoundingClientRect().top - 6; });
+      const placeOf = (t) => pg.evaluate((w) => Math.round([...document.querySelectorAll('.rep-check')].find((x) => x.textContent.includes(w)).getBoundingClientRect().top), t);
+      const was = await placeOf('KLayout.DRC');
+      // A step without a log: its files, in the page.
+      await rule('Checker.KLayoutDRC').tap();
+      ok(await until(async () => /config\.json/.test(await text('#fb-viewer .rep-files'))), 'its files are not listed');
+      await rule('Checker.KLayoutDRC').tap();
+      ok(await until(async () => !(await pg.locator('#fb-viewer .rep-files').count())), 'they stay');
+      write('lane/good/77-odb-more/state_out.json', JSON.stringify({ metrics: { klayout__drc_error__count: 3 } }));
+      const steps = () => pg.evaluate(() => [...document.querySelectorAll('#fb-viewer .rep-no')].map((x) => x.textContent).join());
+      eq(await steps(), '1,21,44,55,57,65,67,70,76');
+      write('lane/good/flow.log', String(read('lane/good/flow.log')).replace(/Saving views[^]*/, "Running 'Odb.More' at 'runs/good/77-odb-more'…\n"));
+      await updated('flow.log');
+      ok(await until(async () => (await steps()).endsWith('76,77')), await steps());
+      ok(/At Odb\.More.*so far, at step 77/s.test(await text('#fb-viewer')), await text('#fb-viewer'));
+      // Further down than the picture, and Back is there again.
+      const top = () => pg.evaluate(() => Math.round(document.querySelector('.rep').scrollTop));
+      write('lane/good/final/metrics.json', String(read('lane/good/final/metrics.json')).replace('"design__max_slew_violation__count": 0', '"design__max_slew_violation__count": 7, "design__max_slew_violation__count__corner:nom_tt_025C_1v80": 2, "design__max_slew_violation__count__corner:max_ss_100C_1v60": 7'));
+      write('lane/good/flow.log', `${read('lane/good/flow.log')}Saving views to '/work/good/runs/good/final'\u2026\nFlow complete.\n`);
+      ok(await until(() => pg.locator('.rep-chip').isVisible(), 12000), 'the end of the run is not shown');
+      ok(await until(async () => Math.abs(await placeOf('KLayout.DRC') - was) < 3), `what was read moved: ${was} to ${await placeOf('KLayout.DRC')}`);
+      // An open list of files stays open.
+      await rule('Checker.KLayoutDRC').tap();
+      ok(await until(async () => (await pg.locator('#fb-viewer .rep-files').count()) === 1), 'its files are not listed');
+      await rule('OpenROAD.STAPostPNR').scrollIntoViewIfNeeded();
+      const y = await top();
+      ok(y > 600, `only ${y} down`);
+      await tap(rule('OpenROAD.STAPostPNR'), async () => /sta\.log/.test(await text('#fb-viewer-name')));
+      await back();
+      ok(await until(async () => Math.abs(await top() - y) < 3), `at ${await top()}, was at ${y}`);
+      eq(await pg.locator('#fb-viewer .rep-files').count(), 1, 'the list of files');
+      await pg.evaluate(() => import('/viewers/highlight.js').then(() => 0)); // here already: its colours come before the first frame
+      await tap(rule('Max slew'), async () => /checks\.rpt/.test(await text('#fb-codeview-name')));
+      ok(await until(() => pg.evaluate(() => { const p = document.querySelector('#fb-codeview-pre'); return (p.scrollTop || p.parentElement.scrollTop) > 800; })), 'not at the list');
+      await keepShot('slew');
+      await closeAll();
+    });
+    await check('LibreLane run that stopped: the step, its log, what was known by then; the file list offers it', async () => {
+      await tapFile('lane/tinydie');
+      await pg.locator('.run-row button', { hasText: 'Run summary' }).tap();
+      ok(await until(async () => /did not get past OpenROAD\.GlobalPlacement/.test(await text('#fb-viewer'))), await text('#fb-viewer'));
+      const all = (await text('#fb-viewer')).replace(/\s+/g, ' ');
+      for (const w of ['so far, at step 28', 'Max slew 130', 'Core in use 709.9%', 'Not checked: ']) ok(all.includes(w), `${w} is missing: ${all.slice(0, 900)}`);
+      await keepShot('run-stopped');
+      await pg.locator('#fb-viewer button', { hasText: 'Open its log' }).tap();
+      ok(await until(async () => /openroad-globalplacement\.log/.test(await text('#fb-viewer-name'))), 'its log did not open');
+      await closeAll();
+    });
     await check('.floorplan: the paths Vivado gave, and a cell by its place', async () => {
       await tapFile('vivado.floorplan');
       await drawn();

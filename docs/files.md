@@ -23,6 +23,7 @@ Tap **📁** in the session header to retrieve files the agent generated. The br
 | Curves | Touchstone `.s1p`–`.s4p`, SPICE `.raw` | Markers, dB, phase, Smith chart, group delay |
 | Tool reports | `.rpt` `.twr` `.par` `.summary` | Timing and use at the top, the worst paths, the full text. Vivado, Vitis HLS, Quartus, nextpnr, Yosys, OpenSTA, LibreLane, Magic and others |
 | Tool logs | `.log` `.vds` `.vdi` | How the run went, the first error, messages by kind, the full text. Vivado, Vitis HLS, Yosys, nextpnr, OpenROAD, LibreLane, Quartus, Verilator, Icarus Verilog, GHDL, Questa, cocotb, UVM, Magic, KLayout, Netgen and ngspice; any other `.log` opens as text |
+| A LibreLane run | its folder, or `flow.log` | One page for the whole run: numbers, checks, corners, the chip, every step. Each check opens the file behind it. The folder shows it as **Run summary**; it follows a run that is still going |
 | Documents | `.pdf` `.docx` `.pptx` `.md` `.ipynb` | Search, contents, notes; links in Markdown open the file they point to |
 | Tables | `.csv` `.tsv` `.xlsx` | Sort, filter, a quick chart |
 | Pictures and media | `.png` `.jpg` `.webp` `.gif` …, `.svg`, `.mp4` `.webm` `.mov` `.mp3` `.wav` … | Zoom; media streams |

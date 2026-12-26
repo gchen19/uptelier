@@ -4,6 +4,7 @@
 import { logText } from './log-parse.js';
 import { parseReport } from './report-parse.js';
 import { el } from './chip-panel.js';
+import { readRun, showRun } from './librelane-run.js';
 
 const LINE = 17; // px, as in report.css
 const n = (v) => (v === null || v === undefined ? '' : v.toLocaleString('en-US', { maximumFractionDigits: 4 }));
@@ -37,6 +38,8 @@ export async function mount(body, ctx) {
     if (ctx.signal.aborted) throw new DOMException('closed', 'AbortError');
     if (e && logText(e).trimEnd().split(/\r?\n/).pop() === r.log.unsure.line) r.log.result = { head: `The flow did not get past ${r.log.unsure.step}`, state: 'bad' };
   }
+  const run = r.log && r.log.flow ? await readRun(ctx, r.log.flow) : null;
+  if (ctx.signal.aborted) throw new DOMException('closed', 'AbortError');
   const lines = text.split(/\r?\n/);
   const saved = ctx.state || {};
   const root = el('div', 'rep'), page = el('div', 'rep-in');
@@ -59,8 +62,11 @@ export async function mount(body, ctx) {
     if (guess) head += ', by the tool\u2019s estimate';
     const bad = log.failed ? `${log.failed} failed` : log.errors ? many(log.errors, 'error') : '', design = r.met === false ? head : '';
     const talk = log.critical ? many(log.critical, 'critical warning') : log.warnings ? many(log.warnings, 'warning') : '';
-    if (log.result && log.result.state === 'bad') [state, head] = ['bad', log.result.head];
-    else if (bad) { [state, head] = ['bad', bad]; went = design; } else if (log.ended === false) {
+    if (log.result && log.result.state === 'bad') { [state, head] = ['bad', log.result.head]; if (log.flow && !log.flow.saved) went = log.flow.last; }
+    else if (bad) { [state, head] = ['bad', bad]; went = design; } else if (log.ended === false && run) {
+      [state, head] = ['', `At ${log.flow.step}`];
+      went = 'The flow is still running, or it was stopped.';
+    } else if (log.ended === false) {
       [state, head] = [design ? 'bad' : '', 'The log has no end yet'];
       went = [`The tool is still running, or it was stopped${log.at ? `. Last step named: ${log.at}` : ''}.`, design].filter(Boolean).join(' ');
     } else if (log.result) [state, head] = [log.result.state, log.result.head];
@@ -90,6 +96,7 @@ export async function mount(body, ctx) {
     }
     return d;
   };
+  function card(title, small) { const c = el('section', 'rep-card'), h = el('h3', '', title); if (small) h.append(el('small', '', small)); c.append(h); page.append(c); return c; }
   if (log && log.first) {
     const c = el('section', 'rep-card rep-first');
     c.append(el('h3', '', log.errors > 1 ? 'The first error' : 'The error'), el('p', '', log.first.text));
@@ -98,9 +105,13 @@ export async function mount(body, ctx) {
     page.append(c);
   }
 
+  // The folder this log is in: a whole LibreLane run.
+  const lane = run && showRun(ctx, log.flow, run, card, !!log.result && log.result.state === 'bad', saved.run);
+  if (lane) { if (log.result && log.result.state === 'bad' && !log.flow.saved) vt.append(lane.logButton()); else if (run.final && state === 'met' && lane.findings.length) vt.append(el('p', 'rep-bad', `With findings: ${lane.findings.join(', ')}`)); r.tiles.push(...lane.tiles); if (lane.corners) r.tables.unshift(lane.corners); }
+
   // ---- tiles ----
   const tiles = [], tile = (label, value, unit, note, bad) => tiles.push({ label, value, unit, note, bad });
-  if (log) for (const [name, k, bad] of [['Errors', log.errors, true], ['Critical warnings', log.critical, true], ['Warnings', log.warnings, false]]) if (k || name !== 'Critical warnings') tile(name, n(k), '', '', bad && k > 0);
+  if (log) for (const [name, k, bad] of [['Errors', log.errors, true], ['Critical warnings', log.critical, true], ['Warnings', log.warnings, false]]) if (k || (name !== 'Critical warnings' && !lane)) tile(name, n(k), '', '', bad && k > 0);
   for (const [k, name, a, b] of [['setup', 'Setup', 'WNS', 'TNS'], ['hold', 'Hold', 'WHS', 'THS']]) {
     const s = r[k];
     if (!s) continue;
@@ -123,9 +134,10 @@ export async function mount(body, ctx) {
     for (const t of tiles) { const q = el('div', 'rep-tile' + (t.bad ? ' bad' : '')), b = el('b', '', t.value); if (t.unit) b.append(el('small', '', t.unit)); q.append(el('span', '', t.label), b); if (t.note) q.append(el('span', '', t.note)); g.append(q); }
     page.append(g);
   }
-  if (r.setup && !r.setup.unit && r.setup.unit !== undefined) page.append(el('p', 'rep-note', 'This report doesn\u2019t name its time unit. It is the one of the cell library: usually ns, for some processes ps.'));
+  if ((r.setup && !r.setup.unit && r.setup.unit !== undefined) || (lane && lane.corners)) page.append(el('p', 'rep-note', 'This report doesn\u2019t name its time unit. It is the one of the cell library: usually ns, for some processes ps.'));
 
-  const card = (title, small) => { const c = el('section', 'rep-card'), h = el('h3', '', title); if (small) h.append(el('small', '', small)); c.append(h); page.append(c); return c; };
+  if (lane) { lane.checks(); lane.chip(); }
+
   function bar(label, right, frac, cls, mark2) {
     const b = el('div', 'rep-bar'), val = el('span');
     val.append(...right);
@@ -199,6 +211,7 @@ export async function mount(body, ctx) {
     if (first < rows.length) { const b = el('button', 'rep-more', `Show ${n(rows.length - first)} more`); b.type = 'button'; b.onclick = () => { body2.append(...rows.slice(first)); b.remove(); }; c.append(b); }
   }
   for (const t of r.tables) grid(t);
+  if (lane) lane.steps();
   if (r.notes.length) { const c = card(log ? 'Also in the log' : 'Also in the report'); for (const x of r.notes.slice(0, 20)) c.append(el('p', 'rep-note', x)); }
 
   // ---- clocks ----
@@ -352,17 +365,37 @@ export async function mount(body, ctx) {
 
   if (saved.open) for (const k of saved.open) { const c = cards.find((x) => key(x.p) === k); if (c && !c.isOpen()) c.flip(); }
   function key(p) { return `${p.check} ${p.from} ${p.to}`; }
+  // The place on the page: what is at the top of the screen, and how far from it.
+  // More may have come above it since.
+  function places() {
+    const seen = {};
+    return [...page.querySelectorAll('.rep-card, .rep-check')].map((e) => {
+      const q = e.matches('.rep-check') ? e.dataset.key || e.querySelector('b').textContent : (e.querySelector('h3') || { firstChild: { data: '' } }).firstChild.data;
+      const k = `${e.matches('.rep-check')} ${q}`;
+      seen[k] = (seen[k] || 0) + 1;
+      return { e, k: `${k} ${seen[k]}` };
+    });
+  }
+  const from = (e) => e.getBoundingClientRect().top - root.getBoundingClientRect().top;
+  function anchor() {
+    if (!lane || root.scrollTop < 40) return null;
+    const all = places().map(({ e, k }) => ({ k, y: from(e) })), p = all.find((x) => x.y >= 0 && x.y < root.clientHeight) || all.filter((x) => x.y < 0).pop();
+    return p || null;
+  }
+  if (lane) await lane.ready();
   if (saved.scroll) root.scrollTop = saved.scroll;
+  if (saved.at && lane) { const p = places().find((x) => x.k === saved.at.k); if (p) root.scrollTop += from(p.e) - saved.at.y; }
   later();
 
   return {
-    dispose() { cancelAnimationFrame(raf); ro.disconnect(); root.remove(); },
-    state: () => ({ scroll: root.scrollTop, open: cards.filter((c) => c.isOpen()).map((c) => key(c.p)) }),
+    dispose() { cancelAnimationFrame(raf); ro.disconnect(); if (lane) lane.dispose(); root.remove(); },
+    state: () => ({ scroll: root.scrollTop, open: cards.filter((c) => c.isOpen()).map((c) => key(c.p)), run: lane ? lane.state() : undefined, at: anchor() }),
     snapshot: () => snapshot(),
     context() {
       const out = [`${r.tools.join(' + ')} ${log ? 'log' : 'report'}${design ? ` of ${design}` : ''}: ${head.toLowerCase()}`];
       out.push(...tiles.slice(0, 10).map((t) => `${t.label} ${t.value}${t.unit ? ' ' + t.unit : ''}`));
       if (went) out.push(went);
+      if (lane) out.push(lane.context());
       if (log && log.first) out.push(`first error (line ${log.first.line + 1}): ${log.first.at ? `${log.first.at}: ` : ''}${log.first.text.slice(0, 300)}`);
       out.push(...r.usage.filter((u) => u.main).slice(0, 6).map((u) => `${u.label} ${u.used}${u.total ? `/${u.total}` : ''}`));
       const o = cards.filter((c) => c.isOpen()).slice(0, 3);

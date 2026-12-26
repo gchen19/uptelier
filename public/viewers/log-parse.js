@@ -251,7 +251,7 @@ export function readLog(L, r, { tool, fact }) {
   // LibreLane's flow.log leaves out how serious a line is, and what stopped the
   // run can stand in the terminal only. But a good run ends with "Flow complete.".
   function flowSays(s, i) {
-    if (s === 'Starting\u2026') { Object.assign(flow, { done: false, saved: false, step: '', bad: [], quiet: [], end: false }); log.ended = false; return true; }
+    if (s === 'Starting\u2026') { Object.assign(flow, { done: false, saved: false, step: '', bad: [], quiet: [], end: false, last: '' }); log.ended = false; return true; }
     if (!flow.bad) Object.assign(flow, { bad: [], quiet: [] });
     if (flow.open && (m = /^\* (\S+)$/.exec(s))) { flow.open.corners.push(m[1]); return true; }
     flow.open = null;
@@ -260,19 +260,30 @@ export function readLog(L, r, { tool, fact }) {
     if (s === 'Flow complete.') { flow.done = true; log.ended = true; return true; }
     if ((m = /^Running '(.+?)' at '/.exec(s))) {
       flow.step = m[1]; flow.saved = false;
+      const [folder, within] = (/' at '(.+)'/.exec(s) || ['', ''])[1].split(/[\\/]/).reverse();
+      // "42-openroad-repairantennas/1-openroad-diodeinsertion" is a part of 42.
+      if (!flow.steps || !flow.steps.length || within !== flow.steps[flow.steps.length - 1].folder) {
+        flow.steps = (flow.steps || []).filter((x) => x.folder !== folder);
+        flow.steps.push({ id: m[1], folder, logs: [] });
+      }
       // "Checker.MaxSlewViolations" answers "No max slew violations found", or
-      // names its error in the terminal only.
-      if ((m = /^Checker\.(\w+)Violations$/.exec(m[1]))) flow.quiet.push({ what: m[1].replace(/\B[A-Z]/g, (c) => ` ${c.toLowerCase()}`), line: i });
+      // names its error in the terminal only. Others (PowerGridViolations) log it.
+      if ((m = /^Checker\.(Setup|Hold|Max\w+)Violations$/.exec(m[1]))) flow.quiet.push({ what: m[1].replace(/\B[A-Z]/g, (c) => ` ${c.toLowerCase()}`), line: i });
       return false;
     }
     if ((m = /^No (.+) violations found$/.exec(s))) { flow.quiet = flow.quiet.filter((v) => v.what.toLowerCase() !== m[1]); return true; }
+    if ((m = /^Logging subprocess to (?:\[repr\.filename\])?'(.+?)'/.exec(s)) && flow.steps) {
+      const x = flow.steps[flow.steps.length - 1], parts = m[1].split(/[\\/]/), k = parts.lastIndexOf(x.folder);
+      if (k >= 0) x.logs.push(parts.slice(k).join('/'));
+      return true;
+    }
     if (/^Saving views to '/.test(s)) { flow.saved = true; return true; }
     if ((m = /^(.+) violations found in the following corners:$/.exec(s))) { flow.open = { what: m[1], corners: [], line: i }; flow.bad.push(flow.open); return true; }
     let x = null;
     if ((m = /^\[([A-Z]{2,4}-\d{4})\] (.*)$/.exec(s))) x = { kind: 'Warning', id: m[1], at: '', text: m[2] };
     else if ((m = /^((?:\d+|One or more) .+ found(?: in the netlist)?\.)( - deferred)?$/.exec(s))) x = { kind: m[2] ? 'Error' : 'Warning', id: '', at: '', text: m[1] };
     else if (/^(?:Timing constructs found in the RTL|Subprocess had a non-zero exit)/.test(s)) x = { kind: 'Error', id: '', at: '', text: s };
-    if (x) found.push([x, i]);
+    if (x) { found.push([x, i]); flow.last = s; }
     // What a run ends with is what ended it, or the step is still at work.
     // A tool's own message comes while it runs: the last of many, or the end.
     if (x && x.id) flow.id = s;
@@ -281,6 +292,7 @@ export function readLog(L, r, { tool, fact }) {
   }
   function flowEnds() {
     if (!flow.bad) return;
+    if (flow.steps) log.flow = { steps: flow.steps, step: flow.step, done: flow.done, saved: flow.saved, last: flow.last || '' };
     const quiet = flow.saved && !flow.done ? flow.quiet.filter((v) => !flow.bad.some((b) => b.what === v.what)) : [];
     const kinds = [...new Set([...flow.bad, ...quiet].map((v) => v.what.toLowerCase()))], bad = [kinds.slice(0, -1).join(', '), ...kinds.slice(-1)].filter(Boolean).join(' and ');
     for (const v of flow.bad) found.push([{ kind: 'Critical warning', id: '', at: '', text: `${v.what} violations in ${v.corners.length} corner${v.corners.length === 1 ? '' : 's'}: ${v.corners.join(', ')}` }, v.line]);

@@ -69,6 +69,19 @@
 .rep-key::before { content: ''; width: 9px; height: 9px; border-radius: 2px; background: var(--st-work); }
 .rep-key.net::before { background: var(--accent-yolo); }
 .rep-jump { margin-top: var(--space-10); min-height: 36px; padding: 0 var(--space-12); border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--bg); color: var(--text); font: inherit; font-size: var(--fs-xs); cursor: pointer; }
+/* A LibreLane run (librelane-run.js). */
+.rep-verdict p.rep-bad { color: var(--danger); font-weight: 600; }
+.rep-chip { all: unset; box-sizing: border-box; display: block; width: 100%; text-align: center; background: #fff; border-radius: var(--radius-md); overflow: hidden; }
+button.rep-chip { cursor: pointer; }
+button.rep-chip:focus-visible { outline: 2px solid var(--accent-hub); outline-offset: 2px; }
+.rep-chip img { display: block; margin: 0 auto; max-width: 100%; max-height: min(52vh, 460px); }
+.rep-files { padding: 0 0 var(--space-12); }
+.rep-files .rep-note { flex-basis: 100%; margin-top: var(--space-10); overflow-wrap: anywhere; }
+.rep-files .rep-jump { font-family: var(--font-mono); }
+.rep-to { transition: transform 0.15s; }
+[aria-expanded="true"] > .rep-to { transform: rotate(90deg); }
+.rep-to { color: var(--text-dim); font-size: var(--fs-lg); line-height: 1; }
+.rep-no { display: inline-block; min-width: 2.2em; font-variant-numeric: tabular-nums; }
 /* Findings and tables of the other reports. */
 .rep-check + .rep-check { border-top: 1px solid var(--border); }
 .rep-rule { all: unset; box-sizing: border-box; width: 100%; display: grid; grid-template-columns: minmax(0, 1fr) auto 12px; gap: 0 var(--space-10); align-items: center; min-height: 44px; padding: var(--space-8) 0; font-size: var(--fs-sm); line-height: 1.4; }
