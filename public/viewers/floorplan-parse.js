@@ -1,11 +1,12 @@
 // Where a design's cells ended up on the FPGA -> rectangles, colours, paths.
 // Pure: runs in floorplan-worker.js and in the tests.
 //
-// Two sources:
+// Three sources:
 //   nextpnr   the netlist it writes after place and route (--write), with the
 //             place of every cell in an attribute; the slowest paths are in
 //             the report beside it (--report)
 //   Vivado    the text file scripts/vivado-floorplan.tcl writes
+//   Quartus   the same form, from scripts/quartus-floorplan.tcl
 //
 // The picture is in tiles, y up. A cell is a rectangle inside its tile.
 
@@ -153,20 +154,64 @@ export function nextpnrPaths(rep, d) {
 }
 const tidyClock = (s) => s.replace(/^posedge /, '').replace('<async>', 'pins').replace(/\$(SB_IO_IN|TRELLIS_IO_IN|glb_clk|glbnet)|^\$glbnet\$|_\$glb_clk|\$+$/g, '').replace(/^\$/, '') || s;
 
-// ---- The text file of the Vivado script ----
+// ---- Quartus: atoms such as fiftyfivenm_lcell_comb at places such as FF_X10_Y9_N17 ----
+function quartusKind(type) {
+  if (/ff$/.test(type)) return REG;
+  if (/^(lcell|mlab)|_lcell|_mlab/.test(type)) return LOGIC;
+  if (/ram_block|m\d+k|m144k/.test(type)) return MEM;
+  if (/^mac|_mac|dsp/.test(type)) return DSP;
+  if (/clk|pll|clock/.test(type)) return CLK;
+  if (/^io_|ddio|buf|delay_chain|serdes|lvds/.test(type)) return IO;
+  return OTHER;
+}
+// N counts the places in a tile, from the top (a carry chain goes up in N and
+// on into the tile below). `alms`: 60 places in tens of two tables and four
+// registers; otherwise 32, a table and its register by turns.
+function quartusSlot(where, n, alms) {
+  if (where === 'CLKCTRL') return cellAt(2, 3, n % 5, 5);
+  if (where === 'PLL') return [2 / 3, 0, 1, 1];
+  if (/^M\d+K$/.test(where)) return [0, 0, 1, 1];
+  const reg = where === 'FF';
+  if (reg || /^(LC|LAB|MLAB)/.test(where)) {
+    if (alms) { const r = cellAt(reg ? 2 + (n % 3 > 1) : 0, 4, Math.max(0, 19 - Math.floor(n / 3)), 20); if (!reg) r[2] = 0.5; return r; }
+    return n < 32 ? [reg ? 0.64 : 0, (15 - (n >> 1)) / 16, reg ? 1 : 0.62, (16 - (n >> 1)) / 16] : null;
+  }
+  if (/^IO[IO]BUF$/.test(where) && n < 35) return cellAt(where === 'IOIBUF' ? 0 : 1, 3, Math.floor(n / 7), 5);
+  return null;
+}
+// Quartus does not say how large a chip is or what its columns hold. These were
+// read off designs that fill the chip: [first column, last, first row, last].
+const CHIPS = {
+  '10M08': { size: [32, 26], logic: [[1, 30, 1, 9], [11, 30, 10, 24]], mem: [[5, 5, 1, 9], [8, 8, 1, 9], [26, 26, 1, 24]], dsp: [[21, 21, 1, 24]] },
+};
+function quartusChip(d) {
+  const chip = CHIPS[d.part.slice(0, 5).toUpperCase()];
+  if (!chip) return;
+  const taken = new Set();
+  for (const [kind, list] of [[MEM, chip.mem], [DSP, chip.dsp], [LOGIC, chip.logic]]) {
+    for (const [x0, x1, y0, y1] of list) for (let x = x0; x <= x1; x++) {
+      if (kind === LOGIC && taken.has(`${x},${y0}`)) continue;
+      if (kind !== LOGIC) for (let y = y0; y <= y1; y++) taken.add(`${x},${y}`);
+      d.tiles.push({ type: '', kind, x, y: y0, step: 1, n: y1 - y0 + 1 });
+    }
+  }
+  d.size = chip.size;
+}
+
+// ---- The text file of the Vivado and Quartus scripts ----
 const HEAD = 'hearthbay-floorplan';
 export const looksLikeFloorplan = (text) => String(text).slice(0, 200).replace(/^\ufeff/, '').startsWith(HEAD);
 export function parseExport(text) {
   if (!looksLikeFloorplan(text)) throw new Error('This is not a floorplan written by Hearthbay\u2019s script.');
   const lines = String(text).split(/\r?\n/), v = lines[0].split('\t')[1];
   if (finite(v) !== 1) throw new Error('This floorplan was written by a newer script. Update Hearthbay to open it.');
-  const d = { tool: 'Vivado', design: '', part: '', unplaced: 0, cells: [], tiles: [], regions: [], size: null, up: false, separator: '/', wired: false, paths: [], notes: [] };
+  const d = { tool: 'Vivado', design: '', part: '', unplaced: 0, cells: [], tiles: [], regions: [], size: null, up: false, separator: '/', wired: false, paths: [], notes: [], remarks: [], corner: '' };
   const span = new Map(), index = new Map();
-  let ended = false;
+  let ended = false, nowhere = 0;
   for (let k = 1; k < lines.length; k++) {
     const f = lines[k].split('\t'), nums = (a, b) => { const r = f.slice(a, b).map(finite); return r.length === b - a && r.every((x) => x !== null) ? r : null; };
     let r;
-    if (f[0] === 'info') { if (f[1] === 'unplaced') d.unplaced = finite(f[2]) || 0; else if (['tool', 'design', 'part'].includes(f[1])) d[f[1]] = (f[2] || '').slice(0, 200); } else if (f[0] === 'grid') { if ((r = nums(1, 3)) && r[0] > 0 && r[1] > 0) d.size = r; } else if (f[0] === 'region') { if ((r = nums(2, 6))) d.regions.push({ name: f[1], x0: r[0], y0: -r[3], x1: r[2] + 1, y1: -r[1] + 1 }); } else if (f[0] === 'tile') {
+    if (f[0] === 'info') { if (f[1] === 'unplaced') d.unplaced = finite(f[2]) || 0; else if (f[1] === 'nowhere') nowhere = finite(f[2]) || 0; else if (f[1] === 'rows') d.up = f[2] === 'up'; else if (f[1] === 'corner') d.corner = (f[2] || '').slice(0, 200); else if (['tool', 'design', 'part'].includes(f[1])) d[f[1]] = (f[2] || '').slice(0, 200); } else if (f[0] === 'grid') { if ((r = nums(1, 3)) && r[0] > 0 && r[1] > 0) d.size = r; } else if (f[0] === 'region') { if ((r = nums(2, 6))) d.regions.push({ name: f[1], x0: r[0], y0: -r[3], x1: r[2] + 1, y1: -r[1] + 1 }); } else if (f[0] === 'tile') {
       // type, column, first row, step, how many
       if (!(r = nums(2, 6)) || r[3] < 1 || r[3] > 5000 || r[2] < 0) continue;
       const [x, y, step, n] = r;
@@ -175,18 +220,31 @@ export function parseExport(text) {
     } else if (f[0] === 'cell') {
       if (!(r = nums(3, 7)) || !f[1]) continue;
       index.set(f[1], d.cells.length);
-      d.cells.push({ name: f[1], type: f[2] || '', what: '', kind: kindOf(f[2] || ''), x: r[0], y: -r[1], row: r[1], bel: f[7] || '', loc: f[8] || '', tile: f[9] || '', site: [r[2], Math.max(1, r[3])], w: 1, h: 1 });
+      d.cells.push({ name: f[1], type: f[2] || '', what: '', kind: kindOf(f[2] || ''), x: r[0], y: d.up ? r[1] : -r[1], row: r[1], bel: f[7] || '', loc: f[8] || '', tile: f[9] || '', site: [r[2], Math.max(1, r[3])], w: 1, h: 1 });
     } else if (f[0] === 'path') {
       if (d.paths.length >= MAX_PATHS) continue;
       const [slack, goal, total] = [finite(f[1]), finite(f[5]), finite(f[6])];
-      d.paths.push({ from: f[2] || '', to: f[2] || '', start: f[3] || '', end: f[4] || '', slack, goal, total, mhz: null, levels: finite(f[7]), hops: [] });
+      d.paths.push({ from: f[8] || f[2] || '', to: f[2] || '', start: f[3] || '', end: f[4] || '', slack, goal, total, mhz: null, levels: finite(f[7]), hops: [] });
     } else if (f[0] === 'hop') {
       const p = d.paths[d.paths.length - 1], i = index.get(f[1]);
-      if (p && i !== undefined && p.hops.length < MAX_HOPS) p.hops.push({ i, port: f[2] || '', delay: null, wire: false, net: '' });
+      if (p && i !== undefined && p.hops.length < MAX_HOPS) p.hops.push({ i, port: f[2] || '', delay: finite(f[3] ?? ''), wire: f[4] === 'wire', net: '' });
     } else if (f[0] === 'end') ended = true;
   }
   if (!ended) d.notes.push('This file is not complete: the script stopped while it was writing, or still is.');
   if (!d.cells.length) throw new Error('No cell in this file has a place. Run the script on a design that is placed.');
+  if (/^Quartus/.test(d.tool)) {
+    d.separator = '|';
+    const alms = d.cells.some((c) => /^M?LABCELL/.test(c.tile));
+    for (const c of d.cells) {
+      c.type = c.type.replace(/^[a-z0-9]+_(?=.)/, '');
+      c.kind = quartusKind(c.type);
+      c.slot = quartusSlot(c.tile, +(/\d+$/.exec(c.bel) || [0])[0], alms);
+      // The parts of one multiplier, or of one pin, share its tile.
+      if (!c.slot) { c.bel = `${c.tile} ${c.bel}`; c.tile = c.tile.replace(/^(DSP|IO|DDIO).*/, '$1').replace('DDIO', 'IO'); }
+    }
+    quartusChip(d);
+    if (nowhere) d.remarks.push(`${nowhere === 1 ? '1 cell is' : `${nowhere} cells are`} not drawn: Quartus gives no column and row for some clock buffers and PLLs.`);
+  }
   // A block of memory or DSP stands in one tile and reaches over the next ones.
   const high = (type) => { const s = span.get(type) || 1; return s <= 6 ? s : 1; };
   for (const t of d.tiles) t.h = high(t.type);
@@ -243,12 +301,12 @@ export function build(d) {
   const n = d.cells.length, rects = new Float32Array(n * 4), kinds = new Uint8Array(n);
   // Names with no known place in a tile get one from all names of that kind.
   const unknown = new Map(), known = new Map(), slotOf = (b) => { if (!known.has(b)) known.set(b, slot(b, !d.up)); return known.get(b); };
-  for (const c of d.cells) if (!slotOf(c.bel)) { const k = `${c.kind} ${c.tile || ''}`; if (!unknown.has(k)) unknown.set(k, new Set()); unknown.get(k).add(c.bel); }
+  for (const c of d.cells) if (!c.slot && !slotOf(c.bel)) { const k = `${c.kind} ${c.tile || ''}`; if (!unknown.has(k)) unknown.set(k, new Set()); unknown.get(k).add(c.bel); }
   const grids = new Map([...unknown].map(([k, s]) => [k, gridSlots([...s])]));
   const tiles = new Map();
   let x0 = Infinity, y0 = Infinity, x1 = -Infinity, y1 = -Infinity;
   d.cells.forEach((c, i) => {
-    const s = slotOf(c.bel) || grids.get(`${c.kind} ${c.tile || ''}`).get(c.bel) || [0, 0, 1, 1];
+    const s = c.slot || slotOf(c.bel) || grids.get(`${c.kind} ${c.tile || ''}`).get(c.bel) || [0, 0, 1, 1];
     // Sites of one tile side by side; those of a tall tile above each other.
     // Many of them (16 clock buffers) in rows, or each would be a hair.
     const [k, of] = c.site, part = c.h > 1 ? [0, k / of, 1, (k + 1) / of] : of > 4 ? cellAt(k % 4, 4, Math.floor(k / 4), Math.ceil(of / 4)) : [k / of, 0, (k + 1) / of, 1];
@@ -272,12 +330,12 @@ export function build(d) {
     // A table that is wrong about the chip must not cut anything off.
     box = [Math.min(chip[0], x0), Math.min(chip[1], y0), Math.max(chip[2], x1), Math.max(chip[3], y1)];
   }
-  const ground = d.tiles.map((t) => ({ kind: t.kind, x: t.x, y: -t.y, step: -t.step, n: t.n, h: t.h }));
+  const turn = d.up ? 1 : -1, ground = d.tiles.map((t) => ({ kind: t.kind, x: t.x, y: turn * t.y, step: turn * t.step, n: t.n, h: t.h }));
   const blocks = blocksOf(d), counts = KINDS.map(() => 0);
   for (const k of kinds) counts[k]++;
   return {
     info: {
-      tool: d.tool, design: d.design, part: d.part, cells: n, unplaced: d.unplaced, tiles: tiles.size, notes: d.notes, wired: d.wired, whole: !!d.size,
+      tool: d.tool, design: d.design, part: d.part, cells: n, unplaced: d.unplaced, tiles: tiles.size, notes: d.notes, remarks: d.remarks || [], corner: d.corner || '', separator: d.separator, wired: d.wired, whole: !!d.size,
       counts, blocks: blocks.list.slice(0, 400), blockCount: blocks.list.length, box, used, regions: d.regions, ground,
     },
     rects, kinds, blocks: blocks.of, tiles: [...tiles.values()],
@@ -289,7 +347,7 @@ export const pathList = (d) => d.paths.map((p) => ({ ...p, hops: p.hops.map((h) 
 export function describe(d, i) {
   const c = d.cells[i];
   if (!c) return null;
-  const out = { i, name: c.name, type: c.type, what: c.what, kind: KINDS[c.kind], place: c.loc ? `${c.loc}${c.bel ? ` ${c.bel.slice(c.bel.lastIndexOf('.') + 1)}` : ''}` : `X${c.x} Y${c.row}${c.bel ? ` ${c.bel}` : ''}`, from: [], to: [], more: 0, wide: 0 };
+  const out = { i, name: c.name, type: c.type, what: c.what, kind: KINDS[c.kind], place: c.loc && d.up ? c.loc : c.loc ? `${c.loc}${c.bel ? ` ${c.bel.slice(c.bel.lastIndexOf('.') + 1)}` : ''}` : `X${c.x} Y${c.row}${c.bel ? ` ${c.bel}` : ''}`, from: [], to: [], more: 0, wide: 0 };
   if (!d.nets) return out;
   const { drivers, loads, names } = d.nets, seenFrom = new Set(), seenTo = new Set();
   for (const [b, l] of loads) {

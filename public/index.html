@@ -55,7 +55,7 @@
       } catch (e) {}
     })();
   </script>
-  <link rel="stylesheet" href="style.css?v=55">
+  <link rel="stylesheet" href="style.css?v=56">
   <link rel="stylesheet" href="terminals.css?v=1">
   <script>
     // Reading fonts (#144): applied before first paint, so the page doesn't
@@ -80,7 +80,7 @@
     window.hbLoadFontCss = function () {
       if (document.getElementById('hb-fonts-css')) return;
       var l = document.createElement('link');
-      l.id = 'hb-fonts-css'; l.rel = 'stylesheet'; l.href = '/vendor/fonts/fonts.css?v=1';
+      l.id = 'hb-fonts-css'; l.rel = 'stylesheet'; l.href = '/vendor/fonts/fonts.css?v=2';
       document.head.appendChild(l);
     };
     window.hbApplyFonts();
@@ -3765,6 +3765,7 @@
       adoptUntil: 0,   // text of ours is on its way to the app's line (chatLineAdded)
       forceTerm: false, // the terminal is shown for a full-screen program only
       cc: null, ccTimer: 0, ccMenuSig: null, // transcript mode (#144 phase 2)
+      ccKnown: new Set(), // windows (windowKey) last seen as a conversation
       // Linked composer: { kind: 'shell'|'agent', sent, promptLen } while the
       // composer's text is mirrored into the app's input line.
       // Agent adapters (public/agents.js): agentHint is the agent the server
@@ -4157,7 +4158,11 @@
       } else {
         chat.cc.reset();
       }
-      setCcMode(ccWaiting());
+      // A window that was a conversation opens as one: over a slow link its
+      // screen would stand there as page text until the server has answered.
+      const known = chat.ccKnown.has(chat.windowKey);
+      setCcMode(known || ccWaiting());
+      if (known) chatEl('cc-transcript').dataset.empty = 'Loading the conversation…';
       chat.ccTimer = setTimeout(ccPoll, 0);
     }
     function ccStop() {
@@ -4193,8 +4198,9 @@
             // (So does "Link transcript", which shows while there is none.)
             if (chat.chatAvail !== !!j.available) scheduleChatRender();
             chat.chatAvail = !!j.available;
+            if (j.available && paneFg() !== 'shell') chat.ccKnown.add(chat.windowKey); else chat.ccKnown.delete(chat.windowKey);
           }
-          if (!j) next = 3000;
+          if (!j) { next = 3000; if (chat.chatAvail === null) setCcMode(ccWaiting()); }
           else if (!j.available) { setCcMode(ccWaiting()); next = 3000; ccAutoLink(); }
           else {
             const sc = chatEl('chat-scroll');
@@ -4205,7 +4211,11 @@
             if (added && chat.stick && !chat.touching) sc.scrollTop = sc.scrollHeight;
             if (j.more) next = 0;
           }
-        } catch (_) { next = 3000; }
+        } catch (_) {
+          if (key !== `${currentSession}/${currentIndex}` || !chat.cc) return;
+          next = 3000;
+          if (chat.chatAvail === null) setCcMode(ccWaiting());
+        }
       } else {
         next = 1500;
       }
@@ -4397,7 +4407,7 @@
         chatEl('agent-elsewhere').firstElementChild.textContent = question ? `${a.label} has a question. Send an answer, or skip it.`
           : chat.wantsText ? `${a.label} asks for something: type or paste it below`
           : `${agent ? a.label : 'The program'} has something open. Use these keys:`;
-        if (ccMode() && !view.classList.contains('cc-screen') && !chat.screenLeft) { chat.autoScreen = true; setTimeout(() => setScreenView(true), 0); }
+        if (ccMode() && !view.classList.contains('cc-screen') && !chat.screenLeft) { chat.autoScreen = true; setTimeout(() => { if (chat.autoScreen) setScreenView(true); }, 0); }
       }
       if (boxUp) {
         chat.screenLeft = false;
@@ -6529,9 +6539,15 @@
       const fam = termFontFamily();
       try { await Promise.all([document.fonts.load(`400 14px ${fam}`), document.fonts.load(`700 14px ${fam}`)]); } catch (_) {}
       if (nativeTerm.term !== t) return;
+      if (t.options.fontFamily === fam) { t.options.fontFamily = 'monospace'; t.clearTextureAtlas(); } // (the same name is not measured again)
       t.options.fontFamily = fam;
       try { fitNativeTerminal(); } catch (_) {}
     }
+    // A code font that arrives after the terminal opened (a slow link).
+    if (document.fonts && document.fonts.addEventListener) document.fonts.addEventListener('loadingdone', (e) => {
+      const fam = termFontFamily();
+      if ((e.fontfaces || []).some((f) => fam.startsWith(`'${f.family.replace(/['"]/g, '')}'`))) applyTermFont();
+    });
 
     async function openNativeTerminal(session, index) {
       await loadXterm();

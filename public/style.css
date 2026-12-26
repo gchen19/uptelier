@@ -3157,7 +3157,7 @@ iframe:focus-visible,
 }
 .cc-transcript {
   font-family: var(--font-sans);
-  line-height: 1.45;
+  line-height: 1.5;
   white-space: normal;
 }
 .cc-user {
@@ -3189,7 +3189,7 @@ iframe:focus-visible,
 }
 .cc-code, .cc-tool pre {
   font-family: var(--font-mono);
-  font-size: .82em;
+  font-size: .87em;
   line-height: 1.4;
   margin: .5em 0;
   padding: .6em .7em;

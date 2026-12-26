@@ -57,7 +57,15 @@ export async function mount(body, ctx) {
   const slotOf = (k) => (by === 'kind' ? k : Math.min(k, BLOCK_COLORS));
 
   // Cells by tile, and what a tile shows when it is too small for its cells.
-  tiles.forEach((t) => { t.main = {}; for (const [n, g] of [['kind', kinds], ['block', blocks]]) { const c = new Map(); for (const i of t.list) c.set(g[i], (c.get(g[i]) || 0) + 1); t.main[n] = [...c].sort((a, b) => b[1] - a[1])[0][0]; } });
+  tiles.forEach((t) => {
+    t.mix = {}; // [colour, from, to] across the tile, each as wide as its share
+    for (const [n, g, last] of [['kind', kinds, 255], ['block', blocks, BLOCK_COLORS]]) {
+      const c = new Map();
+      for (const i of t.list) { const k = Math.min(g[i], last); c.set(k, (c.get(k) || 0) + 1); }
+      let at = 0;
+      t.mix[n] = [...c].sort((a, b) => a[0] - b[0]).map(([k, m]) => [k, at, at += m / t.list.length]);
+    }
+  });
   const centre = (i) => [(rects[i * 4] + rects[i * 4 + 2]) / 2, (rects[i * 4 + 1] + rects[i * 4 + 3]) / 2];
 
   // ---- drawing ----
@@ -101,13 +109,13 @@ export async function mount(body, ctx) {
     const lists = new Map();
     for (const t of tiles) {
       if (!seen(t.x, t.y, 1, t.h)) continue;
-      if (coarse) { const k = slotOf(t.main[by]); if (!lists.has(k)) lists.set(k, []); lists.get(k).push(t); continue; }
+      if (coarse) { for (const [k, from, to] of t.mix[by]) { if (!lists.has(k)) lists.set(k, []); lists.get(k).push([t, from, to]); } continue; }
       for (const i of t.list) { const k = slotOf(all[i]); if (!lists.has(k)) lists.set(k, []); lists.get(k).push(i); }
     }
     for (const [k, list] of lists) {
       g.fillStyle = color(k);
       g.globalAlpha = dim ? 0.22 : 1;
-      if (coarse) for (const t of list) { if (!dim) g.globalAlpha = 0.6 + 0.4 * Math.min(1, t.list.length / 8); const w = Math.max(1, 2 * px), h = Math.max(t.h, 2 * px); g.fillRect(t.x + (1 - w) / 2, t.y, w, h); } else for (const i of list) box(g, i, 0);
+      if (coarse) for (const [t, from, to] of list) { if (!dim) g.globalAlpha = 0.6 + 0.4 * Math.min(1, t.list.length / 8); const w = Math.max(1, 2 * px), h = Math.max(t.h, 2 * px); g.fillRect(t.x + (1 - w) / 2 + from * w, t.y, (to - from) * w, h); } else for (const i of list) box(g, i, 0);
     }
     if (dim) {
       g.globalAlpha = 1;
@@ -154,7 +162,7 @@ export async function mount(body, ctx) {
     const dot = (p, fill) => { g.beginPath(); g.arc(p[0], p[1], 5.5 * px, 0, 7); g.fillStyle = fill; g.fill(); g.strokeStyle = colors.text; g.lineWidth = 2.2 * px; g.stroke(); };
     dot(pts[0], colors.bg); dot(pts[pts.length - 1], colors.text);
   }
-  const short = (name) => { const p = name.split(info.wired ? '.' : '/'); return p[p.length - 1]; };
+  const short = (name) => { const p = name.split(info.separator); return p[p.length - 1]; };
   function labels(g, v) {
     g.save();
     g.setTransform(v.dpr, 0, 0, v.dpr, 0, 0);
@@ -257,7 +265,14 @@ export async function mount(body, ctx) {
         const free = Math.max(120, c.top - r.top), k = Math.min(1, free / r.height / 0.98);
         pz.restore({ x: (b[0] + b[2]) / 2, y: (b[1] + b[3]) / 2, scale: Math.min(pz.scale, Math.max(pz.scale * k, Math.min((r.width * 0.86) / (b[2] - b[0] + 3), (free * 0.86) / (b[3] - b[1] + 3)))) });
         pz.panBy(0, (free - r.height) / 2);
-      } else if (c.height) reveal(p.hops.map((h) => h.i));
+      } else if (c.height) {
+        const free = r.right - c.right - 32;
+        // A long one that would run under the card: smaller, in the part beside it.
+        if ((b[2] - b[0]) * pz.scale > free - 32 && pz.toScreen(b[0], b[1])[1] > c.top - r.top - 16) {
+          pz.restore({ x: (b[0] + b[2]) / 2, y: (b[1] + b[3]) / 2, scale: Math.min(pz.scale, free / (b[2] - b[0] + 3)) });
+          pz.panBy((c.right - r.left) / 2, 0);
+        } else reveal(p.hops.map((h) => h.i));
+      }
     }
     pz.render();
   }
@@ -277,7 +292,7 @@ export async function mount(body, ctx) {
   }
   // nextpnr writes its paths to a file of its own, usually beside this one.
   async function findReport() {
-    if (!info.wired) { pathNote = paths.length ? '' : 'The script found no timing paths: the design has no clock constraint, or was exported without paths.'; return; }
+    if (!info.wired) { pathNote = paths.length ? (info.corner ? `For ${info.corner}, the slowest of the conditions Quartus checks.` : '') : 'The script found no timing paths: the design has no clock constraint, or was exported without paths.'; return; }
     let list = [], stale = '';
     try { list = await ctx.siblings(); } catch (_) { /* no listing */ }
     const stem = ctx.name.replace(/\.[^.]*$/, '').toLowerCase().replace(/[-_.]?(routed|route|pnr|placed|out)$/, '');
@@ -349,7 +364,7 @@ export async function mount(body, ctx) {
       el('div', { style: 'padding:6px 0' }, keys.map((k) => row(k, by === 'kind' ? KINDS[k] : k < BLOCK_COLORS ? blockName(k) : `${plural(info.blockCount - BLOCK_COLORS, 'smaller block')}`))),
       el('div', { class: 'pcb-sec' }, el('p', { class: 'pcb-note' }, 'Tap one to see only that.'),
         info.whole ? null : el('p', { class: 'pcb-note' }, 'The outline is around the part in use: this file does not say how large the chip is.'),
-        info.notes.map((n) => el('p', { class: 'pcb-note' }, n))));
+        [...info.notes, ...info.remarks].map((n) => el('p', { class: 'pcb-note' }, n))));
     c.scrollTop = top;
   }
   function say() {

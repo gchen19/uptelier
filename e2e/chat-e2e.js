@@ -1330,6 +1330,18 @@ scenarios.fonts = async (page, h) => {
     return got.every((f) => f.length) && 'ok';
   }), 6000, 200);
   await check(page, `${P} the picked faces load from the app`, loaded);
+  // A size means the same in each: lower-case letters about as tall.
+  const tall = await page.evaluate(async () => {
+    const x = document.createElement('canvas').getContext('2d');
+    const out = {};
+    for (const f of ["'Atkinson Hyperlegible'", 'Lexend', 'Inter']) {
+      await document.fonts.load(`400 200px ${f}`);
+      x.font = `400 200px ${f}`;
+      out[f] = x.measureText('x').actualBoundingBoxAscent;
+    }
+    return out;
+  });
+  await check(page, `${P} the message fonts are the same size at the same setting`, Math.min(...Object.values(tall)) / Math.max(...Object.values(tall)) > 0.94, JSON.stringify(tall));
   const fam = await page.evaluate(() => [getComputedStyle(document.body).getPropertyValue('--font-sans'), getComputedStyle(document.body).getPropertyValue('--font-mono')]);
   await check(page, `${P} applied to the page`, /Atkinson/.test(fam[0]) && /JetBrains/.test(fam[1]), JSON.stringify(fam));
   if (process.env.E2E_DEBUG) { await page.evaluate(() => document.getElementById('font-sans-row').scrollIntoView({ block: 'start' })); await sleep(400); await page.screenshot({ path: path.join(OUT, 'fonts-sheet.png') }); }
@@ -1347,6 +1359,92 @@ scenarios.fonts = async (page, h) => {
   await check(page, `${P} kept after reload, in the chat and the terminal`, /JetBrains/.test(after.chat) && /JetBrains/.test(after.term || ''), JSON.stringify(after));
   // Back to the defaults for the rest of the run.
   await page.evaluate(() => { localStorage.removeItem('hb.fontSans'); localStorage.removeItem('hb.fontMono'); hbApplyFonts(); });
+};
+
+// Settings changed, then back into a conversation: it is still one. The agent
+// draws in place on the alternate screen; a desktop has had the window wide.
+// (What the transcript says comes from here, like in links_cards.)
+scenarios.fonts_reopen = async (page, h, w) => {
+  const P = 'fonts reopen:';
+  const x = await freshWindow(page, h, w);
+  let wait = 0;
+  const events = [{ kind: 'user', text: 'Question' }, { kind: 'text', text: 'Answer' }];
+  await page.route(new RegExp(`/api/chat/${S}/${x.i}\\?`), async (r) => {
+    const from = +new URL(r.request().url()).searchParams.get('offset');
+    if (wait) await sleep(wait);
+    await r.fulfill({ json: { available: true, agent: 'claude', sid: 'e2e', offset: 100, events: from === 100 ? [] : events, more: false } }).catch(() => {});
+  });
+  const view = () => page.evaluate(() => {
+    const c = chatEl('chat-view').classList;
+    return c.contains('cc-screen') ? 'screen' : c.contains('cc-mode') ? 'messages' : 'shell';
+  });
+  const list = async () => { await page.evaluate(() => { if (currentSession !== null) goBack(); }); await sleep(300); };
+  // Every view it goes through, from the tap until it has settled.
+  const reopen = async (ms = 2500) => {
+    await list();
+    await page.evaluate(() => {
+      window.__views = [];
+      const v = chatEl('chat-view');
+      window.__viewTimer = setInterval(() => {
+        if (currentSession === null || v.hidden || !nativeTerm.term) return;
+        const n = v.classList.contains('cc-screen') ? 'screen' : v.classList.contains('cc-mode') ? 'messages' : 'shell';
+        if (window.__views[window.__views.length - 1] !== n) window.__views.push(n);
+      }, 16);
+    });
+    await h.openWindow(x.name);
+    await sleep(ms);
+    return page.evaluate(() => { clearInterval(window.__viewTimer); return { views: window.__views, box: agentBoxVisible() }; });
+  };
+  const still = (r) => r.box && r.views.join() === 'messages';
+  let desk = null;
+  try {
+    await h.type(NODE('fake-agent.js')); await sendIt(page);
+    const up = await waitFor(async () => (await h.target()) === 'agent' && (await view()) === 'messages', 8000, 100);
+    await check(page, `${P} the agent shows as a conversation`, up, await view());
+    const size = await page.evaluate(() => ({ cols: nativeTerm.term.cols, rows: nativeTerm.term.rows }));
+    await list();
+    await page.evaluate(() => openAppearanceDrawer());
+    await page.waitForSelector('[data-font-sans="atkinson"]');
+    await page.click('[data-font-sans="atkinson"]');
+    await page.evaluate(() => closeAppearanceDrawer());
+    let r = await reopen();
+    await check(page, `${P} another message font, then back into it`, still(r), JSON.stringify(r));
+    if (ENGINE === 'native') {
+      desk = await require('../lib/hearthd/client').connect({ ns: NS, autostart: false });
+      const bad = [];
+      for (const more of [0, 1, 2]) {
+        await list();
+        await desk.attach(`${S}:${x.i}`, { cols: 112, rows: size.rows + more });
+        desk.write('');
+        await waitFor(async () => (await desk.ls()).some((v) => v.target === `${S}:${x.i}` && v.cols === 112), 4000, 60);
+        await sleep(400); // it draws itself that wide
+        await reopen(1500); // the phone's size: it draws itself again
+        await desk.detach();
+        r = await reopen(); // the same size: what the daemon kept is all there is
+        if (!r.box || r.views[r.views.length - 1] !== 'messages') bad.push([more, r, (await h.screen()).split('\n').slice(-8)]);
+      }
+      await check(page, `${P} ... after a desktop had it wide`, !bad.length, JSON.stringify(bad));
+    }
+    wait = 1200;
+    r = await reopen(3000);
+    await check(page, `${P} not shown as a shell while the server is slow to answer`, still(r), JSON.stringify(r));
+    wait = 0;
+    // The code font comes late: the terminal is measured again.
+    await page.route(/jetbrains.*woff2/, async (q) => { await sleep(4500); await q.continue().catch(() => {}); });
+    await page.evaluate(() => { localStorage.setItem('hb.fontMono', 'jetbrains'); localStorage.setItem('hb.termSize', '16'); }); // (16px: other columns than the fallback's)
+    await page.reload();
+    await page.waitForSelector('.window-name', { state: 'attached' });
+    await h.openWindow(x.name);
+    const fits = () => page.evaluate(() => { const t = nativeTerm.term, d = termDims(); return { is: `${t.cols}x${t.rows}`, fits: `${d.cols}x${d.rows}`, font: [...document.fonts].some((f) => /JetBrains/.test(f.family) && f.weight === '400' && f.status === 'loaded') }; });
+    const ok = await waitFor(async () => { const f = await fits(); return f.font && f.is === f.fits; }, 12000, 100);
+    await check(page, `${P} a code font that comes late: the terminal fits`, ok && await sleep(500).then(async () => { const f = await fits(); return f.is === f.fits; }), JSON.stringify(await fits()));
+    await check(page, `${P} ... and it is a conversation`, await waitFor(async () => (await view()) === 'messages', 5000, 100), await view());
+  } finally {
+    if (desk) desk.close();
+    await page.unroute(/jetbrains.*woff2/).catch(() => {});
+    await page.evaluate(() => { localStorage.removeItem('hb.fontSans'); localStorage.removeItem('hb.fontMono'); setTextSize('term', null); hbApplyFonts(); applyTermFont(); if (currentSession !== null) goBack(); });
+    await page.unroute(new RegExp(`/api/chat/${S}/${x.i}\\?`)).catch(() => {});
+  }
 };
 
 // A second terminal on the same window (the tmux mirror pane, a desktop

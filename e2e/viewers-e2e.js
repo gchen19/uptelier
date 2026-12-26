@@ -102,7 +102,7 @@ const wks = `(kicad_wks (version 20210606) (generator pl_editor)
 const page = (h) => `<!doctype html><meta charset="utf-8"><title>p</title><style>h1{color:#c02020;font-size:60px}</style><h1 id="h">${h}</h1>`;
 
 const COPY = ['bracket.step', 'bracket.FCStd', 'plate.dxf', 'print.gcode', 'blinky-fab.zip', 'chip.gds', 'chip.oas', 'cells.lef', 'chain.def', 'chip-drc.lyrdb', 'uart.vcd', 'uart-zlib.fst', 'blinker.yosys', 'blinker.v',
-  'filter.s2p', 'rc-ngspice.raw', 'datasheet.pdf', 'review.pptx', 'report.docx', 'scope.csv', 'rails.xlsx', 'notes.md', 'cycling.ipynb', 'nextpnr.rpt', 'vivado-drc.rpt', 'vivado.log', 'vivado-failed.log', 'quartus-failed.log', 'quartus-slow.log', 'librelane-late.log', 'librelane-stopped.log', 'librelane-summary.rpt', 'magic-drc.rpt', 'csynth.rpt', 'routed.json', 'routed-report.json', 'vivado.floorplan', 'phase.png'];
+  'filter.s2p', 'rc-ngspice.raw', 'datasheet.pdf', 'review.pptx', 'report.docx', 'scope.csv', 'rails.xlsx', 'notes.md', 'cycling.ipynb', 'nextpnr.rpt', 'vivado-drc.rpt', 'vivado.log', 'vivado-failed.log', 'quartus-failed.log', 'quartus-slow.log', 'librelane-late.log', 'librelane-stopped.log', 'librelane-summary.rpt', 'magic-drc.rpt', 'csynth.rpt', 'routed.json', 'routed-report.json', 'vivado.floorplan', 'quartus.floorplan', 'phase.png'];
 function makeFiles() {
   for (const f of COPY) write(f, fs.readFileSync(path.join(FIX, f)));
   write('f_cu.gtl', fs.readFileSync(path.join(FIX, 'fab', 'blinky-F_Cu.gbr')));
@@ -158,7 +158,7 @@ const KINDS = [
   ['bracket.step', { keep: true }], ['bracket.FCStd', {}], ['plate.dxf', { keep: true }], ['print.gcode', { keep: true }],
   ['f_cu.gtl', { keep: true }], ['holes.drl', {}], ['blinky-fab.zip', {}],
   ['chip.gds', { keep: true }], ['chip.oas', {}], ['packed.gds.gz', { module: 'layout' }], ['cells.lef', {}], ['chain.def', {}], ['chip-drc.lyrdb', { keep: true, at: 0.25 }],
-  ['uart.vcd', { keep: true }], ['uart-zlib.fst', {}], ['blinker.yosys', { keep: true }], ['synth.json', { module: 'netlist' }], ['routed.json', { module: 'netlist', keep: true }], ['vivado.floorplan', { keep: true }],
+  ['uart.vcd', { keep: true }], ['uart-zlib.fst', {}], ['blinker.yosys', { keep: true }], ['synth.json', { module: 'netlist' }], ['routed.json', { module: 'netlist', keep: true }], ['vivado.floorplan', { keep: true }], ['quartus.floorplan', { keep: true }],
   ['filter.s2p', { keep: true }], ['rc-ngspice.raw', {}], ['logo.svg', { keep: true }],
   ['board.kicad_pcb', { keep: true, canvas: true }], ['sch/main.kicad_sch', { keep: true, canvas: true }], ['sch/power.kicad_sch', { canvas: true }], ['sch/main.kicad_pro', { canvas: true }], ['frame.kicad_wks', { canvas: true }],
   ['datasheet.pdf', { keep: true }], ['review.pptx', { keep: true }], ['report.docx', { keep: true }], ['scope.csv', { keep: true, text: /\d/ }], ['rails.xlsx', { text: /3V3/ }],
@@ -561,6 +561,21 @@ async function main() {
       await tool('Find').tap();
       await pg.fill('.net-find input', 'RAMB18_X0Y2');
       ok(await until(async () => /^mem_reg/.test(await text('.pcb-panel .net-row'))), 'not found by its place');
+      await closeAll();
+    });
+
+    await check('.floorplan: the paths Quartus gave, with the delay of each step', async () => {
+      await tapFile('quartus.floorplan');
+      await drawn();
+      await tool('Slowest paths').tap();
+      ok(await until(async () => /1\.439 ns slack/.test(await text('.pcb-panel .net-row'))), 'the slowest path is not first');
+      ok(/For Slow 1200mV 85C Model, the slowest/.test(await text('.pcb-panel')), 'not said for which conditions');
+      await pg.locator('.pcb-panel .net-row').first().tap();
+      ok(await until(async () => /5\.154 ns/.test(await text('.pcb-card')) && /mac_out2/.test(await text('.pcb-card .net-card-list'))), 'the steps are missing');
+      await sleep(400);
+      await tool('Find').tap();
+      await pg.fill('.net-find input', 'CLKCTRL_G0');
+      ok(await until(async () => /^clk~inputclkctrl/.test(await text('.pcb-panel .net-row'))), 'not found by its place');
       await closeAll();
     });
 

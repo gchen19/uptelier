@@ -1,0 +1,622 @@
+hearthbay-floorplan	1
+info	tool	Quartus 23.1std.1
+info	design	top
+info	part	10M08DAF484C8G
+info	rows	up
+info	corner	Slow 1200mV 85C Model
+cell	u_blink|c[19]	fiftyfivenm_ff	1	2	0	1	N19	FF_X1_Y2_N19	FF
+cell	u_pll|auto_generated|pll1	fiftyfivenm_pll	0	1	0	1	PLL_1	PLL_1	PLL
+cell	u_blink|c[18]	fiftyfivenm_ff	1	2	0	1	N17	FF_X1_Y2_N17	FF
+cell	u_blink|c[17]	fiftyfivenm_ff	1	2	0	1	N15	FF_X1_Y2_N15	FF
+cell	u_blink|c[16]	fiftyfivenm_ff	1	2	0	1	N13	FF_X1_Y2_N13	FF
+cell	u_blink|c[15]	fiftyfivenm_ff	1	2	0	1	N11	FF_X1_Y2_N11	FF
+cell	u_blink|c[14]	fiftyfivenm_ff	1	2	0	1	N9	FF_X1_Y2_N9	FF
+cell	u_blink|c[13]	fiftyfivenm_ff	1	2	0	1	N7	FF_X1_Y2_N7	FF
+cell	u_blink|c[12]	fiftyfivenm_ff	1	2	0	1	N5	FF_X1_Y2_N5	FF
+cell	u_blink|c[11]	fiftyfivenm_ff	1	2	0	1	N3	FF_X1_Y2_N3	FF
+cell	u_blink|c[10]	fiftyfivenm_ff	1	2	0	1	N1	FF_X1_Y2_N1	FF
+cell	u_blink|c[9]	fiftyfivenm_ff	1	3	0	1	N31	FF_X1_Y3_N31	FF
+cell	u_blink|c[8]	fiftyfivenm_ff	1	3	0	1	N29	FF_X1_Y3_N29	FF
+cell	u_blink|c[7]	fiftyfivenm_ff	1	3	0	1	N27	FF_X1_Y3_N27	FF
+cell	u_blink|c[6]	fiftyfivenm_ff	1	3	0	1	N25	FF_X1_Y3_N25	FF
+cell	u_blink|c[5]	fiftyfivenm_ff	1	3	0	1	N23	FF_X1_Y3_N23	FF
+cell	u_blink|c[4]	fiftyfivenm_ff	1	3	0	1	N21	FF_X1_Y3_N21	FF
+cell	u_blink|c[3]	fiftyfivenm_ff	1	3	0	1	N19	FF_X1_Y3_N19	FF
+cell	u_blink|c[2]	fiftyfivenm_ff	1	3	0	1	N17	FF_X1_Y3_N17	FF
+cell	u_blink|c[1]	fiftyfivenm_ff	1	3	0	1	N15	FF_X1_Y3_N15	FF
+cell	u_blink|c[1]~19	fiftyfivenm_lcell_comb	1	3	0	1	N14	LCCOMB_X1_Y3_N14	LCCOMB
+cell	u_blink|c[2]~21	fiftyfivenm_lcell_comb	1	3	0	1	N16	LCCOMB_X1_Y3_N16	LCCOMB
+cell	u_blink|c[3]~23	fiftyfivenm_lcell_comb	1	3	0	1	N18	LCCOMB_X1_Y3_N18	LCCOMB
+cell	u_blink|c[4]~25	fiftyfivenm_lcell_comb	1	3	0	1	N20	LCCOMB_X1_Y3_N20	LCCOMB
+cell	u_blink|c[5]~27	fiftyfivenm_lcell_comb	1	3	0	1	N22	LCCOMB_X1_Y3_N22	LCCOMB
+cell	u_blink|c[6]~29	fiftyfivenm_lcell_comb	1	3	0	1	N24	LCCOMB_X1_Y3_N24	LCCOMB
+cell	u_blink|c[7]~31	fiftyfivenm_lcell_comb	1	3	0	1	N26	LCCOMB_X1_Y3_N26	LCCOMB
+cell	u_blink|c[8]~33	fiftyfivenm_lcell_comb	1	3	0	1	N28	LCCOMB_X1_Y3_N28	LCCOMB
+cell	u_blink|c[9]~35	fiftyfivenm_lcell_comb	1	3	0	1	N30	LCCOMB_X1_Y3_N30	LCCOMB
+cell	u_blink|c[10]~37	fiftyfivenm_lcell_comb	1	2	0	1	N0	LCCOMB_X1_Y2_N0	LCCOMB
+cell	u_blink|c[11]~39	fiftyfivenm_lcell_comb	1	2	0	1	N2	LCCOMB_X1_Y2_N2	LCCOMB
+cell	u_blink|c[12]~41	fiftyfivenm_lcell_comb	1	2	0	1	N4	LCCOMB_X1_Y2_N4	LCCOMB
+cell	u_blink|c[13]~43	fiftyfivenm_lcell_comb	1	2	0	1	N6	LCCOMB_X1_Y2_N6	LCCOMB
+cell	u_blink|c[14]~45	fiftyfivenm_lcell_comb	1	2	0	1	N8	LCCOMB_X1_Y2_N8	LCCOMB
+cell	u_blink|c[15]~47	fiftyfivenm_lcell_comb	1	2	0	1	N10	LCCOMB_X1_Y2_N10	LCCOMB
+cell	u_blink|c[16]~49	fiftyfivenm_lcell_comb	1	2	0	1	N12	LCCOMB_X1_Y2_N12	LCCOMB
+cell	u_blink|c[17]~51	fiftyfivenm_lcell_comb	1	2	0	1	N14	LCCOMB_X1_Y2_N14	LCCOMB
+cell	u_blink|c[18]~53	fiftyfivenm_lcell_comb	1	2	0	1	N16	LCCOMB_X1_Y2_N16	LCCOMB
+cell	u_blink|c[19]~55	fiftyfivenm_lcell_comb	1	2	0	1	N18	LCCOMB_X1_Y2_N18	LCCOMB
+cell	u_core|u_mac|acc[0]	fiftyfivenm_ff	22	3	0	1	N9	FF_X22_Y3_N9	FF
+cell	u_core|u_mac|acc[1]	fiftyfivenm_ff	22	3	0	1	N11	FF_X22_Y3_N11	FF
+cell	u_core|u_mac|acc[2]	fiftyfivenm_ff	22	3	0	1	N13	FF_X22_Y3_N13	FF
+cell	u_core|u_mac|acc[3]	fiftyfivenm_ff	22	3	0	1	N15	FF_X22_Y3_N15	FF
+cell	u_core|u_mac|acc[4]	fiftyfivenm_ff	22	3	0	1	N17	FF_X22_Y3_N17	FF
+cell	u_core|u_mac|acc[5]	fiftyfivenm_ff	22	3	0	1	N19	FF_X22_Y3_N19	FF
+cell	u_core|u_mac|acc[6]	fiftyfivenm_ff	22	3	0	1	N21	FF_X22_Y3_N21	FF
+cell	u_core|u_mac|acc[7]	fiftyfivenm_ff	22	3	0	1	N23	FF_X22_Y3_N23	FF
+cell	u_core|u_mac|acc[8]	fiftyfivenm_ff	22	3	0	1	N25	FF_X22_Y3_N25	FF
+cell	u_core|u_mac|acc[9]	fiftyfivenm_ff	22	3	0	1	N27	FF_X22_Y3_N27	FF
+cell	u_core|u_mac|acc[10]	fiftyfivenm_ff	22	3	0	1	N29	FF_X22_Y3_N29	FF
+cell	u_core|u_mac|acc[11]	fiftyfivenm_ff	22	3	0	1	N31	FF_X22_Y3_N31	FF
+cell	u_core|u_mac|acc[12]	fiftyfivenm_ff	22	2	0	1	N1	FF_X22_Y2_N1	FF
+cell	u_core|u_mac|acc[13]	fiftyfivenm_ff	22	2	0	1	N3	FF_X22_Y2_N3	FF
+cell	u_core|u_mac|acc[14]	fiftyfivenm_ff	22	2	0	1	N5	FF_X22_Y2_N5	FF
+cell	u_core|u_mac|acc[15]	fiftyfivenm_ff	22	2	0	1	N7	FF_X22_Y2_N7	FF
+cell	u_core|u_mac|acc[16]	fiftyfivenm_ff	22	2	0	1	N9	FF_X22_Y2_N9	FF
+cell	u_core|u_mac|acc[17]	fiftyfivenm_ff	22	2	0	1	N11	FF_X22_Y2_N11	FF
+cell	u_core|u_mac|acc[18]	fiftyfivenm_ff	22	2	0	1	N13	FF_X22_Y2_N13	FF
+cell	u_core|u_mac|acc[19]	fiftyfivenm_ff	22	2	0	1	N15	FF_X22_Y2_N15	FF
+cell	u_core|u_mac|acc[20]	fiftyfivenm_ff	22	2	0	1	N17	FF_X22_Y2_N17	FF
+cell	u_core|u_mac|acc[21]	fiftyfivenm_ff	22	2	0	1	N19	FF_X22_Y2_N19	FF
+cell	u_core|u_mac|acc[22]	fiftyfivenm_ff	22	2	0	1	N21	FF_X22_Y2_N21	FF
+cell	u_core|u_mac|acc[23]	fiftyfivenm_ff	22	2	0	1	N23	FF_X22_Y2_N23	FF
+cell	u_core|u_mac|acc[24]	fiftyfivenm_ff	22	2	0	1	N25	FF_X22_Y2_N25	FF
+cell	u_core|u_mac|acc[25]	fiftyfivenm_ff	22	2	0	1	N27	FF_X22_Y2_N27	FF
+cell	u_core|u_mac|acc[26]	fiftyfivenm_ff	22	2	0	1	N29	FF_X22_Y2_N29	FF
+cell	u_core|u_mac|acc[27]	fiftyfivenm_ff	22	2	0	1	N31	FF_X22_Y2_N31	FF
+cell	u_core|u_mac|acc[28]	fiftyfivenm_ff	22	1	0	1	N1	FF_X22_Y1_N1	FF
+cell	u_core|u_mac|acc[29]	fiftyfivenm_ff	22	1	0	1	N3	FF_X22_Y1_N3	FF
+cell	u_core|u_mac|acc[30]	fiftyfivenm_ff	22	1	0	1	N5	FF_X22_Y1_N5	FF
+cell	u_core|u_mac|acc[31]	fiftyfivenm_ff	22	1	0	1	N7	FF_X22_Y1_N7	FF
+cell	u_core|u_mac|acc[32]	fiftyfivenm_ff	22	1	0	1	N9	FF_X22_Y1_N9	FF
+cell	u_core|u_mac|acc[33]	fiftyfivenm_ff	22	1	0	1	N11	FF_X22_Y1_N11	FF
+cell	u_core|u_mac|acc[34]	fiftyfivenm_ff	22	1	0	1	N13	FF_X22_Y1_N13	FF
+cell	u_core|u_mac|acc[35]	fiftyfivenm_ff	22	1	0	1	N15	FF_X22_Y1_N15	FF
+cell	u_core|u_mac|acc[36]	fiftyfivenm_ff	22	1	0	1	N17	FF_X22_Y1_N17	FF
+cell	u_core|u_mac|acc[37]	fiftyfivenm_ff	22	1	0	1	N19	FF_X22_Y1_N19	FF
+cell	u_core|u_mac|acc[38]	fiftyfivenm_ff	22	1	0	1	N21	FF_X22_Y1_N21	FF
+cell	u_core|u_mac|acc[39]	fiftyfivenm_ff	22	1	0	1	N23	FF_X22_Y1_N23	FF
+cell	u_core|u_mac|acc[0]~40	fiftyfivenm_lcell_comb	22	3	0	1	N8	LCCOMB_X22_Y3_N8	LCCOMB
+cell	u_core|u_mac|acc[1]~42	fiftyfivenm_lcell_comb	22	3	0	1	N10	LCCOMB_X22_Y3_N10	LCCOMB
+cell	u_core|u_mac|acc[2]~44	fiftyfivenm_lcell_comb	22	3	0	1	N12	LCCOMB_X22_Y3_N12	LCCOMB
+cell	u_core|u_mac|acc[3]~46	fiftyfivenm_lcell_comb	22	3	0	1	N14	LCCOMB_X22_Y3_N14	LCCOMB
+cell	u_core|u_mac|acc[4]~48	fiftyfivenm_lcell_comb	22	3	0	1	N16	LCCOMB_X22_Y3_N16	LCCOMB
+cell	u_core|u_mac|acc[5]~50	fiftyfivenm_lcell_comb	22	3	0	1	N18	LCCOMB_X22_Y3_N18	LCCOMB
+cell	u_core|u_mac|acc[6]~52	fiftyfivenm_lcell_comb	22	3	0	1	N20	LCCOMB_X22_Y3_N20	LCCOMB
+cell	u_core|u_mac|acc[7]~54	fiftyfivenm_lcell_comb	22	3	0	1	N22	LCCOMB_X22_Y3_N22	LCCOMB
+cell	u_core|u_mac|acc[8]~56	fiftyfivenm_lcell_comb	22	3	0	1	N24	LCCOMB_X22_Y3_N24	LCCOMB
+cell	u_core|u_mac|acc[9]~58	fiftyfivenm_lcell_comb	22	3	0	1	N26	LCCOMB_X22_Y3_N26	LCCOMB
+cell	u_core|u_mac|acc[10]~60	fiftyfivenm_lcell_comb	22	3	0	1	N28	LCCOMB_X22_Y3_N28	LCCOMB
+cell	u_core|u_mac|acc[11]~62	fiftyfivenm_lcell_comb	22	3	0	1	N30	LCCOMB_X22_Y3_N30	LCCOMB
+cell	u_core|u_mac|acc[12]~64	fiftyfivenm_lcell_comb	22	2	0	1	N0	LCCOMB_X22_Y2_N0	LCCOMB
+cell	u_core|u_mac|acc[13]~66	fiftyfivenm_lcell_comb	22	2	0	1	N2	LCCOMB_X22_Y2_N2	LCCOMB
+cell	u_core|u_mac|acc[14]~68	fiftyfivenm_lcell_comb	22	2	0	1	N4	LCCOMB_X22_Y2_N4	LCCOMB
+cell	u_core|u_mac|acc[15]~70	fiftyfivenm_lcell_comb	22	2	0	1	N6	LCCOMB_X22_Y2_N6	LCCOMB
+cell	u_core|u_mac|acc[16]~72	fiftyfivenm_lcell_comb	22	2	0	1	N8	LCCOMB_X22_Y2_N8	LCCOMB
+cell	u_core|u_mac|acc[17]~74	fiftyfivenm_lcell_comb	22	2	0	1	N10	LCCOMB_X22_Y2_N10	LCCOMB
+cell	u_core|u_mac|acc[18]~76	fiftyfivenm_lcell_comb	22	2	0	1	N12	LCCOMB_X22_Y2_N12	LCCOMB
+cell	u_core|u_mac|acc[19]~78	fiftyfivenm_lcell_comb	22	2	0	1	N14	LCCOMB_X22_Y2_N14	LCCOMB
+cell	u_core|u_mac|acc[20]~80	fiftyfivenm_lcell_comb	22	2	0	1	N16	LCCOMB_X22_Y2_N16	LCCOMB
+cell	u_core|u_mac|acc[21]~82	fiftyfivenm_lcell_comb	22	2	0	1	N18	LCCOMB_X22_Y2_N18	LCCOMB
+cell	u_core|u_mac|acc[22]~84	fiftyfivenm_lcell_comb	22	2	0	1	N20	LCCOMB_X22_Y2_N20	LCCOMB
+cell	u_core|u_mac|acc[23]~86	fiftyfivenm_lcell_comb	22	2	0	1	N22	LCCOMB_X22_Y2_N22	LCCOMB
+cell	u_core|u_mac|acc[24]~88	fiftyfivenm_lcell_comb	22	2	0	1	N24	LCCOMB_X22_Y2_N24	LCCOMB
+cell	u_core|u_mac|acc[25]~90	fiftyfivenm_lcell_comb	22	2	0	1	N26	LCCOMB_X22_Y2_N26	LCCOMB
+cell	u_core|u_mac|acc[26]~92	fiftyfivenm_lcell_comb	22	2	0	1	N28	LCCOMB_X22_Y2_N28	LCCOMB
+cell	u_core|u_mac|acc[27]~94	fiftyfivenm_lcell_comb	22	2	0	1	N30	LCCOMB_X22_Y2_N30	LCCOMB
+cell	u_core|u_mac|acc[28]~96	fiftyfivenm_lcell_comb	22	1	0	1	N0	LCCOMB_X22_Y1_N0	LCCOMB
+cell	u_core|u_mac|acc[29]~98	fiftyfivenm_lcell_comb	22	1	0	1	N2	LCCOMB_X22_Y1_N2	LCCOMB
+cell	u_core|u_mac|acc[30]~100	fiftyfivenm_lcell_comb	22	1	0	1	N4	LCCOMB_X22_Y1_N4	LCCOMB
+cell	u_core|u_mac|acc[31]~102	fiftyfivenm_lcell_comb	22	1	0	1	N6	LCCOMB_X22_Y1_N6	LCCOMB
+cell	u_core|u_mac|acc[32]~104	fiftyfivenm_lcell_comb	22	1	0	1	N8	LCCOMB_X22_Y1_N8	LCCOMB
+cell	u_core|u_mac|acc[33]~106	fiftyfivenm_lcell_comb	22	1	0	1	N10	LCCOMB_X22_Y1_N10	LCCOMB
+cell	u_core|u_mac|acc[34]~108	fiftyfivenm_lcell_comb	22	1	0	1	N12	LCCOMB_X22_Y1_N12	LCCOMB
+cell	u_core|u_mac|acc[35]~110	fiftyfivenm_lcell_comb	22	1	0	1	N14	LCCOMB_X22_Y1_N14	LCCOMB
+cell	u_core|u_mac|acc[36]~112	fiftyfivenm_lcell_comb	22	1	0	1	N16	LCCOMB_X22_Y1_N16	LCCOMB
+cell	u_core|u_mac|acc[37]~114	fiftyfivenm_lcell_comb	22	1	0	1	N18	LCCOMB_X22_Y1_N18	LCCOMB
+cell	u_core|u_mac|acc[38]~116	fiftyfivenm_lcell_comb	22	1	0	1	N20	LCCOMB_X22_Y1_N20	LCCOMB
+cell	u_core|u_mac|acc[39]~118	fiftyfivenm_lcell_comb	22	1	0	1	N22	LCCOMB_X22_Y1_N22	LCCOMB
+cell	u_core|u_mac|Mult0|auto_generated|mac_out2	fiftyfivenm_mac_out	21	2	0	1	N2	DSPOUT_X21_Y2_N2	DSPOUT
+cell	u_core|u_mac|Mult0|auto_generated|mac_mult1	fiftyfivenm_mac_mult	21	2	0	1	N0	DSPMULT_X21_Y2_N0	DSPMULT
+cell	u_core|u_store|mem_rtl_0|auto_generated|ram_block1a0	fiftyfivenm_ram_block	26	2	0	1	N0	M9K_X26_Y2_N0	M9K
+cell	par~reg0	fiftyfivenm_ff	22	1	0	1	N29	FF_X22_Y1_N29	FF
+cell	u_blink|c[0]	fiftyfivenm_ff	1	3	0	1	N13	FF_X1_Y3_N13	FF
+cell	WideXor0~0	fiftyfivenm_lcell_comb	22	3	0	1	N0	LCCOMB_X22_Y3_N0	LCCOMB
+cell	WideXor0~1	fiftyfivenm_lcell_comb	22	3	0	1	N6	LCCOMB_X22_Y3_N6	LCCOMB
+cell	WideXor0~2	fiftyfivenm_lcell_comb	22	3	0	1	N4	LCCOMB_X22_Y3_N4	LCCOMB
+cell	WideXor0~3	fiftyfivenm_lcell_comb	23	2	0	1	N0	LCCOMB_X23_Y2_N0	LCCOMB
+cell	WideXor0~4	fiftyfivenm_lcell_comb	22	3	0	1	N2	LCCOMB_X22_Y3_N2	LCCOMB
+cell	WideXor0~5	fiftyfivenm_lcell_comb	23	2	0	1	N18	LCCOMB_X23_Y2_N18	LCCOMB
+cell	WideXor0~6	fiftyfivenm_lcell_comb	23	2	0	1	N12	LCCOMB_X23_Y2_N12	LCCOMB
+cell	WideXor0~7	fiftyfivenm_lcell_comb	23	2	0	1	N10	LCCOMB_X23_Y2_N10	LCCOMB
+cell	WideXor0~8	fiftyfivenm_lcell_comb	22	1	0	1	N30	LCCOMB_X22_Y1_N30	LCCOMB
+cell	WideXor0~9	fiftyfivenm_lcell_comb	23	2	0	1	N4	LCCOMB_X23_Y2_N4	LCCOMB
+cell	WideXor0~10	fiftyfivenm_lcell_comb	22	1	0	1	N24	LCCOMB_X22_Y1_N24	LCCOMB
+cell	WideXor0~11	fiftyfivenm_lcell_comb	22	1	0	1	N26	LCCOMB_X22_Y1_N26	LCCOMB
+cell	WideXor0~12	fiftyfivenm_lcell_comb	22	1	0	1	N28	LCCOMB_X22_Y1_N28	LCCOMB
+cell	u_core|u_gen_a|q[0]	fiftyfivenm_ff	20	2	0	1	N23	FF_X20_Y2_N23	FF
+cell	u_core|u_gen_a|q[1]	fiftyfivenm_ff	20	2	0	1	N21	FF_X20_Y2_N21	FF
+cell	u_core|u_gen_a|q[2]	fiftyfivenm_ff	20	2	0	1	N13	FF_X20_Y2_N13	FF
+cell	u_core|u_gen_a|q[3]	fiftyfivenm_ff	20	2	0	1	N1	FF_X20_Y2_N1	FF
+cell	u_core|u_gen_a|q[4]	fiftyfivenm_ff	20	2	0	1	N29	FF_X20_Y2_N29	FF
+cell	u_core|u_gen_a|q[5]	fiftyfivenm_ff	20	2	0	1	N11	FF_X20_Y2_N11	FF
+cell	u_core|u_gen_a|q[6]	fiftyfivenm_ff	20	2	0	1	N7	FF_X20_Y2_N7	FF
+cell	u_core|u_gen_a|q[7]	fiftyfivenm_ff	20	2	0	1	N9	FF_X20_Y2_N9	FF
+cell	u_core|u_gen_a|q[8]	fiftyfivenm_ff	20	2	0	1	N17	FF_X20_Y2_N17	FF
+cell	u_core|u_gen_a|q[9]	fiftyfivenm_ff	20	2	0	1	N5	FF_X20_Y2_N5	FF
+cell	u_core|u_gen_a|q[10]	fiftyfivenm_ff	20	2	0	1	N3	FF_X20_Y2_N3	FF
+cell	u_core|u_gen_a|q[11]	fiftyfivenm_ff	20	2	0	1	N15	FF_X20_Y2_N15	FF
+cell	u_core|u_gen_a|q[12]	fiftyfivenm_ff	20	2	0	1	N25	FF_X20_Y2_N25	FF
+cell	u_core|u_gen_a|q[13]	fiftyfivenm_ff	20	2	0	1	N19	FF_X20_Y2_N19	FF
+cell	u_core|u_gen_a|q[14]	fiftyfivenm_ff	20	2	0	1	N27	FF_X20_Y2_N27	FF
+cell	u_core|u_gen_a|q[15]	fiftyfivenm_ff	20	2	0	1	N31	FF_X20_Y2_N31	FF
+cell	u_core|u_gen_b|q[0]	fiftyfivenm_ff	25	2	0	1	N21	FF_X25_Y2_N21	FF
+cell	u_core|u_gen_b|q[1]	fiftyfivenm_ff	24	2	0	1	N29	FF_X24_Y2_N29	FF
+cell	u_core|u_gen_b|q[2]	fiftyfivenm_ff	25	2	0	1	N31	FF_X25_Y2_N31	FF
+cell	u_core|u_gen_b|q[3]	fiftyfivenm_ff	25	2	0	1	N11	FF_X25_Y2_N11	FF
+cell	u_core|u_gen_b|q[4]	fiftyfivenm_ff	25	2	0	1	N9	FF_X25_Y2_N9	FF
+cell	u_core|u_gen_b|q[5]	fiftyfivenm_ff	25	2	0	1	N7	FF_X25_Y2_N7	FF
+cell	u_core|u_gen_b|q[6]	fiftyfivenm_ff	25	2	0	1	N5	FF_X25_Y2_N5	FF
+cell	u_core|u_gen_b|q[7]	fiftyfivenm_ff	25	2	0	1	N29	FF_X25_Y2_N29	FF
+cell	u_core|u_gen_b|q[8]	fiftyfivenm_ff	25	2	0	1	N15	FF_X25_Y2_N15	FF
+cell	u_core|u_gen_b|q[9]	fiftyfivenm_ff	25	2	0	1	N13	FF_X25_Y2_N13	FF
+cell	u_core|u_gen_b|q[10]	fiftyfivenm_ff	25	2	0	1	N25	FF_X25_Y2_N25	FF
+cell	u_core|u_gen_b|q[11]	fiftyfivenm_ff	25	2	0	1	N17	FF_X25_Y2_N17	FF
+cell	u_core|u_gen_b|q[12]	fiftyfivenm_ff	25	2	0	1	N3	FF_X25_Y2_N3	FF
+cell	u_core|u_gen_b|q[13]	fiftyfivenm_ff	25	2	0	1	N19	FF_X25_Y2_N19	FF
+cell	u_core|u_gen_b|q[14]	fiftyfivenm_ff	25	2	0	1	N1	FF_X25_Y2_N1	FF
+cell	u_core|u_gen_b|q[15]	fiftyfivenm_ff	25	2	0	1	N23	FF_X25_Y2_N23	FF
+cell	u_core|u_gen_a|q~0	fiftyfivenm_lcell_comb	20	2	0	1	N22	LCCOMB_X20_Y2_N22	LCCOMB
+cell	u_core|u_gen_b|q~0	fiftyfivenm_lcell_comb	25	2	0	1	N20	LCCOMB_X25_Y2_N20	LCCOMB
+cell	u_blink|c[0]~57	fiftyfivenm_lcell_comb	1	3	0	1	N12	LCCOMB_X1_Y3_N12	LCCOMB
+cell	u_core|u_gen_a|q[1]~2	fiftyfivenm_lcell_comb	20	2	0	1	N20	LCCOMB_X20_Y2_N20	LCCOMB
+cell	u_core|u_gen_b|q[1]~2	fiftyfivenm_lcell_comb	24	2	0	1	N28	LCCOMB_X24_Y2_N28	LCCOMB
+cell	u_core|u_gen_b|q[2]~3	fiftyfivenm_lcell_comb	25	2	0	1	N30	LCCOMB_X25_Y2_N30	LCCOMB
+cell	u_core|u_gen_b|q[4]~4	fiftyfivenm_lcell_comb	25	2	0	1	N8	LCCOMB_X25_Y2_N8	LCCOMB
+cell	u_core|u_gen_b|q[6]~5	fiftyfivenm_lcell_comb	25	2	0	1	N4	LCCOMB_X25_Y2_N4	LCCOMB
+cell	u_core|u_gen_b|q[7]~6	fiftyfivenm_lcell_comb	25	2	0	1	N28	LCCOMB_X25_Y2_N28	LCCOMB
+cell	u_core|u_gen_a|q[0]~_wirecell	fiftyfivenm_lcell_comb	20	2	0	1	N14	LCCOMB_X20_Y2_N14	LCCOMB
+cell	u_core|u_gen_b|q[0]~_wirecell	fiftyfivenm_lcell_comb	25	2	0	1	N22	LCCOMB_X25_Y2_N22	LCCOMB
+cell	u_core|u_gen_b|q[2]~_wirecell	fiftyfivenm_lcell_comb	25	2	0	1	N6	LCCOMB_X25_Y2_N6	LCCOMB
+cell	u_core|u_gen_b|q[3]~_wirecell	fiftyfivenm_lcell_comb	25	2	0	1	N10	LCCOMB_X25_Y2_N10	LCCOMB
+cell	u_core|u_gen_b|q[6]~_wirecell	fiftyfivenm_lcell_comb	25	2	0	1	N26	LCCOMB_X25_Y2_N26	LCCOMB
+cell	led~output	fiftyfivenm_io_obuf	0	2	0	1	N23	IOOBUF_X0_Y2_N23	IOOBUF
+cell	par~output	fiftyfivenm_io_obuf	22	0	0	1	N2	IOOBUF_X22_Y0_N2	IOOBUF
+cell	clk~input	fiftyfivenm_io_ibuf	0	6	0	1	N15	IOIBUF_X0_Y6_N15	IOIBUF
+cell	rst_n~input	fiftyfivenm_io_ibuf	0	6	0	1	N22	IOIBUF_X0_Y6_N22	IOIBUF
+cell	en~input	fiftyfivenm_io_ibuf	22	0	0	1	N29	IOIBUF_X22_Y0_N29	IOIBUF
+cell	~QUARTUS_CREATED_GND~I	fiftyfivenm_lcell_comb	11	13	0	1	N16	LCCOMB_X11_Y13_N16	LCCOMB
+cell	clk~inputclkctrl	fiftyfivenm_clkctrl	0	9	0	1	CLKCTRL_G0	CLKCTRL_G0	CLKCTRL
+cell	u_pll|auto_generated|clk[0]~clkctrl	fiftyfivenm_clkctrl	0	9	0	1	CLKCTRL_G3	CLKCTRL_G3	CLKCTRL
+cell	u_core|u_gen_a|q[2]~feeder	fiftyfivenm_lcell_comb	20	2	0	1	N12	LCCOMB_X20_Y2_N12	LCCOMB
+cell	u_core|u_gen_a|q[3]~feeder	fiftyfivenm_lcell_comb	20	2	0	1	N0	LCCOMB_X20_Y2_N0	LCCOMB
+cell	u_core|u_gen_a|q[4]~feeder	fiftyfivenm_lcell_comb	20	2	0	1	N28	LCCOMB_X20_Y2_N28	LCCOMB
+cell	u_core|u_gen_a|q[5]~feeder	fiftyfivenm_lcell_comb	20	2	0	1	N10	LCCOMB_X20_Y2_N10	LCCOMB
+cell	u_core|u_gen_a|q[7]~feeder	fiftyfivenm_lcell_comb	20	2	0	1	N8	LCCOMB_X20_Y2_N8	LCCOMB
+cell	u_core|u_gen_a|q[8]~feeder	fiftyfivenm_lcell_comb	20	2	0	1	N16	LCCOMB_X20_Y2_N16	LCCOMB
+cell	u_core|u_gen_a|q[9]~feeder	fiftyfivenm_lcell_comb	20	2	0	1	N4	LCCOMB_X20_Y2_N4	LCCOMB
+cell	u_core|u_gen_a|q[10]~feeder	fiftyfivenm_lcell_comb	20	2	0	1	N2	LCCOMB_X20_Y2_N2	LCCOMB
+cell	u_core|u_gen_a|q[13]~feeder	fiftyfivenm_lcell_comb	20	2	0	1	N18	LCCOMB_X20_Y2_N18	LCCOMB
+cell	u_core|u_gen_a|q[14]~feeder	fiftyfivenm_lcell_comb	20	2	0	1	N26	LCCOMB_X20_Y2_N26	LCCOMB
+cell	u_core|u_gen_b|q[8]~feeder	fiftyfivenm_lcell_comb	25	2	0	1	N14	LCCOMB_X25_Y2_N14	LCCOMB
+cell	u_core|u_gen_b|q[9]~feeder	fiftyfivenm_lcell_comb	25	2	0	1	N12	LCCOMB_X25_Y2_N12	LCCOMB
+cell	u_core|u_gen_b|q[10]~feeder	fiftyfivenm_lcell_comb	25	2	0	1	N24	LCCOMB_X25_Y2_N24	LCCOMB
+cell	u_core|u_gen_b|q[11]~feeder	fiftyfivenm_lcell_comb	25	2	0	1	N16	LCCOMB_X25_Y2_N16	LCCOMB
+cell	u_core|u_gen_b|q[12]~feeder	fiftyfivenm_lcell_comb	25	2	0	1	N2	LCCOMB_X25_Y2_N2	LCCOMB
+cell	u_core|u_gen_b|q[14]~feeder	fiftyfivenm_lcell_comb	25	2	0	1	N0	LCCOMB_X25_Y2_N0	LCCOMB
+info	unplaced	0
+info	nowhere	1
+path	-1.439	clk	core:u_core|mac:u_mac|p[0]	core:u_core|mac:u_mac|acc[38]	4.000	5.154	1	clk
+hop	u_core|u_mac|Mult0|auto_generated|mac_out2		0	cell
+hop	u_core|u_mac|Mult0|auto_generated|mac_out2		0.337	cell
+hop	u_core|u_mac|Mult0|auto_generated|mac_out2	dataout[4]	0.194	cell
+hop	u_core|u_mac|acc[0]~40	dataa	1.044	wire
+hop	u_core|u_mac|acc[0]~40	cout	0.554	cell
+hop	u_core|u_mac|acc[1]~42	cin	0.000	wire
+hop	u_core|u_mac|acc[1]~42	cout	0.061	cell
+hop	u_core|u_mac|acc[2]~44	cin	0.000	wire
+hop	u_core|u_mac|acc[2]~44	cout	0.061	cell
+hop	u_core|u_mac|acc[3]~46	cin	0.000	wire
+hop	u_core|u_mac|acc[3]~46	cout	0.061	cell
+hop	u_core|u_mac|acc[4]~48	cin	0.000	wire
+hop	u_core|u_mac|acc[4]~48	cout	0.061	cell
+hop	u_core|u_mac|acc[5]~50	cin	0.000	wire
+hop	u_core|u_mac|acc[5]~50	cout	0.061	cell
+hop	u_core|u_mac|acc[6]~52	cin	0.000	wire
+hop	u_core|u_mac|acc[6]~52	cout	0.061	cell
+hop	u_core|u_mac|acc[7]~54	cin	0.000	wire
+hop	u_core|u_mac|acc[7]~54	cout	0.061	cell
+hop	u_core|u_mac|acc[8]~56	cin	0.000	wire
+hop	u_core|u_mac|acc[8]~56	cout	0.061	cell
+hop	u_core|u_mac|acc[9]~58	cin	0.000	wire
+hop	u_core|u_mac|acc[9]~58	cout	0.061	cell
+hop	u_core|u_mac|acc[10]~60	cin	0.000	wire
+hop	u_core|u_mac|acc[10]~60	cout	0.061	cell
+hop	u_core|u_mac|acc[11]~62	cin	0.000	wire
+hop	u_core|u_mac|acc[11]~62	cout	0.061	cell
+hop	u_core|u_mac|acc[12]~64	cin	0.000	wire
+hop	u_core|u_mac|acc[12]~64	cout	0.061	cell
+hop	u_core|u_mac|acc[13]~66	cin	0.000	wire
+hop	u_core|u_mac|acc[13]~66	cout	0.061	cell
+hop	u_core|u_mac|acc[14]~68	cin	0.000	wire
+hop	u_core|u_mac|acc[14]~68	cout	0.061	cell
+hop	u_core|u_mac|acc[15]~70	cin	0.000	wire
+hop	u_core|u_mac|acc[15]~70	cout	0.061	cell
+hop	u_core|u_mac|acc[16]~72	cin	0.000	wire
+hop	u_core|u_mac|acc[16]~72	cout	0.061	cell
+hop	u_core|u_mac|acc[17]~74	cin	0.000	wire
+hop	u_core|u_mac|acc[17]~74	cout	0.061	cell
+hop	u_core|u_mac|acc[18]~76	cin	0.000	wire
+hop	u_core|u_mac|acc[18]~76	cout	0.061	cell
+hop	u_core|u_mac|acc[19]~78	cin	0.000	wire
+hop	u_core|u_mac|acc[19]~78	cout	0.061	cell
+hop	u_core|u_mac|acc[20]~80	cin	0.000	wire
+hop	u_core|u_mac|acc[20]~80	cout	0.061	cell
+hop	u_core|u_mac|acc[21]~82	cin	0.000	wire
+hop	u_core|u_mac|acc[21]~82	cout	0.061	cell
+hop	u_core|u_mac|acc[22]~84	cin	0.000	wire
+hop	u_core|u_mac|acc[22]~84	cout	0.061	cell
+hop	u_core|u_mac|acc[23]~86	cin	0.000	wire
+hop	u_core|u_mac|acc[23]~86	cout	0.061	cell
+hop	u_core|u_mac|acc[24]~88	cin	0.000	wire
+hop	u_core|u_mac|acc[24]~88	cout	0.061	cell
+hop	u_core|u_mac|acc[25]~90	cin	0.000	wire
+hop	u_core|u_mac|acc[25]~90	cout	0.061	cell
+hop	u_core|u_mac|acc[26]~92	cin	0.000	wire
+hop	u_core|u_mac|acc[26]~92	cout	0.061	cell
+hop	u_core|u_mac|acc[27]~94	cin	0.000	wire
+hop	u_core|u_mac|acc[27]~94	cout	0.061	cell
+hop	u_core|u_mac|acc[28]~96	cin	0.000	wire
+hop	u_core|u_mac|acc[28]~96	cout	0.061	cell
+hop	u_core|u_mac|acc[29]~98	cin	0.000	wire
+hop	u_core|u_mac|acc[29]~98	cout	0.061	cell
+hop	u_core|u_mac|acc[30]~100	cin	0.000	wire
+hop	u_core|u_mac|acc[30]~100	cout	0.061	cell
+hop	u_core|u_mac|acc[31]~102	cin	0.000	wire
+hop	u_core|u_mac|acc[31]~102	cout	0.061	cell
+hop	u_core|u_mac|acc[32]~104	cin	0.000	wire
+hop	u_core|u_mac|acc[32]~104	cout	0.061	cell
+hop	u_core|u_mac|acc[33]~106	cin	0.000	wire
+hop	u_core|u_mac|acc[33]~106	cout	0.061	cell
+hop	u_core|u_mac|acc[34]~108	cin	0.000	wire
+hop	u_core|u_mac|acc[34]~108	cout	0.061	cell
+hop	u_core|u_mac|acc[35]~110	cin	0.000	wire
+hop	u_core|u_mac|acc[35]~110	cout	0.061	cell
+hop	u_core|u_mac|acc[36]~112	cin	0.000	wire
+hop	u_core|u_mac|acc[36]~112	cout	0.061	cell
+hop	u_core|u_mac|acc[37]~114	cin	0.000	wire
+hop	u_core|u_mac|acc[37]~114	cout	0.061	cell
+hop	u_core|u_mac|acc[38]~116	cin	0.000	wire
+hop	u_core|u_mac|acc[38]~116	combout	0.673	cell
+hop	u_core|u_mac|acc[38]	d	0.000	wire
+hop	u_core|u_mac|acc[38]		0.095	cell
+path	-1.388	clk	core:u_core|mac:u_mac|p[1]	core:u_core|mac:u_mac|acc[37]	4.000	5.103	1	clk
+hop	u_core|u_mac|Mult0|auto_generated|mac_out2		0	cell
+hop	u_core|u_mac|Mult0|auto_generated|mac_out2		0.337	cell
+hop	u_core|u_mac|Mult0|auto_generated|mac_out2	dataout[5]	0.192	cell
+hop	u_core|u_mac|acc[1]~42	datab	1.064	wire
+hop	u_core|u_mac|acc[1]~42	cout	0.607	cell
+hop	u_core|u_mac|acc[2]~44	cin	0.000	wire
+hop	u_core|u_mac|acc[2]~44	cout	0.061	cell
+hop	u_core|u_mac|acc[3]~46	cin	0.000	wire
+hop	u_core|u_mac|acc[3]~46	cout	0.061	cell
+hop	u_core|u_mac|acc[4]~48	cin	0.000	wire
+hop	u_core|u_mac|acc[4]~48	cout	0.061	cell
+hop	u_core|u_mac|acc[5]~50	cin	0.000	wire
+hop	u_core|u_mac|acc[5]~50	cout	0.061	cell
+hop	u_core|u_mac|acc[6]~52	cin	0.000	wire
+hop	u_core|u_mac|acc[6]~52	cout	0.061	cell
+hop	u_core|u_mac|acc[7]~54	cin	0.000	wire
+hop	u_core|u_mac|acc[7]~54	cout	0.061	cell
+hop	u_core|u_mac|acc[8]~56	cin	0.000	wire
+hop	u_core|u_mac|acc[8]~56	cout	0.061	cell
+hop	u_core|u_mac|acc[9]~58	cin	0.000	wire
+hop	u_core|u_mac|acc[9]~58	cout	0.061	cell
+hop	u_core|u_mac|acc[10]~60	cin	0.000	wire
+hop	u_core|u_mac|acc[10]~60	cout	0.061	cell
+hop	u_core|u_mac|acc[11]~62	cin	0.000	wire
+hop	u_core|u_mac|acc[11]~62	cout	0.061	cell
+hop	u_core|u_mac|acc[12]~64	cin	0.000	wire
+hop	u_core|u_mac|acc[12]~64	cout	0.061	cell
+hop	u_core|u_mac|acc[13]~66	cin	0.000	wire
+hop	u_core|u_mac|acc[13]~66	cout	0.061	cell
+hop	u_core|u_mac|acc[14]~68	cin	0.000	wire
+hop	u_core|u_mac|acc[14]~68	cout	0.061	cell
+hop	u_core|u_mac|acc[15]~70	cin	0.000	wire
+hop	u_core|u_mac|acc[15]~70	cout	0.061	cell
+hop	u_core|u_mac|acc[16]~72	cin	0.000	wire
+hop	u_core|u_mac|acc[16]~72	cout	0.061	cell
+hop	u_core|u_mac|acc[17]~74	cin	0.000	wire
+hop	u_core|u_mac|acc[17]~74	cout	0.061	cell
+hop	u_core|u_mac|acc[18]~76	cin	0.000	wire
+hop	u_core|u_mac|acc[18]~76	cout	0.061	cell
+hop	u_core|u_mac|acc[19]~78	cin	0.000	wire
+hop	u_core|u_mac|acc[19]~78	cout	0.061	cell
+hop	u_core|u_mac|acc[20]~80	cin	0.000	wire
+hop	u_core|u_mac|acc[20]~80	cout	0.061	cell
+hop	u_core|u_mac|acc[21]~82	cin	0.000	wire
+hop	u_core|u_mac|acc[21]~82	cout	0.061	cell
+hop	u_core|u_mac|acc[22]~84	cin	0.000	wire
+hop	u_core|u_mac|acc[22]~84	cout	0.061	cell
+hop	u_core|u_mac|acc[23]~86	cin	0.000	wire
+hop	u_core|u_mac|acc[23]~86	cout	0.061	cell
+hop	u_core|u_mac|acc[24]~88	cin	0.000	wire
+hop	u_core|u_mac|acc[24]~88	cout	0.061	cell
+hop	u_core|u_mac|acc[25]~90	cin	0.000	wire
+hop	u_core|u_mac|acc[25]~90	cout	0.061	cell
+hop	u_core|u_mac|acc[26]~92	cin	0.000	wire
+hop	u_core|u_mac|acc[26]~92	cout	0.061	cell
+hop	u_core|u_mac|acc[27]~94	cin	0.000	wire
+hop	u_core|u_mac|acc[27]~94	cout	0.061	cell
+hop	u_core|u_mac|acc[28]~96	cin	0.000	wire
+hop	u_core|u_mac|acc[28]~96	cout	0.061	cell
+hop	u_core|u_mac|acc[29]~98	cin	0.000	wire
+hop	u_core|u_mac|acc[29]~98	cout	0.061	cell
+hop	u_core|u_mac|acc[30]~100	cin	0.000	wire
+hop	u_core|u_mac|acc[30]~100	cout	0.061	cell
+hop	u_core|u_mac|acc[31]~102	cin	0.000	wire
+hop	u_core|u_mac|acc[31]~102	cout	0.061	cell
+hop	u_core|u_mac|acc[32]~104	cin	0.000	wire
+hop	u_core|u_mac|acc[32]~104	cout	0.061	cell
+hop	u_core|u_mac|acc[33]~106	cin	0.000	wire
+hop	u_core|u_mac|acc[33]~106	cout	0.061	cell
+hop	u_core|u_mac|acc[34]~108	cin	0.000	wire
+hop	u_core|u_mac|acc[34]~108	cout	0.061	cell
+hop	u_core|u_mac|acc[35]~110	cin	0.000	wire
+hop	u_core|u_mac|acc[35]~110	cout	0.061	cell
+hop	u_core|u_mac|acc[36]~112	cin	0.000	wire
+hop	u_core|u_mac|acc[36]~112	cout	0.061	cell
+hop	u_core|u_mac|acc[37]~114	cin	0.000	wire
+hop	u_core|u_mac|acc[37]~114	combout	0.673	cell
+hop	u_core|u_mac|acc[37]	d	0.000	wire
+hop	u_core|u_mac|acc[37]		0.095	cell
+path	-1.353	clk	core:u_core|mac:u_mac|p[0]	core:u_core|mac:u_mac|acc[37]	4.000	5.068	1	clk
+hop	u_core|u_mac|Mult0|auto_generated|mac_out2		0	cell
+hop	u_core|u_mac|Mult0|auto_generated|mac_out2		0.337	cell
+hop	u_core|u_mac|Mult0|auto_generated|mac_out2	dataout[4]	0.192	cell
+hop	u_core|u_mac|acc[0]~40	dataa	1.152	wire
+hop	u_core|u_mac|acc[0]~40	cout	0.423	cell
+hop	u_core|u_mac|acc[1]~42	cin	0.000	wire
+hop	u_core|u_mac|acc[1]~42	cout	0.061	cell
+hop	u_core|u_mac|acc[2]~44	cin	0.000	wire
+hop	u_core|u_mac|acc[2]~44	cout	0.061	cell
+hop	u_core|u_mac|acc[3]~46	cin	0.000	wire
+hop	u_core|u_mac|acc[3]~46	cout	0.061	cell
+hop	u_core|u_mac|acc[4]~48	cin	0.000	wire
+hop	u_core|u_mac|acc[4]~48	cout	0.061	cell
+hop	u_core|u_mac|acc[5]~50	cin	0.000	wire
+hop	u_core|u_mac|acc[5]~50	cout	0.061	cell
+hop	u_core|u_mac|acc[6]~52	cin	0.000	wire
+hop	u_core|u_mac|acc[6]~52	cout	0.061	cell
+hop	u_core|u_mac|acc[7]~54	cin	0.000	wire
+hop	u_core|u_mac|acc[7]~54	cout	0.061	cell
+hop	u_core|u_mac|acc[8]~56	cin	0.000	wire
+hop	u_core|u_mac|acc[8]~56	cout	0.061	cell
+hop	u_core|u_mac|acc[9]~58	cin	0.000	wire
+hop	u_core|u_mac|acc[9]~58	cout	0.061	cell
+hop	u_core|u_mac|acc[10]~60	cin	0.000	wire
+hop	u_core|u_mac|acc[10]~60	cout	0.061	cell
+hop	u_core|u_mac|acc[11]~62	cin	0.000	wire
+hop	u_core|u_mac|acc[11]~62	cout	0.061	cell
+hop	u_core|u_mac|acc[12]~64	cin	0.000	wire
+hop	u_core|u_mac|acc[12]~64	cout	0.061	cell
+hop	u_core|u_mac|acc[13]~66	cin	0.000	wire
+hop	u_core|u_mac|acc[13]~66	cout	0.061	cell
+hop	u_core|u_mac|acc[14]~68	cin	0.000	wire
+hop	u_core|u_mac|acc[14]~68	cout	0.061	cell
+hop	u_core|u_mac|acc[15]~70	cin	0.000	wire
+hop	u_core|u_mac|acc[15]~70	cout	0.061	cell
+hop	u_core|u_mac|acc[16]~72	cin	0.000	wire
+hop	u_core|u_mac|acc[16]~72	cout	0.061	cell
+hop	u_core|u_mac|acc[17]~74	cin	0.000	wire
+hop	u_core|u_mac|acc[17]~74	cout	0.061	cell
+hop	u_core|u_mac|acc[18]~76	cin	0.000	wire
+hop	u_core|u_mac|acc[18]~76	cout	0.061	cell
+hop	u_core|u_mac|acc[19]~78	cin	0.000	wire
+hop	u_core|u_mac|acc[19]~78	cout	0.061	cell
+hop	u_core|u_mac|acc[20]~80	cin	0.000	wire
+hop	u_core|u_mac|acc[20]~80	cout	0.061	cell
+hop	u_core|u_mac|acc[21]~82	cin	0.000	wire
+hop	u_core|u_mac|acc[21]~82	cout	0.061	cell
+hop	u_core|u_mac|acc[22]~84	cin	0.000	wire
+hop	u_core|u_mac|acc[22]~84	cout	0.061	cell
+hop	u_core|u_mac|acc[23]~86	cin	0.000	wire
+hop	u_core|u_mac|acc[23]~86	cout	0.061	cell
+hop	u_core|u_mac|acc[24]~88	cin	0.000	wire
+hop	u_core|u_mac|acc[24]~88	cout	0.061	cell
+hop	u_core|u_mac|acc[25]~90	cin	0.000	wire
+hop	u_core|u_mac|acc[25]~90	cout	0.061	cell
+hop	u_core|u_mac|acc[26]~92	cin	0.000	wire
+hop	u_core|u_mac|acc[26]~92	cout	0.061	cell
+hop	u_core|u_mac|acc[27]~94	cin	0.000	wire
+hop	u_core|u_mac|acc[27]~94	cout	0.061	cell
+hop	u_core|u_mac|acc[28]~96	cin	0.000	wire
+hop	u_core|u_mac|acc[28]~96	cout	0.061	cell
+hop	u_core|u_mac|acc[29]~98	cin	0.000	wire
+hop	u_core|u_mac|acc[29]~98	cout	0.061	cell
+hop	u_core|u_mac|acc[30]~100	cin	0.000	wire
+hop	u_core|u_mac|acc[30]~100	cout	0.061	cell
+hop	u_core|u_mac|acc[31]~102	cin	0.000	wire
+hop	u_core|u_mac|acc[31]~102	cout	0.061	cell
+hop	u_core|u_mac|acc[32]~104	cin	0.000	wire
+hop	u_core|u_mac|acc[32]~104	cout	0.061	cell
+hop	u_core|u_mac|acc[33]~106	cin	0.000	wire
+hop	u_core|u_mac|acc[33]~106	cout	0.061	cell
+hop	u_core|u_mac|acc[34]~108	cin	0.000	wire
+hop	u_core|u_mac|acc[34]~108	cout	0.061	cell
+hop	u_core|u_mac|acc[35]~110	cin	0.000	wire
+hop	u_core|u_mac|acc[35]~110	cout	0.061	cell
+hop	u_core|u_mac|acc[36]~112	cin	0.000	wire
+hop	u_core|u_mac|acc[36]~112	cout	0.061	cell
+hop	u_core|u_mac|acc[37]~114	cin	0.000	wire
+hop	u_core|u_mac|acc[37]~114	combout	0.673	cell
+hop	u_core|u_mac|acc[37]	d	0.000	wire
+hop	u_core|u_mac|acc[37]		0.095	cell
+path	-1.346	clk	core:u_core|mac:u_mac|p[2]	core:u_core|mac:u_mac|acc[38]	4.000	5.061	1	clk
+hop	u_core|u_mac|Mult0|auto_generated|mac_out2		0	cell
+hop	u_core|u_mac|Mult0|auto_generated|mac_out2		0.337	cell
+hop	u_core|u_mac|Mult0|auto_generated|mac_out2	dataout[6]	0.194	cell
+hop	u_core|u_mac|acc[2]~44	datab	1.067	wire
+hop	u_core|u_mac|acc[2]~44	cout	0.560	cell
+hop	u_core|u_mac|acc[3]~46	cin	0.000	wire
+hop	u_core|u_mac|acc[3]~46	cout	0.061	cell
+hop	u_core|u_mac|acc[4]~48	cin	0.000	wire
+hop	u_core|u_mac|acc[4]~48	cout	0.061	cell
+hop	u_core|u_mac|acc[5]~50	cin	0.000	wire
+hop	u_core|u_mac|acc[5]~50	cout	0.061	cell
+hop	u_core|u_mac|acc[6]~52	cin	0.000	wire
+hop	u_core|u_mac|acc[6]~52	cout	0.061	cell
+hop	u_core|u_mac|acc[7]~54	cin	0.000	wire
+hop	u_core|u_mac|acc[7]~54	cout	0.061	cell
+hop	u_core|u_mac|acc[8]~56	cin	0.000	wire
+hop	u_core|u_mac|acc[8]~56	cout	0.061	cell
+hop	u_core|u_mac|acc[9]~58	cin	0.000	wire
+hop	u_core|u_mac|acc[9]~58	cout	0.061	cell
+hop	u_core|u_mac|acc[10]~60	cin	0.000	wire
+hop	u_core|u_mac|acc[10]~60	cout	0.061	cell
+hop	u_core|u_mac|acc[11]~62	cin	0.000	wire
+hop	u_core|u_mac|acc[11]~62	cout	0.061	cell
+hop	u_core|u_mac|acc[12]~64	cin	0.000	wire
+hop	u_core|u_mac|acc[12]~64	cout	0.061	cell
+hop	u_core|u_mac|acc[13]~66	cin	0.000	wire
+hop	u_core|u_mac|acc[13]~66	cout	0.061	cell
+hop	u_core|u_mac|acc[14]~68	cin	0.000	wire
+hop	u_core|u_mac|acc[14]~68	cout	0.061	cell
+hop	u_core|u_mac|acc[15]~70	cin	0.000	wire
+hop	u_core|u_mac|acc[15]~70	cout	0.061	cell
+hop	u_core|u_mac|acc[16]~72	cin	0.000	wire
+hop	u_core|u_mac|acc[16]~72	cout	0.061	cell
+hop	u_core|u_mac|acc[17]~74	cin	0.000	wire
+hop	u_core|u_mac|acc[17]~74	cout	0.061	cell
+hop	u_core|u_mac|acc[18]~76	cin	0.000	wire
+hop	u_core|u_mac|acc[18]~76	cout	0.061	cell
+hop	u_core|u_mac|acc[19]~78	cin	0.000	wire
+hop	u_core|u_mac|acc[19]~78	cout	0.061	cell
+hop	u_core|u_mac|acc[20]~80	cin	0.000	wire
+hop	u_core|u_mac|acc[20]~80	cout	0.061	cell
+hop	u_core|u_mac|acc[21]~82	cin	0.000	wire
+hop	u_core|u_mac|acc[21]~82	cout	0.061	cell
+hop	u_core|u_mac|acc[22]~84	cin	0.000	wire
+hop	u_core|u_mac|acc[22]~84	cout	0.061	cell
+hop	u_core|u_mac|acc[23]~86	cin	0.000	wire
+hop	u_core|u_mac|acc[23]~86	cout	0.061	cell
+hop	u_core|u_mac|acc[24]~88	cin	0.000	wire
+hop	u_core|u_mac|acc[24]~88	cout	0.061	cell
+hop	u_core|u_mac|acc[25]~90	cin	0.000	wire
+hop	u_core|u_mac|acc[25]~90	cout	0.061	cell
+hop	u_core|u_mac|acc[26]~92	cin	0.000	wire
+hop	u_core|u_mac|acc[26]~92	cout	0.061	cell
+hop	u_core|u_mac|acc[27]~94	cin	0.000	wire
+hop	u_core|u_mac|acc[27]~94	cout	0.061	cell
+hop	u_core|u_mac|acc[28]~96	cin	0.000	wire
+hop	u_core|u_mac|acc[28]~96	cout	0.061	cell
+hop	u_core|u_mac|acc[29]~98	cin	0.000	wire
+hop	u_core|u_mac|acc[29]~98	cout	0.061	cell
+hop	u_core|u_mac|acc[30]~100	cin	0.000	wire
+hop	u_core|u_mac|acc[30]~100	cout	0.061	cell
+hop	u_core|u_mac|acc[31]~102	cin	0.000	wire
+hop	u_core|u_mac|acc[31]~102	cout	0.061	cell
+hop	u_core|u_mac|acc[32]~104	cin	0.000	wire
+hop	u_core|u_mac|acc[32]~104	cout	0.061	cell
+hop	u_core|u_mac|acc[33]~106	cin	0.000	wire
+hop	u_core|u_mac|acc[33]~106	cout	0.061	cell
+hop	u_core|u_mac|acc[34]~108	cin	0.000	wire
+hop	u_core|u_mac|acc[34]~108	cout	0.061	cell
+hop	u_core|u_mac|acc[35]~110	cin	0.000	wire
+hop	u_core|u_mac|acc[35]~110	cout	0.061	cell
+hop	u_core|u_mac|acc[36]~112	cin	0.000	wire
+hop	u_core|u_mac|acc[36]~112	cout	0.061	cell
+hop	u_core|u_mac|acc[37]~114	cin	0.000	wire
+hop	u_core|u_mac|acc[37]~114	cout	0.061	cell
+hop	u_core|u_mac|acc[38]~116	cin	0.000	wire
+hop	u_core|u_mac|acc[38]~116	combout	0.673	cell
+hop	u_core|u_mac|acc[38]	d	0.000	wire
+hop	u_core|u_mac|acc[38]		0.095	cell
+path	-1.317	clk	core:u_core|mac:u_mac|p[0]	core:u_core|mac:u_mac|acc[36]	4.000	5.032	1	clk
+hop	u_core|u_mac|Mult0|auto_generated|mac_out2		0	cell
+hop	u_core|u_mac|Mult0|auto_generated|mac_out2		0.337	cell
+hop	u_core|u_mac|Mult0|auto_generated|mac_out2	dataout[4]	0.194	cell
+hop	u_core|u_mac|acc[0]~40	dataa	1.044	wire
+hop	u_core|u_mac|acc[0]~40	cout	0.554	cell
+hop	u_core|u_mac|acc[1]~42	cin	0.000	wire
+hop	u_core|u_mac|acc[1]~42	cout	0.061	cell
+hop	u_core|u_mac|acc[2]~44	cin	0.000	wire
+hop	u_core|u_mac|acc[2]~44	cout	0.061	cell
+hop	u_core|u_mac|acc[3]~46	cin	0.000	wire
+hop	u_core|u_mac|acc[3]~46	cout	0.061	cell
+hop	u_core|u_mac|acc[4]~48	cin	0.000	wire
+hop	u_core|u_mac|acc[4]~48	cout	0.061	cell
+hop	u_core|u_mac|acc[5]~50	cin	0.000	wire
+hop	u_core|u_mac|acc[5]~50	cout	0.061	cell
+hop	u_core|u_mac|acc[6]~52	cin	0.000	wire
+hop	u_core|u_mac|acc[6]~52	cout	0.061	cell
+hop	u_core|u_mac|acc[7]~54	cin	0.000	wire
+hop	u_core|u_mac|acc[7]~54	cout	0.061	cell
+hop	u_core|u_mac|acc[8]~56	cin	0.000	wire
+hop	u_core|u_mac|acc[8]~56	cout	0.061	cell
+hop	u_core|u_mac|acc[9]~58	cin	0.000	wire
+hop	u_core|u_mac|acc[9]~58	cout	0.061	cell
+hop	u_core|u_mac|acc[10]~60	cin	0.000	wire
+hop	u_core|u_mac|acc[10]~60	cout	0.061	cell
+hop	u_core|u_mac|acc[11]~62	cin	0.000	wire
+hop	u_core|u_mac|acc[11]~62	cout	0.061	cell
+hop	u_core|u_mac|acc[12]~64	cin	0.000	wire
+hop	u_core|u_mac|acc[12]~64	cout	0.061	cell
+hop	u_core|u_mac|acc[13]~66	cin	0.000	wire
+hop	u_core|u_mac|acc[13]~66	cout	0.061	cell
+hop	u_core|u_mac|acc[14]~68	cin	0.000	wire
+hop	u_core|u_mac|acc[14]~68	cout	0.061	cell
+hop	u_core|u_mac|acc[15]~70	cin	0.000	wire
+hop	u_core|u_mac|acc[15]~70	cout	0.061	cell
+hop	u_core|u_mac|acc[16]~72	cin	0.000	wire
+hop	u_core|u_mac|acc[16]~72	cout	0.061	cell
+hop	u_core|u_mac|acc[17]~74	cin	0.000	wire
+hop	u_core|u_mac|acc[17]~74	cout	0.061	cell
+hop	u_core|u_mac|acc[18]~76	cin	0.000	wire
+hop	u_core|u_mac|acc[18]~76	cout	0.061	cell
+hop	u_core|u_mac|acc[19]~78	cin	0.000	wire
+hop	u_core|u_mac|acc[19]~78	cout	0.061	cell
+hop	u_core|u_mac|acc[20]~80	cin	0.000	wire
+hop	u_core|u_mac|acc[20]~80	cout	0.061	cell
+hop	u_core|u_mac|acc[21]~82	cin	0.000	wire
+hop	u_core|u_mac|acc[21]~82	cout	0.061	cell
+hop	u_core|u_mac|acc[22]~84	cin	0.000	wire
+hop	u_core|u_mac|acc[22]~84	cout	0.061	cell
+hop	u_core|u_mac|acc[23]~86	cin	0.000	wire
+hop	u_core|u_mac|acc[23]~86	cout	0.061	cell
+hop	u_core|u_mac|acc[24]~88	cin	0.000	wire
+hop	u_core|u_mac|acc[24]~88	cout	0.061	cell
+hop	u_core|u_mac|acc[25]~90	cin	0.000	wire
+hop	u_core|u_mac|acc[25]~90	cout	0.061	cell
+hop	u_core|u_mac|acc[26]~92	cin	0.000	wire
+hop	u_core|u_mac|acc[26]~92	cout	0.061	cell
+hop	u_core|u_mac|acc[27]~94	cin	0.000	wire
+hop	u_core|u_mac|acc[27]~94	cout	0.061	cell
+hop	u_core|u_mac|acc[28]~96	cin	0.000	wire
+hop	u_core|u_mac|acc[28]~96	cout	0.061	cell
+hop	u_core|u_mac|acc[29]~98	cin	0.000	wire
+hop	u_core|u_mac|acc[29]~98	cout	0.061	cell
+hop	u_core|u_mac|acc[30]~100	cin	0.000	wire
+hop	u_core|u_mac|acc[30]~100	cout	0.061	cell
+hop	u_core|u_mac|acc[31]~102	cin	0.000	wire
+hop	u_core|u_mac|acc[31]~102	cout	0.061	cell
+hop	u_core|u_mac|acc[32]~104	cin	0.000	wire
+hop	u_core|u_mac|acc[32]~104	cout	0.061	cell
+hop	u_core|u_mac|acc[33]~106	cin	0.000	wire
+hop	u_core|u_mac|acc[33]~106	cout	0.061	cell
+hop	u_core|u_mac|acc[34]~108	cin	0.000	wire
+hop	u_core|u_mac|acc[34]~108	cout	0.061	cell
+hop	u_core|u_mac|acc[35]~110	cin	0.000	wire
+hop	u_core|u_mac|acc[35]~110	cout	0.061	cell
+hop	u_core|u_mac|acc[36]~112	cin	0.000	wire
+hop	u_core|u_mac|acc[36]~112	combout	0.673	cell
+hop	u_core|u_mac|acc[36]	d	0.000	wire
+hop	u_core|u_mac|acc[36]		0.095	cell
+end

@@ -1,8 +1,15 @@
 /* Reading fonts (#144), bundled so nothing goes to a font CDN: Latin, 400
    and 700, woff2, from @fontsource (SIL OFL 1.1; licences beside them).
-   Loaded only when one is picked in Appearance (or the sheet is open). */
-@font-face { font-family: 'Atkinson Hyperlegible'; font-style: normal; font-weight: 400; font-display: swap; src: url('atkinson-hyperlegible-latin-400-normal.woff2') format('woff2'); }
-@font-face { font-family: 'Atkinson Hyperlegible'; font-style: normal; font-weight: 700; font-display: swap; src: url('atkinson-hyperlegible-latin-700-normal.woff2') format('woff2'); }
+   Loaded only when one is picked in Appearance (or the sheet is open).
+   Atkinson is Atkinson Hyperlegible Next: the same design with real 500, 600 and italic.
+   Its letters are small for their size (x-height .496em, Inter's is .546), so
+   the same setting read a size smaller than in the other faces: size-adjust
+   makes up for it. */
+@font-face { font-family: 'Atkinson Hyperlegible'; font-style: normal; font-weight: 400; font-display: swap; size-adjust: 110%; src: url('atkinson-hyperlegible-next-latin-400-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Atkinson Hyperlegible'; font-style: italic; font-weight: 400; font-display: swap; size-adjust: 110%; src: url('atkinson-hyperlegible-next-latin-400-italic.woff2') format('woff2'); }
+@font-face { font-family: 'Atkinson Hyperlegible'; font-style: normal; font-weight: 500; font-display: swap; size-adjust: 110%; src: url('atkinson-hyperlegible-next-latin-500-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Atkinson Hyperlegible'; font-style: normal; font-weight: 600; font-display: swap; size-adjust: 110%; src: url('atkinson-hyperlegible-next-latin-600-normal.woff2') format('woff2'); }
+@font-face { font-family: 'Atkinson Hyperlegible'; font-style: normal; font-weight: 700; font-display: swap; size-adjust: 110%; src: url('atkinson-hyperlegible-next-latin-700-normal.woff2') format('woff2'); }
 @font-face { font-family: 'Lexend'; font-style: normal; font-weight: 400; font-display: swap; src: url('lexend-latin-400-normal.woff2') format('woff2'); }
 @font-face { font-family: 'Lexend'; font-style: normal; font-weight: 700; font-display: swap; src: url('lexend-latin-700-normal.woff2') format('woff2'); }
 @font-face { font-family: 'Inter'; font-style: normal; font-weight: 400; font-display: swap; src: url('inter-latin-400-normal.woff2') format('woff2'); }

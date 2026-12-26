@@ -19,7 +19,7 @@ Tap **📁** in the session header to retrieve files the agent generated. The br
 | Rule check (DRC) | `.lyrdb` | KLayout's report on the layout next to it, or in the same LibreLane run: errors by rule, each one marked and measured. Opening the layout offers them too |
 | Waveforms | `.vcd` `.fst` | Pick signals, cursors, hex or analog |
 | Netlists | Yosys JSON (`.yosys`, or a `.json` that is one) | The schematic; follow a net from a port or a cell |
-| FPGA floorplans | A netlist `nextpnr --write` made after place and route (`.json`); `.floorplan` from Vivado, see below | Where every cell is, by kind or by block; the slowest paths drawn on the chip; find a cell and what it is connected to |
+| FPGA floorplans | A netlist `nextpnr --write` made after place and route (`.json`); `.floorplan` from Vivado or Quartus, see below | Where every cell is, by kind or by block; the slowest paths drawn on the chip; find a cell and what it is connected to |
 | Curves | Touchstone `.s1p`–`.s4p`, SPICE `.raw` | Markers, dB, phase, Smith chart, group delay |
 | Tool reports | `.rpt` `.twr` `.par` `.summary` | Timing and use at the top, the worst paths, the full text. Vivado, Vitis HLS, Quartus, nextpnr, Yosys, OpenSTA, LibreLane, Magic and others |
 | Tool logs | `.log` `.vds` `.vdi` | How the run went, the first error, messages by kind, the full text. Vivado, Vitis HLS, Yosys, nextpnr, OpenROAD, LibreLane, Quartus, Verilator, Icarus Verilog, GHDL, Questa, cocotb, UVM, Magic, KLayout, Netgen and ngspice; any other `.log` opens as text |
@@ -33,6 +33,7 @@ For an FPGA floorplan:
 
 - **nextpnr**: add `--write routed.json --report timing.json`. The report in the same folder gives the slowest paths; one of another run is noticed and not used.
 - **Vivado**: with a placed or routed design open, `source <hearthbay>/scripts/vivado-floorplan.tcl`, then `hearthbay_floorplan`. It only reads the design and writes `<top>.floorplan` with the places and the 50 slowest paths. In a build script it goes after `route_design`. What is connected to a cell is not in that file.
+- **Quartus**: in the project's folder, after a compile, `quartus_sta -t <hearthbay>/scripts/quartus-floorplan.tcl <project>`. It writes `<revision>.floorplan` with the places and the 50 slowest paths, each step with its delay, under the slowest of the conditions Quartus checks. It is made and checked with MAX 10; other families are read the same way, but only chips Hearthbay has a map of show their full outline and their columns of memory and DSP.
 
 All of it is read and drawn **on the device**, by code that ships with Hearthbay. **Source** shows the text or a hex dump, **Download** hands the file to an app on the phone.
 
