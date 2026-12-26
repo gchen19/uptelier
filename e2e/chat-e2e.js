@@ -381,6 +381,8 @@ scenarios.overlay = async (page, h, w) => {
   await h.openWindow('e2e-agent');
   await h.type('/rewind');
   await sleep(300);
+  // (Opened right after a new size, it is still no agent drawing itself again.)
+  await page.evaluate(() => { chat.sizedAt = Date.now(); chat.keyedAt = 0; });
   await page.keyboard.press('Enter');
   const open = await waitFor(async () => /filter:/.test(await h.screen()), 5000);
   await check(page, 'overlay: unknown overlay is up', open);
@@ -1580,6 +1582,191 @@ async function desktopTmux(page, h) {
     try { desk.kill(); } catch (_) {}
   }
 }
+
+// ---- scrolling, and what it does to the agent's window ----------------------------
+// Scrolling the messages, or having scrolled the terminal, never turns the
+// conversation into the agent's raw screen with "has something open".
+const finger = async (page) => {
+  const cdp = await page.context().newCDPSession(page);
+  return async (dy) => {
+    const y0 = dy > 0 ? 180 : 180 - dy;
+    const at = (type, y) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x: 200, y }] });
+    await at('touchStart', y0);
+    for (let k = 1; k <= 12; k++) { await at('touchMove', y0 + dy * k / 12); await sleep(20); }
+    await at('touchEnd');
+  };
+};
+scenarios.scrolling = async (page, h, w) => {
+  if ((args.browser || 'chromium') !== 'chromium' || WIN) return; // (touches come from its debugger)
+  const swipe = await finger(page);
+  const P = 'scrolling:';
+  const events = [];
+  for (let i = 0; i < 60; i++) events.push({ k: i % 2 ? 'text' : 'user', text: `Line ${i} of the conversation` });
+  const talk = /\/api\/chat\/[^/]+\/\d+\?/;
+  await page.route(talk, async (r) => {
+    const from = +new URL(r.request().url()).searchParams.get('offset');
+    await r.fulfill({ json: { available: true, agent: 'claude', sid: 'e2e', offset: 100, events: from === 100 ? [] : events, more: false } }).catch(() => {});
+  });
+  // Every view it goes through while something is done to it.
+  const watch = async (fn, ms = 2500) => {
+    await page.evaluate(() => {
+      window.__views = [];
+      window.__viewTimer = setInterval(() => {
+        const v = chatEl('chat-view'), c = v.classList;
+        if (v.hidden) return;
+        const n = (c.contains('cc-screen') ? 'screen' : c.contains('cc-mode') ? 'messages' : 'shell') + (chatEl('agent-elsewhere').hidden ? '' : '+keys');
+        if (window.__views[window.__views.length - 1] !== n) window.__views.push(n);
+      }, 16);
+    });
+    await fn();
+    await sleep(ms);
+    return page.evaluate(() => { clearInterval(window.__viewTimer); return { views: window.__views.join(), box: agentBoxVisible(), size: `${nativeTerm.term.cols}x${nativeTerm.term.rows}`, copy: !!nativeTerm.pane.copyMode, asks: chatEl('chat-input').placeholder }; });
+  };
+  const start = async (cmd) => {
+    const x = await freshWindow(page, h, w);
+    await h.type(`seq 1 200; ${cmd}`); await sendIt(page);
+    const up = await waitFor(async () => (await h.target()) === 'agent' && await page.evaluate(() => ccMode() && agentBoxVisible()), 10000, 100);
+    await check(page, `${P} ${x.name}: a conversation`, up, await tail(h, 5));
+    await sleep(1500);
+    return x;
+  };
+  const same = async (what, fn, more = () => true) => {
+    const r = await watch(fn);
+    await check(page, `${P} ${what}`, r.views === 'messages' && more(r), JSON.stringify(r));
+  };
+  try {
+    // An agent that scrolls by itself (it has the mouse).
+    await start(NODE('fake-agent.js'));
+    for (let i = 0; i < 9; i++) { await setText(page, `/help ${i}`); await sleep(300); await sendIt(page); await sleep(400); }
+    const below = async () => /lines below/.test(await h.screen());
+    await page.evaluate(() => toggleChatView());
+    await sleep(500);
+    await swipe(300);
+    await check(page, `${P} a swipe in the terminal view scrolls the agent`, await waitFor(below, 3000), await tail(h, 5));
+    await same('back in the messages it is at its end again', () => page.evaluate(() => toggleChatView()));
+    await check(page, `${P} ... on its screen, too`, !(await below()), await tail(h, 5));
+    // What really is open still shows, with its keys, and a swipe leaves it.
+    const shows = () => page.evaluate(() => chatEl('chat-view').classList.contains('cc-screen') && !chatEl('agent-elsewhere').hidden);
+    await setText(page, '/rewind'); await sleep(400); await sendIt(page);
+    await check(page, `${P} an open dialog: its screen and keys`, await waitFor(shows, 5000), await tail(h, 5));
+    await swipe(-300); await sleep(1000);
+    await check(page, `${P} ... after a swipe, too`, await shows(), await tail(h, 5));
+    await h.key('esc');
+    await check(page, `${P} ... closed: the messages`, await waitFor(async () => !(await shows()) && page.evaluate(() => ccMode() && !chatEl('chat-view').classList.contains('cc-screen')), 5000), await tail(h, 5));
+
+    if (ENGINE !== 'tmux') return;
+    const env = { ...process.env, TMUX_TMPDIR: path.join(OUT, `tmux-${process.pid}`) };
+    delete env.TMUX;
+    const tm = (...a) => execFileSync('tmux', a, { env, encoding: 'utf8' }).trim();
+    // One that leaves scrolling to the terminal.
+    const x = await start(withEnv('FAKE_REDRAW_MS', 1500, NODE('fake-inline-agent.js')));
+    const T = `=${S}:${x.i}`;
+    const is = (f) => tm('display-message', '-p', '-t', T, f);
+    await page.evaluate(() => toggleChatView());
+    await sleep(500);
+    for (let i = 0; i < 4; i++) { await swipe(300); await sleep(300); }
+    await check(page, `${P} a swipe in the terminal view scrolls tmux`, await waitFor(() => is('#{pane_in_mode}') === '1', 4000), is('#{pane_in_mode}'));
+    await sleep(1000);
+    await same('back in the messages tmux has left its history', () => page.evaluate(() => toggleChatView()), (r) => r.box && !r.copy);
+
+    // Someone at the desk has the window, wider, and reads back in it.
+    const desk = require('node-pty').spawn('tmux', ['new-session', '-t', S, '-s', 'e2e-scroll', ';', 'select-window', '-t', `e2e-scroll:${x.i}`], { name: 'xterm-256color', cols: 120, rows: 40, cwd: ROOT, env });
+    desk.onData(() => {});
+    try {
+      await sleep(800);
+      desk.write('q'); await sleep(300); desk.write('\x7f');
+      await check(page, `${P} the desk has the size`, await waitFor(() => is('#{window_width}') === '120', 5000), is('#{window_width}'));
+      await sleep(1500);
+      const kept = (r) => r.box && r.size.startsWith('120x');
+      await same('scrolling the messages up leaves the window alone', () => swipe(300), kept);
+      await same('... and down', () => swipe(-300), kept);
+      await same('... and past the end', async () => { await swipe(-300); await swipe(-300); }, kept);
+
+      await same('the desk reads back: still the messages', async () => { tm('copy-mode', '-t', T); tm('send-keys', '-t', T, '-X', '-N', '60', 'scroll-up'); }, (r) => r.copy && r.asks === 'Message Claude');
+      await same('... while they are scrolled', () => swipe(300), (r) => r.copy);
+      await check(page, `${P} ... and the desk stays where it reads`, is('#{pane_in_mode}') === '1', is('#{pane_in_mode}'));
+      // Writing takes the size, and the agent is slow to draw itself again.
+      await same('writing a message takes the window: still the messages', async () => { await setText(page, 'from the phone'); await sleep(400); await sendIt(page); });
+      await check(page, `${P} a message sent meanwhile arrives, once`, await waitFor(async () => (await x.cap()).split('MSG<from the phone>').length === 2, 8000, 100), (await x.cap()).slice(-300));
+
+      // A long conversation: printed again in the new size before the box is.
+      const y = await start(withEnv('FAKE_REPRINT_MS', 6000, NODE('fake-inline-agent.js')));
+      const back = async () => { const r = await waitFor(() => page.evaluate(() => agentBoxVisible()), 12000, 100); await sleep(300); return r; };
+      tm('select-window', '-t', `e2e-scroll:${y.i}`); await sleep(300);
+      const wide = async () => { desk.write('q'); await sleep(300); desk.write('\x7f'); return waitFor(() => tm('display-message', '-p', '-t', `=${S}:${y.i}`, '#{window_width}') === '120', 5000); };
+      await same('the desk takes it', wide);
+      await back();
+      // (The app was away, and opened again.)
+      await same('so does the phone, and all through the long reprint', async () => {
+        await page.evaluate(() => { sendNativeControl('release'); document.dispatchEvent(new Event('visibilitychange')); });
+        await sleep(3000);
+        await back();
+      }, (r) => r.box && r.size.startsWith('41x'));
+    } finally { try { desk.kill(); } catch (_) {} }
+  } finally {
+    await page.unroute(talk).catch(() => {});
+    await page.evaluate(() => { if (currentSession !== null) goBack(); });
+  }
+};
+
+// ---- the message box and the keyboard ---------------------------------------------
+// iOS covers the page and shrinks the visual viewport only. It can say so late,
+// half, or not at all (a stand-in: no browser here has such a keyboard).
+scenarios.keyboard = async (page) => {
+  const P = 'keyboard:';
+  const ctx = await page.context().browser().newContext({ ...devices['iPhone 13'], serviceWorkers: 'block' });
+  try {
+    const p = await ctx.newPage();
+    await p.addInitScript(() => {
+      try { localStorage.setItem('hb.chatView', '1'); } catch (_) {}
+      const vv = new EventTarget();
+      for (const [k, get] of Object.entries({ offsetTop: () => 0, offsetLeft: () => 0, pageTop: () => 0, pageLeft: () => 0, scale: () => 1, width: () => innerWidth, height: () => innerHeight - (window.__kb || 0) })) Object.defineProperty(vv, k, { get });
+      Object.defineProperty(window, 'visualViewport', { get: () => vv });
+      window.keyboard = (px, tell = true) => { window.__kb = px; if (tell) vv.dispatchEvent(new Event('resize')); };
+    });
+    await p.goto(BASE);
+    await p.waitForSelector('.window-title', { state: 'attached', timeout: 15000 });
+    await helpers(p).openWindow('e2e-agent2');
+    // px between the message box and the bottom of the page
+    const lift = () => p.evaluate(() => Math.round(innerHeight - document.getElementById('chat-composer').getBoundingClientRect().bottom));
+    const at = async (what, px) => check(p, `${P} ${what}`, await waitFor(async () => (await lift()) === px, 1500), `${await lift()} px, not ${px}`);
+    const open = async (px = 380) => { await p.focus('#chat-input'); for (const n of [120, 260, px]) { await p.evaluate((v) => keyboard(v), n); await sleep(30); } };
+    const leave = () => p.evaluate(() => document.activeElement.blur());
+    await at('the message box is at the bottom', 0);
+    await open(); await at('it sits on the keyboard', 380);
+    await p.evaluate(() => keyboard(336)); await at('... and follows its height', 336);
+    await p.evaluate(() => { const i = document.getElementById('chat-input'); i.blur(); i.focus(); }); await sleep(100);
+    await at('... and stays while the focus moves', 336);
+    await leave(); await p.evaluate(() => keyboard(0)); await at('closed: at the bottom', 0);
+    await open(); await p.evaluate(() => keyboard(0, false)); await leave();
+    await at('closed, and nothing said', 0);
+    await open(); await leave(); await p.evaluate(() => keyboard(150));
+    await at('closed, the last word half way', 0);
+    await open(); await leave();
+    await at('closed, the viewport still at its old height', 0);
+    await open(); await at('opened again', 380);
+    // Away in another app, which closes it: the field keeps the focus.
+    await p.evaluate(() => { keyboard(0, false); document.dispatchEvent(new Event('visibilitychange')); });
+    await at('gone while the app was away', 0);
+    await open(); await p.evaluate(() => keyboard(0, false));
+    await p.touchscreen.tap(200, 200);
+    await at('gone without a word, the field still in focus: a touch puts it right', 0);
+    await p.focus('#chat-input'); await p.evaluate(() => keyboard(55));
+    await at('a hardware keyboard: on its bar', 55);
+    await p.evaluate(() => keyboard(0)); await open(300);
+    const size = p.viewportSize();
+    await p.setViewportSize({ width: size.height, height: size.width });
+    await p.evaluate(() => keyboard(200)); await at('turned with the keyboard up', 200);
+    await p.setViewportSize(size); await p.evaluate(() => keyboard(380)); await at('... and back', 380);
+    // The terminal view goes by the same measure.
+    await leave(); await p.evaluate(() => { keyboard(0); toggleChatView(); nativeTerm.term.focus(); }); await sleep(300);
+    const end = () => p.evaluate(() => Math.round(innerHeight - document.getElementById('terminal-wrapper').getBoundingClientRect().bottom));
+    await p.evaluate(() => keyboard(380));
+    await check(p, `${P} terminal view: above the keyboard`, await waitFor(async () => (await end()) >= 380, 1500), String(await end()));
+    await p.evaluate(() => { keyboard(0, false); nativeTerm.term.blur(); });
+    await check(p, `${P} terminal view: down again, and nothing said`, await waitFor(async () => (await end()) === 0, 1500), String(await end()));
+  } finally { await ctx.close(); }
+};
 
 // ---- a phone with a notch -------------------------------------------------------
 // In the browser and as a home-screen app: what is above covers no terminal.

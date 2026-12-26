@@ -3513,6 +3513,7 @@
       const bytes = typeof d === 'string' ? ntEnc.encode(d) : d;
       if (!bytes || !bytes.length) return false;
       if (nativeTerm.ended) return false;
+      if (typeof d === 'string' && !d.startsWith('\x1b[') && /[\x01-\x1b]/.test(d) && chatActive() && agentBoxVisible()) chat.keyedAt = Date.now(); // (Enter, Esc, Ctrl-R: may open something)
       const ws = nativeTerm.ws;
       const open = ws && ws.readyState === WebSocket.OPEN;
       if (open && !nativeTerm.queue.length && !nativeTerm.holdFlush) { ws.send(bytes); return true; }
@@ -3885,11 +3886,15 @@
     window.addEventListener('pageshow', (e) => { if (e.persisted) sendNativeControl('active'); });
     // A tap or click on the terminal (scrolling, reading a dialog) is activity
     // too, not just typing. Throttled: only the transition matters server-side.
+    // Not on the messages: they are laid out here, whatever size the window has.
+    // Taking it from a wider screen makes tmux wrap the agent's box and drop
+    // what is then below the cursor, and the box is gone until it draws again.
     let lastActiveSent = 0;
     document.addEventListener('pointerdown', (e) => {
       const el = document.getElementById('terminal-native');
       const cv = document.getElementById('chat-view');
       if (!(el && el.contains(e.target)) && !(cv && cv.contains(e.target))) return;
+      if (ccMode() && !cv.classList.contains('cc-screen') && e.target.closest('#chat-scroll, #chat-jump')) return;
       const now = Date.now();
       if (now - lastActiveSent < 1000) return;
       lastActiveSent = now;
@@ -4009,7 +4014,7 @@
       chat.windowUid = (row && row.uid) || null;
       chat.windowKey = recKey(chat.windowUid);
       chat.agentHint = null; chat.agentId = null; chat.chatAvail = null; chat.attachMenu = null;
-      chat.boxSeen = false; chat.boxGoneAt = 0; chat.autoScreen = false; chat.screenLeft = false; chat.wantsText = false; clearTimeout(chat.goneTimer);
+      chat.boxSeen = false; chat.boxCut = false; chat.sizedAt = 0; chat.keyedAt = 0; chat.boxGoneAt = 0; chat.autoScreen = false; chat.screenLeft = false; chat.wantsText = false; clearTimeout(chat.goneTimer);
       chat.launch = null; chat.autoLink = null; chat.ccFresh = false; chat.ccSentAt = 0; chat.shellSeen = false;
       if (chat.tuiSw) chat.tuiSw.reset();
       recLoad();
@@ -4055,7 +4060,7 @@
           chat.quietTimer = setTimeout(scheduleChatRender, 500);
         }),
         // A resize reflows every row, so frozen history is stale.
-        term.onResize(() => { if (chat.renderer) chat.renderer.reset(); scheduleChatRender(); }),
+        term.onResize(() => { if (chat.renderer) chat.renderer.reset(); chat.sizedAt = Date.now(); chat.keyedAt = 0; scheduleChatRender(); }),
       ];
       chat.stick = true; chat.touching = false;
       chat.attachedAt = performance.now();
@@ -4253,7 +4258,8 @@
       sc.scrollTop = to;
       return to - was;
     }
-    function chatAppStep(dir) { if (!chatScrollHere(dir * 30)) nativeScrollStep(dir); }
+    // (A fling can outlast the screen it began on.)
+    function chatAppStep(dir) { if (!chatScrollHere(dir * 30) && chatAppScrolls()) nativeScrollStep(dir); }
 
     // tmux redraws one screen and keeps what scrolled off, so there is nothing
     // above the live part to scroll back to: ask for it. Fetched while nobody
@@ -4450,10 +4456,26 @@
       sendNativeControl('active');
     }
 
+    // Scrolled back in tmux, here or at the desk, the screen is old output: what
+    // is open now can't be read from it. A question that was asked stays.
+    function paneScrolled() { return !!(nativeTerm.pane && nativeTerm.pane.copyMode); }
+    function ccHoldCard() {
+      clearTimeout(chat.goneTimer);
+      if (chat.statusTimer) { clearInterval(chat.statusTimer); chat.statusTimer = 0; }
+      chat.boxGoneAt = 0; chat.agentAway = false; chat.wantsText = ''; chat.workStart = 0;
+      chatEl('agent-elsewhere').hidden = true;
+      chatEl('agent-status').hidden = true;
+      chatEl('cc-card').hidden = !chat.asking;
+      const a = currentAgent();
+      if (a && !chat.asking && chat.target && chat.target.kind === 'agent') chatEl('chat-input').placeholder = `Message ${a.label}`;
+      if (chat.autoScreen) { chat.autoScreen = false; setTimeout(() => setScreenView(false), 0); }
+    }
+
     // The agent card: driven by the live screen for any agent (transcript
     // mode or not). A menu becomes buttons; the working line becomes a status
     // row with elapsed time and Stop; when work ends it says so briefly.
     function ccUpdateCard() {
+      if (paneScrolled()) { ccHoldCard(); return; }
       const card = chatEl('cc-card');
       const view = chatEl('chat-view');
       const agent = !!chat.target && chat.target.kind === 'agent';
@@ -4534,9 +4556,18 @@
       if (!agent || boxUp || menu || working) chat.boxGoneAt = 0;
       else if (!chat.boxGoneAt) chat.boxGoneAt = now;
       const goneFor = chat.boxGoneAt ? now - chat.boxGoneAt : 0;
+      // Gone about when the window got a new size, before or after, and not by a
+      // key (Enter on a command, Esc) the box got in that size: that cut it off
+      // (tmux wraps its rules and drops what is below the cursor), and the agent
+      // draws it again last. Claude prints the whole conversation first, which
+      // takes as long as that is.
+      if (!chat.boxGoneAt) chat.boxCut = false;
+      else if (Math.abs(chat.boxGoneAt - chat.sizedAt) < 2000 && !chat.keyedAt) chat.boxCut = true;
+      const drawing = performance.now() - chat.lastWrite < 700;
+      const redrawing = chat.boxCut && !keysWanted && goneFor < (drawing ? 30000 : 3000);
       clearTimeout(chat.goneTimer);
-      if (chat.boxGoneAt && goneFor <= 3000) chat.goneTimer = setTimeout(() => { if (chatActive()) ccUpdateCard(); }, (goneFor <= 700 ? 750 : 3050) - goneFor);
-      chat.agentAway = goneFor > 700;
+      if (chat.boxGoneAt && (goneFor <= 3000 || redrawing)) chat.goneTimer = setTimeout(() => { if (chatActive()) ccUpdateCard(); }, goneFor <= 700 ? 750 - goneFor : redrawing ? 500 : 3050 - goneFor);
+      chat.agentAway = goneFor > 700 && !redrawing;
       chat.wantsText = lines.length && !boxUp && !menu && window.HearthClaude ? HearthClaude.wantsText(lines) : '';
       const question = chat.wantsText === 'answer';
       const kind = chat.target ? chat.target.kind : '';
@@ -6149,6 +6180,7 @@
       btn.title = on ? 'Terminal view' : 'Chat view';
       btn.setAttribute('aria-label', on ? 'Switch to terminal view' : 'Switch to chat view');
       if (on && !was) {
+        scrollBackDown();
         // Rendering pauses while hidden; rebuild from the buffer on show.
         if (nativeTerm.term) { try { nativeTerm.term.blur(); } catch (_) {} }
         chat.renderer.reset();
@@ -6177,16 +6209,28 @@
       if (!chatActive()) focusNativeTerminal();
     }
 
-    // Keep the key strip + composer sitting directly on the soft keyboard. The
-    // keybar is hidden in this view, so the visual viewport alone says where
-    // the visible area ends.
+    // How much of the page the keyboard covers. iOS shows one only for a field
+    // that has the focus, but when it goes visualViewport can keep its height,
+    // stop half way or say nothing (an installed app above all). So without such
+    // a field there is none. (Less than that is a browser's own bar.)
+    function keyboardGap() {
+      const vv = window.visualViewport;
+      if (!vv) return 0;
+      // offsetTop can briefly be stale or large while the page is panned.
+      const top = Math.max(0, Math.min(vv.offsetTop || 0, window.innerHeight));
+      const gap = Math.max(0, Math.min(window.innerHeight - vv.height - top, window.innerHeight));
+      const f = document.activeElement;
+      return gap > 80 && !(f && (f.isContentEditable || f.matches('input, textarea, select, iframe'))) ? 0 : gap;
+    }
+
+    // Keep the key strip + composer sitting directly on the soft keyboard: the
+    // wrapper already ends there when the keybar tracks it (setupTerminalInset),
+    // the rest is added here.
     function updateChatInset() {
       const view = chatEl('chat-view');
       if (!view || view.hidden) return;
       const wrap = chatEl('terminal-wrapper').getBoundingClientRect();
-      const vv = window.visualViewport;
-      const bottom = vv ? vv.offsetTop + vv.height : window.innerHeight;
-      const inset = Math.max(0, Math.round(wrap.bottom - bottom));
+      const inset = Math.max(0, Math.round(wrap.bottom - (window.innerHeight - keyboardGap())));
       view.style.setProperty('--chat-inset', inset + 'px');
       // With the keyboard up it covers the home-indicator area: no safe-area
       // padding under the composer then.
@@ -6218,9 +6262,19 @@
     // confirmed that a draft written for something else goes there.
     async function chatSend(ok) {
       const input = chatEl('chat-input');
-      const text = input.value;
       if (currentSession === null) return;
       if (nativeTerm.ended) { showToast('This terminal has ended'); return; }
+      if ((paneScrolled() || chat.boxCut) && !agentBoxVisible() && (syncTarget() || {}).kind === 'agent') {
+        // Its box is there once the pane is back at its end, or drawn again.
+        if (chat.returning) return;
+        const key = chat.returning = chat.windowKey;
+        try {
+          if (paneScrolled()) await leaveCopyMode();
+          for (let i = 0; i < 60 && chat.windowKey === key && !agentBoxVisible(); i++) await new Promise((r) => setTimeout(r, 50));
+        } finally { chat.returning = null; }
+        if (chat.windowKey !== key) return;
+      }
+      const text = input.value;
       // Sending means "show me what happens next".
       chat.stick = true;
       chatEl('chat-jump').hidden = true;
@@ -6848,6 +6902,7 @@
       nativeTerm.fit = null;
       nativeTerm.session = null;
       nativeTerm.index = null;
+      appBack = 0;
       nativeTerm.pane = null; nativeTerm.gotData = false; nativeTerm.ended = false; nativeTerm.holdFlush = false;
       const container = document.getElementById('terminal-native');
       if (container) container.innerHTML = '';
@@ -7162,6 +7217,8 @@
     let holdTimer = null;
     let holdInterval = null;
     let inCopyMode = false;
+    let appBack = 0; // wheel steps a program with the mouse was scrolled back
+    let stopTermFling = () => {};
 
     // Native scroll, routed by what the focused app actually wants:
     //  - App with mouse reporting on (a TUI like claude in the alternate
@@ -7180,6 +7237,7 @@
       if (!t) return;
       const mode = t.modes && t.modes.mouseTrackingMode;
       if (mode && mode !== 'none') {
+        appBack = Math.max(0, appBack - dir);
         const el = (t.element && t.element.querySelector('.xterm-viewport')) || t.element;
         if (el) {
           const r = el.getBoundingClientRect();
@@ -7195,6 +7253,19 @@
         copyStep(dir);
         if (dir < 0) inCopyMode = true;
       }
+    }
+
+    // The chat view follows the live end and reads the agent's box there: what
+    // the terminal view scrolled back goes down again. (Only an agent gets the
+    // wheel: an editor would move.)
+    function scrollBackDown() {
+      stopTermFling();
+      if (inCopyMode && !localScrollback) leaveCopyMode();
+      const n = appBack;
+      appBack = 0;
+      const t = nativeTerm.term, tg = n ? syncTarget() : null;
+      if (!tg || tg.kind !== 'agent' || !t.modes || t.modes.mouseTrackingMode === 'none') return;
+      for (let i = 0; i < n; i++) nativeScrollStep(1);
     }
 
     // One step through tmux's history. Each is a request of its own, and one
@@ -7351,6 +7422,7 @@
         if (!fling && window.HearthFling) fling = new HearthFling.Fling((dir) => nativeScrollStep(dir), { stepPx: SCROLL_STEP });
         return fling;
       };
+      stopTermFling = () => { if (fling) fling.stop(); };
       const canFling = () => {
         const t = nativeTerm.term;
         if (termBackend !== 'native' || !t) return false;
@@ -8110,8 +8182,7 @@
       // Recompute --kb-bottom and kb-open with the manual-pin floor.
       // Used right after user toggles the pin; vv/iframe handlers honor
       // the floor on their own as events fire.
-      const vv = window.visualViewport;
-      const baseGap = vv ? Math.max(0, window.innerHeight - vv.height - vv.offsetTop) : 0;
+      const baseGap = keyboardGap();
       const effective = Math.max(baseGap, manualPinHeight);
       keybar.style.setProperty('--kb-bottom', effective + 'px');
       if (baseGap > 100 || manualPinHeight > 0) {
@@ -10299,9 +10370,7 @@
     // without reintroducing the desync those guards exist to prevent, because a
     // genuinely-open keyboard makes the iframe report open and this returns false.
     function kbProvablyClosed() {
-      const vv = window.visualViewport;
-      const parentGap = vv ? (window.innerHeight - vv.height - vv.offsetTop) : 0;
-      if (parentGap > 100) return false;          // parent vv still sees a keyboard
+      if (keyboardGap() > 100) return false;      // parent vv still sees a keyboard
       const ifrAge = performance.now() - iframeLastKb.at;
       if (ifrAge < 2500 && iframeLastKb.open) return false; // iframe still sees one
       return true;
@@ -10356,13 +10425,10 @@
     (function() {
       const vv = window.visualViewport;
       if (!vv) return;
+      let seenGap = 0;
       function update() {
-        // Single source of truth for the keyboard, first-party (§4.1). offsetTop
-        // is clamped: on iOS it can briefly read a stale/large value during a
-        // viewport scroll, which would otherwise make the gap negative or
-        // overshoot; bound it to a sane range so the keybar can't jump.
-        const offTop = Math.max(0, Math.min(vv.offsetTop || 0, window.innerHeight));
-        const gap = Math.max(0, Math.min(window.innerHeight - vv.height - offTop, window.innerHeight));
+        // Single source of truth for the keyboard, first-party (§4.1).
+        const gap = seenGap = keyboardGap();
         // Two platform models, one detector:
         //  - iOS / resizes-visual: the keyboard opens a visual-viewport GAP
         //    (innerHeight steady, vv.height shrinks) → `gap` above.
@@ -10416,6 +10482,18 @@
       vv.addEventListener('resize', update);
       vv.addEventListener('scroll', update);
       update();
+      // What the viewport doesn't tell: the focus left the field, or the
+      // keyboard went while the app was away. A touch looks again, too.
+      const look = () => {
+        if (document.hidden) return;
+        if (keyboardGap() !== seenGap) update();
+        updateChatInset();
+      };
+      document.addEventListener('focusin', look);
+      document.addEventListener('focusout', () => setTimeout(look, 0)); // (it may be on its way to another field)
+      document.addEventListener('visibilitychange', look);
+      window.addEventListener('pageshow', look);
+      document.addEventListener('pointerdown', look, { capture: true, passive: true });
     })();
 
     // Phase 4: blur/focus fallback. Some browsers (iOS Safari with focused

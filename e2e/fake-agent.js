@@ -12,6 +12,7 @@
 //                 reply that names files (relative, absolute, path:line)
 //   prompt "ask"  a permission question (1. Yes / 2. No) and a BEL
 //   Esc           closes a menu / interrupts work
+//   mouse wheel   scrolls the conversation; "↓ N lines below" over the box
 //
 // Env: FAKE_WORK_MS (default 2500), FAKE_FILES (comma list to mention),
 // FAKE_QUERY=1 (ask the terminal for its cursor position and attributes at
@@ -45,6 +46,7 @@ let workTimer = null;
 let tick = null;
 let pending = '';        // the prompt being worked on
 let filter = '';         // typed into the rewind overlay
+let back = 0;            // lines scrolled back
 
 function wrap(s, w) {
   const outL = [];
@@ -105,8 +107,10 @@ function render() {
   const avail = rows - bottom.length - box.length;
   const body = [];
   for (const l of log) body.push(...wrap(l, cols));
-  const shown = body.slice(Math.max(0, body.length - avail));
+  back = Math.max(0, Math.min(back, body.length - avail));
+  const shown = body.slice(Math.max(0, body.length - avail - back), body.length - back);
   while (shown.length < avail) shown.unshift('');
+  if (back) shown[shown.length - 1] = `  ↓ ${back} lines below`;
   const screen = [...shown, ...bottom, ...box].slice(0, rows);
   let s = `${ESC}[H`;
   screen.forEach((l, i) => { s += `${ESC}[${i + 1};1H${ESC}[2K${l.slice(0, cols)}`; });
@@ -219,11 +223,15 @@ process.stdin.setEncoding('utf8');
 const PASTE = [`${ESC}[200~`, `${ESC}[201~`];
 let held = '';
 const QUERY = process.env.FAKE_QUERY === '1';
+// eslint-disable-next-line no-control-regex
+const MOUSE = /\x1b\[<(\d+);\d+;\d+[Mm]/g;
 const ask = () => { if (QUERY) out.write(`${ESC}[6n${ESC}[c`); };
 process.stdin.on('data', (d) => {
   // eslint-disable-next-line no-control-regex
   const typed = QUERY ? d.replace(/\x1b\[[?>]?[\d;]*[Rc]/g, '') : d;
-  held += typed;
+  const keyed = typed.replace(MOUSE, (_, b) => { if (b === '64') back += 3; else if (b === '65') back -= 3; return ''; });
+  if (keyed !== typed) render();
+  held += keyed;
   for (;;) {
     const a = held.indexOf(PASTE[0]), b = held.indexOf(PASTE[1]);
     if (a === -1) { for (const k of keys(held)) onKey(k); held = ''; break; }

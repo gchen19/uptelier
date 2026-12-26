@@ -3,9 +3,13 @@
 // default: rules around "❯ ", a footer below. Ctrl-Z or a kill leaves its box
 // on the screen with the shell's prompt under it. /exit leaves cleanly.
 // Every message it gets is answered with MSG<text>.
+// FAKE_REDRAW_MS: how long it takes to draw its box again in a new size.
+// FAKE_REPRINT_MS: in a new size it prints a long conversation again first.
 const o = process.stdout;
 let inp = '';
+let printing = false; // the box comes after it
 function draw(first) {
+  if (printing) return;
   const r = '─'.repeat(o.columns || 80);
   if (!first) o.write('\x1b[1A\r\x1b[J');
   o.write(`${r}\r\n❯ ${inp}\r\n${r}\r\n  ? for shortcuts\x1b[2A\r\x1b[${2 + inp.length}C`);
@@ -29,6 +33,17 @@ process.stdin.on('data', (d) => {
     } else if (ch >= ' ') inp += ch;
     draw();
   }
+});
+let redraw = 0;
+const reprint = (until, n) => {
+  if (Date.now() > until) { printing = false; draw(true); return; }
+  o.write(`  line ${n} of what was said before\r\n`);
+  redraw = setTimeout(reprint, 60, until, n + 1);
+};
+o.on('resize', () => {
+  clearTimeout(redraw);
+  const ms = +process.env.FAKE_REPRINT_MS;
+  if (ms) { printing = true; o.write('\x1b[2J\x1b[H'); reprint(Date.now() + ms, 1); } else redraw = setTimeout(draw, +process.env.FAKE_REDRAW_MS || 0);
 });
 process.on('SIGCONT', () => { process.stdin.setRawMode(true); draw(true); });
 process.on('SIGTERM', () => { leave(); process.exit(1); });

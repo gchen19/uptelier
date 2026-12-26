@@ -1747,6 +1747,8 @@ async function runKeyboardFenceTests(page, backend) {
       };
     }, mode);
 
+    // (iOS has a keyboard for a focused field only.)
+    await page.evaluate(() => nativeTerm.term.focus());
     await fakeViewport(300); // keyboard opens: viewport shrinks 300px
     const open = await readKeybar();
     assert(open.kbOpen, `[${mode}] keybar gets .kb-open when the keyboard opens`);
