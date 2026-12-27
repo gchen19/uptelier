@@ -211,7 +211,7 @@ Other limits:
 ## Agents
 
 - **CI never starts a real agent.** It uses a stand-in that follows a script. No automated test holds a full conversation with a model.
-- **Codex, Copilot, Gemini, OpenCode, Qwen Code and Crush** were tried without an account. What follows after a message is sent, their permission questions included, was not seen. None was tried on Windows.
+- **Codex, Copilot, Gemini, OpenCode, Qwen Code and Crush** were tried without an account. What follows after a message is sent, their permission questions included, was not seen. None was tried on Windows. Questions with tick boxes were tried in the real Claude Code, Gemini CLI and Qwen Code on Linux, against a local stand-in for the model.
 - **Codex messages** were written from its public source and never seen with a real conversation. **Gemini** after 0.31 has a new file format, also written from source.
 - **Starting with arguments** was made for the versions below; others may differ.
 

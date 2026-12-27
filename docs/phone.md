@@ -16,6 +16,12 @@ The key bar, snippets, uploads and what gestures do. Files have [a page of their
 - **⋮ → Jump to live**, or **↓ Latest** in the messages — back to the end, also in an agent that scrolls by itself (full screen)
 - **Pinch/double-tap zoom** — disabled
 
+## An agent's question
+- A question with choices shows as buttons under the messages. **Tick boxes:** tap to tick or untick, then **Submit** (**Next** or **Done** where the agent calls it that)
+- **Show more options** — the agent shows only part of a long list; this fetches the rest
+- **An answer of your own** — tap the "Type something" row, write it in the message box, Send. It is ticked with the others; Submit sends them all
+- Tried with Claude Code, Gemini CLI and Qwen Code. OpenCode's tick boxes can't be read off its screen: it gets arrow, Enter and Esc buttons
+
 ## Mobile keybar
 
 A floating bar inside each session view exposes keys the OS soft keyboard doesn't have. A ⌨ FAB sits in the bottom-right by default; tap to expand. It also auto-expands when you tap inside the terminal (keyboard is about to open).

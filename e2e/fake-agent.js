@@ -12,6 +12,11 @@
 //   any prompt    "✻ Working… (Ns · esc to interrupt)" for WORK_MS, then a
 //                 reply that names files (relative, absolute, path:line)
 //   prompt "ask"  a permission question (1. Yes / 2. No) and a BEL
+//   prompt "boxes" a question with tick boxes: a number ticks, "Submit" sends.
+//                 "boxes scroll": as Gemini CLI, a window of three rows, "Done"
+//                 out of sight, round at the end. "boxes space": as Qwen Code,
+//                 only Space ticks, Enter sends. Both of those take only the
+//                 first of several keys that arrive together
 //   Esc           closes a menu / interrupts work
 //   --resume      a list of 15 earlier conversations first, a few at a time, as
 //                 Claude Code draws it; typing filters it. Enter in one go with
@@ -58,6 +63,8 @@ let state = process.argv.includes('--resume') ? 'resume' : 'idle'; // idle | wor
 const PAST = Array.from({ length: 15 }, (_, i) => `Conversation ${i + 1} about the ${i % 2 ? 'gripper' : 'bracket'}`);
 const past = () => PAST.filter((c) => c.includes(filter));
 let sel = 0;             // menu / picker highlight
+const PARTS = ['Bracket', 'Lid', 'Base plate', 'Gasket'];
+let boxes = null;        // { kind, on: Set, own: text of one's own }
 let model = 1;
 let workStart = 0;
 let workTimer = null;
@@ -102,6 +109,20 @@ function render() {
     bottom.push(' Bash command', '', '   rm -rf build', '', ' Do you want to proceed?');
     ['Yes', 'No, and tell me what to do differently (esc)'].forEach((o, i) => bottom.push(`${i === sel ? ' ❯ ' : '   '}${i + 1}. ${o}`));
   }
+  if (state === 'boxes') {
+    const { kind, on, own } = boxes, all = kind === 'space' ? PARTS.length : PARTS.length + 1; // rows after the last
+    const rowsOf = [...PARTS, own || 'Type something else'].map((l, i) => {
+      const at = i === sel ? '❯ ' : '  ', b = on.has(i) ? '[✓]' : '[ ]';
+      return [kind === 'space' ? `  ${at}${b} ${i + 1}. ${l}` : `  ${at}${i + 1}. ${b} ${l}`, ...(i < 4 ? [`           About ${l}`] : [])];
+    });
+    if (kind !== 'space') rowsOf.push([`  ${sel === all ? '❯ ' : '  '}   ${kind === 'scroll' ? 'Done' : 'Submit'}`]);
+    bottom.push(rule, '  Which parts should I build?', '');
+    if (kind === 'scroll') {
+      boxes.from = Math.max(Math.min(boxes.from, sel), sel - 2);
+      bottom.push('  ▲', ...rowsOf.slice(boxes.from, boxes.from + 3).flat(), '  ▼');
+    } else bottom.push(...rowsOf.flat());
+    bottom.push('', kind === 'space' ? '  ↑/↓: Navigate | Space: Toggle | Enter: Confirm | Esc: Cancel' : '  space to toggle · esc to cancel');
+  }
   if (state === 'rewind') {
     // No box, no numbered options: something the chat can't turn into a card.
     // Anything typed shows up in its filter line.
@@ -135,7 +156,7 @@ function render() {
   const over = draft.length - Math.max(3, Math.floor(rows / 2) - 5);
   if (over > 0) draft.splice(0, over);
   const box = [over > 0 ? `─── ↑ ${over} more `.padEnd(cols, '─') : top, ...draft, rule, '  ⏵⏵ auto mode on'];
-  if (state === 'picker' || state === 'ask' || state === 'rewind' || state === 'resume') box.length = 0;
+  if (state === 'picker' || state === 'ask' || state === 'rewind' || state === 'resume' || state === 'boxes') box.length = 0;
   const avail = rows - bottom.length - box.length;
   const body = [];
   for (const l of log) body.push(...wrap(l, cols));
@@ -155,6 +176,7 @@ function say(...lines) { log.push(...lines); }
 
 function startWork(prompt) {
   say('', '❯ ' + prompt);
+  if (/^boxes\b/.test(prompt)) { state = 'boxes'; sel = 0; boxes = { kind: prompt.slice(6), on: new Set(), own: '', from: 0 }; render(); return; }
   if (/\bask\b/i.test(prompt)) { state = 'ask'; sel = 0; out.write('\x07'); render(); return; }
   state = 'working';
   pending = prompt;
@@ -203,13 +225,31 @@ function submit() {
   startWork(text.trim());
 }
 
+function onBoxes(k) {
+  const { kind, on } = boxes, own = PARTS.length, n = own + (kind === 'space' ? 1 : 2);
+  const flip = (i) => { if (on.has(i)) on.delete(i); else on.add(i); };
+  const typed = (t) => { boxes.own = t; if (t) on.add(own); else on.delete(own); };
+  if (k === '\x1b[A') sel = kind === 'scroll' ? (sel + n - 1) % n : Math.max(0, sel - 1);
+  else if (k === '\x1b[B') sel = kind === 'scroll' ? (sel + 1) % n : Math.min(n - 1, sel + 1);
+  else if (k === '\r') {
+    if (kind === 'space' || sel === own + 1) {
+      say(`  ⎿  Building: ${[...on].sort().map((i) => PARTS[i] || boxes.own).join(', ') || 'nothing'}`);
+      state = 'idle'; sel = 0;
+    } else flip(sel);
+  } else if (sel === own) {
+    if (k === '\x15') typed(''); else if (k === '\x7f') typed(boxes.own.slice(0, -1)); else if (!k.startsWith('\x1b')) typed(boxes.own + k);
+  } else if (k === ' ') flip(sel);
+  else if (/^[1-5]$/.test(k) && kind !== 'space') { flip(+k - 1); if (kind === 'scroll') sel = +k - 1; }
+  render();
+}
+
 let selWas = 0; // the highlight when the keys now handled arrived
 function onKey(k) {
   if (k === '\x1b' && state === 'resume') bye();
   if (k === '\x03') { if (state === 'working') { interrupt(); return; } input = ''; render(); return; }
   if (k === '\x1b') {
     if (state === 'working') return interrupt();
-    if (state === 'picker' || state === 'ask' || state === 'rewind') { state = 'idle'; say('  ⎿  Cancelled'); render(); return; }
+    if (state === 'picker' || state === 'ask' || state === 'rewind' || state === 'boxes') { state = 'idle'; say('  ⎿  Cancelled'); render(); return; }
     input = ''; render(); return;
   }
   if (state === 'picker' || state === 'ask') {
@@ -225,6 +265,7 @@ function onKey(k) {
     render();
     return;
   }
+  if (state === 'boxes') return onBoxes(k);
   if (state === 'rewind') { if (k === '\x7f') filter = filter.slice(0, -1); else if (k === '\r') say('  ⎿  REWOUND (filter: ' + filter + ')'); else if (!k.startsWith('\x1b')) filter += k; if (k === '\r') state = 'idle'; render(); return; }
   if (state === 'resume') {
     if (k === '\x1b[A') sel = Math.max(0, sel - 1);
@@ -281,11 +322,17 @@ process.stdin.on('data', (d) => {
   selWas = sel;
   for (;;) {
     const a = held.indexOf(PASTE[0]), b = held.indexOf(PASTE[1]);
-    if (a === -1) { for (const k of keys(held)) onKey(k); held = ''; break; }
+    if (a === -1) {
+      const ks = keys(held);
+      if (state === 'boxes' && boxes.kind) ks.length = Math.min(1, ks.length);
+      for (const k of ks) onKey(k);
+      held = ''; break;
+    }
     if (b === -1) break; // the rest is still coming
     const [before, text] = [held.slice(0, a), held.slice(a + PASTE[0].length, b)];
     held = held.slice(b + PASTE[1].length);
     for (const k of keys(before)) onKey(k);
+    if (state === 'boxes' && sel === PARTS.length) { boxes.own += text; boxes.on.add(sel); render(); }
     if (state === 'idle') { input += text.replace(/\r\n?/g, '\n'); sel = 0; render(); }
   }
   if (typed) ask();

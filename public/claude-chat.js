@@ -166,12 +166,38 @@
   // lines: plain text rows of the screen, top to bottom.
   // opts.markers: other selection glyphs to accept (agent adapters: Gemini
   // CLI marks its choice with "●").
-  // -> { question, options: [{ n, label, selected }] } or null
-  const OPT_RE = /^\s*[│┃|]?\s*([❯›>])?\s*(\d{1,2})[.)]\s+(.*?)\s*[│┃|]?\s*$/;
-  function parseMenu(lines, cfg) {
-    const OPT = cfg && cfg.markers
-      ? new RegExp(`^\\s*[│┃|]?\\s*([${cfg.markers.replace(/[\]\\^-]/g, '\\$&')}])?\\s*(\\d{1,2})[.)]\\s+(.*?)\\s*[│┃|]?\\s*$`)
-      : OPT_RE;
+  // -> { question, options: [{ n, label, desc, selected }], above, below } or
+  // null. above, below: the list goes on that way, out of sight.
+  //
+  // With tick boxes, where more than one may be picked:
+  //   ❯ 1. [✔] Bracket       Claude Code, Gemini CLI: its number ticks it
+  //     2. [ ] Lid
+  //        Submit            "Next", "Done"; Gemini's scrolls out of sight
+  //   ❯ [✓] 1. Bracket       Qwen Code: only Space does, on the row it is at,
+  //     [ ] 2. Lid           and Enter submits from anywhere
+  // -> also { multi: true, space, done: { label, selected } or null }, and
+  // options have checked, and custom for the row that takes a text of one's own.
+  const BOXED = '\\[[ xX✓✔]\\]|[☐☑☒]';
+  const optRe = (markers) => new RegExp(`^\\s*[│┃|]?\\s*([${markers.replace(/[\]\\^-]/g, '\\$&')}])?\\s*(?:([↑↓])\\s+)?(?:(${BOXED})\\s+)?(\\d{1,2})[.)](?:\\s+|(?=>\\s))(.*?)\\s*[│┃|]?\\s*$`);
+  const OPT_RE = optRe('❯›>');
+  const BOX_RE = new RegExp(`^(${BOXED})(?:\\s+|$)`);
+  const TICKED = /[xX✓✔☑☒]/;
+  const CUSTOM_RE = /^(?:type something|something else|other\b|enter a custom value|type your own)/i;
+  const DONE_RE = /^([❯›>●]\s+)?(submit|next|done|confirm|finish)$/i;
+  // Qwen Code's text row on a narrow screen: "❯ [✓]  > glue", "  5." under it.
+  function joinOwnRow(lines) {
+    const y = lines.findIndex((l, k) => /^\s*\d{1,2}[.)]\s*$/.test(l) && k && /^\s*❯(?:\s*\[[ ✓]\])?\s+>(?:\s|$)/.test(lines[k - 1]));
+    if (y < 0) return lines;
+    const m = /^(\s*❯(?:\s*\[[ ✓]\])?)\s+>(?:\s+(.*))?$/.exec(lines[y - 1]);
+    if (!m) return lines;
+    const out = lines.slice();
+    out[y - 1] = `${m[1]} ${lines[y].trim()} > ${m[2] || ''}`.trimEnd();
+    out.splice(y, 1);
+    return out;
+  }
+  function parseMenu(all, cfg) {
+    const lines = joinOwnRow(all.map((l) => l.replace(/\s+[█▓▒░▐]\s*$/, ''))); // (a scroll bar at the edge)
+    const OPT = cfg && cfg.markers ? optRe(cfg.markers) : OPT_RE;
     const unbox = (l) => l.replace(/[│┃|]/g, ' ');
     const indent = (l) => unbox(l).search(/\S/);
     const low = Math.max(0, lines.length - 40);
@@ -179,26 +205,39 @@
     let deep = [];    // indented lines since the option below: the next option's description
     let gap = 0;
     let col = -1;     // column of the option numbers
+    let done = null;  // the row that sends the ticked ones
+    let more = 0;     // "+2 more options"
+    let arrow = false; // "▼" under the list
     for (let y = lines.length - 1; y >= low; y--) {
       const line = lines[y];
       const m = OPT.exec(line);
-      if (m && m[3]) {
+      if (m && m[5]) {
         const c = unbox(line).search(/\d{1,2}[.)]/);
         const own = deep.filter((d) => d.i > c + 1).map((d) => d.t);
+        const box = m[3] || (BOX_RE.exec(m[5]) || [])[1] || '';
+        const whole = m[3] || !box ? m[5] : m[5].replace(BOX_RE, '');
+        const text = whole === '>' ? 'Type something...' : whole.replace(/^>\s+(?=\S)/, '');
         // Label and description share a line when there's room ("Opus  For
         // complex work"); a narrow screen wraps the description below.
-        const split = /^(.*?\S)\s{2,}(\S.*)$/.exec(m[3]);
-        const label = split ? split[1] : m[3];
+        const split = /^(.*?\S)\s{2,}(\S.*)$/.exec(text);
+        const label = split ? split[1] : text;
         const desc = [split ? split[2] : '', ...own.reverse()].filter(Boolean).join(' ').replace(/\s+/g, ' ').trim();
-        found.push({ y, n: +m[2], label, desc, selected: !!m[1] });
+        found.push({ y, n: +m[4], label, desc, selected: !!m[1], box, first: !!m[3], own: text !== whole, more: m[2] || '' });
         col = c;
         deep = [];
         gap = 0;
-        if (+m[2] === 1) break;
+        if (+m[4] === 1) break;
         continue;
       }
       const t = line.replace(BOX, '').trim();
       const i = indent(line);
+      if (!found.length && t) {
+        const d = DONE_RE.exec(t);
+        if (d) { done = { label: d[2], selected: !!d[1], under: deep }; deep = []; continue; }
+        const plus = /^\+(\d+) more options?\b/.exec(t);
+        if (plus) more = +plus[1];
+        if (/^[▼▽]$/.test(t)) { arrow = true; continue; }
+      }
       if (t && i > (col >= 0 ? col + 1 : 5)) { if (deep.length < 12) deep.push({ i, t }); continue; }
       if (!found.length) { if (t) deep = []; continue; }
       // Anything else between options: a blank line or two, at most.
@@ -206,9 +245,61 @@
     }
     if (found.length < 2) return parseNavMenu(lines);
     const opts = found.reverse();
+    const from = opts[0].n;
+    const over = opts[0].y > 0 ? lines[opts[0].y - 1].replace(BOX, '').trim() : '';
+    const above = from > 1 && (opts[0].more === '↑' || more > 0 || /^[▲△]$/.test(over));
+    const multi = opts.every((o) => o.box);
     // (A numbered text over an arrow-key menu, or over "Press Enter to continue".)
-    if (opts.some((o, k) => o.n !== k + 1) || !opts.some((o) => o.selected)) return parseNavMenu(lines);
-    return { question: menuQuestion(lines, opts[0].y), options: opts.map(({ n, label, desc, selected }) => ({ n, label, desc, selected })) };
+    if ((from > 1 && !above) || opts.some((o, k) => o.n !== from + k)
+      || !(opts.some((o) => o.selected) || (multi && done && done.selected))) return parseNavMenu(lines);
+    const last = opts[opts.length - 1];
+    const menu = {
+      question: /^submit answers$/i.test(opts[0].label) ? menuReview(lines, opts[0].y) : menuQuestion(lines, opts[0].y),
+      options: opts.map(({ n, label, desc, selected }) => ({ n, label, desc, selected })),
+      ...(/^submit answers$/i.test(opts[0].label) ? { enter: true } : {}), // (its numbers do nothing in Qwen Code)
+      above, below: last.more === '↓' || more > from - 1 || (arrow && !(multi && done)),
+    };
+    menu.options.forEach((o, k) => { if (opts[k].own || (multi && CUSTOM_RE.test(o.label))) o.custom = true; });
+    if (!multi) { // "Next", "Done": the last one's description after all
+      if (done) menu.options[opts.length - 1].desc = [last.desc, done.label, ...done.under.map((d) => d.t).reverse()].filter(Boolean).join(' ');
+      return menu;
+    }
+    menu.options.forEach((o, k) => { o.checked = TICKED.test(opts[k].box); });
+    return Object.assign(menu, { multi: true, space: opts[0].first, done: done && { label: done.label, selected: done.selected } });
+  }
+
+  // A list longer than its window on the screen: what was seen of it so far.
+  // seen: the last result for this list, or null. -> { question, multi, space,
+  // options, more: is there more to see? , label: of the button that sends }
+  function mergeMenu(seen, menu) {
+    const same = !!seen && seen.question === menu.question && seen.multi === !!menu.multi
+      && menu.options.every((o) => { const b = seen.options.find((x) => x.n === o.n); return !b || b.custom || b.label === o.label; });
+    const all = new Map(same ? seen.options.map((o) => [o.n, { ...o, selected: false }]) : []);
+    for (const o of menu.options) {
+      const b = all.get(o.n);
+      all.set(o.n, { ...o, ...((b && b.custom) || CUSTOM_RE.test(o.label) ? { custom: true } : {}) });
+    }
+    const options = [...all.values()].sort((a, b) => a.n - b.n);
+    // Gemini's "All of the above" ticks those out of sight too.
+    if (menu.multi && options.some((o) => o.checked && /^all of the above$/i.test(o.label))) for (const o of options) if (!o.custom) o.checked = true;
+    const end = (same && seen.end) || !menu.below;
+    const holes = options[0].n > 1 || options.some((o, k) => k && o.n !== options[k - 1].n + 1);
+    return {
+      question: menu.question, multi: !!menu.multi, space: !!menu.space, options, end, more: holes || !end,
+      label: (menu.done && menu.done.label) || (same && seen.label) || 'Submit',
+    };
+  }
+
+  // Over "Submit answers": what they are, a line each.
+  function menuReview(lines, top) {
+    const out = [];
+    for (let y = top - 1, gap = 0; y >= Math.max(0, top - 24); y--) {
+      const t = lines[y].replace(BOX, '').trim();
+      if (!t) { if (out.length && out[0].includes(':') && !/:$/.test(out[0]) && ++gap) break; continue; }
+      if (RULE.test(t) || /^your answers:$|[✓✔].*\bsubmit\W*$/i.test(t)) break; // the tabs
+      out.unshift(t.replace(/\s+/g, ' '));
+    }
+    return out.join('\n').slice(0, 600);
   }
 
   // The question. Paragraphs above the options, nearest first, up to the
@@ -220,7 +311,7 @@
     let cur = null;
     for (let y = top - 1; y >= Math.max(0, top - 16); y--) {
       let t = lines[y].replace(BOX, '').trim();
-      if (/^[▲▼△▽]/.test(t)) continue;       // more of the list that way
+      if (/^[▲▼△▽]/.test(t) || /^\(select all that apply\)$/i.test(t)) continue; // more of the list that way
       if (RULE.test(t) && t) break;           // the dialog's top edge
       t = t.replace(/^[>?]\s+(?=[A-Z])/, '').replace(/\s{4,}\S.*$/, ''); // "> Select Theme      Preview"
       if (/^[❯›>]\s/.test(t)) break;          // the echoed prompt above the picker
@@ -258,6 +349,15 @@
     if (!end) return null;
     if (/^press enter to continue\W*$/i.test(text(end - 1))) {
       return { question: 'Read the screen, then carry on', nav: true, options: [{ n: 1, label: 'Continue', desc: '', selected: true }] };
+    }
+    // Gemini CLI, after the last of several questions.
+    for (let y = end - 1, foot = ''; y >= Math.max(0, end - 40); y--) {
+      const t = text(y);
+      if (!/^review your answers:$/i.test(t)) { if (y > end - 6) foot = `${t} ${foot}`; continue; }
+      if (!/\benter to submit\b/i.test(foot)) break;
+      const said = [];
+      for (let k = y + 1; k < end && !/^enter to submit\b/i.test(text(k)); k++) if (text(k) && !RULE.test(text(k))) said.push(text(k).replace(/\s+/g, ' '));
+      return { question: said.join('\n').slice(0, 600), nav: true, options: [{ n: 1, label: 'Submit answers', desc: '', selected: true }] };
     }
     const unbox = (l) => l.replace(/[│┃|]/g, ' ').replace(/\s+$/, '');
     const SEL = /^(\s*)[❯›>]\s+(\S.*)$/;
@@ -542,5 +642,5 @@
     }
   }
 
-  return { renderMarkdown, parseMenu, wantsKeys, wantsText, findWorking, findMode, TranscriptView, esc };
+  return { renderMarkdown, parseMenu, mergeMenu, ownRow: (label) => CUSTOM_RE.test(label || ''), wantsKeys, wantsText, findWorking, findMode, TranscriptView, esc };
 });

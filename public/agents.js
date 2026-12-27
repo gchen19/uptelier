@@ -399,8 +399,9 @@
   function genericWorking(lines) {
     for (let y = lines.length - 1; y >= Math.max(0, lines.length - 30); y--) {
       const l = lines[y];
+      // (The keys of a dialog, wrapped on a narrow screen: "Enter to submit · Tab to" / "edit answers · Esc to cancel".)
       if (/\b(esc|ctrl\+c)\b[^·]{0,12}\bto (interrupt|cancel)\b|\((esc|ctrl\+c) to (interrupt|cancel)/i.test(l)
-          && !/to navigate|enter to (select|confirm)/i.test(l)) {
+          && !/to navigate|enter to (select|confirm|submit)/i.test(`${y ? lines[y - 1].replace(BOX, '') : ''} ${l}`)) {
         return l.replace(BOX, '').trim();
       }
     }

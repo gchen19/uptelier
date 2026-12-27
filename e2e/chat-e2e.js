@@ -579,6 +579,74 @@ scenarios.working = async (page, h, w) => {
   await check(page, 'working: Stop interrupts the agent', intr);
 };
 
+// Tick boxes: more than one, a text of one's own, and the button that sends.
+// Three ways an agent does it (fake-agent.js: "boxes"). Quick taps on purpose.
+async function boxesOn(page, h) {
+  const card = () => page.evaluate(() => ({
+    on: !document.getElementById('cc-menu').hidden,
+    boxes: [...document.querySelectorAll('#cc-menu-opts [role=checkbox]')].map((b) => (b.getAttribute('aria-checked') === 'true' ? '+' : '-') + b.querySelector('.cc-opt-label').textContent),
+    send: document.getElementById('cc-menu-send').hidden ? '' : document.getElementById('cc-menu-send').textContent,
+    more: !document.getElementById('cc-menu-more').hidden,
+  }));
+  const tap = (n) => page.tap(`#cc-menu-opts button[data-n="${n}"]`);
+  const open = async (what) => {
+    await waitFor(async () => (await h.agentBox()) !== null, 9000);
+    await setText(page, what); await sleep(200); await sendIt(page);
+    return waitFor(async () => (await card()).boxes.length && card(), 9000);
+  };
+  const built = async (re) => waitFor(async () => re.test(await h.screen()), 9000);
+  for (const kind of ['', ' scroll', ' space']) {
+    const name = `ask: tick boxes${kind && ` (${kind.trim()})`}`;
+    let c = await open(`boxes${kind}`);
+    if (kind === ' scroll') {
+      await check(page, `${name}: three of the list, and a button for more`, c && c.boxes.length === 3 && c.more && !!c.send, JSON.stringify(c));
+      await page.tap('#cc-menu-more');
+      c = await waitFor(async () => { const x = await card(); return !x.more && x; }, 9000) || await card();
+    }
+    await check(page, `${name}: the options, and Submit`, c && c.boxes.join() === '-Bracket,-Lid,-Base plate,-Gasket,-Type something else' && c.send === (kind === ' scroll' ? 'Done' : 'Submit') && !c.more, JSON.stringify(c));
+    if (!kind) { // the keyboard is up
+      const was = page.viewportSize();
+      await page.setViewportSize({ width: was.width, height: 340 }); await sleep(700);
+      const at = await page.evaluate(() => {
+        const opts = document.getElementById('cc-menu-opts');
+        const seen = (id) => { const r = document.getElementById(id).getBoundingClientRect(); return r.height > 0 && r.top >= 0 && r.bottom <= innerHeight; };
+        return { q: seen('cc-menu-q'), send: seen('cc-menu-send'), input: seen('chat-input'), scrolls: opts.scrollHeight > opts.clientHeight };
+      });
+      await check(page, `${name}: with little room the options scroll, the rest stays`, at.q && at.send && at.input && at.scrolls, JSON.stringify(at));
+      await page.setViewportSize(was); await sleep(500);
+    }
+    await tap(1); await tap(3); await tap(4); await tap(3);
+    const ticked = await waitFor(async () => (await card()).boxes.slice(0, 4).join() === '+Bracket,-Lid,-Base plate,+Gasket', 9000);
+    await check(page, `${name}: taps tick and untick`, ticked, JSON.stringify(await card()) + await h.screen());
+    await tap(2);
+    await page.tap('#cc-menu-send'); // right behind the tick
+    await check(page, `${name}: Submit sends what is ticked`, await built(/Building: Bracket, Lid, Gasket\b/), (await h.screen()).slice(-400));
+    await open(`boxes${kind}`);
+    if (kind === ' scroll') { await page.tap('#cc-menu-more'); await waitFor(async () => !(await card()).more, 9000); }
+    await tap(1);
+    await tap(5);
+    await waitFor(() => page.evaluate(() => /own answer/.test(document.getElementById('chat-input').placeholder)), 9000);
+    if (!kind) { // the keyboard comes up for it
+      const was = page.viewportSize();
+      await page.setViewportSize({ width: was.width, height: 340 });
+      const seen = await waitFor(() => page.evaluate(() => {
+        const row = document.querySelector('#cc-menu-opts [data-n="5"]');
+        if (!row) return false;
+        const r = row.getBoundingClientRect(), v = document.getElementById('cc-menu-opts').getBoundingClientRect();
+        return v.height < 200 && r.bottom <= v.bottom + 1 && r.bottom > v.top;
+      }), 9000);
+      await sleep(600);
+      await check(page, `${name}: the row being typed on is in view`, seen);
+      await page.setViewportSize(was); await sleep(500);
+    }
+    await setText(page, 'glue and tape'); await sendIt(page);
+    const own = await waitFor(async () => (await card()).boxes[4] === '+glue and tape', 9000);
+    await check(page, `${name}: an answer of one's own`, own && await page.evaluate(() => document.getElementById('chat-input').value === ''), JSON.stringify(await card()));
+    await page.tap('#cc-menu-send');
+    await check(page, `${name}: ... is sent with the rest`, await built(/Building: Bracket, glue and tape/), (await h.screen()).slice(-400));
+  }
+}
+
 scenarios.ask = async (page, h, w) => {
   await h.openWindow('e2e-agent');
   await h.type('please ask me first');
@@ -592,6 +660,8 @@ scenarios.ask = async (page, h, w) => {
   await check(page, 'ask: answer reaches the agent', resumed);
   // (Not an earlier turn's "Done.": typing while it works is dropped.)
   await waitFor(async () => /\(approved\)[\s\S]*Done\./.test(await h.screen()), 6000);
+
+  await boxesOn(page, h);
 
   // A question left open. A tap on it over another terminal would answer that one.
   const card = () => page.evaluate(() => { const m = document.getElementById('cc-menu'); return !m.hidden && m.textContent.trim(); });
