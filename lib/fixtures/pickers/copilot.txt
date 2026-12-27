@@ -1,0 +1,16 @@
+  Current  [Sessions]  Issues  →
+
+ Source: [All]  Local   Remote
+
+       Session               Status
+ ┃   ○ Conversation number…  —
+ ┃   ○ Conversation number…  —
+ ┃   ○ Conversation number…  —
+ ┃   ○ Conversation number…  —
+ ┃ ❯ ○ Conversation number…  —
+
+
+ / search · ↑/↓ navigate · enter select ·
+ r refresh · x delete · s sort:relevance
+ · n new session · e environments · esc
+ cancel

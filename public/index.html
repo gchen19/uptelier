@@ -55,7 +55,7 @@
       } catch (e) {}
     })();
   </script>
-  <link rel="stylesheet" href="style.css?v=58">
+  <link rel="stylesheet" href="style.css?v=59">
   <link rel="stylesheet" href="terminals.css?v=1">
   <script>
     // Reading fonts (#144): applied before first paint, so the page doesn't
@@ -273,6 +273,22 @@
              or just finished. Read off the live screen, so it works for any
              agent whose screen we can parse, transcript or not. -->
         <div id="cc-card" class="cc-card" hidden>
+          <!-- An agent's list of earlier conversations (session-list.js). -->
+          <div id="cc-sessions" class="cc-sessions" hidden>
+            <div class="ss-head">
+              <span class="ss-title"></span>
+              <button type="button" class="ss-btn" data-ss="screen" aria-pressed="false">Screen</button>
+              <button type="button" class="ss-btn" data-ss="esc">Cancel</button>
+            </div>
+            <input type="search" class="ss-find" placeholder="Find a conversation" aria-label="Find a conversation" autocomplete="off" autocapitalize="none" spellcheck="false" maxlength="40" enterkeyhint="search">
+            <div class="ss-scroll">
+              <button type="button" class="ss-more ss-up" hidden></button>
+              <div class="ss-list" role="group" aria-label="Conversations"></div>
+              <p class="ss-none" hidden>Nothing matches.</p>
+              <button type="button" class="ss-more ss-down" hidden></button>
+              <button type="button" class="ss-more ss-all" hidden>Conversations in all folders…</button>
+            </div>
+          </div>
           <div id="cc-menu" class="cc-menu" hidden>
             <div id="cc-menu-q" class="cc-menu-q"></div>
             <div id="cc-menu-opts" class="cc-menu-opts" role="group"></div>
@@ -3753,11 +3769,13 @@
           window.WebglAddon ? null : loadScriptRetry('/vendor/xterm/addon-webgl.js'),
           window.HearthChat ? null : loadScriptRetry('/chat-view.js?v=30').catch(() => {}),
           window.HearthLinks ? null : loadScriptRetry('/file-links.js?v=6').catch(() => {}),
-          window.HearthAgents ? null : loadScriptRetry('/agents.js?v=4').catch(() => {}),
+          window.HearthAgents ? null : loadScriptRetry('/agents.js?v=5').catch(() => {}),
           window.HearthPredict ? null : loadScriptRetry('/predict-echo.js?v=1').catch(() => {}),
           window.HearthFling ? null : loadScriptRetry('/fling.js?v=1').catch(() => {}),
           window.HearthClaude ? null : loadScriptRetry('/claude-chat.js?v=10').catch(() => {}),
-          window.HearthTui ? null : loadScriptRetry('/tui-detect.js?v=2').catch(() => {}),
+          window.HearthTui ? null : loadScriptRetry('/tui-detect.js?v=3').catch(() => {}),
+          window.HearthStart ? null : loadScriptRetry('/agent-start.js?v=1').catch(() => {}),
+          window.HearthSessions ? null : loadScriptRetry('/session-list.js?v=1').catch(() => {}),
         ]));
       xtermLoadPromise = p;
       p.catch(() => { if (xtermLoadPromise === p) xtermLoadPromise = null; });
@@ -4014,7 +4032,9 @@
       chat.windowKey = recKey(chat.windowUid);
       chat.agentHint = null; chat.agentId = null; chat.chatAvail = null; chat.attachMenu = null;
       chat.boxSeen = false; chat.boxCut = false; chat.sizedAt = 0; chat.keyedAt = 0; chat.boxGoneAt = 0; chat.autoScreen = false; chat.screenLeft = false; chat.wantsText = false; clearTimeout(chat.goneTimer);
-      chat.launch = null; chat.autoLink = null; chat.ccFresh = false; chat.ccSentAt = 0; chat.shellSeen = false;
+      chat.launch = null; chat.autoLink = null; chat.ccFresh = false; chat.ccSentAt = 0; chat.shellSeen = false; chat.openingUntil = 0;
+      chat.list = null; chat.listGoneAt = 0; clearTimeout(chat.listTimer);
+      setPicking(null);
       if (chat.tuiSw) chat.tuiSw.reset();
       recLoad();
       if (!window.HearthChat) return; // script failed to load: terminal only
@@ -4382,7 +4402,8 @@
     // empty, rather than the terminal until its transcript exists -- Claude
     // writes one only once it gets a prompt. ccAutoLink fills it in. Only for
     // an agent seen starting: one found already running at attach may have a
-    // conversation on screen that an empty view would hide.
+    // conversation on screen that an empty view would hide. So has one started
+    // on an earlier conversation or with a first message (launchedPlain).
     // Sent something and still no transcript (the agent keeps it somewhere
     // the server doesn't look): give up and show the terminal, where the
     // reply is.
@@ -4399,7 +4420,8 @@
       const v = chatEl('chat-view');
       if (on) {
         const a = currentAgent(true) || (chat.tuiSw && agentApi().byId(chat.tuiSw.agent));
-        chatEl('cc-transcript').dataset.empty = `${(a && a.label) || 'The agent'} is ready. Send a message to start.`;
+        chatEl('cc-transcript').dataset.empty = Date.now() < chat.openingUntil ? 'Loading the conversation…'
+          : `${(a && a.label) || 'The agent'} is ready. Send a message to start.`;
       }
       if (on === v.classList.contains('cc-mode')) return;
       v.classList.toggle('cc-mode', on);
@@ -4455,6 +4477,39 @@
       sendNativeControl('active');
     }
 
+    // An agent's list of earlier conversations is open (p: parseSessions), or
+    // not (null): its rows take the place of the screen.
+    let sessionList = null;
+    function setPicking(p) {
+      const view = chatEl('chat-view');
+      if (p && !sessionList && window.HearthSessions) {
+        sessionList = HearthSessions.create(chatEl('cc-sessions'), {
+          read: () => HearthStart.parseSessions(ccScreenLines()),
+          type: (d) => { if (!chatActive() || !ntOnline()) { showToast('Waiting for the connection…'); return false; } ccTypeKeys(d); return true; },
+          edit: (a, b) => HearthChat.composerEdit(a, b),
+          toast: (t) => showToast(t),
+          picked: () => { chat.openingUntil = Date.now() + 6000; if (ccMode()) setCcMode(true); },
+          // Those of other folders open in a terminal of their own.
+          everywhere: () => { const a = currentAgent(); return a && a.id === 'claude' && window.HearthTerminals ? () => HearthTerminals.openRecent() : null; },
+        });
+      }
+      if (!sessionList) return;
+      if (p) sessionList.show(p); else { sessionList.hide(); setPeek(false); }
+      view.classList.toggle('agent-picking', !!p);
+    }
+    // Scrolled back in tmux the list can't be read, and Esc only ends the
+    // scrolling: back to the end first. Rejects if another terminal is open then.
+    async function pickerBack() {
+      if (!paneScrolled()) return;
+      const key = chat.windowKey;
+      await leaveCopyMode();
+      for (let i = 0; i < 60 && chat.windowKey === key && (paneScrolled() || !HearthStart.parseSessions(ccScreenLines())); i++) await new Promise((r) => setTimeout(r, 50));
+      if (chat.windowKey !== key) throw new Error('another terminal');
+    }
+    function setPeek(on) {
+      chatEl('chat-view').classList.toggle('ss-peek', on);
+      chatEl('cc-sessions').querySelector('[data-ss="screen"]').setAttribute('aria-pressed', String(on));
+    }
     // Scrolled back in tmux, here or at the desk, the screen is old output: what
     // is open now can't be read from it. A question that was asked stays.
     function paneScrolled() { return !!(nativeTerm.pane && nativeTerm.pane.copyMode); }
@@ -4470,6 +4525,7 @@
       if (chat.autoScreen) { chat.autoScreen = false; setTimeout(() => setScreenView(false), 0); }
     }
 
+    const LIST_HOLD_MS = 800;
     // The agent card: driven by the live screen for any agent (transcript
     // mode or not). A menu becomes buttons; the working line becomes a status
     // row with elapsed time and Stop; when work ends it says so briefly.
@@ -4483,7 +4539,18 @@
       // "Enter to confirm" footer -- Claude's folder-trust prompt comes up
       // before its input box (and its transcript) exist.
       const lines = agent || !shellAtPrompt() ? ccScreenLines() : [];
-      const anyMenu = !lines.length ? null : agent ? a.findPrompt(lines) : HearthClaude.parseMenu(lines);
+      const boxUp = agent && agentBoxVisible();
+      const list = lines.length && !boxUp && window.HearthStart && window.HearthSessions ? HearthStart.parseSessions(lines) : null;
+      // Scrolled back in tmux, the old output gets here before the word that it
+      // is: a list that is gone is kept until that had time to come (ccHoldCard).
+      clearTimeout(chat.listTimer);
+      if (list) { chat.list = list; chat.listGoneAt = 0; } else if (!chat.listGoneAt) chat.listGoneAt = Date.now();
+      const held = !list && !!chat.list && !boxUp && !localScrollback && !!lines.length && Date.now() - chat.listGoneAt < LIST_HOLD_MS;
+      if (held) chat.listTimer = setTimeout(() => { if (chatActive()) ccUpdateCard(); }, LIST_HOLD_MS);
+      else if (!list) chat.list = null;
+      const picking = list || (held ? chat.list : null);
+      setPicking(picking);
+      const anyMenu = !lines.length || picking ? null : agent ? a.findPrompt(lines) : HearthClaude.parseMenu(lines);
       const keysWanted = !!lines.length && !!window.HearthClaude && HearthClaude.wantsKeys(lines);
       const menu = agent || (anyMenu && (anyMenu.nav || keysWanted)) ? anyMenu : null;
       const working = agent ? a.findWorking(lines) : '';
@@ -4523,7 +4590,7 @@
           if (!chat.asking) agentAttention();
         }
       }
-      chat.asking = !!menu;
+      chat.asking = !!menu || !!picking;
       view.classList.toggle('agent-asking', !!menu);
       // Working: remember when it started, tick the elapsed time.
       const now = Date.now();
@@ -4550,9 +4617,8 @@
       // help page, a settings list. Show the screen, and keys to drive it with.
       // Judged by how long the box has been gone, not by a quiet screen: a
       // full-screen agent may never stop drawing (a spinner, falling snow).
-      const boxUp = agent && agentBoxVisible();
       if (boxUp) chat.boxSeen = true;
-      if (!agent || boxUp || menu || working) chat.boxGoneAt = 0;
+      if (!agent || boxUp || menu || picking || working) chat.boxGoneAt = 0;
       else if (!chat.boxGoneAt) chat.boxGoneAt = now;
       const goneFor = chat.boxGoneAt ? now - chat.boxGoneAt : 0;
       // Gone about when the window got a new size, before or after, and not by a
@@ -4567,17 +4633,17 @@
       clearTimeout(chat.goneTimer);
       if (chat.boxGoneAt && (goneFor <= 3000 || redrawing)) chat.goneTimer = setTimeout(() => { if (chatActive()) ccUpdateCard(); }, goneFor <= 700 ? 750 - goneFor : redrawing ? 500 : 3050 - goneFor);
       chat.agentAway = goneFor > 700 && !redrawing;
-      chat.wantsText = lines.length && !boxUp && !menu && window.HearthClaude ? HearthClaude.wantsText(lines) : '';
+      chat.wantsText = lines.length && !boxUp && !menu && !picking && window.HearthClaude ? HearthClaude.wantsText(lines) : '';
       const question = chat.wantsText === 'answer';
       const kind = chat.target ? chat.target.kind : '';
       // A first screen without a hint or a list we can read ("Yep!  Nope"). Not for
       // an agent whose box we may never recognise.
       const known = agent && ['claude', 'gemini', 'copilot', 'codex', 'opencode', 'qwen', 'crush'].includes(a.id);
-      const pad = !menu && (chat.agentAway ? chat.boxSeen || keysWanted || chat.wantsText || (goneFor > 3000 && known && lines.filter((l) => l.trim()).length > 3) : keysWanted && (kind === 'fullscreen' || kind === 'program'));
+      const pad = !menu && !picking && (chat.agentAway ? chat.boxSeen || keysWanted || chat.wantsText || (goneFor > 3000 && known && lines.filter((l) => l.trim()).length > 3) : keysWanted && (kind === 'fullscreen' || kind === 'program'));
       chatEl('agent-elsewhere').hidden = !pad;
-      card.hidden = !menu && st.hidden && !pad;
+      card.hidden = !menu && !picking && st.hidden && !pad;
       ccCheckStuck();
-      if (pad || menu) commandOpened();
+      if (pad || menu || picking) commandOpened();
       if (pad) {
         // (An open question: there is nothing to move through.)
         for (const b of chatEl('agent-elsewhere').querySelectorAll('[data-pad]')) {
@@ -4595,11 +4661,11 @@
       }
       if (agent) {
         const input = chatEl('chat-input');
-        const ph = menu ? 'Pick an option above' : question ? 'Type your answer' : chat.wantsText ? 'Type or paste it here' : pad ? 'Use the keys above' : mode ? `Message · ${mode}` : `Message ${a.label}`;
+        const ph = picking ? 'Pick a conversation above' : menu ? 'Pick an option above' : question ? 'Type your answer' : chat.wantsText ? 'Type or paste it here' : pad ? 'Use the keys above' : mode ? `Message · ${mode}` : `Message ${a.label}`;
         if (input.placeholder !== ph) input.placeholder = ph;
       } else if (chat.target && kind === 'program') { // an agent still starting, not known as one yet
         const input = chatEl('chat-input');
-        const ph = menu ? 'Pick an option above' : HearthChat.targetText(chat.target).placeholder;
+        const ph = picking ? 'Pick a conversation above' : menu ? 'Pick an option above' : HearthChat.targetText(chat.target).placeholder;
         if (input.placeholder !== ph) input.placeholder = ph;
       }
     }
@@ -4846,7 +4912,14 @@
     function agentRead() {
       const t = nativeTerm.term;
       const a = currentAgent();
-      return t && a ? a.readInput(t.buffer.active, t.rows) : null;
+      const r = t && a ? a.readInput(t.buffer.active, t.rows) : null;
+      // The highlighted row of a list of conversations looks like Codex's box.
+      if (r && Number.isInteger(r.top) && window.HearthStart) {
+        const p = HearthStart.parseSessions(ccScreenLines());
+        const y = p && p.line >= 0 ? p.line + t.buffer.active.baseY : -1;
+        if (y >= r.top && y <= r.bottom) return null;
+      }
+      return r;
     }
 
     // The target label is also a button: it lets the user say what the running
@@ -5009,7 +5082,7 @@
       if (wait) { clearTimeout(chat.tuiTimer); chat.tuiTimer = setTimeout(scheduleChatRender, wait + 20); }
       if (!changed) return;
       if (sw.kind === 'shell') { chat.launch = null; chat.ccFresh = false; chat.ccSentAt = 0; }
-      else if (sw.kind === 'agent' && was === 'shell' && chat.shellSeen) { chat.ccFresh = true; chat.ccSentAt = 0; }
+      else if (sw.kind === 'agent' && was === 'shell' && chat.shellSeen) { chat.ccFresh = launchedPlain(); chat.ccSentAt = 0; }
       // Ask the server now rather than at the next poll: link the agent's
       // transcript (ccAutoLink), or notice it has gone.
       if (was !== null && (sw.kind === 'agent' || (sw.kind === 'shell' && ccMode())) && chat.cc && currentSession !== null) {
@@ -5018,14 +5091,22 @@
         chat.ccTimer = setTimeout(ccPoll, 0);
       }
     }
+    // Started without anything to show already? By its command line where the
+    // server can see it, else by what the composer sent.
+    function launchedPlain() {
+      const p = nativeTerm.pane;
+      const start = p && p.agent && p.start !== undefined ? p.start || (chat.launch && chat.launch.start) : chat.launch && chat.launch.start;
+      if (start === 'continue') chat.openingUntil = Date.now() + 6000;
+      return !start;
+    }
     // A shell command the composer sent: an agent CLI means its TUI is coming.
     function noteLaunch(text) {
       if (!window.HearthTui) return;
       const extra = {};
       for (const a of agentApi().ADAPTERS || []) if (a.custom) extra[a.id.toLowerCase()] = a.id;
-      const agent = HearthTui.agentFromCommand(String(text || '').split('\n')[0], extra);
-      chat.launch = agent ? { agent, at: Date.now() } : null;
-      if (agent) chat.shellSeen = true;
+      const l = HearthTui.launchFromCommand(String(text || '').split('\n')[0], extra);
+      chat.launch = l ? { ...l, at: Date.now() } : null;
+      if (l) chat.shellSeen = true;
     }
     window.hbTui = () => chat.tuiSw && { kind: chat.tuiSw.kind, agent: chat.tuiSw.agent, last: chat.tuiSw.last };
 
@@ -6291,7 +6372,7 @@
       // in whatever is open. Keep it, and show what Claude is showing.
       if (kind === 'agent' && text && !agentBoxVisible() && !chat.wantsText) {
         if (chat.link) { chat.link = null; chat.rbTok++; }
-        setScreenView(true);
+        if (!chatEl('chat-view').classList.contains('agent-picking')) setScreenView(true);
         showToast(chat.asking ? 'Pick an option first — your message is kept' : `${tg.name || 'The agent'} isn't at its input box — see the screen (Esc closes most dialogs). Your message is kept.`);
         return;
       }
@@ -6553,6 +6634,11 @@
           recSaveSoon();
           if (qb.dataset.q === 'now') deliver(q.text, tg);
         }
+      });
+      keepFocusTaps(chatEl('cc-sessions'), 'button:not([data-ss])', (b) => { pickerBack().then(() => { if (sessionList) sessionList.tap(b); }, () => {}); });
+      keepFocusTaps(chatEl('cc-sessions'), 'button[data-ss]', (b) => {
+        if (b.dataset.ss === 'esc') pickerBack().then(() => ccTypeKeys('\x1b'), () => {});
+        else setPeek(!chatEl('chat-view').classList.contains('ss-peek'));
       });
       keepFocusTaps(chatEl('cc-card'), 'button[data-act="stop"]', () => { ccTypeKeys('\x1b'); chat.stick = true; });
       keepFocusTaps(chatEl('chat-view'), '#attn-banner', (b) => {

@@ -1,0 +1,20 @@
+ Resume a previous session
+
+ Filter: Cwd   Active  Sort: Updated
+
+ Search: zzz
+
+  No results for your search
+
+
+
+
+
+
+
+
+
+─────────────────────────── 0 / 0 · 100% ─
+ enter resume   esc clear   ^c quit
+ ^o comfy   ^t preview   ↑/↓ browse
+

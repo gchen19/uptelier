@@ -405,6 +405,90 @@ scenarios.overlay = async (page, h, w) => {
   await page.fill('#chat-input', ''); await page.dispatchEvent('#chat-input', 'input'); await sleep(600);
 };
 
+// Started with arguments: a list of conversations to pick from, a run that
+// only prints.
+scenarios.sessions = async (page, h, w) => {
+  if (WIN) return;
+  const P = 'sessions:';
+  const bin = path.join(OUT, 'bin');
+  fs.mkdirSync(bin, { recursive: true });
+  fs.writeFileSync(path.join(bin, 'claude'), `#!/usr/bin/env node\nrequire(${JSON.stringify(path.join(ROOT, 'e2e', 'fake-agent.js'))});\n`, { mode: 0o755 });
+  await freshWindow(page, h, w);
+  const claude = path.join(bin, 'claude');
+  const seen = () => page.evaluate(() => {
+    const box = document.getElementById('cc-sessions');
+    const shown = (e) => !!e && !e.hidden && e.offsetHeight > 0 && getComputedStyle(e).visibility !== 'hidden';
+    return {
+      up: shown(box), rows: [...box.querySelectorAll('.ss-row')].map((e) => e.firstChild.textContent), more: shown(box.querySelector('.ss-down')) ? box.querySelector('.ss-down').textContent : '',
+      pad: shown(document.getElementById('agent-elsewhere')), screen: shown(document.getElementById('chat-scroll')), ready: shown(document.getElementById('cc-transcript')) && document.getElementById('cc-transcript').dataset.empty,
+      cols: nativeTerm.term.cols, ph: document.getElementById('chat-input').placeholder,
+    };
+  });
+  const cols = (await seen()).cols;
+  const open = async () => { await h.type(`${claude} --resume`); await sendIt(page); return waitFor(async () => { const s = await seen(); return s.up && s.rows.length && s; }, 8000); };
+  let s = await open();
+  await check(page, `${P} --resume is a list to tap`, s && s.rows.length === 4 && /^Conversation 1 /.test(s.rows[0]) && s.more === 'Show more (11)', JSON.stringify(await seen()));
+  if (!s) return;
+  await sleep(1200);
+  s = await seen();
+  await check(page, `${P} instead of the screen, the arrow keys and "ready"`, s.up && !s.screen && !s.pad && !s.ready && (args.feed || s.ph === 'Pick a conversation above'), JSON.stringify(s));
+  await check(page, `${P} the terminal keeps its width`, s.cols === cols, `${cols} -> ${s.cols}`);
+  await page.tap('#cc-sessions .ss-down');
+  s = await waitFor(async () => { const v = await seen(); return v.rows.length >= 13 && v; }, 12000);
+  await check(page, `${P} more are added below, in order`, s && s.rows.every((r, i) => r.startsWith(`Conversation ${i + 1} `)), JSON.stringify(await seen()));
+  const size = await page.$$eval('#cc-sessions .ss-row, #cc-sessions .ss-btn', (b) => Math.min(...b.map((e) => e.getBoundingClientRect().height)));
+  await check(page, `${P} rows are big enough for a thumb`, size >= 44, String(size));
+  await sleep(300);
+  await page.locator('#cc-sessions .ss-row', { hasText: /^Conversation 3 / }).tap({ timeout: 4000 });
+  await check(page, `${P} the one tapped is the one that opens`, await waitFor(async () => /❯ Conversation 3 about/.test(await h.screen()), 6000), await tail(h, 8));
+  await check(page, `${P} and the list goes`, await waitFor(async () => !(await seen()).up && (await seen()).screen, 5000), JSON.stringify(await seen()));
+  await h.type('/exit'); await sleep(400); await sendIt(page);
+  await waitFor(async () => (await h.target()) === 'shell', 8000);
+  await clearComposer(page);
+
+  await open();
+  await page.fill('#cc-sessions .ss-find', 'gripper');
+  s = await waitFor(async () => { const v = await seen(); return v.rows.length && v.rows.every((r) => /gripper/.test(r)) && v; }, 5000);
+  await check(page, `${P} searching filters it`, s, JSON.stringify(await seen()));
+  await page.fill('#cc-sessions .ss-find', 'zzz');
+  await check(page, `${P} nothing found, and the search stays`, await waitFor(async () => { const v = await seen(); return v.up && !v.rows.length; }, 5000), JSON.stringify(await seen()));
+  await page.fill('#cc-sessions .ss-find', '');
+  await waitFor(async () => (await seen()).rows.length, 5000);
+  await page.tap('#cc-sessions [data-ss="esc"]');
+  await check(page, `${P} Cancel leaves it`, await waitFor(async () => !(await seen()).up && (await h.target()) === 'shell', 8000), JSON.stringify(await seen()));
+
+  // Scrolled back in tmux (from Screen, or at the desk) the list can't be read.
+  if (ENGINE === 'tmux') {
+    const env = { ...process.env, TMUX_TMPDIR: path.join(OUT, `tmux-${process.pid}`) };
+    delete env.TMUX;
+    const x = await page.evaluate(() => ({ s: nativeTerm.session, i: nativeTerm.index }));
+    const T = `${x.s}:${x.i}`;
+    const tm = (...a) => execFileSync('tmux', a, { env, encoding: 'utf8' }).trim();
+    const back = async () => {
+      tm('copy-mode', '-t', T); tm('send-keys', '-t', T, '-X', '-N', '60', 'scroll-up');
+      return waitFor(() => page.evaluate(() => paneScrolled()), 4000);
+    };
+    await h.type('seq 200'); await sendIt(page); await sleep(800);
+    await open(); await sleep(1500);
+    await check(page, `${P} scrolled back in tmux, the list stays`, await back() && (await sleep(500), (await seen()).up), JSON.stringify(await seen()));
+    await page.locator('#cc-sessions .ss-row', { hasText: /^Conversation 3 / }).tap({ timeout: 4000 });
+    await check(page, `${P} ... and a tap still opens that one`, await waitFor(async () => /❯ Conversation 3 about/.test(await h.screen()), 6000), await tail(h, 8));
+    await waitFor(async () => !(await seen()).up, 5000);
+    await clearComposer(page); await h.type('/exit'); await sleep(400); await sendIt(page);
+    await waitFor(async () => (await h.target()) === 'shell', 8000);
+    await clearComposer(page);
+    await open(); await back();
+    await page.tap('#cc-sessions [data-ss="esc"]');
+    await check(page, `${P} ... and one Cancel leaves it`, await waitFor(async () => !(await seen()).up && (await h.target()) === 'shell', 6000), JSON.stringify(await seen()));
+  }
+
+  await h.type(`${claude} -p "say something"`); await sendIt(page);
+  await waitFor(async () => /print line 3/.test(await h.screen()), 6000);
+  s = await seen();
+  await check(page, `${P} -p shows what it prints, and is no conversation`, s.screen && !s.ready && (await h.target()) !== 'agent', JSON.stringify([s, await h.target()]));
+  await check(page, `${P} -p gives the shell back`, await waitFor(async () => (await h.target()) === 'shell', 8000), await h.target());
+};
+
 // An agent's first start, tapped through; then full screen, never still.
 scenarios.firstrun = async (page, h, w) => {
   const P = 'firstrun:';
@@ -514,7 +598,7 @@ scenarios.firstrun = async (page, h, w) => {
   await clearComposer(page);
   await h.key('ctrl-c');
   await settledShell(page, h);
-  void x;
+
 };
 
 // A list or a sheet over the terminal, with the keyboard of its name field: not

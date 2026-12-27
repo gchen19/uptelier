@@ -16,11 +16,13 @@
 // for a moment before it is committed, so one repaint (an agent clearing its
 // box to redraw it, a prompt flashing past) doesn't flip the view.
 (function (root, factory) {
-  const api = factory();
+  const api = factory(root);
   if (typeof module === 'object' && module.exports) module.exports = api;
   else root.HearthTui = api;
-})(typeof self !== 'undefined' ? self : this, function () {
+})(typeof self !== 'undefined' ? self : this, function (root) {
   'use strict';
+
+  const startApi = () => (root && root.HearthStart) || (typeof module === 'object' && module.exports ? require('./agent-start.js') : null);
 
   // ---- agent commands ------------------------------------------------------
   // CLI names that start a chat-style agent -> adapter id ('generic' when
@@ -46,8 +48,8 @@
     [/^@qwen-code\/qwen-code\b/, 'qwen'],
     [/^@charmland\/crush\b/, 'crush'],
   ];
-  // Words that mean the agent only prints and exits (claude --version, ollama
-  // list), so no TUI follows.
+  // Words that mean the agent only prints and exits (ollama list), so no TUI
+  // follows: for those agent-start.js doesn't know.
   const ONE_SHOT = /(^|\s)(-v|--version|-h|--help|-p|--print|update|doctor|config|mcp|install|list|ls|pull|rm|login|logout)(\s|$)/;
   const LAUNCHERS = new Set(['npx', 'pnpx', 'bunx', 'pnpm', 'yarn', 'wsl', 'wsl.exe', 'uvx', 'pipx', 'sudo', 'env', 'exec', 'dlx', 'run', '&', 'gh']);
 
@@ -55,25 +57,38 @@
     return tok.replace(/^["']|["']$/g, '').split(/[\\/]/).pop().toLowerCase().replace(/\.(exe|cmd|bat|ps1|sh|js)$/, '');
   }
 
-  // The agent a typed command starts, or null. extra: more names -> ids
-  // (custom agents from ~/.hearthbay/agents.json).
+  // The agent a typed command starts, or null: also for one that only prints
+  // (claude -p). extra: more names -> ids (custom agents from
+  // ~/.hearthbay/agents.json).
   function agentFromCommand(cmd, extra) {
+    const l = launchFromCommand(cmd, extra);
+    return l && l.agent;
+  }
+  // -> { agent, start } | null; start as in agent-start.js.
+  function launchFromCommand(cmd, extra) {
     if (typeof cmd !== 'string') return null;
-    const toks = cmd.trim().split(/\s+/).filter(Boolean);
-    if (!toks.length || toks.length > 12) return null;
+    const S = startApi();
+    const amp = /^\s*&\s*/.exec(cmd); // PowerShell's call operator
+    const line = amp ? cmd.slice(amp[0].length) : cmd;
+    const toks = S ? S.split(line) : line.trim().split(/\s+/).filter(Boolean);
+    if (!toks.length || toks.length > 24) return null;
+    const started = (id, rest) => {
+      const start = S && S.SPEC[id] ? S.startOf(id, rest) : ONE_SHOT.test(rest.join(' ').replace(/^(chat|run)\b/, '')) ? 'once' : '';
+      return start === 'once' ? null : { agent: id, start };
+    };
     for (let i = 0; i < toks.length && i < 4; i++) {
       const t = toks[i];
       if (/^[A-Z_][A-Z0-9_]*=/.test(t) || /^\$env:/i.test(t)) continue; // FOO=1 cmd
-      for (const [re, id] of AGENT_PACKAGES) if (re.test(t)) return ONE_SHOT.test(toks.slice(i + 1).join(' ')) ? null : id;
+      for (const [re, id] of AGENT_PACKAGES) if (re.test(t)) return started(id, toks.slice(i + 1));
       const b = baseName(t);
       const id = (extra && Object.prototype.hasOwnProperty.call(extra, b) && extra[b])
         || (Object.prototype.hasOwnProperty.call(AGENT_COMMANDS, b) && AGENT_COMMANDS[b]);
       if (id) {
-        if (b === 'copilot' && toks[i - 1] && baseName(toks[i - 1]) === 'gh') return 'copilot';
+        if (b === 'copilot' && toks[i - 1] && baseName(toks[i - 1]) === 'gh') return started(id, toks.slice(i + 1).filter((x) => x !== '--'));
         if (b === 'q' && toks[i + 1] !== 'chat') return null; // `q chat` (Amazon Q), not every q
         if (b === 'ollama' && toks[i + 1] !== 'run') return null;
         if (b === 'llm' && toks[i + 1] !== 'chat') return null;
-        return ONE_SHOT.test(toks.slice(i + 1).join(' ').replace(/^(chat|run)\b/, '')) ? null : id;
+        return started(id, toks.slice(i + 1));
       }
       if (!LAUNCHERS.has(b)) return null; // the first real word isn't an agent
     }
@@ -254,5 +269,5 @@
     }
   }
 
-  return { classify, Switcher, agentFromCommand, AGENT_COMMANDS, HOLD, LAUNCH_MS };
+  return { classify, Switcher, agentFromCommand, launchFromCommand, AGENT_COMMANDS, HOLD, LAUNCH_MS };
 });

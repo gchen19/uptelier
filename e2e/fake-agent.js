@@ -12,11 +12,22 @@
 //                 reply that names files (relative, absolute, path:line)
 //   prompt "ask"  a permission question (1. Yes / 2. No) and a BEL
 //   Esc           closes a menu / interrupts work
+//   --resume      a list of 15 earlier conversations first, a few at a time, as
+//                 Claude Code draws it; typing filters it. Enter in one go with
+//                 arrows opens the row the highlight was on before them (as
+//                 Qwen Code does)
+//   -p            prints for a while and exits, no screen of its own
 //   mouse wheel   scrolls the conversation; "↓ N lines below" over the box
 //
 // Env: FAKE_WORK_MS (default 2500), FAKE_FILES (comma list to mention),
 // FAKE_QUERY=1 (ask the terminal for its cursor position and attributes at
 // start and after every key, as real TUIs do; the answers are dropped).
+
+if (process.argv.includes('-p')) {
+  let n = 0;
+  const t = setInterval(() => { console.log(`print line ${++n}`); if (n === 8) { clearInterval(t); process.exit(0); } }, 500);
+  return;
+}
 
 const WORK_MS = +process.env.FAKE_WORK_MS || 2500;
 const FILES = (process.env.FAKE_FILES || 'e2e/fixtures/board.kicad_pcb,e2e/fixtures/part.stl:3').split(',');
@@ -38,7 +49,9 @@ let cols = out.columns || 80;
 let rows = out.rows || 24;
 const log = [];          // transcript lines
 let input = '';
-let state = 'idle';      // idle | working | picker | ask
+let state = process.argv.includes('--resume') ? 'resume' : 'idle'; // idle | working | picker | ask | resume
+const PAST = Array.from({ length: 15 }, (_, i) => `Conversation ${i + 1} about the ${i % 2 ? 'gripper' : 'bracket'}`);
+const past = () => PAST.filter((c) => c.includes(filter));
 let sel = 0;             // menu / picker highlight
 let model = 1;
 let workStart = 0;
@@ -88,6 +101,15 @@ function render() {
     // Anything typed shows up in its filter line.
     bottom.push('  Rewind', '  Jump back to an earlier message', '', `  filter: ${filter}`, '', '    › hello', '      earlier task', '', '  esc to close');
   }
+  if (state === 'resume') {
+    const hits = past(), n = 4, from = Math.max(0, Math.min(sel - 1, hits.length - n));
+    bottom.push(rule, `  Resume session${filter ? '' : ` (${sel + 1} of ${hits.length})`}`, '', `  ⌕ ${filter || 'type to search'}`, '');
+    if (from) bottom.push(`    ↑ ${from} more`);
+    hits.slice(from, from + n).forEach((c, i) => bottom.push(`${from + i === sel ? '  ❯ ' : '    '}${c}`, `    ${from + i + 1} hours ago · main · 9KB`, ''));
+    if (!hits.length) bottom.push(`  No sessions match "${filter}".`, '');
+    if (hits.length > from + n) bottom.splice(-1, 0, `    ↓ ${hits.length - from - n} more`);
+    bottom.push('  space to preview · esc to close');
+  }
   if (state === 'working') {
     const s = Math.floor((Date.now() - workStart) / 1000);
     bottom.push('', `✻ Working… (${s}s · esc to interrupt)`);
@@ -103,7 +125,7 @@ function render() {
       first = false;
     } while (rest.length); }
   const box = [rule, ...draft, rule, '  ⏵⏵ auto mode on'];
-  if (state === 'picker' || state === 'ask' || state === 'rewind') box.length = 0;
+  if (state === 'picker' || state === 'ask' || state === 'rewind' || state === 'resume') box.length = 0;
   const avail = rows - bottom.length - box.length;
   const body = [];
   for (const l of log) body.push(...wrap(l, cols));
@@ -170,7 +192,9 @@ function submit() {
   startWork(text.trim());
 }
 
+let selWas = 0; // the highlight when the keys now handled arrived
 function onKey(k) {
+  if (k === '\x1b' && state === 'resume') bye();
   if (k === '\x03') { if (state === 'working') { interrupt(); return; } input = ''; render(); return; }
   if (k === '\x1b') {
     if (state === 'working') return interrupt();
@@ -191,6 +215,14 @@ function onKey(k) {
     return;
   }
   if (state === 'rewind') { if (k === '\x7f') filter = filter.slice(0, -1); else if (k === '\r') say('  ⎿  REWOUND (filter: ' + filter + ')'); else if (!k.startsWith('\x1b')) filter += k; if (k === '\r') state = 'idle'; render(); return; }
+  if (state === 'resume') {
+    if (k === '\x1b[A') sel = Math.max(0, sel - 1);
+    else if (k === '\x1b[B') sel = Math.min(past().length - 1, sel + 1);
+    else if (k === '\r') { say(`❯ ${past()[selWas]}`, '', '● Welcome back.'); state = 'idle'; sel = 0; filter = ''; }
+    else if (k === '\x7f') { filter = filter.slice(0, -1); sel = 0; }
+    else if (!k.startsWith('\x1b')) { filter += k; sel = 0; }
+    render(); return;
+  }
   if (state === 'working') return; // typing while working is ignored, like a busy agent
   const menu = slashMenu();
   if (menu && (k === '\x1b[A' || k === '\x1bOA')) { sel = (sel + menu.length - 1) % menu.length; render(); return; }
@@ -232,6 +264,7 @@ process.stdin.on('data', (d) => {
   const keyed = typed.replace(MOUSE, (_, b) => { if (b === '64') back += 3; else if (b === '65') back -= 3; return ''; });
   if (keyed !== typed) render();
   held += keyed;
+  selWas = sel;
   for (;;) {
     const a = held.indexOf(PASTE[0]), b = held.indexOf(PASTE[1]);
     if (a === -1) { for (const k of keys(held)) onKey(k); held = ''; break; }

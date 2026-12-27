@@ -41,7 +41,7 @@
     square: [/^\s*┌─{10,}┐\s*$/, /^\s*└─{10,}┘\s*$/],
     half: [/^\s*▀{12,}\s*$/, /^\s*▄{12,}\s*$/], // Gemini CLI to 0.3x: a tinted panel
     panel: [/^\s*▄{12,}\s*$/, /^\s*▀{12,}\s*$/], // and since: the same, drawn from outside
-    labelled: [/^\s*─{12,}\s*$/, /^\s*─{3,} \S.*\S ─+\s*$/], // Qwen Code: the mode is written in the lower rule
+    labelled: [/^\s*─{12,}\s*$/, /^\s*─+ \S.*\S ─+\s*$/], // Qwen Code: the mode is written in the lower rule
   };
   const SCROLL_GLYPHS = /^[\s▋▌▍▎▏█▐│┃]*/;
 

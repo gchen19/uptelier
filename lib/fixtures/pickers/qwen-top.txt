@@ -1,0 +1,26 @@
+╭────────────────────────────────────╮
+│ Resume Session                     │
+│ Press / to search                  │
+│────────────────────────────────────│
+│ › Conversation number 1 about t... │
+│   7 hours ago · main               │
+│                                    │
+│   Conversation number 2 about t... │
+│   14 hours ago · main              │
+│                                    │
+│   Conversation number 3 about t... │
+│   21 hours ago · main              │
+│                                    │
+│   Conversation number 4 about t... │
+│   1 day ago · main                 │
+│                                    │
+│   Conversation number 5 about t... │
+│   1 day ago · main                 │
+│                                    │
+│ ↓ Conversation number 6 about t... │
+│   1 day ago · main                 │
+│                                    │
+│────────────────────────────────────│
+│ Space to preview · ↑↓ to navigate… │
+╰────────────────────────────────────╯
+

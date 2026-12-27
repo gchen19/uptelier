@@ -41,3 +41,28 @@ Ids are lowercase (`a-z`, `0-9`, `-`, `_`); the built-in ones (`claude`,
 server as `[agents] ...` and that entry is skipped. Custom agents have no
 conversation (bubble) view: the chat view shows their screen. The browser
 receives the patterns but never the launch commands.
+
+## Started with arguments
+
+What an agent is started with decides what the chat view shows. The rules are
+one table, `SPEC` in `public/agent-start.js`, used by the page (the line you
+type) and by the server (the process list).
+
+| Started so that it… | Examples | The chat view |
+|---|---|---|
+| opens a list of earlier conversations | `claude --resume`, `codex resume`, `codex fork`, `qwen -r`, `copilot --resume` | shows them as rows to tap, page by page; **Screen** shows the terminal instead |
+| goes on with one | `claude -c`, `claude -r <id>`, `codex resume --last`, `gemini -r`, `opencode -c`, `crush -C` | waits for the conversation instead of saying it is ready for a first message |
+| has its first message already | `claude "fix it"`, `gemini -i "…"`, `opencode --prompt "…"` | the same |
+| prints an answer and ends | `claude -p`, `gemini -p`, `copilot -p`, `qwen "…"`, `codex exec`, `opencode run`, `crush run` | stays a shell: it is a command with output, there is nobody to chat with |
+
+- The same letter means different things: `-p` prints in Claude, Gemini, Copilot
+  and Qwen, and names a profile in Codex. `-c` continues in Claude, Qwen and
+  OpenCode, sets an option in Codex and a folder in Crush.
+- A list is read off the screen (`parseSessions`), so it also works for one
+  opened from inside the agent, and a title is as long as the agent draws it.
+- A tap moves the agent's own marker first, and Enter is only sent once the
+  screen shows the marker on that row. Qwen opens the wrong conversation when
+  arrows and Enter arrive together.
+- A new agent, or a changed option, is a change to `SPEC` plus a line in
+  `lib/agent-start.test.js`; a new list layout is a captured screen in
+  `lib/fixtures/pickers`.

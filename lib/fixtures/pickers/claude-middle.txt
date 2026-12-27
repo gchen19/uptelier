@@ -1,0 +1,26 @@
+
+──────────────────────────────────────────
+  Resume session (8 of 15)
+
+  ⌕ type to search
+    robot
+    ↑ 4 more
+    Conversation number 5 about the r…
+    1 day ago · HEAD · 949 bytes
+
+    Conversation number 6 about the r…
+    1 day ago · HEAD · 949 bytes
+
+    Conversation number 7 about the r…
+    2 days ago · HEAD · 949 bytes
+
+  ❯ Conversation number 8 about the r…
+    2 days ago · HEAD · 949 bytes
+    ↓ 7 more
+
+  space to preview · ctrl+a to show all
+  projects · ctrl+b to only show current
+  branch · ctrl+r to rename · ctrl+e to
+  archive · esc to close
+
+
