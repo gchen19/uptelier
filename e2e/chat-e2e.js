@@ -1745,6 +1745,16 @@ scenarios.keyboard = async (page) => {
     await open(); await leave();
     await at('closed, the viewport still at its old height', 0);
     await open(); await at('opened again', 380);
+    // At its place at once, not when something else happens to move it later.
+    const jumps = await p.evaluate(async () => {
+      const out = [], frames = async (n) => { while (n--) await new Promise((r) => requestAnimationFrame(r)); };
+      for (const px of [0, 336, 380, 300, 380, 0, 380]) {
+        keyboard(px); await frames(3);
+        out.push(Math.round(innerHeight - document.getElementById('chat-composer').getBoundingClientRect().bottom) - px);
+      }
+      return out;
+    });
+    await check(p, `${P} in one step: right above it at once, no gap`, jumps.every((d) => d === 0), `off by ${jumps.join(', ')} px`);
     // Away in another app, which closes it: the field keeps the focus.
     await p.evaluate(() => { keyboard(0, false); document.dispatchEvent(new Event('visibilitychange')); });
     await at('gone while the app was away', 0);

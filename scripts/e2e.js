@@ -855,12 +855,12 @@ async function main() {
   const gitRowBox = await page.locator('#fb-gitview-body .git-row').first().boundingBox();
   assert(!!gitRowBox && gitRowBox.height >= 44,
     `changed-file row meets the 44px touch target (got ${gitRowBox && Math.round(gitRowBox.height)}px)`);
-  // The Wrap/Scroll toggle is a class flip, so pin that the class lands on the
+  // The Wrap button is a class flip, so pin that the class lands on the
   // scrolling container. Cleans the page back up afterwards.
   const wrapToggle = await page.evaluate(() => {
-    fbSetDiffWrap(false);
+    fbSetWrap(false);
     const off = document.getElementById('fb-diffview-body').classList.contains('fb-diff-nowrap');
-    fbSetDiffWrap(true);
+    fbSetWrap(true);
     const on = !document.getElementById('fb-diffview-body').classList.contains('fb-diff-nowrap');
     document.getElementById('fb-gitview').hidden = true;
     document.getElementById('fb-gitview-body').replaceChildren();
@@ -869,7 +869,7 @@ async function main() {
     renderGitBadge();
     return off && on;
   });
-  assert(wrapToggle === true, 'Wrap/Scroll toggle drives .fb-diff-nowrap on the diff body');
+  assert(wrapToggle === true, 'Wrap drives .fb-diff-nowrap on the diff body');
 
   // --- text/hex viewer (sniff + hex render, in the real browser engine) ---
   // openCodeView() decides Text-vs-Hex from the bytes and renders both modes

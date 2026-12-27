@@ -9,11 +9,27 @@ export async function mount(body, ctx) {
   el.style.cssText = 'position:absolute;inset:0;margin:auto;max-width:100%;max-height:100%;'
     + (el.tagName === 'AUDIO' ? 'width:min(480px,92%)' : 'width:100%;height:100%;background:#000');
   await new Promise((resolve, reject) => {
-    el.onloadedmetadata = resolve;
+    // It waits for ever when nothing comes; any sign of life starts this anew.
+    let timer = 0;
+    const wait = () => { clearTimeout(timer); timer = setTimeout(late, HearthFetch.LIMITS.stall); };
+    const late = () => {
+      // Some browsers load nothing before Play is pressed: that is no fault.
+      if (el.networkState === el.NETWORK_IDLE) resolve();
+      else reject(Object.assign(new Error('Nothing of this file has arrived. The connection may be slow or gone.'), { again: true }));
+    };
+    wait();
+    el.onprogress = wait;
+    el.onloadedmetadata = () => { clearTimeout(timer); el.onprogress = null; resolve(); };
     el.onerror = () => reject(new Error('This browser can\'t play this file. Use Download.'));
-    ctx.signal.addEventListener('abort', () => reject(new DOMException('closed', 'AbortError')));
+    ctx.signal.addEventListener('abort', () => { clearTimeout(timer); reject(new DOMException('closed', 'AbortError')); });
     el.src = ctx.url;
     body.appendChild(el);
+  }).catch((e) => {
+    // Let go of the request, or the next try would wait for the same one.
+    el.onerror = null;
+    el.removeAttribute('src');
+    el.load();
+    throw e;
   });
   el.onerror = null;
   if (ctx.state && ctx.state.t < el.duration) el.currentTime = ctx.state.t;

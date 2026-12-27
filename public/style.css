@@ -523,9 +523,12 @@ button, input, select, textarea { font-family: inherit; }
   padding-bottom: calc(var(--space-16) + env(safe-area-inset-bottom));
   border-top: 1px solid var(--border);
   box-shadow: var(--shadow-sheet);
+  /* With large text and a long name even a short sheet can reach the top: its
+     Close must not end up under the clock. */
+  max-height: calc(100% - env(safe-area-inset-top));
+  overflow-y: auto;
 }
-/* A drawer is long enough to need its own scroller; the modals are short and
-   size to their content. This was the only difference between the two shells. */
+/* A drawer is long and always scrolls; it leaves more of the page in view. */
 .sheet-card-scroll {
   max-height: min(86vh, 100%);
   overflow-y: auto;
@@ -861,6 +864,7 @@ button, input, select, textarea { font-family: inherit; }
   border-radius: var(--radius-lg);
   background: color-mix(in srgb, var(--accent-yolo) 10%, transparent);
   color: var(--text);
+  font-family: var(--font-sans); /* also in a view of code */
   font-size: var(--fs-base);
   line-height: 1.5;
   text-align: left;
@@ -868,7 +872,11 @@ button, input, select, textarea { font-family: inherit; }
 }
 /* Above a list that is still there. */
 .error-state.is-compact { align-items: center; margin: 0 0 var(--space-8); padding: var(--space-10) var(--space-12); font-size: var(--fs-sm); }
+.error-state-ways { display: flex; flex-wrap: wrap; gap: var(--space-8); margin-top: var(--space-10); }
+.error-state-ways .fb-tool { background: var(--surface); }
 .fb-lightbox-body .error-state { background: var(--surface); }
+/* In the text view, which keeps every space and sets everything in mono. */
+.fb-codeview-pre > :is(.error-state, .loading-state, .empty-state) { font-family: var(--font-sans); white-space: normal; }
 .error-state-icon {
   color: var(--accent-yolo-text);
   font-size: var(--glyph-sm);
@@ -1816,6 +1824,8 @@ body.chat-on .keybar { display: none; }
   font-weight: 600;
   color: var(--text);
 }
+.settings-header > * { flex: none; }
+.settings-header > .settings-version { flex: 0 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; }
 .settings-version {
   margin-left: auto;
   min-height: var(--btn-tap);
@@ -2113,10 +2123,14 @@ body.chat-on .keybar { display: none; }
   gap: var(--space-12);
   padding: var(--space-8) var(--space-12);
   padding-top: calc(var(--space-8) + env(safe-area-inset-top));
+  padding-left: calc(var(--space-12) + env(safe-area-inset-left));
+  padding-right: calc(var(--space-12) + env(safe-area-inset-right));
   background: var(--surface);
   border-bottom: 1px solid var(--border);
   flex-shrink: 0;
 }
+/* The buttons keep their size; the names give way. */
+.files-header > .icon-btn { flex-shrink: 0; }
 
 .files-breadcrumb {
   display: flex;
@@ -2149,10 +2163,12 @@ body.chat-on .keybar { display: none; }
 }
 .crumb:last-child { color: var(--text); }
 .crumb-sep { color: var(--text-dim); padding: 0 var(--space-2); flex-shrink: 0; }
+.crumb-more { display: none; }
 
 .files-rootswitch {
-  flex-shrink: 0;
-  max-width: 50%;
+  flex: 0 1 auto;
+  min-width: 0;
+  max-width: 40%;
   background: var(--bg);
   color: var(--text);
   border: 1px solid var(--border);
@@ -2162,6 +2178,35 @@ body.chat-on .keybar { display: none; }
   min-height: var(--btn-tap);
 }
 .files-rootswitch[hidden] { display: none; }
+
+/* No room for a long path: below the top folder it gets a line of its own, the
+   folders in the middle become one "…", and names are cut short. Nothing has to
+   be scrolled into view to be tapped. In the top folder the root switcher, where
+   there is one, already says its name. */
+@media (max-width: 899.98px) {
+  .files-breadcrumb { overflow: hidden; }
+  .crumb {
+    display: block;
+    flex: 0 1 auto;
+    min-width: var(--btn-tap);
+    overflow: hidden;
+    text-overflow: ellipsis;
+  }
+  .crumb-mid { display: none; }
+  .crumb-more { display: block; flex-shrink: 0; }
+  .files-header { gap: var(--space-8); }
+  .files-rootswitch { flex: 1 1 0; max-width: none; }
+  .files-rootswitch:not([hidden]) + .files-breadcrumb:not(:has(.crumb-sep)) { display: none; }
+  .files-header:has(.crumb-sep) { flex-wrap: wrap; }
+  .files-breadcrumb:has(.crumb-sep) { order: 1; flex-basis: 100%; }
+  .files-rootswitch[hidden] + .files-breadcrumb:has(.crumb-sep) + .files-recent-btn { margin-left: auto; }
+}
+/* The smallest phones: beside the buttons the switcher would show no name. */
+@media (max-width: 345px) {
+  .files-header:has(> .files-rootswitch:not([hidden])) { flex-wrap: wrap; }
+  .files-rootswitch:not([hidden]) { order: 1; flex-basis: 100%; }
+  .files-rootswitch:not([hidden]) ~ .files-recent-btn { margin-left: auto; }
+}
 
 .files-list {
   padding: var(--space-8);
@@ -2227,7 +2272,6 @@ body.chat-on .keybar { display: none; }
 }
 .file-dir { display: block; overflow: hidden; text-overflow: ellipsis; color: var(--text-dim); font-size: var(--fs-sm); }
 .files-note { padding: 0 var(--space-4) var(--space-8); color: var(--text-dim); font-size: var(--fs-sm); }
-.files-recent-btn { flex-shrink: 0; }
 .files-recent-btn[aria-pressed="true"] { background: var(--text); color: var(--bg); }
 .file-meta { flex-shrink: 0; color: var(--text-dim); font-size: var(--fs-sm); }
 
@@ -2282,21 +2326,40 @@ body.chat-on .keybar { display: none; }
 .fb-overlay-name[data-dir]::after { content: attr(data-dir); display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-xs); color: var(--text-dim); }
 .fb-overlay-name[data-dir] { -webkit-line-clamp: 3; }
 /* The code and page viewers have more buttons than fit beside a name: name and
-   Close on the first line, the rest below. The others only on tiny screens. */
+   Close on the first line, the rest below. The others only on tiny screens.
+   (After the ~ only what a bar holds: with :not() alone every coloured word of a
+   file is compared with all the words before it, seconds for a long one.) */
 @media (max-width: 480px) {
   #fb-codeview .fb-overlay-bar, #fb-htmlview .fb-overlay-bar { flex-wrap: wrap; }
   #fb-codeview .fb-overlay-name, #fb-htmlview .fb-overlay-name { flex-basis: calc(100% - var(--btn-tap) - var(--space-8)); }
-  #fb-codeview .fb-overlay-name ~ :not(:last-child), #fb-htmlview .fb-overlay-name ~ :not(:last-child) { order: 1; }
+  #fb-codeview .fb-overlay-name ~ :is(button, .fb-seg):not(:last-child), #fb-htmlview .fb-overlay-name ~ :is(button, .fb-seg):not(:last-child) { order: 1; }
   /* So does one that also says which folder the file is in. */
   .fb-overlay-bar:has(> .fb-overlay-name[data-dir]) { flex-wrap: wrap; }
   .fb-overlay-name[data-dir] { flex-basis: calc(100% - var(--btn-tap) - var(--space-8)); }
-  .fb-overlay-name[data-dir] ~ :not(:last-child) { order: 1; }
+  .fb-overlay-name[data-dir] ~ :is(button, .fb-seg):not(:last-child) { order: 1; }
   .viewer-landscape:has(:is(#fb-codeview, #fb-htmlview):not([hidden])) .toast-container { top: calc(var(--space-8) + env(safe-area-inset-top) + 115px); }
 }
 @media (max-width: 345px) {
   .fb-overlay-bar { flex-wrap: wrap; }
   .fb-overlay-name { flex-basis: calc(100% - var(--btn-tap) - var(--space-8)); }
-  .fb-overlay-name ~ :not(:last-child) { order: 1; }
+  .fb-overlay-name ~ :is(button, .fb-seg):not(:last-child) { order: 1; }
+}
+/* The largest text makes the words on the buttons that much wider. */
+@media (max-width: 480px) {
+  [data-text-scale="1.4"] .fb-overlay-bar { flex-wrap: wrap; }
+  [data-text-scale="1.4"] .fb-overlay-name { flex-basis: calc(100% - var(--btn-tap) - var(--space-8)); }
+  [data-text-scale="1.4"] .fb-overlay-name ~ :is(button, .fb-seg):not(:last-child) { order: 1; }
+}
+@media (max-width: 600px) {
+  [data-text-scale="1.4"] #fb-codeview .fb-overlay-bar { flex-wrap: wrap; }
+  [data-text-scale="1.4"] #fb-codeview .fb-overlay-name { flex-basis: calc(100% - var(--btn-tap) - var(--space-8)); }
+  [data-text-scale="1.4"] #fb-codeview .fb-overlay-name ~ :is(button, .fb-seg):not(:last-child) { order: 1; }
+}
+/* A web page's source has one button more (Preview). */
+@media (max-width: 600px) {
+  #fb-codeview .fb-overlay-bar:has(> #fb-codeview-preview:not([hidden])) { flex-wrap: wrap; }
+  .fb-overlay-bar:has(> #fb-codeview-preview:not([hidden])) .fb-overlay-name { flex-basis: calc(100% - var(--btn-tap) - var(--space-8)); }
+  .fb-overlay-bar:has(> #fb-codeview-preview:not([hidden])) > .fb-overlay-name ~ :is(button, .fb-seg):not(:last-child) { order: 1; }
 }
 /* The viewer bar's buttons ARE the base .icon-btn (square, 18px glyph), so the
    class carries no declarations of its own — it stays in the markup as the hook
@@ -2430,6 +2493,12 @@ body.chat-on .keybar { display: none; }
   flex-shrink: 0;
 }
 
+.fb-wrap-btn[aria-pressed="true"] { background: var(--text); color: var(--bg); border-color: var(--text); }
+.fb-overlay-btn-wide.fb-wrap-btn { padding: 0 var(--space-4); } /* 44px wide: beside the others at 320px */
+@media (max-width: 480px) { #fb-codeview .fb-overlay-bar { column-gap: var(--space-6); } }
+/* Without text (Hex) it keeps its room, so that Text/Hex doesn't move from under the finger. */
+.fb-wrap-btn[hidden] { display: inline-flex; visibility: hidden; }
+
 .fb-codeview-pre {
   flex: 1;
   min-height: 0;
@@ -2450,6 +2519,8 @@ body.chat-on .keybar { display: none; }
   white-space: pre;
   tab-size: 2;
 }
+/* A word that is longer than the screen breaks too: a path, a hash, minified code. */
+.fb-codeview-pre.fb-wrap { white-space: pre-wrap; overflow-wrap: anywhere; }
 /* Hex dump rows are ~75 cols wide; shrink a touch so more fits before the
    horizontal scroll kicks in, and never wrap a row. */
 .fb-codeview-pre.fb-codeview-hex {
@@ -2467,9 +2538,7 @@ body.chat-on .keybar { display: none; }
 
 /* Entry point in the files header. Icon plus a count, so "3 files changed" is
    readable before tapping. */
-.files-close { flex-shrink: 0; }
 .files-git-btn {
-  flex-shrink: 0;
   gap: 4px;
   padding: 8px 10px;
   font-size: 1.125rem;
@@ -3685,7 +3754,7 @@ button.session-title {
   justify-content: center;
   gap: 1px;
   min-width: 0;
-  min-height: 40px;
+  min-height: var(--btn-tap);
   padding: 0;
   border: 0;
   background: none;

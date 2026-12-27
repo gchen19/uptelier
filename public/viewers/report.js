@@ -25,6 +25,22 @@ function parse(text, ctx) {
   });
 }
 
+// How many rows a line takes when it is wrapped at `cols` letters: words stay
+// whole if they can. Near enough; what is on screen is measured.
+function guessRows(s, cols) {
+  if (s.length <= cols && !s.includes('\t')) return 1;
+  if (s.length > 4000) return Math.ceil(s.length / cols);
+  let rows = 1, col = 0, word = 0; // letters in this row, and since it could last break
+  for (let i = 0; i < s.length; i++) {
+    const c = s.charCodeAt(i);
+    if (c === 32) { col++; word = 0; continue; } // spaces hang over the edge
+    if (c === 9) { col += 8 - (col % 8); word = 0; continue; }
+    if (col >= cols) { rows++; if (word >= cols) word = 0; col = word; }
+    col++; word = c === 45 ? 0 : word + 1;
+  }
+  return rows;
+}
+
 export async function mount(body, ctx) {
   await ctx.css('report.css');
   const text = logText(await ctx.bytes());
@@ -332,36 +348,116 @@ export async function mount(body, ctx) {
   let wide = 0;
   for (const s of lines) if (s.length > wide) wide = s.length;
   // Browsers stop at about 16 million pixels of height.
-  const shown = Math.min(lines.length, 900000);
-  if (shown < lines.length) th.append(el('small', '', `the first ${n(shown)} shown here`));
-  sc.style.height = `${shown * LINE + 24}px`;
+  const ROWS = 900000, TOP = 10, short = el('small');
+  let shown = 0;
   sc.append(pre);
   tc.append(th, sc);
   page.append(tc);
   let a0 = -1, b0 = -1, hit = -1, raf = 0;
   const top = () => sc.getBoundingClientRect().top - root.getBoundingClientRect().top;
+  // Not wrapped, a line is a row and rows is null. Wrapped, rows[i] is a guess
+  // until the line has been drawn, and at[i] the number of rows above it.
+  // seen: the line at the top of the screen, and how far it is scrolled out.
+  let rows = null, at = null, slip = 0, cols = 0, wideAt = 0, seen = null;
+  const wrapOn = () => ctx.wrap.on(!!log); // a report is mostly tables: they keep their columns
+  const rowOf = (i) => (rows ? at[i] + slip : i);
+  function lineOf(row) {
+    if (!rows) return Math.floor(row);
+    if (row < slip) return Math.floor(row - slip);
+    let a = 0, b = shown;
+    while (a < b) { const m = (a + b + 1) >> 1; if (rowOf(m) <= row) a = m; else b = m - 1; }
+    return a;
+  }
+  const size = () => { sc.style.height = `${rowOf(shown) * LINE + 24}px`; };
+  const move = (i) => { pre.style.transform = `translateY(${rowOf(i) * LINE + TOP}px)`; };
+  function layout() {
+    const wrap = wrapOn();
+    a0 = b0 = -1; slip = 0; rows = null; wideAt = sc.clientWidth;
+    shown = Math.min(lines.length, ROWS);
+    pre.classList.toggle('wrap', wrap);
+    // The box keeps the width of the longest line, so it doesn't jump sideways.
+    pre.style.minWidth = wrap ? '' : `${Math.min(wide, 4000) + 4}ch`;
+    if (wrap) {
+      sc.scrollLeft = 0;
+      cols = columns();
+      rows = new Uint32Array(shown); at = new Uint32Array(shown + 1);
+      let i = 0;
+      for (; i < shown && at[i] < ROWS; i++) at[i + 1] = at[i] + (rows[i] = guessRows(lines[i], cols));
+      shown = i;
+    }
+    size();
+    short.textContent = `the first ${n(shown)} shown here`;
+    if (shown < lines.length) th.append(short); else short.remove();
+  }
+  function columns() {
+    pre.textContent = '0'.repeat(10);
+    const r = document.createRange(), cs = getComputedStyle(pre);
+    r.selectNodeContents(pre);
+    return Math.max(1, Math.floor((pre.clientWidth - 2 * parseFloat(cs.paddingLeft)) / r.getBoundingClientRect().width * 10 + 0.01));
+  }
+  // The same line at the top as before the lines were laid out anew.
+  function toSeen(s) {
+    if (!s) return;
+    const i = Math.min(s.line, shown - 1), off = s.off < LINE ? s.off : rows ? Math.min(s.off, (rows[i] - 1) * LINE) : 0;
+    root.scrollTop += top() + TOP + rowOf(i) * LINE + off;
+  }
+  // The guesses for the lines a..b, which are in the page now, put right. That
+  // must not move what is being read, nor touch the scrolling: the difference is
+  // kept in slip until the first line is near.
+  function measure(a, b, y) {
+    const r = document.createRange(), keep = Math.min(b - 1, Math.max(a, lineOf(y / LINE))), before = rowOf(keep);
+    let from = -1;
+    for (let i = a; i < b; i++) {
+      const s = lines[i], node = pre.childNodes[i - a];
+      if (s.length <= cols / 2 && !s.includes('\t')) continue; // one row, also with wide letters
+      r.setStart(node.firstChild || node, 0); r.setEnd(node.firstChild || node, s.length);
+      const k = Math.max(1, Math.round(r.getBoundingClientRect().height / LINE));
+      if (k !== rows[i]) { rows[i] = k; if (from < 0) from = i; }
+    }
+    if (from < 0 && !(slip && a === 0)) return;
+    if (from >= 0) for (let i = from; i < shown; i++) at[i + 1] = at[i] + rows[i];
+    slip += before - rowOf(keep);
+    const d = a === 0 ? slip : 0;
+    slip -= d;
+    size(); move(a);
+    if (d && y > 0) root.scrollTop -= d * LINE;
+    later();
+  }
   function draw() {
     raf = 0;
-    const y = -top(), h = root.clientHeight, a = Math.max(0, Math.floor(y / LINE) - 30), b = Math.min(shown, Math.ceil((y + h) / LINE) + 30);
+    const y = -top() - TOP, h = root.clientHeight;
+    wrapBtn.hidden = y + h < 0;
+    if (y + h < 0) slip = 0; // all of it is below the screen
+    const a = Math.max(0, lineOf(y / LINE) - 30), b = Math.min(shown, lineOf((y + h) / LINE) + 31), l = lineOf(y / LINE);
+    seen = y > 0 && l < shown ? { line: l, off: y - rowOf(l) * LINE } : null;
     if (b <= a) { if (a0 !== -1) { pre.replaceChildren(); a0 = b0 = -1; } return; }
     if (a === a0 && b === b0) return;
     a0 = a; b0 = b;
-    pre.style.transform = `translateY(${a * LINE + 10}px)`;
-    // The box keeps the width of the longest line, so it doesn't jump sideways.
-    pre.style.minWidth = `${Math.min(wide, 4000) + 4}ch`;
-    if (hit >= a && hit < b) { const m = el('span', 'hit', lines[hit] || ' '); pre.replaceChildren(lines.slice(a, hit).join('\n') + (hit > a ? '\n' : ''), m, '\n' + lines.slice(hit + 1, b).join('\n')); } else pre.textContent = lines.slice(a, b).join('\n');
+    move(a);
+    if (rows) {
+      // A text node for each line, so that each can be measured.
+      pre.replaceChildren(...lines.slice(a, b).map((s, i) => (a + i === hit ? el('span', 'hit', `${s || ' '}\n`) : document.createTextNode(`${s}\n`))));
+      measure(a, b, y);
+    } else if (hit >= a && hit < b) { const m = el('span', 'hit', lines[hit] || ' '); pre.replaceChildren(lines.slice(a, hit).join('\n') + (hit > a ? '\n' : ''), m, '\n' + lines.slice(hit + 1, b).join('\n')); } else pre.textContent = lines.slice(a, b).join('\n');
   }
   const later = () => { if (!raf) raf = requestAnimationFrame(draw); };
   root.addEventListener('scroll', later, { passive: true });
-  const ro = new ResizeObserver(later);
+  const relayout = () => { if (!sc.clientWidth) return; const s = seen; layout(); toSeen(s); later(); };
+  const ro = new ResizeObserver(() => { if (rows && sc.clientWidth && sc.clientWidth !== wideAt) relayout(); else later(); });
   ro.observe(root); ro.observe(page);
   function to(elm, dy = 12) { root.scrollTop += elm.getBoundingClientRect().top - root.getBoundingClientRect().top - dy; }
-  function jump(line) { hit = line; a0 = -1; sc.scrollLeft = 0; root.scrollTop += top() + line * LINE - root.clientHeight * 0.2; later(); }
+  function jump(line) { hit = line; a0 = -1; sc.scrollLeft = 0; root.scrollTop += top() + rowOf(line) * LINE - root.clientHeight * 0.2; later(); }
+
+  window.addEventListener('textwrap', () => { wrapBtn.setAttribute('aria-pressed', String(wrapOn())); relayout(); }, { signal: ctx.signal });
 
   // ---- toolbar ----
   ctx.button({ label: 'Summary', icon: 'chart', title: 'Back to the summary', onClick: () => { root.scrollTop = 0; } });
   if (hasPaths) ctx.button({ label: 'Paths', icon: 'wave', title: 'The worst paths', onClick: () => to(page.querySelector('#rep-paths-head')) });
   ctx.button({ label: 'Full text', icon: 'file', title: log ? 'The log itself' : 'The report itself', onClick: () => to(tc) });
+  const wrapBtn = ctx.button({ label: 'Wrap', title: 'Wrap long lines', pressed: wrapOn(), onClick: () => ctx.wrap.set(!wrapOn()) });
+  wrapBtn.classList.add('rep-wrap');
+  wrapBtn.hidden = true; // until the text is on the screen
+  layout();
 
   if (saved.open) for (const k of saved.open) { const c = cards.find((x) => key(x.p) === k); if (c && !c.isOpen()) c.flip(); }
   function key(p) { return `${p.check} ${p.from} ${p.to}`; }
@@ -384,12 +480,13 @@ export async function mount(body, ctx) {
   }
   if (lane) await lane.ready();
   if (saved.scroll) root.scrollTop = saved.scroll;
+  if (rows) toSeen(saved.seen);
   if (saved.at && lane) { const p = places().find((x) => x.k === saved.at.k); if (p) root.scrollTop += from(p.e) - saved.at.y; }
   later();
 
   return {
     dispose() { cancelAnimationFrame(raf); ro.disconnect(); if (lane) lane.dispose(); root.remove(); },
-    state: () => ({ scroll: root.scrollTop, open: cards.filter((c) => c.isOpen()).map((c) => key(c.p)), run: lane ? lane.state() : undefined, at: anchor() }),
+    state: () => ({ scroll: root.scrollTop, seen, open: cards.filter((c) => c.isOpen()).map((c) => key(c.p)), run: lane ? lane.state() : undefined, at: anchor() }),
     snapshot: () => snapshot(),
     context() {
       const out = [`${r.tools.join(' + ')} ${log ? 'log' : 'report'}${design ? ` of ${design}` : ''}: ${head.toLowerCase()}`];

@@ -343,8 +343,9 @@ Rendering notes: line numbers and the marker sit in their own non-selectable
 columns, so copying a block of diff yields the code and not a column of digits;
 the hunk header is `position: sticky` so "which lines am I looking at" survives a
 scroll; long lines **wrap** by default (a 390 px viewport makes horizontal
-scrolling per line worse than a wrapped line) with a Wrap/Scroll segmented
-control for when they shouldn't.
+scrolling per line worse than a wrapped line) with a Wrap button for when they
+shouldn't. It is the same setting as in the text viewer and in the full text of
+a log or report (`fbSetWrap`, `hearthbay:text-wrap`).
 
 Colours are derived tokens in `public/style.css` (`--diff-add-bg`,
 `--diff-del-bg`, `--diff-add-fg`, `--diff-del-fg`) built with `color-mix()` off
@@ -559,6 +560,15 @@ renders the shared `errorState()` inside the overlay with the viewer's own
 message, leaving Download and Source one tap away. A file over the cap (`/raw`
 413) says that it is too large and to use Download.
 
+**No open waits for ever.** Requests for files, folders, changes and links go
+through `public/file-fetch.js`: 30 s for the answer to begin and 30 s between two
+pieces of it, with no limit on the whole, so a slow download runs on and shows
+how much is here. What goes wrong is put in plain words with the ways on that
+make sense: try again, show the folder, close. After a failure that may pass, the
+watch on the file (`watchFile`) shows it as soon as it can be read. On the
+server, looking up a terminal's folder ends after 10 s with a 504, or a stuck
+engine would hold every file request.
+
 ## Landscape (#124)
 
 The file-browser overlays — image lightbox, the common viewer, text/hex, page
@@ -632,6 +642,8 @@ strictly **read-only**.
    start with `realRoot + path.sep` (the `+ sep` guard defeats the
    `/proj` vs `/proj-evil` prefix trap). A symlink pointing outside the jail
    resolves outside `realRoot` and is rejected — both on read and in listings.
+   For a path that is not there, the place it would lead to is checked first
+   (`landing`): outside, the answer is 403 whether or not such a file exists.
 2. **Secret deny-list (`isDenied`)** — names blocked regardless of how they're
    reached, matched per path segment, case-insensitively: `.git`, `.env`,
    `.env.*`, `.ssh`, `.aws`, `.gnupg`, `.npmrc`, `.netrc`, `.pgpass`,
@@ -741,6 +753,11 @@ a person does, and checks that something is drawn, that a new version on disk
 appears with the view kept, that damaged files say so, and that Ask reaches a
 stand-in agent and never a shell. Any page error, console error or request
 blocked by the content policy fails it. It runs its own server in a temp folder.
+Two more parts: `--only=headers` opens every view, sheet and overlay on eight
+screen sizes with long names and large text, and fails when a control of a header
+is off the screen, covered, too small or behind sideways scrolling. A new surface
+has to be added to its list. `--only=ends` opens files that are missing, refused
+or outside, over connections that hold, stall, break or crawl.
 
 `scripts/e2e.js` → `runFileBrowserTests()` creates a throwaway tmux window
 rooted at a fixture dir (with `a.txt`, `img.png`, `model.stl`, `icon.svg`,
@@ -809,7 +826,7 @@ asserts:
 - **Renderers (in the browser):** `renderDiff`/`renderGitList` fed
   `<img src=x onerror=…>` diff text and a `we"ird<img>.txt` filename create zero
   elements and no `window.__pwned`; line classes, markers and gutter numbers are
-  correct; rows meet the 44 px target; the Wrap/Scroll toggle flips
+  correct; rows meet the 44 px target; the Wrap button flips
   `.fb-diff-nowrap`; both overlays start hidden and the diff follows the list in
   the DOM.
 

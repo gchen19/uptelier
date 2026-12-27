@@ -2021,8 +2021,14 @@ async function lookupFor(session, index, cwd, { from, near, own } = {}, opts = {
   if (from === undefined && near === undefined) { ({ from, near } = await agentPlace(session, index)); own = near; }
   return new Lookup({ roots: await windowRoots(session, index, cwd), cwd, from, near, own, indexes: refIndexes, denyConfig: fbDenyConfig, ...opts });
 }
+// Every file route asks this first. When what runs the terminals is stuck it
+// never answers, so there is an end to the waiting.
+const CWD_WAIT_MS = 10000;
 function windowCwd(session, index) {
-  return new Promise((resolve) => paneCwd(session, index, (err, cwd) => resolve(err ? null : cwd)));
+  return new Promise((resolve, reject) => {
+    const timer = setTimeout(() => reject(Object.assign(new Error('The terminals do not answer'), { status: 504 })), CWD_WAIT_MS);
+    paneCwd(session, index, (err, cwd) => { clearTimeout(timer); resolve(err ? null : cwd); });
+  });
 }
 // The window a route names and the folder it is in, or an answer already sent.
 async function refWindow(req, res) {

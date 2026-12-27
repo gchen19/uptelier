@@ -6,9 +6,10 @@
 // be stopped by the content policy meanwhile. Self-contained: its own server,
 // engine, agent (e2e/fake-agent.js) and files in a temp folder.
 //
-//   node e2e/viewers-e2e.js [--engine=native|tmux] [--only=regexp] [--shots=DIR]
+//   node e2e/viewers-e2e.js [--engine=native|tmux] [--only=regexp] [--shots=DIR] [--port=N]
 
 const fs = require('fs');
+const http = require('http');
 const net = require('net');
 const os = require('os');
 const path = require('path');
@@ -165,6 +166,50 @@ const KINDS = [
   ['tail.md', { keep: true, text: /Paragraph 3\./ }], ['cycling.ipynb', { keep: true }], ['nextpnr.rpt', { keep: true, text: /MHz/ }], ['vivado-drc.rpt', { keep: true, text: /7 findings, 1 critical/ }], ['librelane-late.log', { module: 'report', text: /The flow did not complete: setup and hold violations/ }], ['librelane-stopped.log', { module: 'report', text: /no end yet[^]*OpenROAD\.GlobalPlacement/ }], ['stopped/flow.log', { module: 'report', text: /did not get past OpenROAD\.GlobalPlacement/ }], ['librelane-summary.rpt', { text: /Setup and hold are violated/ }], ['magic-drc.rpt', { text: /2 rules broken/ }], ['quartus-failed.log', { module: 'report', text: /Analysis & Synthesis failed/ }], ['quartus-slow.log', { module: 'report', text: /Setup is violated/ }], ['fit.summary', { text: /Fitter succeeded/ }], ['csynth.rpt', { text: /Slower than the target clock/ }], ['vivado.log', { module: 'report', keep: true, text: /Setup is violated, by the tool/ }], ['tone.wav', { media: true }],
 ];
 
+// ---- headers on a phone --------------------------------------------------------
+
+// Every bar with a surface's name and buttons. A new full-screen view, viewer
+// or sheet has to be opened in the check below, or that fails.
+const HEADS = '.header, .session-header, .files-header, .fb-overlay-bar, .settings-header, .new-session-header, .ask-head, .need-banner, #confirm-modal .new-session-actions';
+const SURFACES = '.view, .fb-overlay, .sheet';
+// What is wrong with the headers on screen: a control past an edge or under the
+// notch, too small for a finger, covered, or only there after scrolling the bar
+// sideways; and a name with no room left. Runs in the page.
+function headerFaults([HEADS, inset]) {
+  const out = [];
+  const shown = (e) => { const r = e.getBoundingClientRect(); return r.width > 0 && r.height > 0 && getComputedStyle(e).visibility !== 'hidden'; };
+  const label = (e) => (e.id && `#${e.id}`) || e.getAttribute('aria-label') || e.textContent.trim().replace(/\s+/g, ' ').slice(0, 24) || e.className;
+  const px = (r) => `${Math.round(r.left)}..${Math.round(r.right)}`;
+  // Those that anything can be seen of; the others lie under another surface.
+  const seen = (h) => { const m = h.querySelectorAll('button, select, h1, h2'); return [...m].some((e) => { const r = e.getBoundingClientRect(), at = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); return !!at && h.contains(at); }); };
+  const heads = [...document.querySelectorAll(HEADS)].filter((h) => (shown(h) || getComputedStyle(h).display === 'contents') && seen(h));
+  if (!heads.length) return ['no header on screen'];
+  for (const h of heads) {
+    const where = h.className.split(' ')[0];
+    const all = [...h.querySelectorAll('button, select, input, a[href], [role="button"]')].filter(shown);
+    if (h.scrollWidth > h.clientWidth + 1 && getComputedStyle(h).display !== 'contents') out.push(`${where}: its content is ${h.scrollWidth} wide in ${h.clientWidth}`);
+    for (const e of all) {
+      const r = e.getBoundingClientRect(), name = `${where} ${label(e)}`;
+      if (r.left < inset.left - 0.5 || r.right > innerWidth - inset.right + 0.5) { out.push(`${name}: at ${px(r)} of ${innerWidth}`); continue; }
+      if (r.top < inset.top - 0.5 || r.bottom > innerHeight + 0.5) out.push(`${name}: at ${Math.round(r.top)}..${Math.round(r.bottom)} of ${innerHeight} down`);
+      // A finger's width, or nearly for words that stand side by side.
+      if (r.width < (e.matches('select') ? 80 : 39.5) || r.height < 43.5) out.push(`${name}: ${Math.round(r.width)}x${Math.round(r.height)}, too small`);
+      for (let p = e.parentElement; p && h.contains(p); p = p.parentElement) {
+        if (/auto|scroll/.test(getComputedStyle(p).overflowX) && p.scrollWidth > p.clientWidth + 1) { out.push(`${name}: in a strip that scrolls sideways`); break; }
+      }
+      const y = r.top + r.height / 2;
+      for (const x of [r.left + 3, r.left + r.width / 2, r.right - 3]) {
+        const at = document.elementFromPoint(x, y);
+        if (!at || !e.contains(at)) { out.push(`${name}: at ${Math.round(x)},${Math.round(y)} there is ${at ? label(at) : 'nothing'}`); break; }
+      }
+    }
+    for (const e of h.querySelectorAll('h1, h2, .fb-overlay-name, .session-title, .files-breadcrumb')) {
+      if (shown(e) && e.scrollWidth > e.clientWidth && e.getBoundingClientRect().width < 40) out.push(`${where}: ${Math.round(e.getBoundingClientRect().width)} px for "${e.textContent.trim().slice(0, 24)}"`);
+    }
+  }
+  return out;
+}
+
 // ---- running it --------------------------------------------------------------
 
 const env = {
@@ -209,7 +254,9 @@ async function main() {
     fs.writeFileSync(claude, `require(${JSON.stringify(fake)});\n`);
   } else fs.symlinkSync(fake, claude);
   const startAgent = win ? `$env:FAKE_WORK_MS='400'; & '${process.execPath}' '${claude}'` : `FAKE_WORK_MS=400 ${process.execPath} ${claude}`;
-  const port = await new Promise((r) => { const s = net.createServer().listen(0, '127.0.0.1', () => { const n = s.address().port; s.close(() => r(n)); }); });
+  const port = +args.port || await new Promise((r) => { const s = net.createServer().listen(0, '127.0.0.1', () => { const n = s.address().port; s.close(() => r(n)); }); });
+  // Or the checks would talk to whatever server is there.
+  if (await fetch(`http://127.0.0.1:${port}/`).then(() => true, () => false)) throw new Error(`port ${port} is taken`);
   const srv = spawn(process.execPath, [path.join(ROOT, 'server.js')], { cwd: ROOT, env: { ...env, HEARTHBAY_PORT: String(port) }, stdio: ['ignore', 'pipe', 'pipe'] });
   let log = '';
   for (const s of [srv.stdout, srv.stderr]) s.on('data', (d) => { log += d; });
@@ -415,6 +462,259 @@ async function main() {
       eq(await pg.evaluate(() => document.querySelector('mark.fb-hl').textContent.trim().split('\n').map((l) => l.split(' ')[0])), ['width_99', 'width_100', 'width_101']);
       await closeAll();
     });
+
+    // ---- long lines ----------------------------------------------------------------
+
+    const PRE = '#fb-codeview-pre', WRAP = '#fb-codeview-wrap';
+    const pressed = (q) => pg.getAttribute(q, 'aria-pressed').then((v) => v === 'true');
+    const setWrap = async (on, q = WRAP) => { if (await pressed(q) !== on) await pg.tap(q); eq(await pressed(q), on); };
+    const wide = (q) => pg.evaluate((s) => { const e = document.querySelector(s); return e.scrollWidth - e.clientWidth; }, q);
+    const words = (n, tag) => Array.from({ length: n }, (_, i) => `${tag}${'abcdefgh'.slice(0, 2 + (i * 5) % 7)}`).join(' ');
+    // The line (1-based) at the top of the screen, and how far down it starts;
+    // x: how far to the right the text starts.
+    const atTop = () => pg.evaluate((q) => {
+      const pre = document.querySelector(q), r = pre.getBoundingClientRect(), s = pre.textContent.split('\n'), walk = document.createTreeWalker(pre, NodeFilter.SHOW_TEXT), range = document.createRange();
+      let node = walk.nextNode(), from = 0, at = 0;
+      for (let i = 0; i < s.length; i++) {
+        while (node && from + node.length <= at) { from += node.length; node = walk.nextNode(); }
+        if (!node) return null;
+        range.setStart(node, at - from);
+        const last = document.createTreeWalker(pre, NodeFilter.SHOW_TEXT);
+        let n = last.nextNode(), f = 0;
+        while (f + n.length < at + s[i].length) { f += n.length; n = last.nextNode(); }
+        range.setEnd(n, at + s[i].length - f);
+        const b = range.getBoundingClientRect();
+        if (b.height && b.bottom > r.top + 1) return { line: i + 1, y: Math.round(b.top - r.top), x: Math.round(b.left - r.left) };
+        at += s[i].length + 1;
+      }
+      return null;
+    }, PRE);
+
+    await check('long lines wrap, all of them, and the text stays what it is', async () => {
+      const src = ['    kept indentation, then more words than fit on the screen of a phone, and more', '', '', `sha ${'0123456789abcdef'.repeat(20)}`, `\ttab ${words(20, 'x')}`, `spaces after${' '.repeat(200)}`, 'end'].join('\n') + '\n';
+      write('wide.txt', src);
+      const asked = [], note = (r) => { if (/\/raw\?.*wide\.txt/.test(r.url())) asked.push(r.url()); };
+      pg.on('request', note);
+      try {
+        await tapFile('wide.txt');
+        ok(await until(async () => /end/.test(await text(PRE))), 'not open');
+        ok(await pressed(WRAP), 'not on to begin with');
+        ok(await wide(PRE) <= 0, 'still scrolls sideways');
+        const seen = await pg.evaluate((q) => {
+          const pre = document.querySelector(q), t = pre.firstChild, r = document.createRange(), left = pre.getBoundingClientRect().left + parseFloat(getComputedStyle(pre).paddingLeft);
+          const box = (a, b) => { r.setStart(t, a); r.setEnd(t, b); return r.getBoundingClientRect(); };
+          const k = t.data.indexOf('kept'), sha = t.data.indexOf('sha'), h = parseFloat(getComputedStyle(pre).lineHeight), one = box(k, k + 1);
+          getSelection().selectAllChildren(pre);
+          const copied = getSelection().toString();
+          getSelection().removeAllRanges();
+          return { indent: (one.left - left) / one.width, blank: (box(sha, sha + 1).top - box(t.data.indexOf('\n') - 1, t.data.indexOf('\n')).top) / h, rows: box(sha, sha + 324).height > 5 * h, copied, wrapped: box(0, t.data.indexOf('\n')).height > h };
+        }, PRE);
+        eq([Math.round(seen.indent), Math.round(seen.blank), seen.rows, seen.wrapped], [4, 3, true, true], 'indentation, blank lines, the long word, the words');
+        eq(seen.copied.trimEnd(), src.trimEnd(), 'copied');
+        // Off, on this device from now on; and without asking for the file again.
+        const n = asked.length;
+        await pg.tap(WRAP);
+        ok(!(await pressed(WRAP)) && await wide(PRE) > 500, 'not switched off');
+        eq(asked.length, n, 'fetched again');
+        await pg.tap('#fb-codeview-hex');
+        ok(!(await pg.isVisible(WRAP)), 'offered for Hex');
+        ok(await wide(PRE) > 0, 'Hex rows are broken');
+        await closeAll();
+        await pg.reload();
+        await until(() => pg.evaluate(() => lastWindows.length > 1));
+        await inWindow(agent);
+        await tapFile('wide.txt');
+        ok(await until(async () => /end/.test(await text(PRE))), 'not open');
+        ok(!(await pressed(WRAP)) && await wide(PRE) > 500, 'forgotten');
+        await pg.tap('#fb-codeview-hex');
+        await pg.evaluate(() => fbSetWrap(true));
+        ok(await wide(PRE) > 0, 'Hex rows wrap');
+      } finally { pg.off('request', note); await closeAll(); }
+    });
+
+    await check('wrapping keeps the line at the top, also sideways, in a very long line and when the phone is turned', async () => {
+      const lines = Array.from({ length: 400 }, (_, i) => (i % 7 === 3 ? '' : words(i % 5 ? 3 + (i * 13) % 60 : 4, `l${i + 1}_`)));
+      write('place.txt', lines.join('\n'));
+      const size = pg.viewportSize();
+      const to = (y, x = 0) => pg.evaluate(([q, a, b]) => { const p = document.querySelector(q); p.scrollTop = a; p.scrollLeft = b; return p.scrollTop; }, [PRE, y, x]);
+      try {
+        await tapFile('place.txt');
+        await setWrap(false);
+        for (const [y, x] of [[2000, 0], [2008, 0], [4100, 900]]) {
+          await to(y, x);
+          const was = await atTop();
+          await pg.tap(WRAP);
+          const now = await atTop();
+          eq([now.line, now.x], [was.line, 12], `the line at the top, wrapped at ${y},${x}`);
+          ok(Math.abs(now.y - was.y) <= 1, `moved from ${was.y} to ${now.y}`);
+          ok(await wide(PRE) <= 0);
+          await pg.tap(WRAP);
+          eq((await atTop()).line, was.line, 'and back');
+        }
+        // From within a wrapped line: its start is shown.
+        await setWrap(true);
+        await to(6000);
+        const mid = await atTop();
+        await pg.tap('#fb-codeview-ask');
+        await pg.waitForSelector('.ask-context');
+        ok(new RegExp(`^lines ${mid.line}–\\d+ of 400`).test(await text('.ask-context')), `${mid.line}: ${await text('.ask-context')}`);
+        await pg.keyboard.press('Escape');
+        await until(async () => !(await pg.isVisible('.ask-card')));
+        await pg.setViewportSize({ width: size.height, height: size.width });
+        ok(await until(async () => (await atTop()).line === mid.line, 3000), `turned: line ${(await atTop()).line}, not ${mid.line}`);
+        await pg.setViewportSize(size);
+        ok(await until(async () => (await atTop()).line === mid.line, 3000), `turned back: line ${(await atTop()).line}, not ${mid.line}`);
+        await pg.tap(WRAP);
+        eq((await atTop()).line, mid.line, 'unwrapped');
+        await closeAll();
+        // Opened again, it is at its start, also after a turn.
+        await tapFile('place.txt');
+        await setWrap(true);
+        await pg.setViewportSize({ width: size.height, height: size.width });
+        await sleep(200);
+        eq((await atTop()).line, 1, 'opened again and turned');
+        await pg.setViewportSize(size);
+        await closeAll();
+        // A link to a line, further down than its number says.
+        await pg.evaluate(() => { fbSetWrap(true); return openCodeView('place.txt', 'place.txt', { line: 301 }); });
+        const mark = () => pg.evaluate(() => { const m = document.querySelector('mark.fb-hl'), r = m && m.getBoundingClientRect(), p = document.querySelector('#fb-codeview-pre').getBoundingClientRect(); return m && r.top > p.top && r.top < p.bottom && m.textContent.split('_')[0]; });
+        ok(await until(async () => await mark() === 'l301'), 'the line of the link is not on the screen');
+        await pg.tap(WRAP);
+        eq(await pg.evaluate(() => document.querySelector('mark.fb-hl').textContent.split('_')[0]), 'l301');
+        await closeAll();
+        // One line of many screens: the place in it.
+        write('one.txt', Array.from({ length: 20000 }, (_, i) => `w${i}`).join(' '));
+        await tapFile('one.txt');
+        await setWrap(true);
+        const word = () => pg.evaluate((q) => { const p = document.querySelector(q), r = p.getBoundingClientRect(), c = document.caretRangeFromPoint(r.left + 14, r.top + 14), t = p.textContent, before = document.createRange(); before.setStart(p, 0); before.setEnd(c.startContainer, c.startOffset); return +/w(\d+)/.exec(t.slice(before.toString().length - 1))[1]; }, PRE);
+        await to(20000);
+        const w = await word();
+        ok(w > 1000, `not far in: ${w}`);
+        await pg.tap(WRAP);
+        ok(Math.abs(await word() - w) < 12, `unwrapped: word ${await word()}, not ${w}`);
+        await pg.tap(WRAP);
+        ok(Math.abs(await word() - w) < 12, `wrapped again: word ${await word()}, not ${w}`);
+      } finally { await pg.setViewportSize(size); await pg.evaluate(() => fbSetWrap(true)); await closeAll(); }
+    });
+
+    await check('the text of a report wraps with the same switch, and stays in place while it scrolls', async () => {
+      // More long lines than the tool wrote, some with letters that are not all
+      // one cell wide, so that the first guess at their rows is wrong.
+      const log = String(read('vivado.log')).split(/\r?\n/), more = Array.from({ length: 900 }, (_, i) => `INFO: [Synth 8-${i}] ${i % 3 ? words(4 + (i * 7) % 40, `n${i}/`) : '\u6f22\u5b57'.repeat(5 + i % 40)}`);
+      write('wide.log', [...log.slice(0, 40), ...more, ...log.slice(40)].join('\n'));
+      const rows = () => pg.evaluate(() => {
+        const r = document.querySelector('.rep').getBoundingClientRect(), pre = document.querySelector('.rep-lines'), range = document.createRange(), out = {};
+        const walk = document.createTreeWalker(pre, NodeFilter.SHOW_TEXT);
+        for (let n = walk.nextNode(); n; n = walk.nextNode()) for (const m of n.data.matchAll(/\[Synth 8-(\d+)\]/g)) { range.setStart(n, m.index); range.setEnd(n, m.index + 5); const b = range.getBoundingClientRect(); if (b.bottom > r.top && b.top < r.bottom) out[m[1]] = Math.round(b.top - r.top); }
+        return out;
+      });
+      const by = (d) => pg.evaluate((n) => { document.querySelector('.rep').scrollTop += n; return new Promise((r) => requestAnimationFrame(() => requestAnimationFrame(() => requestAnimationFrame(r)))); }, d);
+      const sw = '#fb-viewer-tools .rep-wrap';
+      try {
+        await tapFile('wide.log');
+        ok(await until(() => pg.$('.rep-lines')), 'no report');
+        ok(!(await pg.isVisible(sw)), 'offered for the summary');
+        await tool('Full text').tap();
+        ok(await until(() => pg.isVisible(sw)), 'not offered for the text');
+        ok(await pressed(sw), 'not the same setting');
+        ok(await wide('.rep-scroll') <= 0, 'scrolls sideways');
+        // From far down upwards: lines that were only guessed at come in above.
+        await by(15000);
+        let was = await rows(), steps = 0;
+        ok(Object.keys(was).length > 2, 'no lines on the screen');
+        for (let i = 0; i < 40; i++) {
+          await by(-150);
+          const now = await rows();
+          for (const k of Object.keys(now)) if (was[k] !== undefined) { ok(Math.abs(now[k] - was[k] - 150) <= 1, `line ${k} went from ${was[k]} to ${now[k]}`); steps++; }
+          was = now;
+        }
+        ok(steps > 100, `only ${steps} lines compared`);
+        const first = async () => +Object.entries(await rows()).sort((a, b) => a[1] - b[1])[0][0];
+        const top = await first();
+        await pg.tap(sw);
+        ok(!(await pressed(sw)) && await until(async () => await wide('.rep-scroll') > 100), 'not switched off');
+        await sleep(100);
+        ok(Math.abs(await first() - top) <= 1, `line ${await first()} at the top, not ${top}`);
+        await pg.tap(sw);
+        await sleep(100);
+        ok(Math.abs(await first() - top) <= 1, `wrapped again: line ${await first()} at the top, not ${top}`);
+        // A report's tables keep their columns until somebody has chosen.
+        await closeAll();
+        await pg.evaluate(() => { fbWrap = true; fbWrapChosen = false; });
+        await tapFile('vivado-drc.rpt');
+        ok(await until(() => pg.$('.rep-lines')), 'no report');
+        await tool('Full text').tap();
+        ok(await until(() => pg.isVisible(sw)) && !(await pressed(sw)), 'a table is wrapped unasked');
+        await pg.tap(sw);
+        ok(await pressed(sw) && await wide('.rep-scroll') <= 0, 'not wrapped when asked');
+        await closeAll();
+        await tapFile('wide.log');
+        await until(() => pg.$('.rep-lines'));
+        await tool('Full text').tap();
+        await until(() => pg.isVisible(sw));
+        await by(15000);
+        // Back at the start nothing is missing and nothing is left over.
+        for (let i = 0; i < 400 && !(await rows())[0]; i++) await by(-300);
+        ok(await rows().then((r) => r[0] !== undefined), 'the first lines are gone');
+        await by(-3000);
+        await tool('Full text').tap();
+        await sleep(100);
+        eq(await pg.evaluate(() => Math.round(document.querySelector('.rep-lines').getBoundingClientRect().top - document.querySelector('.rep-scroll').getBoundingClientRect().top)), 10, 'the text does not start under its heading');
+      } finally { await pg.evaluate(() => fbSetWrap(true)); await closeAll(); }
+    });
+
+    await check('the Wrap button fits on every phone, and the diff has the same one', async () => {
+      const size = pg.viewportSize(), name = `${'a-long-name-of-a-test-bench-'.repeat(3)}v2.html`;
+      write(name, page('x'));
+      write('place.txt', words(400, 'l'));
+      try {
+        await tapFile(name);
+        await until(() => pg.isVisible(WRAP));
+        for (const [w, h] of [[320, 568], [360, 640], [375, 667], [390, 844], [430, 932], [568, 320], [844, 390]]) {
+          await pg.setViewportSize({ width: w, height: h });
+          const bad = await pg.evaluate((W) => {
+            const all = [...document.querySelectorAll('#fb-codeview .fb-overlay-bar button')].filter((b) => b.offsetParent), out = [];
+            const box = all.map((b) => b.getBoundingClientRect());
+            box.forEach((r, i) => {
+              if (r.left < 0 || r.right > W || (all[i].id === 'fb-codeview-wrap' && (r.width < 43.5 || r.height < 43.5))) out.push(`${all[i].textContent}: ${r.left}-${r.right}, ${r.width}x${r.height}`);
+              box.forEach((q, j) => { if (j > i && r.left < q.right - 1 && q.left < r.right - 1 && r.top < q.bottom - 1 && q.top < r.bottom - 1) out.push(`${all[i].textContent} over ${all[j].textContent}`); });
+            });
+            return out;
+          }, w);
+          eq(bad, [], `at ${w}x${h}`);
+        }
+        await pg.setViewportSize(size);
+        await closeAll();
+        // Without the Preview of a page all of it takes two lines, also at 320 px.
+        await tapFile('place.txt');
+        await until(() => pg.isVisible(WRAP));
+        await pg.setViewportSize({ width: 320, height: 568 });
+        eq(await pg.evaluate(() => document.getElementById('fb-codeview-wrap').getBoundingClientRect().top - document.getElementById('fb-codeview-copy').getBoundingClientRect().top), 0, 'a line of its own');
+        await pg.setViewportSize(size);
+        await closeAll();
+        await pg.evaluate((long) => {
+          openDiffView({ path: 'none.txt', status: 'modified' });
+          fbDiffGen++; // the answer is this one
+          renderDiff({ hunks: [{ file: 'none.txt', header: '@@ -1 +1 @@', lines: Array.from({ length: 200 }, (_, i) => ({ t: i % 2 ? 'add' : 'ctx', newNo: i + 1, text: `${i + 1} ${i % 3 ? '' : long}` })) }] }, { path: 'none.txt', status: 'modified' });
+        }, words(40, 'd'));
+        const D = '#fb-diffview-wrap', B = '#fb-diffview-body';
+        const row = () => pg.evaluate((q) => { const b = document.querySelector(q), t = b.getBoundingClientRect().top + b.querySelector('.fb-diff-hunk').offsetHeight; const e = [...b.querySelectorAll('.fb-diff-line')].find((x) => x.getBoundingClientRect().bottom > t + 1); return [e.querySelector('.fb-diff-no').textContent, Math.round(e.getBoundingClientRect().top - t)]; }, B);
+        ok(await pressed(D) && await wide(B) <= 0, 'the diff does not wrap');
+        await pg.evaluate((q) => { document.querySelector(q).scrollTop = 5003; }, B);
+        const was = await row();
+        await pg.tap(D);
+        ok(!(await pressed(D)) && await wide(B) > 100, 'the diff still wraps');
+        const now = await row();
+        eq(now[0], was[0], 'the row at the top');
+        await pg.tap(D);
+        eq((await row())[0], was[0], 'the row at the top, wrapped again');
+        await pg.tap(D);
+        await closeAll();
+        await tapFile(name);
+        await until(() => pg.isVisible(WRAP));
+        ok(!(await pressed(WRAP)), 'the two do not go together');
+      } finally { await pg.setViewportSize(size); await pg.evaluate(() => fbSetWrap(true)).catch(() => {}); await closeAll(); }
+    }, { expect: /404/ });
 
     await check('floorplan: the slowest path from the report beside it, a cell, the schematic and back', async () => {
       await tapFile('routed.json');
@@ -795,6 +1095,366 @@ async function main() {
       ok(!(await pg.isVisible('#fb-viewer-source')), 'Source is offered for a sound');
       await closeAll();
     });
+
+    await check('headers: on every phone, with long names and large text, each control is on the screen and can be tapped', async () => {
+      const LONG = 'a-very-long-name-that-an-agent-gave-to-its-folder-for-the-second-revision';
+      const home = path.join(DIR, 'heads');
+      const deep = [LONG, 'b', `${LONG}-2`, 'exports'];
+      const put = (rel, data) => { const f = path.join(home, rel); fs.mkdirSync(path.dirname(f), { recursive: true }); fs.writeFileSync(f, data); };
+      const files = { txt: 'words\n', html: page('x'), csv: 'a,b\n1,2\n3,4\n', png: png(40, 30, [90, 160, 90]) };
+      for (const [e, data] of Object.entries(files)) for (const n of ['x', `${deep.join('/')}/${LONG}-${LONG}`]) put(`${n}.${e}`, data);
+      const git = (...a) => { const r = spawnSync('git', ['-c', 'user.name=t', '-c', 'user.email=t@t', ...a], { cwd: home, env, encoding: 'utf8' }); if (r.status) throw new Error(r.stderr); };
+      git('init', '-q'); git('add', 'x.txt'); git('commit', '-qm', 'x');
+      git('worktree', 'add', '-qb', `feature/${LONG}`, path.join(DIR, `heads-${LONG}`));
+      for (let n = 0; n < 120; n++) put(`new-${n}.txt`, `${n}\n`); // a count of three digits on the changes button
+      const n = (await (await post(`/api/session/${S}`, { tool: 'shell', cwd: home })).json()).index;
+      await fetch(`${base}/api/window/${S}/${n}`, { method: 'PATCH', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ title: 'The second revision of the gripper housing' }) });
+      const ctx = await browser.newContext({ ...devices['iPhone 13'], defaultBrowserType: undefined, serviceWorkers: 'block' });
+      try {
+        const p = await ctx.newPage(), cdp = await ctx.newCDPSession(p);
+        p.setDefaultTimeout(8000);
+        // As a home-screen app: nothing emulates that media feature.
+        await p.route('**/style.css*', async (r) => { const x = await r.fetch(); await r.fulfill({ response: x, body: (await x.text()).replaceAll('(display-mode: standalone)', 'all') }); });
+        // One more terminal, which has a question.
+        const asks = { session: S, index: 98, name: 'x', title: 'A long name for the terminal that asks', status: 'asking', kind: 'agent', agent: 'claude', since: 1, path: home, ask: { question: 'Go on?', options: [{ n: 1, label: 'Yes' }, { n: 2, label: 'No' }] } };
+        await p.route('**/api/windows*', async (r) => { const x = await r.fetch(); await r.fulfill({ response: x, json: [...await x.json(), asks] }); });
+        await p.goto(base);
+        await until(() => p.evaluate((i) => lastWindows.some((w) => w.index === i) && lastWindows.some((w) => w.index === 98), n));
+        const run = (f, ...a) => p.evaluate(f, ...a);
+        const at = (o) => run(([r, x]) => { openFiles({ root: '', rel: x }); return r; }, ['', o]);
+        const listed = (name) => until(() => run((t) => [...document.querySelectorAll('#files-list .file-name')].some((e) => e.textContent.startsWith(t)), name));
+        const roots = () => until(() => run(() => !document.getElementById('files-rootswitch').hidden && !document.getElementById('files-git').hidden));
+        const rel = (e, long) => (long ? `${deep.join('/')}/${LONG}-${LONG}.${e}` : `x.${e}`);
+        const file = async (e, kind, viewer, long, link) => {
+          if (link) await run(([x, a]) => { openFileRef(x, a); }, [rel(e, long), { source: e === 'html' && link === 'source' }]);
+          else { await at(long ? deep.join('/') : ''); await run((f) => { openByKind(f); }, { rel: rel(e, long), name: rel(e, long).split('/').pop(), kind, viewer }); }
+        };
+        // [what, open it, seen when]
+        const views = [
+          ['the list', () => run(() => goBack()), '#list-view.active'],
+          ['a terminal', async () => { await run(([s, i]) => pickWindow(s, i), [S, n]); await until(() => run(() => document.getElementById('list-view').getBoundingClientRect().right <= 0)); }, '#session-view.active'],
+          ['another terminal asks', () => run((i) => showNeed(lastWindows.find((w) => w.index === i)), 98), '#need-banner:not([hidden])'],
+          ['its question', () => run((i) => { hideNeed(); openAnswerSheet(lastWindows.find((w) => w.index === i)); }, 98), '#answer-sheet.open'],
+          ['the text view', () => run(() => openGrab()), '#grab-overlay'],
+          ['send to', () => run(() => openGrabSend('x')), '#grab-send-modal.open'],
+          ['settings', () => run(() => { openAppearanceDrawer(); document.getElementById('settings-version').hidden = false; document.getElementById('settings-version').textContent = 'v1.20.33 (abcdef0)'; }), '#appearance-drawer.open'],
+          ['keys', () => run(() => openSettingsDrawer()), '#settings-drawer.open'],
+          ['a new terminal', () => run((s) => { createSession(s); }, S), '#new-session-modal.open'],
+          ['name and details', () => run(([s, i]) => openWindowSheet(s, i), [S, n]), '#window-sheet.open'],
+          ['a question', () => run(() => { inputDialog({ title: 'What the button types into the terminal' }); }), '#input-modal.open'],
+          ['sure?', () => run(() => { confirmDialog('Close it?'); }), '#confirm-modal.open'],
+          ...[false, true].flatMap((long) => [
+            [`a folder${long ? ' far down' : ''}`, async () => { await at(long ? deep.join('/') : ''); await listed('x' && (long ? LONG : 'x.')); await roots(); }, '#files-view.active'],
+            [`recently changed${long ? ', far down' : ''}`, async () => { await at(long ? deep.join('/') : ''); await listed(long ? LONG : 'x.'); await roots(); await run(() => { toggleRecent(); }); await listed('new-'); }, '#files-view.active'],
+            [`text${long ? ', long name' : ''}`, () => file('txt', 'text', '', long), '#fb-codeview'],
+            [`a page's source${long ? ', long name' : ''}`, () => file('html', 'text', '', long), '#fb-codeview'],
+            [`a table${long ? ', long name' : ''}`, () => file('csv', 'view', 'table', long), '#fb-viewer'],
+            [`a picture${long ? ', long name' : ''}`, () => file('png', 'image', '', long), '#fb-lightbox'],
+            [`path options${long ? ', long name' : ''}`, () => run(([x, y]) => openPathActions(x, y), [rel('txt', long), rel('txt', long).split('/').pop()]), '#path-actions-modal.open'],
+          ]),
+          // From a link: the bar also says which folder it is in.
+          ...['txt', 'csv', 'png', 'html'].map((e) => [`${e} from a link`, () => file(e, '', '', true, true), { txt: '#fb-codeview', csv: '#fb-viewer', png: '#fb-lightbox', html: '#fb-htmlview' }[e]]),
+          ['source from a link', () => file('html', '', '', true, 'source'), '#fb-codeview'],
+          ['changes', async () => { await at(''); await roots(); await run(() => openGitView()); }, '#fb-gitview'],
+          ['a change', () => run(() => { openDiffView(fbGitFiles.find((f) => /x\.html$/.test(f.path)) || fbGitFiles[0]); }), '#fb-diffview'],
+          ['a change, long name', () => run((l) => { openDiffView({ path: `${l}/${l}-${l}.txt`, status: 'modified' }); }, LONG), '#fb-diffview'],
+          ['ask', async () => { await file('csv', 'view', 'table', true); await until(() => run(() => !document.querySelector('#fb-viewer-body .loading-state'))); await run(() => document.getElementById('fb-viewer-ask').click()); await until(() => run(() => document.activeElement.closest('#ask-sheet') && (document.activeElement.blur(), true))); }, '#ask-sheet.open'],
+        ];
+        const LAND = { top: 0, bottom: 21, left: 47, right: 47 }, UP = { top: 47, bottom: 34, left: 0, right: 0 };
+        const SIZES = [[320, 568, UP], [360, 740, UP], [375, 667, UP], [390, 844, UP], [430, 932, UP], [844, 390, LAND], [667, 375, LAND], [568, 320, LAND]];
+        const LOOKS = [['1', 'system'], ['1.2', 'system'], ['1.4', 'system'], ['1.4', 'atkinson'], ['1.4', 'lexend'], ['1.4', 'inter']];
+        const faults = new Map(), seen = new Set();
+        for (const [what, open, is] of views) {
+          await p.setViewportSize({ width: 390, height: 844 });
+          await run(([s, i, keep]) => { if (!keep) closeOverlays((x) => x === 'session'); if (currentIndex !== i && currentSession !== null) pickWindow(s, i); }, [S, n, what === 'send to']);
+          await open().catch(() => {}); // said by the next line
+          if (!(await until(() => run((q) => { const e = document.querySelector(q); return !!e && !e.hidden && e.getBoundingClientRect().height > 0; }, is)))) { faults.set(`${what}: did not open`, ['']); continue; }
+          // The list and the sheets slide in: not measured on their way.
+          await until(() => run(() => !document.getAnimations().some((m) => m.playState === 'running' && m.effect.getComputedTiming().endTime !== Infinity)));
+          if (/link/.test(what)) await until(() => run(() => !!document.querySelector('.fb-overlay-name[data-dir]')));
+          for (const id of await run((q) => [...document.querySelectorAll(q)].filter((e) => e.getClientRects().length).map((e) => e.id), SURFACES)) seen.add(id);
+          for (const [scale, font] of LOOKS) {
+            await run(async ([v, f]) => { setTextScale(v); localStorage.setItem('hb.fontSans', f); hbApplyFonts(); if (f !== 'system') await document.fonts.load(`16px ${HB_FONTS.sans[f].replace(/, $/, '')}`); }, [scale, font]);
+            for (const [width, height, inset] of SIZES) {
+              await p.setViewportSize({ width, height });
+              await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { ...inset, topMax: inset.top, bottomMax: inset.bottom, leftMax: inset.left, rightMax: inset.right } });
+              // On its side a phone shows the viewers; the rest is under "turn your
+              // phone", where the file list has to be right all the same.
+              const covered = await run(() => new Promise((r) => requestAnimationFrame(() => { const c = document.querySelector('.rotate-prompt'); r(getComputedStyle(c).display !== 'none'); })));
+              if (covered && !/^(a folder|recently)/.test(what)) continue;
+              if (covered) await run(() => { document.querySelector('.rotate-prompt').style.display = 'none'; });
+              const got = await run(headerFaults, [HEADS, inset]);
+              await run(() => { document.querySelector('.rotate-prompt').style.display = ''; });
+              for (const f of got) { const k = `${what}: ${f.replace(/ at .*| -?\d+ px.*|: \d+x.*|: its content.*/, '')}`; faults.set(k, [...(faults.get(k) || []), `${width}x${height} text ${scale} ${font}: ${f}`]); }
+            }
+          }
+          if (args.shots) { await p.setViewportSize({ width: 390, height: 844 }); await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: UP }); await run(() => setTextScale('1')); await p.screenshot({ path: path.join(args.shots, `head-${what.replace(/\W+/g, '-')}.png`) }); }
+        }
+        const missed = await run(([q, had]) => [...document.querySelectorAll(q)].map((e) => e.id).filter((id) => !had.includes(id)), [SURFACES, [...seen]]);
+        const lines = [...faults].map(([k, v]) => `${k} (${v.length}x, first ${v[0]})`);
+        if (args.verbose) console.log(lines.join('\n'));
+        ok(!lines.length, `${lines.length} faults:\n${lines.slice(0, 4).join('\n')}`);
+        eq(missed, [], 'opened by nothing here');
+      } finally {
+        for (const pp of ctx.pages()) await pp.unrouteAll({ behavior: 'ignoreErrors' }); // a poll may be on its way
+        await ctx.close();
+        await fetch(`${base}/api/session/${S}/${n}`, { method: 'DELETE' });
+      }
+    });
+
+    // ---- files that can't be opened -------------------------------------------------
+
+    // Every open ends in the contents, or in words and a way on. A proxy stands
+    // between a page of its own and the server, and holds, stalls, cuts or slows
+    // down the answers it is told to.
+    const held = { on: null, how: '' }; // on: which requests; how: 'hold', 'half', 'cut', 'slow'
+    const proxy = http.createServer((q, r) => {
+      const hit = held.on && held.on.test(q.url) ? held.how : '';
+      if (hit === 'hold') return; // read, and never answered
+      const up = http.request({ host: '127.0.0.1', port, path: q.url, method: q.method, headers: { ...q.headers, host: `127.0.0.1:${port}`, ...(q.headers.origin ? { origin: base } : {}) } }, async (a) => {
+        r.writeHead(a.statusCode, a.headers);
+        if (!hit) { a.pipe(r); return; }
+        const all = [];
+        for await (const c of a) all.push(c);
+        const b = Buffer.concat(all), step = Math.ceil(b.length / (hit === 'slow' ? 12 : 2));
+        for (let n = 0; n < b.length; n += step) {
+          if (n && hit === 'half') return;
+          if (n && hit === 'cut') { r.destroy(); return; }
+          r.write(b.subarray(n, n + step));
+          await sleep(150);
+        }
+        r.end();
+      });
+      up.on('error', () => r.destroy());
+      q.pipe(up);
+    });
+    // The terminal's own connection, or the page gives up on that terminal.
+    proxy.on('upgrade', (q, sock, head) => {
+      const up = net.connect(port, '127.0.0.1', () => {
+        up.write(`GET ${q.url} HTTP/1.1\r\n${Object.entries({ ...q.headers, host: `127.0.0.1:${port}`, origin: base }).map(([k, v]) => `${k}: ${v}`).join('\r\n')}\r\n\r\n`);
+        up.write(head);
+        sock.pipe(up).pipe(sock);
+      });
+      for (const [a, b] of [[up, sock], [sock, up]]) { a.on('error', () => b.destroy()); a.on('close', () => b.destroy()); }
+    });
+    await new Promise((r) => proxy.listen(args.port ? port + 1 : 0, '127.0.0.1', r));
+    const slowPhone = await browser.newContext({ ...devices['iPhone 13'], defaultBrowserType: undefined, serviceWorkers: 'block' });
+    const sp = await slowPhone.newPage(), broke = [];
+    sp.setDefaultTimeout(8000);
+    sp.on('pageerror', (e) => broke.push(e.message));
+    const run = (f, ...a) => sp.evaluate(f, ...a);
+    let ready = false;
+    const begin = async () => {
+      ready = true;
+      const out = path.join(DIR, 'elsewhere');
+      fs.mkdirSync(out);
+      for (const [e, data] of Object.entries({ txt: 'words\n', csv: 'a,b\n1,2\n', png: png(40, 30, [90, 160, 90]), html: page('x'), wav })) {
+        write(`ends/ok.${e}`, data);
+        fs.writeFileSync(path.join(out, `real.${e}`), data);
+        if (process.platform === 'win32') continue;
+        fs.symlinkSync(path.join(DIR, 'nowhere', `x.${e}`), path.join(PROJ, 'ends', `dangling.${e}`));
+        spawnSync('mkfifo', [path.join(PROJ, 'ends', `pipe.${e}`)]);
+        fs.mkdirSync(path.join(PROJ, 'ends', `folder.${e}`));
+      }
+      write('ends/.env', 'A=1\n');
+      await sp.goto(`http://127.0.0.1:${proxy.address().port}`);
+      await until(() => run(() => lastWindows.length > 1));
+      await run(([s, i]) => pickWindow(s, i), [S, shell]);
+      await until(() => run((i) => currentIndex === i, shell));
+    };
+    const limit = (ms) => run((n) => { if (window.HearthFetch) Object.assign(HearthFetch.LIMITS, { answer: n, stall: n }); }, ms);
+    const reset = async () => { held.on = null; await limit(30000); await run(() => { closeOverlays((n) => n === 'session'); document.querySelectorAll('.toast').forEach((t) => t.remove()); }); };
+    const KIND = { txt: ['text', ''], csv: ['view', 'table'], png: ['image', ''], wav: ['view', 'media'] };
+    const openIt = async (rel, as) => {
+      const [kind, viewer] = KIND[as || rel.split('.').pop()] || KIND.txt;
+      await run((f) => { openFiles({ root: '', rel: 'ends' }); openByKind(f); }, { rel, name: rel.split('/').pop(), kind, viewer });
+    };
+    // What the top viewer shows: { error, ways } or { shown }, null while neither.
+    const ended = () => run(() => {
+      const box = ['fb-codeview', 'fb-lightbox', 'fb-viewer'].map((id) => document.getElementById(id)).find((e) => !e.hidden);
+      if (!box) return null;
+      const err = box.querySelector('.error-state');
+      if (err) return { error: err.querySelector('span:last-child').firstChild.textContent, ways: [...err.querySelectorAll('button')].map((b) => b.textContent) };
+      if (/Loading/.test(box.innerText)) return null;
+      const img = box.querySelector('#fb-lightbox-img'), m = box.querySelector('audio, video');
+      if (img) return img.complete && img.naturalWidth ? { shown: 'a picture' } : null;
+      if (m) return m.readyState > 0 ? { shown: 'a sound' } : null;
+      const body = box.querySelector('pre, .fb-viewer-body').innerText.trim();
+      return body ? { shown: body } : null;
+    });
+    const way = (label) => sp.locator('.fb-overlay:not([hidden]) .error-state button, #files-list .error-state button').filter({ hasText: label, visible: true }).last().tap({ timeout: 3000 });
+    const ends = async (name, fn) => { await check(`ends: ${name}`, async () => { if (!ready) await begin(); broke.length = 0; try { await fn(); eq(broke, [], 'page errors'); } finally { await reset(); } }); };
+
+    await ends('missing, refused, outside, a folder, a pipe, a dead link: each says what is wrong and leaves a way on', async () => {
+      const wrong = [];
+      for (const [rel, want, ways] of [
+        ['ends/none', /not there/, ['Try again', 'Show folder', 'Close']],
+        ['../elsewhere/real', /outside the folders/, ['Close']],
+        ...(process.platform === 'win32' ? [] : [
+          ['ends/dangling', /outside the folders/, ['Close']],
+          ['ends/pipe', /not a file with contents/, ['Show folder', 'Close']],
+          ['ends/folder', /not a file with contents/, ['Show folder', 'Close']],
+        ]),
+      ]) {
+        for (const e of Object.keys(KIND)) {
+          if (e === 'wav' && /pipe|folder/.test(rel)) continue; // asked about, not read
+          await openIt(`${rel}.${e}`);
+          const got = await until(ended, 5000);
+          if (!got || !want.test(got.error) || String(got.ways) !== String(ways)) wrong.push(`${rel}.${e}: ${JSON.stringify(got)}`);
+          await reset();
+        }
+      }
+      await openIt('ends/.env');
+      const env = await until(ended, 5000);
+      if (!env || !/keys or logins/.test(env.error) || String(env.ways) !== 'Close') wrong.push(`.env: ${JSON.stringify(env)}`);
+      eq(wrong, []);
+    });
+
+    await ends('outside the folders, a file that exists and one that does not get the same words', async () => {
+      for (const e of Object.keys(KIND)) {
+        const said = [];
+        for (const rel of [`../elsewhere/real.${e}`, `../elsewhere/none.${e}`, `../nowhere/none.${e}`]) { await openIt(rel); said.push(await until(ended, 5000)); await reset(); }
+        ok(said[0] && said[0].error, `${e}: ${JSON.stringify(said[0])}`);
+        eq(said.slice(1), [said[0], said[0]], e);
+      }
+    });
+
+    await ends('the ways on: the folder, and closing', async () => {
+      await openIt('ends/none.txt');
+      await until(ended, 5000);
+      await way('Show folder');
+      ok(await until(() => run(() => document.getElementById('fb-codeview').hidden && [...document.querySelectorAll('#files-list .file-name')].some((e) => e.textContent === 'ok.txt'))), 'the folder is not shown');
+      for (const [e, id] of [['csv', 'fb-viewer'], ['png', 'fb-lightbox']]) {
+        await openIt(`ends/none.${e}`);
+        await until(ended, 5000);
+        await way('Close');
+        ok(await until(() => run((x) => document.getElementById(x).hidden && document.getElementById('files-view').classList.contains('active'), id), 2000), `${e}: not closed`);
+      }
+      await run(() => loadFiles('ends/no-folder'));
+      ok(await until(() => run(() => /not there/.test(document.querySelector('#files-list .error-state').textContent))), 'a missing folder');
+      await way('Top folder');
+      ok(await until(() => run(() => [...document.querySelectorAll('#files-list .file-name')].some((e) => e.textContent === 'ends'))), 'the top folder is not shown');
+    });
+
+    await ends('an empty file says that it is empty', async () => {
+      write('ends/empty.txt', '');
+      await openIt('ends/empty.txt');
+      eq(await until(ended, 5000), { shown: 'This file is empty.' });
+    });
+
+    for (const [how, want] of [['hold', /No answer/], ['half', /No answer/], ['cut', /broke off/]]) {
+      await ends(`${{ hold: 'a server that never answers', half: 'an answer that stops half way', cut: 'a connection that breaks off' }[how]}: said, and trying again opens it`, async () => {
+        const wrong = [];
+        for (const e of ['txt', 'csv', 'png', ...(how === 'hold' ? ['wav'] : [])]) {
+          await limit(700);
+          Object.assign(held, { on: /\/raw\?/, how });
+          await openIt(`ends/ok.${e}`);
+          const got = await until(ended, 5000);
+          if (!got || !(e === 'wav' ? /Nothing of this file/ : want).test(got.error) || !got.ways.includes('Try again')) { wrong.push(`${e}: ${JSON.stringify(got)}`); await reset(); continue; }
+          held.on = null;
+          await way('Try again').catch(() => {}); // the watch on the file may be quicker
+          const then = await until(async () => { const x = await ended(); return x && x.shown; }, 5000);
+          if (!then) wrong.push(`${e}, again: ${JSON.stringify(await ended())}`);
+          await reset();
+        }
+        eq(wrong, []);
+      });
+    }
+
+    await ends('back in reach: the file appears by itself', async () => {
+      await limit(700);
+      Object.assign(held, { on: /\/(raw|stat)\?/, how: 'hold' });
+      await openIt('ends/ok.csv');
+      ok(/No answer/.test((await until(ended, 5000) || {}).error));
+      held.on = null;
+      ok(await until(async () => { const x = await ended(); return x && x.shown; }, 25000), 'still not shown');
+    });
+
+    await ends('a slow connection is not cut off while something comes, and says how much is here', async () => {
+      write('ends/large.txt', 'a line of text\n'.repeat(60000));
+      for (const rel of ['ends/large.txt', 'ends/ok.png']) {
+        await limit(700); // and the whole takes 1.8 s
+        Object.assign(held, { on: /\/raw\?/, how: 'slow' });
+        await openIt(rel);
+        if (rel.endsWith('txt')) ok(await until(() => run(() => /0\.\d of 0\.9 MB/.test(document.getElementById('fb-codeview-pre').innerText)), 4000), 'nothing said about the progress');
+        const got = await until(ended, 8000);
+        ok(got && got.shown, `${rel}: ${JSON.stringify(got)}`);
+        await reset();
+      }
+    });
+
+    await ends('a late answer does not replace the file that was opened after it', async () => {
+      write('ends/second.txt', 'the second\n');
+      Object.assign(held, { on: /ok\.txt/, how: 'slow' });
+      await openIt('ends/ok.txt');
+      await openIt('ends/second.txt');
+      eq(await until(ended, 5000), { shown: 'the second' });
+      await sleep(1500);
+      eq(await ended(), { shown: 'the second' });
+      await run(() => closeCodeView());
+      ok(await run(() => document.getElementById('fb-codeview').hidden && !document.getElementById('fb-codeview-pre').textContent));
+    });
+
+    await ends('a file that is written after it was opened is shown then', async () => {
+      for (const [e, data] of [['txt', 'words\n'], ['csv', 'a,b\n1,2\n'], ['png', png(40, 30, [90, 160, 90])]]) {
+        await openIt(`ends/late.${e}`);
+        ok(/not there/.test((await until(ended, 5000) || {}).error), `${e}: opened`);
+        write(`ends/late.${e}`, data);
+        ok(await until(async () => { const x = await ended(); return x && x.shown; }, 12000), `${e}: not shown`);
+        await reset();
+      }
+    });
+
+    await ends('a file a viewer can not read says so, with a way out', async () => {
+      write('ends/bad.pdf', 'not a pdf');
+      await run(() => { openFiles({ root: '', rel: 'ends' }); openByKind({ rel: 'ends/bad.pdf', name: 'bad.pdf', kind: 'view', viewer: 'pdf' }); });
+      const got = await until(ended, 10000);
+      ok(got && got.error && got.ways.includes('Close'), JSON.stringify(got));
+    });
+
+    await ends('folders, changes and links: an end to the waiting there too', async () => {
+      const wrong = [];
+      const listSays = (sel) => () => run((q) => { const e = document.querySelector(`${q} .error-state`); return e && e.textContent; }, sel);
+      for (const [what, on, open, sel] of [
+        ['a folder', /\/api\/files\/[^?]*\?path/, () => openFiles(), '#files-list'],
+        ['recently changed', /\/recent\?/, () => { openFiles(); setTimeout(toggleRecent, 300); }, '#files-list'],
+        ['changes', /\/api\/git\/status/, () => { openFiles(); openGitView(); }, '#fb-gitview-body'],
+        ['a change', /\/api\/git\/diff/, () => { openFiles(); openDiffView({ path: 'ends/ok.txt', status: 'modified' }); }, '#fb-diffview-body'],
+      ]) {
+        await limit(700);
+        Object.assign(held, { on, how: 'hold' });
+        await run(open);
+        const said = await until(listSays(sel), 5000);
+        if (!/No answer.*Try again/.test(said || '')) wrong.push(`${what}: ${said}`);
+        await reset();
+      }
+      for (const [what, on, p] of [['a link', /\/api\/resolve/, 'ends/ok.txt'], ['a page', /\/api\/preview/, 'ends/ok.html']]) {
+        await limit(2000);
+        Object.assign(held, { on, how: 'hold' });
+        await run((x) => { openFileRef(x); }, p);
+        const toasts = () => run(() => [...document.querySelectorAll('.toast')].map((t) => t.textContent).join('\n'));
+        if (!(await until(async () => /Looking for|Opening/.test(await toasts()), 1900))) wrong.push(`${what}: nothing said meanwhile`);
+        if (!(await until(async () => /Can't .*No answer/.test(await toasts()), 5000))) wrong.push(`${what}: ${await toasts()}`);
+        await reset();
+      }
+      eq(wrong, []);
+    });
+    if (ENGINE === 'native' && process.platform === 'linux') {
+      await ends('what runs the terminals is stuck: the server says so instead of waiting with it', async () => {
+        const daemon = fs.readdirSync('/proc').filter((d) => /^\d+$/.test(d)).find((d) => { try { const c = fs.readFileSync(`/proc/${d}/cmdline`, 'utf8'); return c.includes('hearthd.js') && c.includes(`--ns=${NS}\0`); } catch (_) { return false; } });
+        ok(daemon, 'no daemon found');
+        process.kill(+daemon, 'SIGSTOP');
+        try {
+          await sleep(1500); // what the server knew a moment ago still counts
+          await openIt('ends/ok.txt');
+          eq(await until(ended, 20000), { error: 'The terminals do not answer', ways: ['Try again', 'Close'] });
+        } finally { process.kill(+daemon, 'SIGCONT'); }
+        ok(await until(async () => { const x = await ended(); return x && x.shown; }, 25000), 'not shown afterwards');
+      });
+    }
+    await slowPhone.close();
+    proxy.closeAllConnections();
+    proxy.close();
 
     // ---- Ask -------------------------------------------------------------------------
 

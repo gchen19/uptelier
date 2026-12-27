@@ -39,7 +39,7 @@
         var resolved = wantDark ? dark : light;
         document.documentElement.setAttribute('data-theme', resolved);
         var scale = localStorage.getItem('hearthbay:text-scale');
-        if (scale) document.documentElement.style.setProperty('--ui-scale', scale);
+        if (scale) { document.documentElement.style.setProperty('--ui-scale', scale); document.documentElement.dataset.textScale = scale; }
         // theme-color drives the iOS status bar / Android address bar, and it is
         // read at first paint — before the stylesheet loads, so --bg cannot be
         // computed yet. The map mirrors each theme's --bg in style.css; keep the
@@ -55,7 +55,7 @@
       } catch (e) {}
     })();
   </script>
-  <link rel="stylesheet" href="style.css?v=57">
+  <link rel="stylesheet" href="style.css?v=58">
   <link rel="stylesheet" href="terminals.css?v=1">
   <script>
     // Reading fonts (#144): applied before first paint, so the page doesn't
@@ -475,10 +475,7 @@
     <div id="fb-diffview" class="fb-overlay" data-landscape hidden>
       <div class="fb-overlay-bar">
         <span id="fb-diffview-name" class="fb-overlay-name"></span>
-        <span class="fb-seg" role="group" aria-label="Long line handling">
-          <button type="button" class="fb-seg-btn" id="fb-diffview-wrap" title="Wrap long lines">Wrap</button>
-          <button type="button" class="fb-seg-btn" id="fb-diffview-nowrap" title="Scroll long lines">Scroll</button>
-        </span>
+        <button type="button" class="icon-btn fb-overlay-btn fb-overlay-btn-wide fb-wrap-btn" id="fb-diffview-wrap" title="Wrap long lines" aria-label="Wrap long lines" aria-pressed="true">Wrap</button>
         <button type="button" class="icon-btn fb-overlay-btn fb-overlay-btn-wide" id="fb-diffview-open" title="Open the whole file" aria-label="Open the whole file">File</button>
         <button type="button" class="icon-btn fb-overlay-btn" id="fb-diffview-path" title="Path options" aria-label="Path options">&#9112;</button>
         <button type="button" class="icon-btn fb-overlay-btn" onclick="closeDiffView()" title="Close" aria-label="Close">&times;</button>
@@ -528,6 +525,7 @@
         <button type="button" class="icon-btn fb-overlay-btn fb-overlay-btn-wide" id="fb-codeview-ask" title="Ask the agent about this" aria-label="Ask the agent about this">Ask</button>
         <button type="button" class="icon-btn fb-overlay-btn" id="fb-codeview-copy" title="Path options" aria-label="Path options">&#9112;</button>
         <button type="button" class="icon-btn fb-overlay-btn" id="fb-codeview-download" title="Download" aria-label="Download" data-icon="download"></button>
+        <button type="button" class="icon-btn fb-overlay-btn fb-overlay-btn-wide fb-wrap-btn" id="fb-codeview-wrap" title="Wrap long lines" aria-label="Wrap long lines" aria-pressed="true" hidden>Wrap</button>
         <button type="button" class="icon-btn fb-overlay-btn" onclick="closeCodeView()" title="Close" aria-label="Close">&times;</button>
       </div>
       <pre id="fb-codeview-pre" class="fb-codeview-pre"></pre>
@@ -1463,6 +1461,7 @@
       const resolved = resolveTheme(getThemePref());
       document.documentElement.setAttribute('data-theme', resolved);
       document.documentElement.style.setProperty('--ui-scale', getTextScale());
+      document.documentElement.dataset.textScale = getTextScale();
       // Keep the PWA status bar / Safari address bar in step with the live bg.
       try {
         const bg = getComputedStyle(document.documentElement).getPropertyValue('--bg').trim();
@@ -5895,14 +5894,18 @@
     // machine; this phone can't reach it by that name.
     const LOCAL_URL = /^https?:\/\/(?:localhost|127(?:\.\d{1,3}){3}|0\.0\.0\.0|\[::1?\])(?=[:/?#]|$)/i;
 
+    // A tap that is not answered at once: say what is being done about it.
+    async function patiently(promise, text) {
+      let off = null;
+      const timer = setTimeout(() => { off = showToast(text, { ttl: 120000 }); }, 1200);
+      try { return await promise; } finally { clearTimeout(timer); if (off) off(); }
+    }
     // place: { from, near } of the message the path is in (claude-chat.js).
     async function resolveRef(p, place) {
       const q = new URLSearchParams({ path: p });
       if (place) { q.set('from', place.from || ''); for (const k of ['near', 'own']) for (const n of (place[k] || []).slice(0, 16)) q.append(k, n); }
       const [s, i] = [currentSession, currentIndex];
-      const r = await fetch(`/api/resolve/${encodeURIComponent(s)}/${encodeURIComponent(i)}?${q}`);
-      const j = await r.json().catch(() => ({}));
-      if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
+      const j = await patiently(HearthFetch.getJson(`/api/resolve/${encodeURIComponent(s)}/${encodeURIComponent(i)}?${q}`), `Looking for ${plainPath(p)}…`);
       if (currentSession !== s || currentIndex !== i) throw new Error('another terminal is open now');
       return j;
     }
@@ -5923,24 +5926,30 @@
     // first; opts.source: an HTML file's text, not the rendered page.
     // Sometimes a question comes first: which of several files, or whether to
     // open one that is outside the project.
+    let refGen = 0;
     async function openFileRef(p, opts = {}) {
       if (currentSession === null || !p) return;
+      const gen = ++refGen;
       let j;
-      try { j = await resolveRef(p, opts.place); } catch (e) { showToast(`Can't open ${p}: ${e.message}`); return; }
+      try { j = await resolveRef(p, opts.place); } catch (e) { if (gen === refGen) showToast(`Can't open ${p}: ${e.message}`); return; }
+      if (gen !== refGen) return; // another link was tapped meanwhile
       return withOne(p, j, (one) => openAndName(one, opts));
     }
     // A file as a tool's log names it: from the folder the log is in, and by the
     // end of its path when the log was written in another place or machine.
     async function openLogRef(p, dir) {
       const place = { from: fbAbs(dir.replace(/\/$/, '')) }, parts = p.split(/[\\/]+/).filter((s) => s && s !== '.' && s !== '..');
-      let j = null, err = null;
+      let j = null, err = null, dead = false;
+      // A server that doesn't answer is not asked for the next place as well.
+      const no = (e) => { err = err || e; if (!e.status || e.status >= 500) { err = e; dead = true; } };
       // Many tools name it from where they were started, some folders above their log.
       const up = /^(?:[\\/~]|[A-Za-z]:)/.test(p) ? [] : dir.split('/').filter(Boolean);
-      for (let n = up.length; n >= Math.max(0, up.length - 7) && up.length && !j; n--) {
-        try { j = await resolveRef(`${fbAbs(up.slice(0, n).join('/')).replace(/[\\/]$/, '')}/${p}`, place); } catch (_) { /* further up */ }
+      for (let n = up.length; n >= Math.max(0, up.length - 7) && up.length && !j && !dead; n--) {
+        try { j = await resolveRef(`${fbAbs(up.slice(0, n).join('/')).replace(/[\\/]$/, '')}/${p}`, place); } catch (e) { no(e); }
       }
       if (!j) for (const q of new Set([p, parts.slice(-2).join('/'), parts.slice(-1)[0]])) {
-        try { j = await resolveRef(q, place); break; } catch (e) { err = err || e; }
+        if (dead) break;
+        try { j = await resolveRef(q, place); break; } catch (e) { no(e); }
       }
       if (!j) { showToast(`Can't open ${p}: ${err.message}`); return undefined; }
       return withOne(p, j, (one) => openAndName(one, {}));
@@ -5970,11 +5979,7 @@
     async function openOutside(j, run) {
       let g;
       try {
-        const r = await fetch(`/api/outside/${encodeURIComponent(currentSession)}/${encodeURIComponent(currentIndex)}`, {
-          method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path: j.path }),
-        });
-        g = await r.json().catch(() => ({}));
-        if (!r.ok) throw new Error(g.error || `HTTP ${r.status}`);
+        g = await patiently(HearthFetch.postJson(`/api/outside/${encodeURIComponent(currentSession)}/${encodeURIComponent(currentIndex)}`, { path: j.path }), `Opening ${plainPath(j.path)}…`);
       } catch (e) { showToast(`Can't open ${j.path}: ${e.message}`); return undefined; }
       return run(useResolved({ ...g, line: j.line, endLine: j.endLine }));
     }
@@ -6025,9 +6030,7 @@
       const path = parts.join('/'), name = rel.slice(rel.lastIndexOf('/') + 1);
       let j;
       try {
-        const r = await fetch(fbStatUrl(path));
-        j = await r.json();
-        if (!r.ok) throw new Error(j.error || `HTTP ${r.status}`);
+        j = await patiently(HearthFetch.getJson(fbStatUrl(path)), `Opening ${name}…`);
       } catch (e) { showToast(`Can't open ${name || 'this link'}: ${e.message}`); return; }
       if (!j.file) { // a folder
         closeOverlays((n) => APP_SURFACES.has(n) || n === 'files');
@@ -6039,10 +6042,10 @@
     // The file's uncommitted change in git review; the file itself if it has
     // none (committed already, or not in a repo).
     async function openDiffFor(j) {
-      await loadGitStatus();
+      await patiently(loadGitStatus(), `Looking for the change in ${j.name}…`);
       const e = fbGitFiles.find((f) => f.path === j.rel.split('\\').join('/') && !f.isDir);
       if (e) { openDiffView(e); return; }
-      showToast(`${j.name}: no uncommitted change, showing the file`, { ttl: 2500 });
+      showToast(fbGitErr ? `${j.name}: the changes could not be read, showing the file` : `${j.name}: no uncommitted change, showing the file`, { ttl: 2500 });
       return openResolved(j, {});
     }
     function showInFolder(j) {
@@ -6100,17 +6103,13 @@
     let htmlView = null; // { url, j, stop }
     const htmlFrameTo = (url) => freshFrame('fb-htmlview-frame', url);
     async function previewUrl(j) {
-      const res = await fetch(`/api/preview/${encodeURIComponent(fbSession)}/${encodeURIComponent(fbIndex)}`, {
-        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ path: j.rel, root: j.root }),
-      });
-      const r = await res.json().catch(() => ({}));
-      if (!res.ok) throw new Error(r.error || `HTTP ${res.status}`);
+      const r = await HearthFetch.postJson(`/api/preview/${encodeURIComponent(fbSession)}/${encodeURIComponent(fbIndex)}`, { path: j.rel, root: j.root });
       return r.url;
     }
     async function openHtmlView(j) {
       const ov = document.getElementById('fb-htmlview');
       let url;
-      try { url = await previewUrl(j); } catch (e) {
+      try { url = await patiently(previewUrl(j), `Opening ${j.name}…`); } catch (e) {
         popOverlay('htmlview'); // registered by a viewer that handed over to us
         showToast(`Can't preview ${j.name}: ${e.message}`);
         return;
@@ -8555,12 +8554,8 @@
       setRecent(true);
       list.innerHTML = loadingState();
       let data;
-      try {
-        const res = await fetch(fbStatUrl('').replace('/stat?', '/recent?'));
-        data = await res.json().catch(() => ({}));
-        if (!res.ok) throw new Error(data.error || ('HTTP ' + res.status));
-      } catch (err) {
-        if (gen === fbListGen) list.innerHTML = errorState(err.message || String(err));
+      try { data = await HearthFetch.getJson(fbStatUrl('').replace('/stat?', '/recent?')); } catch (err) {
+        if (gen === fbListGen) fbFailed(list, err, [['Try again', err.again && (() => { setRecent(false); toggleRecent(); })], ['Show folder', () => loadFiles(fbPath)]]);
         return;
       }
       if (gen !== fbListGen) return;
@@ -8572,6 +8567,48 @@
       });
     }
 
+    // In place of what can't be shown: why, and the ways on. ways: [label, run];
+    // one without a run is left out. Nobody is left with a bare "Not found".
+    function fbFailed(el, err, ways) {
+      el.innerHTML = errorState((err && err.message) || String(err));
+      const row = fbEl('div', 'error-state-ways');
+      for (const [label, run] of ways) {
+        if (!run) continue;
+        const b = fbEl('button', 'fb-tool', label);
+        b.type = 'button';
+        b.onclick = run;
+        row.append(b);
+      }
+      el.querySelector('.error-state').lastElementChild.append(row);
+    }
+    // The same for one file in a viewer.
+    function fbFileFailed(el, err, rel, retry, close) {
+      // A file outside the project has no folder to show, nor has one that is refused.
+      const at = [400, 404, 413].includes(err && err.status) && !(fbRootPath || '').startsWith('grant:');
+      fbFailed(el, err, [
+        ['Try again', err && err.again && retry],
+        ['Show folder', at && (() => {
+          const root = fbRootPath, dir = rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '';
+          closeOverlays((n) => APP_SURFACES.has(n) || n === 'files');
+          openFiles({ root, rel: dir });
+        })],
+        ['Close', close],
+      ]);
+    }
+    // "Loading…" in el. -> onProgress(loaded, total), which adds how much of the
+    // file is here once it takes long enough to wonder.
+    function fbLoading(el) {
+      el.innerHTML = loadingState();
+      const more = el.querySelector('.loading-state').lastElementChild.appendChild(fbEl('span'));
+      more.setAttribute('aria-hidden', 'true'); // not read out at every step
+      let next = Date.now() + 1500;
+      return (n, total) => {
+        if (Date.now() < next) return;
+        next = Date.now() + 300;
+        more.textContent = ` ${HearthFetch.amount(n, total)}`;
+      };
+    }
+
     let fbListGen = 0; // the newest request; an older answer never replaces it
     async function loadFiles(rel) {
       const list = document.getElementById('files-list');
@@ -8580,25 +8617,18 @@
       list.innerHTML = loadingState();
       try {
         const rootParam = fbRootPath ? `&root=${encodeURIComponent(fbRootPath)}` : '';
-        const res = await fetch(`/api/files/${fbSession}/${fbIndex}?path=${encodeURIComponent(rel)}${rootParam}`);
-        let data = {};
-        try { data = await res.json(); } catch (_) {}
+        const data = await HearthFetch.getJson(`/api/files/${fbSession}/${fbIndex}?path=${encodeURIComponent(rel)}${rootParam}`);
         if (gen !== fbListGen) return;
-        if (!res.ok) {
-          // Both failure paths get .error-state (#57). A 403 from the jail and
-          // an "Empty folder" must not look alike.
-          list.innerHTML = errorState(data.error || ('HTTP ' + res.status));
-          fbParent = null; // Back leaves, instead of failing the same way again
-          return;
-        }
         fbRoot = data.root;
         fbPath = data.path = fbRel(data.path);
         fbParent = data.parent === null || data.parent === undefined ? null : fbRel(data.parent);
         renderFiles(data);
       } catch (err) {
         if (gen !== fbListGen) return;
-        list.innerHTML = errorState(err.message || String(err));
-        fbParent = null;
+        // An .error-state (#57): a 403 from the jail and an "Empty folder" must
+        // not look alike.
+        fbFailed(list, err, [['Try again', err.again && (() => loadFiles(rel))], ['Top folder', rel && err.status && (() => loadFiles(''))], ['Close', closeFiles]]);
+        fbParent = null; // Back leaves, instead of failing the same way again
       }
     }
 
@@ -8757,9 +8787,8 @@
     // there's more than one root — the common case stays exactly as before.
     async function loadRoots() {
       try {
-        const res = await fetch(`/api/roots/${fbSession}/${fbIndex}`);
-        const data = await res.json().catch(() => ({}));
-        fbRoots = (res.ok && Array.isArray(data.roots)) ? data.roots : [];
+        const data = await HearthFetch.getJson(`/api/roots/${fbSession}/${fbIndex}`);
+        fbRoots = Array.isArray(data.roots) ? data.roots : [];
       } catch (_) {
         fbRoots = [];
       }
@@ -8815,13 +8844,20 @@
       const rootName = (fbRoot.split(fbOnWindows() ? /[\\/]/ : '/').filter(Boolean).pop()) || '/';
       fbCrumbs = ['']; // index 0 = root
       const segs = [`<button type="button" class="crumb" data-idx="0">${escapeHtml(rootName)}</button>`];
+      const parts = rel ? rel.split('/') : [];
       let acc = '';
-      for (const p of (rel ? rel.split('/') : [])) {
+      parts.forEach((p, i) => {
         acc = acc ? acc + '/' + p : p;
         fbCrumbs.push(acc);
-        segs.push('<span class="crumb-sep">/</span>');
-        segs.push(`<button type="button" class="crumb" data-idx="${fbCrumbs.length - 1}">${escapeHtml(p)}</button>`);
-      }
+        // Between the top folder and the last two: one "…" on a narrow screen
+        // (style.css). It leads to the lowest folder it stands for.
+        const mid = i < parts.length - 2 && parts.length > 3;
+        if (mid && i === parts.length - 3) {
+          segs.push(`<span class="crumb-sep crumb-more">/</span><button type="button" class="crumb crumb-more" data-idx="${i + 1}" title="${escapeHtml(acc)}" aria-label="Up to ${escapeHtml(p)}">&hellip;</button>`);
+        }
+        segs.push(`<span class="crumb-sep${mid ? ' crumb-mid' : ''}">/</span>`);
+        segs.push(`<button type="button" class="crumb${mid ? ' crumb-mid' : ''}" data-idx="${i + 1}">${escapeHtml(p)}</button>`);
+      });
       bc.innerHTML = segs.join('');
     }
 
@@ -8946,6 +8982,8 @@
 
     let fbLightGen = 0;
     let fbLightStop = null; // ends the watch on the file
+    let fbLightAbort = null; // ends its download
+    let fbLightSrc = '';    // the picture on screen, a blob: address to give back
     function openLightbox(rel, name) {
       closeLightboxImage();
       const ov = document.getElementById('fb-lightbox');
@@ -8954,49 +8992,59 @@
       const gen = ++fbLightGen;
       const body = img.parentElement;
       const url = fbRawUrl(rel, false);
-      // An <img> doesn't say why it failed. Only "over the size cap" is solved
-      // by a download; a damaged or half-written file stays here and says so.
-      const failed = async () => {
-        let status = 0;
-        try { status = (await fetch(url, { method: 'HEAD' })).status; } catch (_) {}
-        if (gen !== fbLightGen) return; // closed or superseded
-        if (status === 413) {
-          closeLightbox();
-          showToast('Too large to preview — downloading', { ttl: 4000 });
-          downloadFile(rel);
-          return;
+      const ctl = fbLightAbort = new AbortController();
+      const note = () => { for (const old of body.querySelectorAll('.fb-light-note')) old.remove(); return body.appendChild(fbEl('div', 'fb-light-note')); };
+      let bad = null; // why there is no picture
+      // Read here and not by the <img>, which doesn't say why it failed or that
+      // nothing comes. A new version is loaded aside and swapped in, at the same
+      // zoom if it has the same shape. -> false when it could not be read just now
+      const load = async (again) => {
+        const had = !!fbLightSrc, was = bad;
+        let src = '';
+        try {
+          if (!again) img.hidden = true;
+          const a = await HearthFetch.open(url, { signal: ctl.signal, onProgress: again ? null : fbLoading(note()) });
+          src = URL.createObjectURL(new Blob([await a.bytes()], { type: a.res.headers.get('content-type') || '' }));
+          const next = new Image();
+          await new Promise((ok, no) => { next.onload = ok; next.onerror = () => no(Object.assign(new Error('This image is damaged, or still being written.'), { status: 200, again: true })); next.src = src; });
+          if (gen !== fbLightGen) { URL.revokeObjectURL(src); return true; } // closed or superseded
+          const same = had && Math.abs(next.naturalWidth / next.naturalHeight - img.naturalWidth / img.naturalHeight) < 0.01;
+          note().remove();
+          bad = null;
+          if (!same) fbZoomReset();
+          // Measure the fit rectangle once laid out, so pinch/pan have a baseline.
+          img.onload = () => requestAnimationFrame(() => { if (!same) fbZoomMeasure(); });
+          img.hidden = false;
+          if (fbLightSrc) URL.revokeObjectURL(fbLightSrc);
+          img.src = fbLightSrc = src;
+          if (again && (had || (was && was.status === 200))) fbUpdated();
+          return true;
+        } catch (err) {
+          if (src) URL.revokeObjectURL(src);
+          if (gen !== fbLightGen) return true;
+          if (again && err.status !== 200) return false; // gone, or offline: keep the old one
+          // Only "over the size cap" is solved by a download; a damaged or
+          // half-written file stays here and says so.
+          if (err.status === 413) {
+            closeLightbox();
+            showToast('Too large to preview — downloading', { ttl: 4000 });
+            downloadFile(rel);
+            return true;
+          }
+          bad = err;
+          img.hidden = true;
+          fbFileFailed(note(), err, rel, () => openLightbox(rel, name), closeLightbox);
+          return true;
         }
-        img.hidden = true;
-        for (const old of body.querySelectorAll('.error-state')) old.remove();
-        body.insertAdjacentHTML('beforeend', errorState(status === 200
-          ? 'This image is damaged, or still being written.'
-          : status ? `Could not load the image (HTTP ${status}).` : 'Could not connect to server.'));
       };
-      img.onerror = failed;
-      // Measure the fit rectangle once laid out, so pinch/pan have a baseline.
-      img.onload = () => requestAnimationFrame(fbZoomMeasure);
-      img.src = url;
-      // A new version is loaded aside and swapped in, at the same zoom if it has
-      // the same shape. The address differs, or the old picture would be reused.
-      fbLightStop = fbWatch(rel, async () => {
-        const next = new Image();
-        next.src = `${url}&t=${Date.now()}`;
-        try { await next.decode(); } catch (_) { if (gen === fbLightGen) failed(); return; }
-        if (gen !== fbLightGen) return;
-        const same = Math.abs(next.naturalWidth / next.naturalHeight - img.naturalWidth / img.naturalHeight) < 0.01;
-        for (const old of body.querySelectorAll('.error-state')) old.remove();
-        if (!same) fbZoomReset();
-        img.onload = () => requestAnimationFrame(() => { if (!same) fbZoomMeasure(); });
-        img.hidden = false;
-        img.src = next.src;
-        fbUpdated();
-      });
+      fbLightStop = fbWatch(rel, () => load(true), () => !!bad && bad.status !== 200 && bad.again);
       document.getElementById('fb-lightbox-ask').onclick = () => fbAsk(rel, name, fbLightContext(img), img.hidden ? null : () => fbLightSnapshot(img));
       document.getElementById('fb-lightbox-path').onclick = () => openPathActions(rel, name);
       document.getElementById('fb-lightbox-download').onclick = () => downloadFile(rel);
       ov.hidden = false;
       pushOverlay('lightbox', closeLightbox); // Android Back closes it (#53)
       fbZoomInit();
+      load(false);
     }
     // The part of the picture on screen, in its own pixels: [x, y, w, h].
     function fbLightPart(img) {
@@ -9026,6 +9074,9 @@
       fbLightGen++;
       if (fbLightStop) fbLightStop();
       fbLightStop = null;
+      if (fbLightAbort) fbLightAbort.abort();
+      if (fbLightSrc) URL.revokeObjectURL(fbLightSrc);
+      fbLightSrc = '';
       const img = document.getElementById('fb-lightbox-img');
       // Drop pending handlers BEFORE clearing src so a late onload/onerror
       // can't fire fbZoomMeasure() against the now-hidden/cleared image.
@@ -9033,7 +9084,7 @@
       img.onerror = null;
       img.src = '';
       img.hidden = false;
-      for (const old of img.parentElement.querySelectorAll('.error-state')) old.remove();
+      for (const old of img.parentElement.querySelectorAll('.fb-light-note')) old.remove();
       // Tear down the pointer/wheel/resize listeners attached in fbZoomInit so
       // they don't keep running against a hidden lightbox (and re-init cleanly
       // on next open).
@@ -9113,6 +9164,7 @@
       fbZoomAbort = new AbortController();
       const sig = { signal: fbZoomAbort.signal };
       body.addEventListener('pointerdown', (e) => {
+        if (e.target.closest('button')) return; // of a message: a tap, no pan
         fbPtrs.set(e.pointerId, { x: e.clientX, y: e.clientY });
         body.setPointerCapture?.(e.pointerId);
         if (fbPtrs.size === 2) { fbPinch = fbPinchState(); return; }
@@ -9171,7 +9223,8 @@
         openCodeView: (rel, name) => openCodeView(rel, name, { source: true }), openFile: openDocLink,
         openRef: openLogRef,
         showToast, icon, copyText, openDialog, closeDialog,
-        loadingState: () => loadingState(), errorState: (m) => errorState(m),
+        loading: fbLoading, failed: fbFileFailed,
+        textWrap: (unless) => (fbWrapChosen ? fbWrap : unless), setTextWrap: fbSetWrap,
         isDark: () => { const t = themeById(document.documentElement.dataset.theme); return !(t && t.scheme === 'light'); },
         // The window whose files are open, and every window, for "Ask".
         target: () => ({ session: fbSession, index: fbIndex }),
@@ -9181,17 +9234,18 @@
     }
     function loadViewerHost() {
       if (!viewerHostPromise) {
-        viewerHostPromise = import('/viewers/host.js').then((m) => m.createHost(viewerDeps()));
+        viewerHostPromise = HearthFetch.within(import('/viewers/host.js')).then((m) => m.createHost(viewerDeps()));
         viewerHostPromise.catch(() => { viewerHostPromise = null; }); // retry on the next tap
       }
       return viewerHostPromise;
     }
     function fbStatUrl(rel) { return fbRawUrl(rel, false).replace('/raw?', '/stat?'); }
     // The same two for the viewers in this file. -> stop()
-    function fbWatch(rel, onChange) {
+    // failed(): it could not be read yet, so the next time it can is news.
+    function fbWatch(rel, onChange, failed) {
       const url = fbStatUrl(rel);
       let stop = null, off = false;
-      import('/viewers/host.js').then((m) => { if (!off) stop = m.watchFile(url, onChange, { onGone: () => showToast(m.GONE, { ttl: 6000 }) }); }).catch(() => {});
+      import('/viewers/host.js').then((m) => { if (!off) stop = m.watchFile(url, onChange, { failed, onGone: () => showToast(m.GONE, { ttl: 6000 }) }); }).catch(() => {});
       return () => { off = true; if (stop) stop(); };
     }
     function fbAsk(rel, name, context, snapshot) {
@@ -9208,7 +9262,7 @@
     }
     async function openViewer(rel, name, viewer, size) {
       let host;
-      try { host = await loadViewerHost(); } catch (e) { showToast('Could not load the viewer: ' + e.message, { type: 'error' }); return; }
+      try { host = await patiently(loadViewerHost(), `Opening ${name}…`); } catch (e) { showToast('Could not load the viewer: ' + e.message, { type: 'error' }); return; }
       rel = fbRel(rel);
       const entries = fbEntries, dir = rel.includes('/') ? rel.slice(0, rel.lastIndexOf('/')) : '';
       return host.open({
@@ -9221,8 +9275,7 @@
         entries: async (sub) => {
           if (sub === undefined && !fbRecent && fbPath === dir && entries.some((e) => e.name === name)) return entries;
           const root = fbRootPath ? `&root=${encodeURIComponent(fbRootPath)}` : '';
-          const r = await fetch(`/api/files/${fbSession}/${fbIndex}?path=${encodeURIComponent([dir, sub].filter(Boolean).join('/'))}${root}`);
-          return r.ok ? (await r.json()).entries : [];
+          try { return (await HearthFetch.getJson(`/api/files/${fbSession}/${fbIndex}?path=${encodeURIComponent([dir, sub].filter(Boolean).join('/'))}${root}`)).entries; } catch (e) { if (e.status) return []; throw e; }
         },
       });
     }
@@ -9235,6 +9288,7 @@
     let fbViewName = '';
     let fbViewAt = null;        // { line, endLine } a link asked for
     let fbViewStop = null;      // ends the watch on the file
+    let fbViewAbort = null;     // ends its download
     let fbCodeGen = 0;          // bumped on open and close: a late answer no-ops
     const FB_HEX_MAX = 256 * 1024; // bytes rendered as hex before truncating
 
@@ -9288,19 +9342,31 @@
       if (tBtn) tBtn.classList.toggle('active', mode === 'text');
       if (hBtn) hBtn.classList.toggle('active', mode === 'hex');
       if (!pre || !fbViewBytes) return;
+      document.getElementById('fb-codeview-wrap').hidden = mode === 'hex' || !fbViewBytes.length;
+      if (!fbViewBytes.length) { pre.replaceChildren(fbEl('div', 'empty-state', 'This file is empty.')); return; }
       pre.classList.toggle('fb-codeview-hex', mode === 'hex');
       const top = pre.scrollTop, left = pre.scrollLeft, gen = fbCodeGen, bytes = fbViewBytes;
       if (mode === 'hex') pre.textContent = fbRenderHex(bytes);
       else {
         const text = new TextDecoder('utf-8', { fatal: false }).decode(bytes);
         const mark = (scroll) => { if (fbViewAt) fbHighlightLines(pre, fbViewAt.line, fbViewAt.endLine || fbViewAt.line, scroll); };
-        pre.textContent = text;
+        // A large file takes a while to lay out: its beginning first.
+        let cut = text.length;
+        if (!keep && !fbViewAt && cut > 2e5) {
+          cut = text.indexOf('\n', 5e4) + 1;
+          if (!cut || cut > 1e5) cut = 5e4;
+          if (/[\uD800-\uDBFF]/.test(text[cut - 1])) cut--; // not inside a letter
+        }
+        pre.textContent = text.slice(0, cut);
+        const head = pre.firstChild;
+        if (cut < text.length) requestAnimationFrame(() => setTimeout(() => { if (pre.firstChild === head) pre.append(text.slice(cut)); }));
         mark(!keep);
         // The colours come a moment later, over the same text.
         import('/viewers/highlight.js').then((m) => {
           if (gen !== fbCodeGen || bytes !== fbViewBytes || fbViewMode !== 'text') return;
-          const y = pre.scrollTop, x = pre.scrollLeft;
-          pre.replaceChildren(m.highlight(text, fbViewName));
+          const y = pre.scrollTop, x = pre.scrollLeft, coloured = m.highlight(text, fbViewName);
+          if (!coloured.firstElementChild) return; // no colours: spare a large file a second layout
+          pre.replaceChildren(coloured);
           mark(false);
           pre.scrollTop = y; pre.scrollLeft = x;
         }).catch(() => { /* plain text is fine */ });
@@ -9308,6 +9374,110 @@
       pre.scrollTop = keep ? top : 0;
       pre.scrollLeft = keep ? left : 0;
     }
+
+    // Long lines: wrapped, or running off the side. One switch for every view of
+    // plain text (this one, diffs, the full text of a report or log), remembered
+    // on this device. On until switched off: prose and logs can't be read when
+    // they are cut off at the edge of a phone, and code is wrapped in diffs too.
+    const WRAP_KEY = 'hearthbay:text-wrap';
+    let fbWrap = true, fbWrapChosen = false;
+    try { const v = localStorage.getItem(WRAP_KEY); if (v) { fbWrap = v !== '0'; fbWrapChosen = true; } } catch (_) {}
+    function fbSetWrap(on) {
+      fbWrap = !!on;
+      fbWrapChosen = true;
+      try { localStorage.setItem(WRAP_KEY, fbWrap ? '1' : '0'); } catch (_) {}
+      fbApplyWrap();
+      window.dispatchEvent(new Event('textwrap')); // the viewers in modules
+    }
+    function fbApplyWrap() {
+      const pre = document.getElementById('fb-codeview-pre'), diff = document.getElementById('fb-diffview-body');
+      if (pre.classList.contains('fb-wrap') !== fbWrap) {
+        const place = fbViewBytes && fbViewMode === 'text' ? fbTextPlace(pre) : null;
+        pre.classList.toggle('fb-wrap', fbWrap);
+        if (place) fbToPlace(pre, place);
+      }
+      if (diff.classList.contains('fb-diff-nowrap') === fbWrap) {
+        // The first row under the hunk's header, which sticks to the top.
+        const head = diff.querySelector('.fb-diff-hunk'), from = diff.getBoundingClientRect().top + (head ? head.offsetHeight : 0), y = (e) => e.getBoundingClientRect().top - from;
+        const row = diff.scrollTop ? [...diff.querySelectorAll('.fb-diff-line')].find((e) => y(e) + e.offsetHeight > 1) : null, at = row && y(row);
+        diff.classList.toggle('fb-diff-nowrap', !fbWrap);
+        diff.scrollLeft = 0;
+        // From its start, if as much as was scrolled out of it is gone now.
+        if (row) diff.scrollTop += y(row) - (at > 1 - row.offsetHeight ? at : 0);
+      }
+      for (const id of ['fb-codeview-wrap', 'fb-diffview-wrap']) document.getElementById(id).setAttribute('aria-pressed', String(fbWrap));
+    }
+    // Where the text's characters are on the screen. Wrapped lines have any
+    // number of rows, so only the page itself knows.
+    function fbTextBoxes(pre) {
+      const nodes = [], from = [], range = document.createRange(), walk = document.createTreeWalker(pre, NodeFilter.SHOW_TEXT);
+      let length = 0;
+      for (let n = walk.nextNode(); n; n = walk.nextNode()) if (n.length) { nodes.push(n); from.push(length); length += n.length; }
+      const h = parseFloat(getComputedStyle(pre).lineHeight), text = pre.textContent;
+      const box = (i) => {
+        // A line break may have no box of its own: then the next character's,
+        // as many rows higher as there are breaks before it.
+        for (let up = 0; i < length; i++) {
+          let a = 0, b = nodes.length - 1;
+          while (a < b) { const m = (a + b + 1) >> 1; if (from[m] <= i) a = m; else b = m - 1; }
+          range.setStart(nodes[a], i - from[a]);
+          range.setEnd(nodes[a], i - from[a] + 1);
+          const r = range.getClientRects()[0];
+          if (r) return { top: r.top - up * h, bottom: r.bottom - up * h, left: r.left };
+          if (text[i] === '\n') up++;
+        }
+        const end = pre.getBoundingClientRect().top + pre.scrollHeight - pre.scrollTop;
+        return { top: end, bottom: end, left: 0 };
+      };
+      // The first character in a..b that is `past` something; they come in order.
+      const first = (a, b, past) => { while (a < b) { const m = (a + b) >> 1; if (past(box(m))) b = m; else a = m + 1; } return a; };
+      return { text, h, box, first };
+    }
+    // What the reader has at the top: the character in the corner, the start of
+    // its line, and where that is.
+    function fbTextPlace(pre) {
+      const { text, h, box, first } = fbTextBoxes(pre), r = pre.getBoundingClientRect(), cs = getComputedStyle(pre);
+      if (!text) return null;
+      let at = first(0, text.length, (b) => b.bottom > r.top + 1);
+      const start = text.lastIndexOf('\n', at - 1) + 1;
+      if (pre.scrollLeft) { const e = text.indexOf('\n', start); at = first(start, e < 0 ? text.length : e, (b) => b.left >= r.left + parseFloat(cs.paddingLeft) - 1); }
+      return { start, at, off: box(start).top - r.top, h, home: !pre.scrollTop && !pre.scrollLeft };
+    }
+    // Shows that line at the top again. If it is longer than the screen and the
+    // reader was further on in it, then the place in the line.
+    function fbToPlace(pre, { start, at, off, h, home }) {
+      pre.scrollLeft = 0;
+      if (home) return;
+      const { box } = fbTextBoxes(pre), r = pre.getBoundingClientRect(), a = box(start), b = box(at);
+      if (b.top - a.top > pre.clientHeight - h) { pre.scrollTop += b.top - r.top; return; }
+      pre.scrollTop += a.top - r.top - (off > -h ? off : 0);
+      const x = b.left - r.left - parseFloat(getComputedStyle(pre).paddingLeft);
+      // Rows of a screen's width that the reader was past, when wrapped.
+      if (!fbWrap && off < h - pre.clientHeight) pre.scrollLeft = x;
+    }
+    (function setupWrap() {
+      const pre = document.getElementById('fb-codeview-pre');
+      // Turning the phone wraps the lines anew: keep the place then too. It is
+      // looked up in the old width, set again for that moment, so that scrolling
+      // costs nothing more.
+      let width = 0, y = 0;
+      pre.addEventListener('scroll', () => { y = pre.scrollTop; }, { passive: true });
+      new ResizeObserver(([e]) => {
+        const w = e.contentRect.width, old = width;
+        if (!w) { y = 0; return; } // closed
+        width = w;
+        if (!old || w === old || !y || !fbWrap || !fbViewBytes || fbViewMode !== 'text') return;
+        pre.style.cssText = `box-sizing: content-box; width: ${old}px`;
+        pre.scrollTop = y;
+        const place = fbTextPlace(pre);
+        pre.style.cssText = '';
+        if (place) fbToPlace(pre, place);
+      }).observe(pre);
+      document.getElementById('fb-codeview-wrap').onclick = () => fbSetWrap(!fbWrap);
+      document.getElementById('fb-diffview-wrap').onclick = () => fbSetWrap(!fbWrap);
+      fbApplyWrap();
+    })();
+
     // Lines a..b (1-based) of the text in `pre` in a <mark>, scrolled to.
     // Text nodes only: the file's bytes never become markup.
     function fbHighlightLines(pre, a, b, scroll) {
@@ -9336,6 +9506,7 @@
     }
     // Which lines Ask is about: the selected ones, else those on screen.
     function fbCodeContext(pre) {
+      if (fbViewBytes && !fbViewBytes.length) return 'the file is empty';
       if (fbViewMode === 'hex' || !fbViewBytes) return fbViewBytes ? `a hex view, ${fbViewBytes.length} bytes` : '';
       const sel = getSelection();
       if (sel.rangeCount && !sel.isCollapsed && pre.contains(sel.getRangeAt(0).commonAncestorContainer)) {
@@ -9348,6 +9519,12 @@
       }
       const cs = getComputedStyle(pre), h = parseFloat(cs.lineHeight), pad = parseFloat(cs.paddingTop);
       const all = pre.textContent.split('\n').length;
+      if (fbWrap) {
+        const { text, first } = fbTextBoxes(pre), r = pre.getBoundingClientRect(), line = (i) => text.slice(0, i).split('\n').length;
+        const i = first(0, text.length, (x) => x.bottom > r.top + 1), j = first(i, text.length, (x) => x.bottom > r.top + pre.clientHeight);
+        const a = line(i), b = Math.max(a, j < text.length ? line(j - 1) : all);
+        return a === 1 && b === all ? `all ${all} lines` : `lines ${a}–${b} of ${all}`;
+      }
       const a = Math.max(1, Math.floor((pre.scrollTop - pad) / h) + 1), b = Math.min(all, Math.max(a, Math.floor((pre.scrollTop + pre.clientHeight - pad) / h)));
       return a === 1 && b === all ? `all ${all} lines` : `lines ${a}–${b} of ${all}`;
     }
@@ -9359,6 +9536,7 @@
       const pre = document.getElementById('fb-codeview-pre');
       const gen = ++fbCodeGen;
       if (fbViewStop) fbViewStop();
+      if (fbViewAbort) fbViewAbort.abort();
       fbViewBytes = null;
       fbViewName = name || '';
       fbViewAt = opts.line ? opts : null;
@@ -9378,40 +9556,42 @@
       askBtn.onpointerdown = () => { about = fbCodeContext(pre); };
       askBtn.onclick = () => { fbAsk(rel, name, about || fbCodeContext(pre), null); about = null; };
       pre.classList.remove('fb-codeview-hex');
-      pre.textContent = 'Loading…';
+      const wrapBtn = document.getElementById('fb-codeview-wrap');
+      wrapBtn.hidden = true; // until there is text
+      const progress = fbLoading(pre);
+      const ctl = fbViewAbort = new AbortController();
+      let bad = null; // why there is nothing to read
       ov.hidden = false;
       pushOverlay('codeview', closeCodeView); // Android Back closes it (#53)
       // -> false when it could not be read just now
       const load = async (again) => {
+        const first = !fbViewBytes;
+        // A Yosys netlist is a .json, a Vivado log a .log: known by what is
+        // in it, and by the server when it is too large for text.
+        const sniff = first && !opts.source && !opts.line && fbSniffed(name);
         try {
-          const res = await fetch(url);
+          const bytes = await HearthFetch.getBytes(url, { signal: ctl.signal, onProgress: again ? null : progress });
+          // Not told apart (its reader did not load): it is text all the same.
+          if (sniff && await HearthFetch.within(sniff.is(bytes)).catch(() => false)) return toViewer(sniff.viewer);
           if (gen !== fbCodeGen) return true; // closed or superseded mid-load
-          // A Yosys netlist is a .json, a Vivado log a .log: known by what is
-          // in it, and by the server when it is too large for text.
-          const sniff = !again && !opts.source && !opts.line && fbSniffed(name);
-          if (!res.ok) {
-            if (again && res.status !== 413) return false;
-            if (sniff && res.status === 413 && (await fetch(`${url}&as=${sniff.as}`, { method: 'HEAD' })).ok) return toViewer(sniff.viewer);
-            let msg = 'HTTP ' + res.status;
-            try { const j = await res.json(); if (j && j.error) msg = j.error; } catch (_) {}
-            if (gen !== fbCodeGen) return true;
-            fbViewBytes = null;
-            pre.textContent = msg + (res.status === 413 ? ' — use Download instead.' : '');
-            return true;
-          }
-          const bytes = new Uint8Array(await res.arrayBuffer());
-          if (sniff && await sniff.is(bytes)) return toViewer(sniff.viewer);
-          if (gen !== fbCodeGen) return true;
-          const first = !fbViewBytes;
+          bad = null;
           fbViewBytes = bytes;
           // Sniff once to pick the default viewer; the toggle overrides it.
-          fbSetViewMode(first ? (fbSniffIsText(bytes) ? 'text' : 'hex') : fbViewMode, again);
-          if (again) fbUpdated();
+          fbSetViewMode(first ? (fbSniffIsText(bytes) ? 'text' : 'hex') : fbViewMode, again && !first);
+          if (again && !first) fbUpdated();
           return true;
         } catch (err) {
           if (gen !== fbCodeGen) return true;
-          if (again) return false;
-          pre.textContent = err.message || String(err);
+          if (again && err.status !== 413) return false;
+          if (sniff && err.status === 413) {
+            const fits = await HearthFetch.open(`${url}&as=${sniff.as}`, { method: 'HEAD', signal: ctl.signal }).catch(() => null);
+            if (gen !== fbCodeGen) return true;
+            if (fits) return toViewer(sniff.viewer);
+          }
+          bad = err;
+          fbViewBytes = null;
+          wrapBtn.hidden = true;
+          fbFileFailed(pre, err, rel, () => openCodeView(rel, name, opts), closeCodeView);
           return true;
         }
       };
@@ -9419,7 +9599,7 @@
         if (gen === fbCodeGen) handOffOverlay('codeview', () => { closeCodeView(); return openViewer(rel, name, viewer); });
         return true;
       };
-      fbViewStop = fbWatch(rel, () => load(true));
+      fbViewStop = fbWatch(rel, () => load(true), () => !!bad && bad.again);
       await load(false);
     }
 
@@ -9428,6 +9608,7 @@
       fbCodeGen++; // invalidate any in-flight openCodeView
       if (fbViewStop) fbViewStop();
       fbViewStop = null;
+      if (fbViewAbort) fbViewAbort.abort();
       fbViewBytes = null;
       document.getElementById('fb-codeview').hidden = true;
       const pre = document.getElementById('fb-codeview-pre');
@@ -9450,9 +9631,9 @@
     // markup, and colour comes from classes, never from bytes off the wire.
     let fbGitStatus = null;   // last /api/git/status payload, null when not a repo
     let fbGitFiles = [];      // rows reference this by INDEX, never by path
+    let fbGitErr = null;      // why it could not be read; null when it is no repo
     let fbGitGen = 0;         // invalidates in-flight status fetches
     let fbDiffGen = 0;        // …and in-flight diff fetches
-    let fbDiffWrap = true;    // Wrap (default — phone) vs Scroll for long lines
 
     // Status letter + colour class per git status. One letter, because a phone
     // row has no space for a word and the colour is a redundant cue, not the
@@ -9487,13 +9668,10 @@
     // simply hides the entry point: a plain directory looks as it always did.
     async function loadGitStatus() {
       const gen = ++fbGitGen;
-      let data = null;
-      try {
-        const res = await fetch(fbGitUrl('status'));
-        if (gen !== fbGitGen) return null;
-        if (res.ok) data = await res.json();
-      } catch (_) { /* leave data null */ }
+      let data = null, err = null;
+      try { data = await HearthFetch.getJson(fbGitUrl('status')); } catch (e) { err = e; }
       if (gen !== fbGitGen) return null;
+      fbGitErr = err;
       fbGitStatus = (data && data.repo) ? data : null;
       fbGitFiles = fbGitStatus && Array.isArray(fbGitStatus.files) ? fbGitStatus.files : [];
       renderGitBadge();
@@ -9525,6 +9703,7 @@
       if (!body) return;
       const ref = fbGitRef(fbGitStatus);
       if (nameEl) nameEl.textContent = ref ? 'Changes · ' + ref : 'Changes';
+      if (fbGitErr) { fbFailed(body, fbGitErr, [['Try again', refreshGitView], ['Close', closeGitView]]); return; }
       if (!fbGitStatus) { body.innerHTML = errorState('Not a git repository'); return; }
       if (!fbGitFiles.length) {
         body.innerHTML = '<div class="empty-state">No changes &mdash; this worktree is clean</div>';
@@ -9606,16 +9785,6 @@
       if (body) body.replaceChildren();
     }
 
-    function fbSetDiffWrap(wrap) {
-      fbDiffWrap = !!wrap;
-      const body = document.getElementById('fb-diffview-body');
-      const wBtn = document.getElementById('fb-diffview-wrap');
-      const sBtn = document.getElementById('fb-diffview-nowrap');
-      if (wBtn) wBtn.classList.toggle('active', fbDiffWrap);
-      if (sBtn) sBtn.classList.toggle('active', !fbDiffWrap);
-      if (body) body.classList.toggle('fb-diff-nowrap', !fbDiffWrap);
-    }
-
     async function openDiffView(entry) {
       const ov = document.getElementById('fb-diffview');
       const body = document.getElementById('fb-diffview-body');
@@ -9627,8 +9796,8 @@
       // A deleted file has no bytes left to open.
       const openBtn = document.getElementById('fb-diffview-open');
       openBtn.hidden = entry.status === 'deleted';
+      document.getElementById('fb-diffview-wrap').hidden = true; // until there are lines
       openBtn.onclick = () => { closeDiffView(); openCodeView(entry.path, name); }; // the text viewer takes its place
-      fbSetDiffWrap(fbDiffWrap);
       ov.hidden = false;
       pushOverlay('diffview', closeDiffView); // Android Back returns to the list
       body.innerHTML = loadingState();
@@ -9638,21 +9807,12 @@
         // renamed file diffs as a whole-file addition.
         if (entry.oldPath) params.old = entry.oldPath;
         if (entry.untracked) params.untracked = '1';
-        const res = await fetch(fbGitUrl('diff', params));
+        const data = await HearthFetch.getJson(fbGitUrl('diff', params));
         if (gen !== fbDiffGen) return; // closed or superseded mid-load
-        if (!res.ok) {
-          let msg = 'HTTP ' + res.status;
-          try { const j = await res.json(); if (j && j.error) msg = j.error; } catch (_) {}
-          if (gen !== fbDiffGen) return;
-          body.innerHTML = errorState(msg);
-          return;
-        }
-        const data = await res.json();
-        if (gen !== fbDiffGen) return;
         renderDiff(data, entry);
       } catch (err) {
         if (gen !== fbDiffGen) return;
-        body.innerHTML = errorState(err.message || String(err));
+        fbFailed(body, err, [['Try again', err.again && (() => openDiffView(entry))], ['Close', closeDiffView]]);
       }
     }
 
@@ -9686,6 +9846,7 @@
       } else if (!data.hunks || !data.hunks.length) {
         frag.append(fbEl('div', 'fb-diff-note', 'No textual changes'));
       }
+      document.getElementById('fb-diffview-wrap').hidden = !!data.binary || !(data.hunks || []).length;
 
       // More than one file diff happens when a rename is reported as a
       // delete + add pair (similarity too low to pair them). Label each side
@@ -9719,7 +9880,7 @@
       body.scrollTop = 0;
     }
 
-    // Delegated taps for the changed-file rows, plus the Wrap/Scroll toggle.
+    // Delegated taps for the changed-file rows.
     (function setupGitView() {
       const body = document.getElementById('fb-gitview-body');
       if (body) body.addEventListener('click', (e) => {
@@ -9736,10 +9897,6 @@
         }
         openDiffView(entry);
       });
-      const wBtn = document.getElementById('fb-diffview-wrap');
-      const sBtn = document.getElementById('fb-diffview-nowrap');
-      if (wBtn) wBtn.onclick = () => fbSetDiffWrap(true);
-      if (sBtn) sBtn.onclick = () => fbSetDiffWrap(false);
     })();
 
     // ── Grab text ────────────────────────────────────────────────────────────
@@ -10135,22 +10292,16 @@
         + (scrollback ? `?scrollback=${scrollback}` : '');
       try {
         const tFetch = performance.now();
-        const res = await fetch(url);
+        const got = await HearthFetch.open(url), res = got.res;
         if (D) {
           D.netMs = performance.now() - tFetch;
           D.serverMs = parseFloat(res.headers.get('X-Capture-Ms'));
           D.serverBytes = parseInt(res.headers.get('X-Capture-Bytes'), 10);
         }
         if (gen !== grabGen) return; // closed or superseded mid-load
-        if (!res.ok) {
-          let msg = 'HTTP ' + res.status;
-          try { const j = await res.json(); if (j && j.error) msg = j.error; } catch (_) {}
-          grabRender(msg);
-          return;
-        }
         const tBody = performance.now();
         // A capture is the whole screen: drop the empty rows under the last line.
-        const text = (await res.text()).trimEnd();
+        const text = (await got.text()).trimEnd();
         if (D) { D.bodyMs = performance.now() - tBody; D.chars = text.length; }
         if (gen !== grabGen) return;
         const tInject = performance.now();
@@ -10216,9 +10367,7 @@
 
       let windows = [];
       try {
-        const res = await fetch('/api/windows');
-        const data = await res.json();
-        windows = Array.isArray(data) ? data : [];
+        windows = await fetchWindows();
       } catch (_) { windows = []; }
 
       if (!windows.length) {
@@ -10730,6 +10879,7 @@
           }
         }
         document.documentElement.style.setProperty('--terminal-bottom-inset', inset + 'px');
+        updateChatInset(); // it goes by where the wrapper ends, which has just moved
       }
       // Watch class changes (expanded, kb-open, show-edit) and inline-style
       // updates (--kb-bottom). MutationObserver covers both.
@@ -11167,6 +11317,7 @@
       } catch (_) { showToast("Can't reach the server", { type: 'error' }); }
     }
   </script>
+  <script src="/file-fetch.js?v=1"></script>
   <script src="/terminals.js?v=2"></script>
 </body>
 </html>

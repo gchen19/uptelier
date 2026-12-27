@@ -21,6 +21,10 @@
 //          openRef(path),                          the same as a tool names it, with ":line"
 //                                                  seen from this one's folder; Back returns
 //          css(file),                              load ./<file> once, resolves when applied
+//          wrap: { on(unless), set(v) },           are long lines of plain text wrapped: one
+//                                                  setting for the app (unless: when nobody
+//                                                  chose yet); "textwrap" on window says that
+//                                                  it changed
 //          state }                                 what state() returned before a live
 //                                                  reload (else null): restore the view
 // handle { dispose(),                              free everything (WebGL contexts!)
@@ -42,6 +46,8 @@ import { openAsk } from './ask.js';
 export { VIEWERS };
 
 const POLL_MS = 2000;
+const SLOW_MS = 20000;
+const SLOW = 'Still working on this file…';
 
 const sheets = new Map();
 function css(file) {
@@ -63,8 +69,11 @@ export const GONE = 'This file is no longer there. You see the last version.';
 // stopped changing (two equal polls), so a half-written export isn't rendered.
 // It may answer false (or a promise of it): could not be read now, ask again.
 // Returns stop(). Also used by the older viewers in index.html.
+// failed(): the file could not be read when it was opened, so the first version
+// seen is a new one.
 const GROWS_MAX = 2e6; // bytes; reading a longer log again and again costs too much
-export function watchFile(statUrl, onChange, { interval = POLL_MS, onGone = null, grows = false } = {}) {
+const ASK_MS = 12000;  // a question that is not answered by then is asked again
+export function watchFile(statUrl, onChange, { interval = POLL_MS, onGone = null, grows = false, failed = null } = {}) {
   let last = null;    // the version on screen
   let pending = null; // a newer version, seen once
   let busy = 0;       // newer versions in a row, each longer than the one before
@@ -76,15 +85,18 @@ export function watchFile(statUrl, onChange, { interval = POLL_MS, onGone = null
     timer = 0;
     if (stopped) return;
     if (!document.hidden) {
+      const ctl = new AbortController(), end = setTimeout(() => ctl.abort(), ASK_MS);
       try {
-        const r = await fetch(statUrl);
+        const r = await fetch(statUrl, { signal: ctl.signal });
         if (stopped) return;
         if (r.status === 404 && last !== null) { // its folder's terminal may have closed instead
           if ((await r.json()).error === 'Not found' && ++missing === 2 && onGone && !stopped) onGone();
         } else if (r.ok) {
           missing = 0;
           const now = await r.json(), s = sig(now);
-          if (last === null) last = s;
+          if (failed && failed()) {
+            if (s === pending) { pending = null; if ((await onChange(false)) !== false) last = s; } else pending = s;
+          } else if (last === null) last = s;
           else if (s === last) { pending = null; busy = 0; }
           // A log that is written to all the time never comes to rest.
           else if (s === pending || (grows && pending && now.size > parseInt(pending, 10) && now.size < GROWS_MAX && ++busy > 2)) {
@@ -93,7 +105,7 @@ export function watchFile(statUrl, onChange, { interval = POLL_MS, onGone = null
             if ((await onChange(!rest)) !== false) last = s;
           } else pending = s;
         }
-      } catch (_) { /* offline: try again next time */ }
+      } catch (_) { /* offline: try again next time */ } finally { clearTimeout(end); }
     }
     if (!stopped) timer = setTimeout(tick, pending ? Math.min(600, interval) : interval);
   }
@@ -174,27 +186,22 @@ export function createHost(deps) {
     return b;
   }
 
-  async function load(file, rel, signal) {
-    const r = await fetch(file.rawUrl(rel), { signal });
-    if (!r.ok) {
-      let msg = `HTTP ${r.status}`;
-      try { msg = (await r.json()).error || msg; } catch (_) { /* not JSON */ }
-      throw Object.assign(new Error(msg), { status: r.status });
-    }
-    return r.arrayBuffer();
-  }
+  // HearthFetch (file-fetch.js): it ends when nothing comes any more, and its
+  // errors are in plain words.
+  const load = async (file, rel, signal, onProgress) => (await HearthFetch.getBytes(file.rawUrl(rel), { signal, onProgress })).buffer;
 
   // file: { rel, name, size?, viewer, rawUrl(rel), statUrl, entries }
   // bytes: the file, when it is here already.
   async function render(file, state, data) {
+    const progress = deps.loading(body);
     const my = gen;
     const abort = new AbortController();
     const me = { file, handle: null, state: state || null, abort, stopWatch: cur && cur.stopWatch };
     cur = me;
     const live = () => gen === my && cur === me;
-    const get = (rel) => load(file, rel, abort.signal);
+    const get = (rel, onProgress) => load(file, rel, abort.signal, onProgress);
     let cached = data ? Promise.resolve(data) : null;
-    const bytes = () => cached || (cached = get(file.rel));
+    const bytes = () => cached || (cached = get(file.rel, progress));
     const dir = file.rel.includes('/') ? file.rel.slice(0, file.rel.lastIndexOf('/') + 1) : '';
     const dot = file.name.lastIndexOf('.');
     const ctx = {
@@ -213,15 +220,20 @@ export function createHost(deps) {
       openRef: deps.openRef && ((p) => { if (live()) deps.openRef(p, dir); }),
       openFile: (p, line) => { if (live()) deps.openFile(p.startsWith('/') ? p.slice(1) : dir + p, line); },
       css,
+      wrap: { on: deps.textWrap, set: deps.setTextWrap },
       state: state || null,
     };
+    // Drawing a large file can take a while, with nothing else to see.
+    const slow = setTimeout(() => { if (live() && statusEl.hidden) ctx.status(SLOW); }, SLOW_MS);
     try {
       const spec = VIEWERS[file.viewer];
       if (!spec) throw Object.assign(new Error('No viewer for this file'), { useSource: true });
-      const mod = await import(spec.module);
+      const mod = await HearthFetch.within(import(spec.module));
       // Media streams from its URL; everything else needs the bytes, so fetch
-      // them while the loading state is still up.
+      // them while the loading state is still up. A <video> can't say that its
+      // file is missing or refused, so that is asked first.
       if (file.viewer !== 'media') ctx.size = (await bytes()).byteLength;
+      else await HearthFetch.getJson(file.statUrl, { signal: abort.signal });
       if (!live()) return;
       body.replaceChildren();
       const handle = await mod.mount(body, ctx);
@@ -233,7 +245,11 @@ export function createHost(deps) {
       console.warn('viewer', file.viewer, e);
       tools.replaceChildren();
       tools.hidden = true;
-      body.innerHTML = deps.errorState(e && e.status === 413 ? 'Too large to preview. Use Download.' : (e && e.message) || String(e));
+      me.failed = !!(e && e.again);
+      deps.failed(body, e, file.rel, () => show(file, state), close);
+    } finally {
+      clearTimeout(slow);
+      if (live() && statusEl.textContent === SLOW) ctx.status('');
     }
   }
 
@@ -255,10 +271,9 @@ export function createHost(deps) {
     $('fb-viewer-ask').onclick = () => ask();
     $('fb-viewer-close').onclick = close;
     tools.scrollLeft = 0;
-    body.innerHTML = deps.loadingState();
     const my = gen;
     const first = render(file, state);
-    const stop = watchFile(file.statUrl, (busy) => reload(file, busy), { grows: /\.log$/i.test(file.name), onGone: () => deps.showToast(GONE, { ttl: 6000 }) });
+    const stop = watchFile(file.statUrl, (busy) => reload(file, busy), { grows: /\.log$/i.test(file.name), failed: () => !!(cur && cur.failed), onGone: () => deps.showToast(GONE, { ttl: 6000 }) });
     if (gen === my && cur) cur.stopWatch = stop; else stop();
     await first;
   }
@@ -276,17 +291,16 @@ export function createHost(deps) {
       }
       if (cur !== old) return undefined;
     }
-    const state = stateOf(old), at = tools.scrollLeft;
+    const state = stateOf(old), at = tools.scrollLeft, late = old.failed; // seen for the first time
     const stop = old.stopWatch;
     old.stopWatch = null;
     teardown();
     cur = { file, handle: null, state, abort: new AbortController(), stopWatch: stop };
-    body.innerHTML = deps.loadingState();
     await render(file, state, data);
     if (cur && cur.file === file && cur.handle) {
       tools.scrollLeft = at;
       // A log that goes on for minutes: not each time.
-      if (!busy && !(/\.log$/i.test(file.name) && Date.now() - file.told < 60000)) { file.told = Date.now(); deps.showToast('Updated: the file changed', { ttl: 1800 }); }
+      if (!busy && !late && !(/\.log$/i.test(file.name) && Date.now() - file.told < 60000)) { file.told = Date.now(); deps.showToast('Updated: the file changed', { ttl: 1800 }); }
     }
     return true;
   }
