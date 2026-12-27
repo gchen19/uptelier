@@ -46,7 +46,9 @@ self.addEventListener('fetch', (event) => {
   const req = event.request;
   // Only intercept top-level navigations. Everything else (static assets,
   // /api, /term proxy, WebSockets, manifest) passes through to the network.
-  if (req.mode === 'navigate') {
+  // Not a previewed page: asked for again from here, the request no longer says
+  // that it is for a tab, and the server has to know (inFrame() in lib/preview.js).
+  if (req.mode === 'navigate' && !new URL(req.url).pathname.startsWith('/preview/')) {
     event.respondWith(
       fetch(req).catch(() => caches.match(OFFLINE_URL))
     );

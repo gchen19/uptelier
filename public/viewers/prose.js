@@ -1,6 +1,7 @@
 // Formatted text in the page: sanitised HTML with its code coloured, formulas
 // and diagrams drawn, and pictures taken from the files next to the document.
 // Used by the Markdown and notebook viewers.
+import { repeatsTooMuch } from './svg-parse.js';
 import { sanitizeHtml } from './sanitize.js';
 import { parseMarkdown } from './md-parse.js';
 import { highlight, languageOf } from './highlight.js';
@@ -96,13 +97,27 @@ export function createProse(ctx, { dark = ctx.dark, base = '' } = {}) {
     img.removeAttribute('data-src');
     img.loading = 'lazy'; img.decoding = 'async';
     const data = /^data:image\/(png|jpe?g|gif|webp|svg\+xml|bmp|avif)[;,]/i.test(src);
-    if (data) { img.src = src; return; } // drawn by <img>, so even an SVG is inert
+    const bomb = (bytes) => {
+      const [a, b] = new Uint8Array(bytes.slice(0, 2));
+      const utf16 = (a === 0xff && b === 0xfe) || (b === 0 && a) ? 'utf-16le' : (a === 0xfe && b === 0xff) || (a === 0 && b) ? 'utf-16be' : 'utf-8';
+      return repeatsTooMuch(new TextDecoder(utf16).decode(bytes));
+    };
     const note = (text, act) => {
       const b = el(act ? 'button' : 'span', 'pr-noimg', text);
       if (act) { b.type = 'button'; b.onclick = act; }
       img.replaceWith(b);
       return b;
     };
+    if (data) { // drawn by <img>, so even an SVG is inert
+      if (/^data:image\/svg/i.test(src)) {
+        later(img, async () => {
+          const buf = await fetch(src).then((r) => r.arrayBuffer()).catch(() => null);
+          if (dead) return;
+          if (buf && bomb(buf)) note('This picture is too complex to show'); else img.src = src;
+        });
+      } else img.src = src;
+      return;
+    }
     if (/^https?:/i.test(src) || src.startsWith('//')) {
       let host = src;
       try { host = new URL(src, 'https://x').hostname; } catch (_) { /* show it whole */ }
@@ -115,7 +130,8 @@ export function createProse(ctx, { dark = ctx.dark, base = '' } = {}) {
     later(img, async () => {
       const buf = await sibling(src);
       if (dead) return;
-      if (buf) { img.onerror = () => note(`${img.alt} can't be shown`); img.src = blobUrl(buf, type); } else note(`Missing picture: ${src}`);
+      if (buf && type === MIME.svg && bomb(buf)) note(`${img.alt} is too complex to show`);
+      else if (buf) { img.onerror = () => note(`${img.alt} can't be shown`); img.src = blobUrl(buf, type); } else note(`Missing picture: ${src}`);
     });
   }
 

@@ -3812,10 +3812,11 @@
           window.HearthAgents ? null : loadScriptRetry('/agents.js?v=5').catch(() => {}),
           window.HearthPredict ? null : loadScriptRetry('/predict-echo.js?v=1').catch(() => {}),
           window.HearthFling ? null : loadScriptRetry('/fling.js?v=1').catch(() => {}),
-          window.HearthClaude ? null : loadScriptRetry('/claude-chat.js?v=10').catch(() => {}),
+          window.HearthClaude ? null : loadScriptRetry('/claude-chat.js?v=11').catch(() => {}),
           window.HearthTui ? null : loadScriptRetry('/tui-detect.js?v=4').catch(() => {}),
           window.HearthStart ? null : loadScriptRetry('/agent-start.js?v=1').catch(() => {}),
-          window.HearthSessions ? null : loadScriptRetry('/session-list.js?v=1').catch(() => {}),
+          window.HearthSessions ? null : loadScriptRetry('/session-list.js?v=2').catch(() => {}),
+          window.HearthTermLimits ? null : loadScriptRetry('/term-limits.js?v=1').catch(() => {}),
         ]));
       xtermLoadPromise = p;
       p.catch(() => { if (xtermLoadPromise === p) xtermLoadPromise = null; });
@@ -6289,6 +6290,8 @@
     const htmlFrameTo = (url) => freshFrame('fb-htmlview-frame', url);
     async function previewUrl(j) {
       const r = await HearthFetch.postJson(`/api/preview/${encodeURIComponent(fbSession)}/${encodeURIComponent(fbIndex)}`, { path: j.rel, root: j.root });
+      // Of its own it goes into a frame there, which keeps it from leaving.
+      previewUrl.tab = r.network ? r.url : `/preview-tab.html#${r.url}`;
       return r.url;
     }
     async function openHtmlView(j) {
@@ -6317,7 +6320,7 @@
       document.getElementById('fb-htmlview-desk').onclick = () => setHtmlWidth(true);
       document.getElementById('fb-htmlview-more').onclick = () => openPathActions(j.rel, j.name, {
         extra: [
-          { label: 'Open in a new tab', primary: true, run: () => window.open(new URL(htmlView.url, location.href).href, '_blank', 'noopener') },
+          { label: 'Open in a new tab', primary: true, run: () => window.open(new URL(previewUrl.tab, location.href).href, '_blank', 'noopener') },
           { label: 'View source', run: () => { replaceOverlay('htmlview', 'codeview', closeCodeView); closeHtmlView(); return openCodeView(j.rel, j.name, { source: true }); } },
           { label: 'Show in folder', run: () => { closeHtmlView(); return showInFolder(j); } },
         ],
@@ -7016,6 +7019,7 @@
         macOptionClickForcesSelection: true,
         ...(serverWindowsPty && { windowsPty: serverWindowsPty }),
       });
+      if (window.HearthTermLimits) HearthTermLimits.guard(term);
       if (window.HearthChat) term.onResize(() => HearthChat.trimAlternate(term)); // first: the others read the rows
       const fit = new FitAddon.FitAddon();
       term.loadAddon(fit);
@@ -7025,6 +7029,15 @@
       term.open(container);
       term.attachCustomWheelEventHandler(nativeWheel);
       term.attachCustomKeyEventHandler((e) => !copyKey(e, term));
+      // Text copied from a website can carry the mark that ends a paste.
+      if (window.HearthTermLimits && term.element) term.element.addEventListener('paste', (e) => {
+        const text = e.clipboardData ? e.clipboardData.getData('text/plain') : '';
+        const clean = HearthTermLimits.pasteText(text);
+        if (clean === text) return;
+        e.preventDefault();
+        e.stopPropagation();
+        term.paste(clean);
+      }, true);
 
       // WebGL renderer with a canvas fallback (§4.3). Context loss → drop the
       // addon so xterm falls back to the DOM/canvas renderer rather than going

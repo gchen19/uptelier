@@ -2,7 +2,7 @@
 // external references are dead. The <img> is painted into the shared pan and zoom
 // canvas, which redraws it as vectors at every zoom.
 import { PanZoom } from './panzoom.js';
-import { prepareSvg } from './svg-parse.js';
+import { prepareSvg, repeatsTooMuch } from './svg-parse.js';
 
 const BG = { light: '#ffffff', dark: '#16181d' };
 const source = (msg) => Object.assign(new Error(msg), { useSource: true });
@@ -12,6 +12,7 @@ export async function mount(body, ctx) {
   const raw = await ctx.text();
   const p = prepareSvg(raw);
   if (!p) throw source('No drawing found in this SVG; showing the text');
+  if (repeatsTooMuch(raw)) throw source('This SVG repeats its parts millions of times and would stop this page; showing the text');
   const url = URL.createObjectURL(new Blob([p.text], { type: 'image/svg+xml' }));
   const img = new Image();
   img.decoding = 'async';

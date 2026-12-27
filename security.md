@@ -91,6 +91,38 @@ question. What others could do with it:
 
 An HTML page opened this way is shown alone, without the files beside it.
 
+### What is shown is not trusted
+
+Repositories, files, transcripts and terminal output can come from anybody. Looking
+at them must not run them:
+
+- **Script in the dashboard's origin** could type into shells. Viewers and the chat
+  escape or sanitize what they show, and a Content-Security-Policy
+  (`lib/page-csp.js`) names what may run: files served from here, and the inline
+  scripts of our own pages by hash. Markup that gets through anyway stays dead.
+- **Git** runs programs that a repository's own config names (`core.fsmonitor`,
+  filters, a remote's `uploadpack`), also for `git status`. `lib/git-safe.js`
+  turns those off for every git the server starts, and keeps the filters you set
+  up yourself (Git LFS). Your own `git status` in the terminal, or your prompt's,
+  is not covered: git trusts a folder you own.
+- **A paste** loses its control characters, so text from a website or a transcript
+  can't end the paste early and run what follows.
+- **Terminal output** can ask for "insert two billion lines". Such counts are cut to
+  the size of the screen (`public/term-limits.js`). A hearthd that was running
+  before an update keeps its old code until `hearth upgrade`, and administrator
+  terminals until `node bin\hearth admin install` is run again (elevated).
+- **A picture or drawing** can be made to repeat its parts without end. The usual
+  ways are recognised and the text is shown instead; others can still make the page
+  that shows it stand still, not the server or the terminals.
+- **The HTML preview** runs a page's script on purpose, in an origin of its own that
+  can't reach the dashboard. It can read the files of its project (no dotfiles), so
+  it should not be able to send them away. Requests, forms, frames, popups and
+  navigation are shut. **Still open:** the library CDNs it may load code from, which
+  can see what addresses it asks for; and WebRTC where the browser doesn't know the
+  `Connection-Allowlist` header (Chrome 156 does; checked with Chromium 151, which
+  doesn't). Don't preview a page you distrust from a project with files that must
+  not leave.
+
 ## Is Tailscale enough?
 
 For the intended deployment — one operator, personal devices, private tailnet
@@ -270,6 +302,18 @@ mechanism already built into the network guard:
 Caveat: this trusts the proxy to set the header, which is exactly why step 1 is
 a hard prerequisite. It gates *who* may connect; it does not prove human
 presence on a device that is itself logged in.
+
+**Other users of the same machine.** The loopback bind keeps out other devices,
+not other local accounts, services or containers with `--network host`: they can
+open the port and write the header themselves, and it holds a login name, not a
+secret. On Linux the server therefore asks the kernel who owns the other end of
+each loopback connection (`lib/peer-uid.js`) and believes the header only from
+root (`tailscaled`), the user `tailscaled` runs as, and its own user. What is left:
+
+- a container that runs as **root** on the host's network looks like root. If you
+  run such containers and don't trust them, don't leave the port open to them.
+- on macOS and Windows, and where the other end is outside the system (WSL),
+  the owner can't be told and the header is believed as before.
 
 ### Tier 2 — Passkeys / WebAuthn (Phase 2)
 

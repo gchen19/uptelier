@@ -685,14 +685,17 @@ strictly **read-only**.
    (`:(top)`, globs) cannot widen it; the one filesystem read it does perform
    (`?untracked=1`) takes the full realpath jail; and denied paths are refused by
    *both* endpoints, so a changed secret is never even named. A path that is a
-   folder is refused: git would diff everything below it. git runs off the event
+   folder is refused: git would diff everything below it. git is started so that
+   it runs no program the repository names (`lib/git-safe.js`). It runs off the event
    loop and gives up after 15 s (504) instead of holding up the terminals.
 7. **HTML preview** (`lib/preview.js`) — the one route that lets a page run, in
    an opaque sandboxed origin. Its token covers the page's git repository, or
    else only the page's own folder; for a page lying directly in `$HOME`, only
    the CSS, scripts, images and fonts beside it. Dotfiles are never served. A
    CSP limits it to its own files plus the common library CDNs (scripts, styles,
-   fonts), so what it reads can't be sent elsewhere. `POST /api/preview` with
+   fonts). It is always shown in a frame, also in a tab of its own
+   (`public/preview-tab.html`), so that it can't navigate elsewhere with what it
+   read. The remaining gaps are in [security.md](security.md). `POST /api/preview` with
    `{"network": true}`, or `HEARTHBAY_PREVIEW_NETWORK=1`, lifts the network limit.
 8. **One file outside the root** (`Grants` in `lib/file-refs.js`). An agent often
    writes to `/tmp`. When a link names such a file, the page shows its full path

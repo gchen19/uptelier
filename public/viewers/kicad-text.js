@@ -33,7 +33,10 @@ export function problem(text, ext) {
       }
     }
   }
-  return end ? '' : 'is cut off: its end is missing. It may still be being written';
+  if (!end) return 'is cut off: its end is missing. It may still be being written';
+  // Every repeated part of a drawing sheet is made, on the page or not.
+  if (ext === 'kicad_wks') for (const m of text.matchAll(/\(\s*repeat\s+(\d+)/g)) if (Number(m[1]) > 10000) return `repeats a part ${m[1]} times, which would stop this page`;
+  return '';
 }
 
 // KiCad 5 wrote the same drawing sheets under another name.

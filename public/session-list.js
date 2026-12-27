@@ -143,7 +143,8 @@
       clearTimeout(findTimer);
       findTimer = setTimeout(() => {
         if (!s) return;
-        const q = find.value.replace(/^\s+/, '');
+        // Typed as keys: what came from a clipboard must not press any.
+        const q = find.value.replace(/[\x00-\x1f\x7f-\x9f]+/g, ' ').replace(/^\s+/, '');
         const from = Date.now() - s.typedAt > WAIT_MS ? s.query : s.sent;
         const d = q === from ? '' : opts.edit(from, q);
         if (d && opts.type(d) !== false) { s.sent = q; s.typedAt = Date.now(); }

@@ -538,7 +538,7 @@ const MIME_TO_EXT = {
 // 503 until the dir is writable.
 let uploadsEnabled = true;
 try {
-  fs.mkdirSync(UPLOAD_DIR, { recursive: true });
+  fs.mkdirSync(UPLOAD_DIR, { recursive: true, mode: 0o700 });
 } catch (err) {
   uploadsEnabled = false;
   console.warn(`Uploads disabled — could not create UPLOAD_DIR ${UPLOAD_DIR}: ${err.message}`);
@@ -555,7 +555,7 @@ const uploadStorage = {
     // Temporary name — finalized after the fileFilter has accepted the MIME
     // and we know the extension. Hex avoids any client-supplied bytes.
     const dest = path.join(UPLOAD_DIR, `tmp-${Date.now()}-${crypto.randomBytes(6).toString('hex')}`);
-    const out = fs.createWriteStream(dest);
+    const out = fs.createWriteStream(dest, { mode: 0o600 });
     req.once('close', () => { if (!req.complete) out.destroy(); });
     pipeline(file.stream, out, (err) => {
       if (!err) return cb(null, { path: dest, size: out.bytesWritten });
@@ -753,10 +753,14 @@ app.use((req, res, next) => {
 // The HTML preview's sandboxed pages request their own files with Origin:
 // null (see /preview below); nothing else may.
 app.use(netguard.expressGuard(ALLOWED_HOSTS, REQUIRED_TS_USER, { nullOriginPath: /^\/preview\/[A-Za-z0-9_-]{32}\// }));
-// Only the app's own pages may put it in a frame: a hostile page could overlay
-// it and steer taps onto a terminal. And the app frames only itself: a
-// previewed page can't leave for another site with what it read in the URL.
-app.use((req, res, next) => { res.setHeader('Content-Security-Policy', "frame-ancestors 'self'; frame-src 'self' blob: data:"); next(); });
+// What may run in this origin, and who may frame it: lib/page-csp.js. ttyd's
+// own page (HEARTHBAY_TERM=ttyd) is one big inline script.
+const { pageCsp, FRAMES: FRAMES_CSP } = require('./lib/page-csp');
+const cspFor = pageCsp(path.join(__dirname, 'public'));
+app.use((req, res, next) => {
+  res.setHeader('Content-Security-Policy', TERM_BACKEND === 'ttyd' && /^\/term\//.test(req.path) ? FRAMES_CSP : cspFor(req.path));
+  next();
+});
 // 256kb (vs the 100kb default) leaves headroom above the /api/paste text cap
 // (MAX_PASTE_LEN, 100KB) so a full grabbed prompt isn't rejected by the body
 // parser before our own length check returns a clean 400. Other routes keep
@@ -1608,7 +1612,8 @@ app.get('/api/chat/:session/:index', async (req, res) => {
   // remove it, and an agent that crashed never ran its SessionEnd. Drop it,
   // unless a launch is still starting (its record is written first).
   const launching = rec && rec.rec && rec.rec.launch && Date.now() - (rec.rec.ts || 0) < agents.LAUNCH_GRACE_MS;
-  if (rec && rec.rec && !launching && req.query.gone === '1') {
+  // Not for a page load: a link on any website can cause one.
+  if (rec && rec.rec && !launching && req.query.gone === '1' && req.headers['sec-fetch-mode'] !== 'navigate') {
     transcript.forgetMapping(w.files);
     return res.json({ available: false, agent: null, ended: true });
   }
@@ -2133,8 +2138,8 @@ function withFile(req, res, fn) {
 // those need the token; Access-Control-Allow-Origin * lets the opaque origin
 // read them. No Referer leaves with the token.
 //
-// It also gets no wider view of the machine than a page needs, and no network
-// to send it to: lib/preview.js.
+// It also gets no wider view of the machine than a page needs, and as little
+// network to send it to as a browser can enforce: lib/preview.js.
 const PREVIEW_TTL_MS = 12 * 3600 * 1000;
 const PREVIEW_NETWORK = (process.env.HEARTHBAY_PREVIEW_NETWORK || '0') !== '0';
 const HOME_REAL = (() => { try { return filebrowser.realpath(os.homedir()); } catch (_) { return os.homedir(); } })();
@@ -2200,7 +2205,12 @@ app.get(/^\/preview\/([A-Za-z0-9_-]{32})\/(.*)$/, async (req, res) => {
     'X-Content-Type-Options': 'nosniff',
     'Cache-Control': 'no-store',
   });
+  const only = preview.connections(v);
+  if (only) res.set('Connection-Allowlist', only);
   if (!v || v.exp < Date.now()) return res.status(404).type('text/plain').send('Preview expired: open it again from Hearthbay.');
+  if (preview.asOurScript(req.headers)) return res.status(403).end();
+  const framed = preview.inFrame(req.headers, req.originalUrl, v);
+  if (framed) return res.redirect(302, framed);
   const notFound = () => res.status(404).type('text/plain').send('Not found');
   let rel;
   try { rel = decodeURIComponent(req.params[1] || ''); } catch (_) { return res.status(400).end(); }
@@ -2469,9 +2479,9 @@ app.use('/term', (req, res) => {
   const match = req.url.match(/^\/(\d+)(\/|$)/);
   if (!match) return res.status(400).end('Invalid');
   const port = parseInt(match[1], 10);
-  if (isNaN(port) || port < TTYD_PORT_START || port > TTYD_PORT_START + 30) {
-    return res.status(400).end('Invalid port');
-  }
+  // Only a ttyd this server started: another program on such a port would get
+  // its pages served as the dashboard's own.
+  if (!manager.taken.has(port)) return res.status(400).end('Invalid port');
   res.setHeader('Cache-Control', 'no-store, no-cache, must-revalidate');
   res.setHeader('Pragma', 'no-cache');
   // Forward with full path intact — ttyd expects /term/PORT/...
@@ -2496,13 +2506,13 @@ server.on('upgrade', (req, socket, head) => {
   // Node hands the raw socket over with no 'error' listener and no Express
   // around it: a reset connection or a throw in here would end the process.
   socket.on('error', () => socket.destroy());
-  try { handleUpgrade(req, socket, head); } catch (err) {
+  handleUpgrade(req, socket, head).catch((err) => {
     console.warn(`Upgrade failed (${String(req.url).slice(0, 200)}): ${err.message}`);
     socket.destroy();
-  }
+  });
 });
-function handleUpgrade(req, socket, head) {
-  if (!netguard.upgradeAllowed(req, socket, ALLOWED_HOSTS, REQUIRED_TS_USER)) return;
+async function handleUpgrade(req, socket, head) {
+  if (!(await netguard.upgradeAllowed(req, socket, ALLOWED_HOSTS, REQUIRED_TS_USER)) || socket.destroyed) return;
 
   // First-party terminal path (HEARTHBAY_TERM=native): /ws/term/:session/:index.
   // netguard already ran above — same auth as the ttyd socket. We terminate the
@@ -2536,9 +2546,7 @@ function handleUpgrade(req, socket, head) {
   const match = req.url.match(/^\/term\/(\d+)(\/|$)/);
   if (!match) return socket.destroy();
   const port = parseInt(match[1], 10);
-  if (isNaN(port) || port < TTYD_PORT_START || port > TTYD_PORT_START + 30) {
-    return socket.destroy();
-  }
+  if (!manager.taken.has(port)) return socket.destroy();
   // Forward with full path — ttyd expects /term/PORT/ws
   proxy.ws(req, socket, head, { target: `http://127.0.0.1:${port}` });
 }

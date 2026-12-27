@@ -94,7 +94,7 @@
   }
 
   const isTree = (line) => { const f = links(); return !!f && line.length < 1000 && f.TREE_RE.test(line); };
-  function renderMarkdown(src) {
+  function renderMarkdown(src, depth = 0) {
     const lines = String(src || '').replace(/\r\n?/g, '\n').split('\n');
     let html = '';
     let i = 0;
@@ -128,10 +128,10 @@
         html += table(t);
         continue;
       }
-      if (/^\s*>\s?/.test(line)) {
+      if (depth < 20 && /^\s*>\s?/.test(line)) { // deeper ones stay text
         const q = [];
         while (i < lines.length && /^\s*>\s?/.test(lines[i])) q.push(lines[i++].replace(/^\s*>\s?/, ''));
-        html += `<blockquote>${renderMarkdown(q.join('\n'))}</blockquote>`;
+        html += `<blockquote>${renderMarkdown(q.join('\n'), depth + 1)}</blockquote>`;
         continue;
       }
       const li = /^(\s*)([-*+]|\d{1,3}[.)])\s+/;
