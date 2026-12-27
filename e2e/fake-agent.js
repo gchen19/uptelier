@@ -8,6 +8,7 @@
 //   "/"           command menu drawn ABOVE the box, ❯ marks the highlight
 //   /model        numbered picker (❯ on the current one); a digit picks
 //   /help         prints a few lines
+//   /effort x     writes x into the box's upper rule, as Claude Code does
 //   any prompt    "✻ Working… (Ns · esc to interrupt)" for WORK_MS, then a
 //                 reply that names files (relative, absolute, path:line)
 //   prompt "ask"  a permission question (1. Yes / 2. No) and a BEL
@@ -60,6 +61,7 @@ let tick = null;
 let pending = '';        // the prompt being worked on
 let filter = '';         // typed into the rewind overlay
 let back = 0;            // lines scrolled back
+let label = '';          // written into the box's upper rule
 
 function wrap(s, w) {
   const outL = [];
@@ -124,7 +126,11 @@ function render() {
       rest = rest.slice(cut).replace(/^ /, '');
       first = false;
     } while (rest.length); }
-  const box = [rule, ...draft, rule, '  ⏵⏵ auto mode on'];
+  const top = label ? `${'─'.repeat(Math.max(2, cols - label.length - 3))} ${label} ─` : rule;
+  // More rows than the box may have: its end, under "─── ↑ N more ───".
+  const over = draft.length - Math.max(3, Math.floor(rows / 2) - 5);
+  if (over > 0) draft.splice(0, over);
+  const box = [over > 0 ? `─── ↑ ${over} more `.padEnd(cols, '─') : top, ...draft, rule, '  ⏵⏵ auto mode on'];
   if (state === 'picker' || state === 'ask' || state === 'rewind' || state === 'resume') box.length = 0;
   const avail = rows - bottom.length - box.length;
   const body = [];
@@ -181,6 +187,7 @@ function submit() {
     if (cmd[1] === 'exit') { bye(); return; }
     if (cmd[1] === 'model') { state = 'picker'; sel = model; render(); return; }
     if (cmd[1] === 'rewind') { state = 'rewind'; filter = ''; render(); return; }
+    if (cmd[1] === 'effort') { label = cmd[2]; render(); return; }
     if (cmd[1] === 'help') say('  ⎿  Commands: ' + COMMANDS.map(([n]) => '/' + n).join(' '));
     else if (cmd[1] === 'clear') log.length = 0;
     else if (!COMMANDS.some(([n]) => n === cmd[1])) say('  ⎿  Unknown command: /' + cmd[1]);
@@ -240,7 +247,9 @@ function onKey(k) {
 function keys(s) {
   const ks = [];
   for (let i = 0; i < s.length;) {
-    if (s[i] === '\x1b' && (s[i + 1] === '[' || s[i + 1] === 'O') && i + 2 < s.length) { ks.push(s.slice(i, i + 3)); i += 3; }
+    const del = /^\x1b\[\d+~/.exec(s.slice(i, i + 6)); // eslint-disable-line no-control-regex
+    if (del) { ks.push(del[0]); i += del[0].length; }
+    else if (s[i] === '\x1b' && (s[i + 1] === '[' || s[i + 1] === 'O') && i + 2 < s.length) { ks.push(s.slice(i, i + 3)); i += 3; }
     else { const cp = String.fromCodePoint(s.codePointAt(i)); ks.push(cp); i += cp.length; }
   }
   return ks;

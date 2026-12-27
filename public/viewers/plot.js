@@ -516,7 +516,10 @@ class View {
     const close = () => { scrim.remove(); document.removeEventListener('keydown', key, true); this.closeSheet = null; if (back && back.isConnected) back.focus({ preventScroll: true }); };
     const key = (e) => { if (e.key === 'Escape') { e.preventDefault(); e.stopPropagation(); close(); } };
     document.addEventListener('keydown', key, true);
-    scrim.addEventListener('click', (e) => { if (e.target === scrim) close(); });
+    // Only a tap that began on the scrim closes: selecting in the search box may end there.
+    let downOnScrim = false;
+    scrim.addEventListener('pointerdown', (e) => { downOnScrim = e.target === scrim; });
+    scrim.addEventListener('click', (e) => { if (e.target === scrim && downOnScrim) close(); });
     const done = btn('plot-done', 'Done', close);
     head.append(el('h3', '', title), done);
     card.append(head);

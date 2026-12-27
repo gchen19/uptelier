@@ -105,6 +105,7 @@
   const PROMPT_CMD = /^(?:PS [A-Za-z]:[^>]*>|[^\s│┃|][^\n]{0,80}?[%$#❯»])\s+(\S.*)$/;
 
   const BOX_EDGE = /^\s*(?:[─━]{12,}|╭─{10,}╮|╰─{10,}╯|┌─{10,}┐|└─{10,}┘|▀{12,}|▄{12,})\s*$/;
+  const BOX_LABELLED = /^(?=.{12})\s*─+ \S(?:.*\S)? ─+\s*$/; // an upper edge with a label in it ("──── ultracode ─")
   const BOX_SIDE = /^\s*[│┃]/;
   // Inside an input box: an optional side border, then a prompt glyph.
   const BOX_PROMPT = /^\s*[│┃]?\s*[>❯›»!*]\s/;
@@ -176,7 +177,7 @@
     let inBox = BOX_SIDE.test(curLine);
     if (!inBox) {
       let up = -1, down = -1;
-      for (let y = cy - 1; y >= Math.max(0, cy - 8); y--) if (BOX_EDGE.test(lines[y])) { up = y; break; }
+      for (let y = cy - 1; y >= Math.max(0, cy - 8); y--) if (BOX_EDGE.test(lines[y]) || BOX_LABELLED.test(lines[y])) { up = y; break; }
       for (let y = cy + 1; y <= Math.min(n - 1, cy + 8); y++) if (BOX_EDGE.test(lines[y])) { down = y; break; }
       inBox = up >= 0 && down >= 0;
     }

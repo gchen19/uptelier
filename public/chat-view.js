@@ -776,6 +776,15 @@
   //   i holds only the prompt glyph plus blank or dim (placeholder) text.
   // Returns { start, status } (hide lines start..end) or null.
   const RULE_RE = /^\s*[─━]{12,}\s*$/;
+  // Claude writes labels into its box's upper rule: "───── ultracode ─", the
+  // session's name. Only the upper one, and only with a prompt right under it.
+  const LABEL_RULE_RE = /^(?=.{12})\s*─+ \S(?:.*\S)? ─+\s*$/;
+  const isTopRule = (s) => RULE_RE.test(s) || LABEL_RULE_RE.test(s);
+  // A draft with more rows than the box may have: "─── ↑ 6 more ─────", also
+  // "─── History 3/3 · ↑ 6 more lines ───", over its first row in view (which
+  // has no prompt), "─── ↓ 5 more ─────" under the last one.
+  const CUT_RULE_RE = /^(?=.{12})\s*─+ (?:\S.* · )?↑ (\d+) more(?: lines?)? ─/;
+  const CUT_END_RE = /^(?=.{12})\s*─+ ↓ (\d+) more(?: lines?)? ─/;
   const BOX_TOP_RE = /^\s*╭─{10,}╮\s*$/;
   const BOX_BOT_RE = /^\s*╰─{10,}╯\s*$/;
   const PROMPT_RE = /^\s*│?\s*[>❯]/;
@@ -787,7 +796,7 @@
       if (!ruled && !BOX_BOT_RE.test(texts[i])) continue;
       const j = i - 2; // exactly one prompt line between the rules
       if (j < 0) return null;
-      const opens = ruled ? RULE_RE.test(texts[j]) : BOX_TOP_RE.test(texts[j]);
+      const opens = ruled ? isTopRule(texts[j]) : BOX_TOP_RE.test(texts[j]);
       if (!opens || !PROMPT_RE.test(texts[j + 1])) continue;
       if (!isEmptyPrompt(j + 1)) return null; // a draft is in there: show it
       const status = texts.slice(i + 1).map((t) => t.trim()).filter(Boolean).join(' · ');
@@ -1280,10 +1289,12 @@
     const lo = Math.max(base, base + rows - 40);
     for (let b = base + rows - 1; b > lo; b--) {
       const tb = txt(b);
-      if (!RULE_RE.test(tb) && !BOX_BOT_RE.test(tb)) continue;
+      const cutEnd = CUT_END_RE.exec(tb);
+      if (!cutEnd && !RULE_RE.test(tb) && !BOX_BOT_RE.test(tb)) continue;
       for (let t = b - 2; t >= Math.max(lo, b - 20); t--) {
         const tt = txt(t);
-        if (!(RULE_RE.test(tt) || BOX_TOP_RE.test(tt)) || !PROMPT_RE.test(txt(t + 1))) continue;
+        const cutTop = CUT_RULE_RE.exec(tt);
+        if (!cutTop && (!(isTopRule(tt) || BOX_TOP_RE.test(tt)) || !PROMPT_RE.test(txt(t + 1)))) continue;
         if (boxLeftOver(buf, b)) return null;
         const below = [];
         for (let y = b + 1; y < base + rows; y++) below.push(txt(y));
@@ -1302,7 +1313,7 @@
           const raw = txt(y);
           let s = raw.replace(/^\s*\u2502/, '').replace(/\u2502\s*$/, '');
           const lead = s.length;
-          s = y === t + 1 ? s.replace(/^\s*[>\u276F][\s\u00A0]?/, '') : s.replace(/^ {1,2}/, '');
+          s = y === t + 1 && !cutTop ? s.replace(/^\s*[>\u276F][\s\u00A0]?/, '') : s.replace(/^ {1,2}/, '');
           if (y === t + 1) {
             // Width a draft row can hold: the line width less the prompt and
             // any box border.
@@ -1312,7 +1323,10 @@
           }
           lines.push(s.replace(/\s+$/, ''));
         }
-        return { text: joinWrapped(lines, avail), below, menu, menuTop, top: t, bottom: b };
+        // cut: text is only what is in view; hidden: the rows that are not;
+        // cutEnd: its end is among them (so the caret is not there).
+        const hidden = (cutTop ? +cutTop[1] : 0) + (cutEnd ? +cutEnd[1] : 0);
+        return { text: joinWrapped(lines, avail), cut: !!(cutTop || cutEnd), cutEnd: !!cutEnd, hidden, below, menu, menuTop, top: t, bottom: b };
       }
     }
     return null;
@@ -1349,10 +1363,11 @@
       this.status = '';
     }
 
-    setTheme(theme) {
+    // later: the caller resets, when it may (text on the page is selected).
+    setTheme(theme, later) {
       this.theme = theme || {};
       this.palette = buildPalette(this.theme);
-      this.reset();
+      if (!later) this.reset();
     }
 
     reset() {

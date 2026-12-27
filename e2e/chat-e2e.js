@@ -302,6 +302,260 @@ scenarios.slash = async (page, h, w) => {
   }
 };
 
+// Claude Code writes the effort ("ultracode") into its box's upper rule. That
+// is still its box: nothing is "open", and a message goes out.
+scenarios.effort = async (page, h) => {
+  const P = 'effort:';
+  await h.openWindow('e2e-agent2');
+  await h.type('/effort ultracode'); await sleep(300); await page.tap('.chat-send');
+  await check(page, `${P} the label is in the box's rule`, await waitFor(async () => /─ ultracode ─/.test(await h.screen()), 4000), await tail(h, 4));
+  await sleep(3500); // longer than the page waits for a box that is gone
+  const st = await page.evaluate(() => ({ box: agentBoxVisible(), pad: !document.getElementById('agent-elsewhere').hidden }));
+  await check(page, `${P} the box is still seen, and no keys are offered instead`, st.box && !st.pad, JSON.stringify(st));
+  await h.type('labelled box message'); await sleep(300); await page.tap('.chat-send');
+  await check(page, `${P} a message is sent`, await waitFor(async () => /❯ labelled box message[\s\S]*(?:Working|esc to interrupt)/.test(await h.screen()), 4000), await tail(h, 6));
+  await waitFor(async () => !/esc to interrupt/.test(await h.screen()), 6000);
+  await h.type('/effort'); await sleep(300); await page.tap('.chat-send');
+  await waitFor(async () => !/ultracode ─/.test(await h.screen()), 4000);
+};
+
+// A draft with more rows than the agent's box may have: its prompt row is out of
+// view ("─── ↑ N more ───"), and it is sent all the same, whole and once.
+scenarios.longdraft = async (page, h) => {
+  const P = 'longdraft:';
+  await h.openWindow('e2e-agent2');
+  await clearComposer(page); await sleep(400);
+  const words = (n) => Array.from({ length: n }, (_, i) => `word${String(i).padStart(3, '0')}`).join(' ');
+  const sent = async (text) => { const want = ('❯' + text).replace(/\s/g, ''); return waitFor(async () => (await h.screen()).replace(/\s/g, '').includes(want), 6000); };
+  const idle = async () => { await waitFor(async () => /esc to interrupt/.test(await h.screen()), 3000); return waitFor(async () => !/esc to interrupt/.test(await h.screen()), 6000); };
+  let text = words(60); // more than 500 is pasted on Send
+  await setText(page, text);
+  await check(page, `${P} the box is scrolled`, await waitFor(async () => /↑ \d+ more ─/.test(await h.screen()), 4000), await tail(h, 6));
+  await sleep(1200);
+  await check(page, `${P} it still counts as the input box`, await page.evaluate(() => agentBoxVisible() && document.getElementById('agent-elsewhere').hidden));
+  await check(page, `${P} the composer keeps all of it`, (await h.val()) === text, await h.val());
+  await sendIt(page);
+  await check(page, `${P} it is sent whole`, await sent(text) && (await h.val()) === '', await tail(h, 8));
+  await idle();
+  text = words(90) + ' end';
+  await setText(page, text); await sleep(400);
+  await page.evaluate(() => { const n = document.getElementById('chat-input'); n.setSelectionRange(100, 100); });
+  await h.key('left').catch(() => {});
+  await check(page, `${P} an arrow key moves the caret in it`, await page.evaluate(() => document.getElementById('chat-input').selectionStart) === 99);
+  await check(page, `${P} a very long one waits for Send`, (await h.agentBox()) === '', JSON.stringify(await h.agentBox()));
+  await sendIt(page);
+  await check(page, `${P} ... and goes then`, await waitFor(async () => /word089 end/.test((await h.screen()).replace(/\s+/g, ' ')), 6000), await tail(h, 8));
+  await idle();
+};
+
+// A long draft typed at the desk is in the agent's box, only its end in view.
+// A message written here replaces it: never joined to it, however slow the link.
+scenarios.leftdraft = async (page, h) => {
+  const P = 'leftdraft:';
+  await h.openWindow('e2e-agent2');
+  await clearComposer(page); await sleep(300);
+  const left = Array.from({ length: 130 }, (_, i) => `left${String(i).padStart(3, '0')}`).join(' ');
+  const idle = async () => { await waitFor(async () => /esc to interrupt/.test(await h.screen()), 3000); return waitFor(async () => !/esc to interrupt/.test(await h.screen()), 6000); };
+  const said = (q) => waitFor(async () => new RegExp(`❯ ${q}\\s*\\n`).test((await h.screen()).replace(/[ ]+$/gm, '')) && /esc to interrupt/.test(await h.screen()), 9000);
+  for (const key of ['', 'up']) {
+    await page.focus('#chat-input'); // (or the draft would be taken over)
+    await page.evaluate((t) => ntSend(t), left);
+    await waitFor(async () => /↑ \d+ more ─/.test(await h.screen()), 4000); await sleep(600);
+    if (key) { await h.key(key); await sleep(300); }
+    const q = key ? 'after a key' : 'new question';
+    await setText(page, q); await sleep(300); await sendIt(page);
+    const ok = await said(q);
+    await check(page, `${P} only the new message is sent${key ? ', also after ' + key : ''}`, ok && !/left\d+ ?after|left\d+ ?new/.test(await h.screen()), await tail(h, 6));
+    await idle();
+  }
+  // Something opens while it is being cleared: the message comes back.
+  await page.focus('#chat-input');
+  await page.evaluate((t) => ntSend(t), 'left behind'); await waitFor(async () => (await h.agentBox()) === 'left behind', 4000);
+  await page.evaluate(() => { window.__real = agentRead; let n = 0; agentRead = () => (n++ < 6 ? window.__real() : null); });
+  await page.evaluate(() => deliver('not into a dialog', syncTarget()));
+  await page.evaluate(() => { agentRead = window.__real; });
+  await check(page, `${P} not sent into what opened meanwhile, and given back`, (await h.val()) === 'not into a dialog' && !/not into a dialog/.test(await h.screen()), await h.val());
+  await clearComposer(page); await sleep(300);
+  await page.evaluate(() => ntSend('\x7f'.repeat(60))); await sleep(500);
+};
+
+// Text pasted while something is open over the agent's box must not answer it.
+scenarios.pastedialog = async (page, h) => {
+  const P = 'pastedialog:';
+  await h.openWindow('e2e-agent2');
+  await clearComposer(page);
+  await setText(page, 'abc');
+  await waitFor(async () => (await h.agentBox()) === 'abc', 4000);
+  await page.evaluate(() => { const r = agentRead; window.__real = r; agentRead = () => null; }); // covered, its draft kept
+  await setText(page, 'abc 2 files'); await sleep(700);
+  await page.evaluate(() => { agentRead = window.__real; });
+  await check(page, `${P} nothing was typed while it was covered`, (await h.agentBox()) === 'abc', JSON.stringify(await h.agentBox()));
+  await page.evaluate(() => scheduleChatRender());
+  await check(page, `${P} the rest follows once the box is back`, await waitFor(async () => (await h.agentBox()) === 'abc 2 files', 4000), JSON.stringify(await h.agentBox()));
+  // Closed with Esc from the key strip: what was typed meanwhile still follows.
+  await page.evaluate(() => { agentRead = () => null; });
+  await setText(page, 'abc 2 files more'); await sleep(200);
+  await page.evaluate(() => { wsType = ((real) => (d) => (d === '\x1b' ? true : real(d)))(wsType); }); // (the dialog takes the Esc)
+  await h.key('esc'); await sleep(300);
+  await page.evaluate(() => { agentRead = window.__real; scheduleChatRender(); });
+  await check(page, `${P} also after Esc in the key strip`, await waitFor(async () => (await h.agentBox()) === 'abc 2 files more', 4000) && (await h.val()) === 'abc 2 files more', JSON.stringify([await h.agentBox(), await h.val()]));
+  // Added to a draft taken over from the desk: it is a draft of ours then.
+  await page.evaluate(() => { chat.link.adopted = true; agentRead = () => null; });
+  await setText(page, 'abc 2 files more, mine');
+  await check(page, `${P} a draft added to is no mere copy`, await page.evaluate(() => { const a = chat.link.adopted; agentRead = window.__real; return a === false; }));
+  await page.evaluate(() => { chat.link = null; }); // refused once: the link is gone, the draft still in its box
+  await setText(page, 'abc new\nsecond line'); await sendIt(page);
+  const ok = await waitFor(async () => /❯ abc new\s*\n\s*second line/.test(await h.screen()), 6000);
+  await check(page, `${P} a pasted message replaces the draft left in the box`, ok, await tail(h, 8));
+  await waitFor(async () => /esc to interrupt/.test(await h.screen()), 3000); // (done, it rings: not in the next scenario)
+  await waitFor(async () => !/esc to interrupt/.test(await h.screen()), 6000); await sleep(500);
+};
+
+// Selected text is there until it is copied, whatever is drawn meanwhile.
+scenarios.selecting = async (page, h, w) => {
+  const P = 'selecting:';
+  await h.openWindow('e2e-shell');
+  await settledShell(page, h);
+  await setText(page, "for i in $(seq 1 24); do echo tick-$i; sleep 0.25; done"); await sendIt(page);
+  await waitFor(async () => /tick-3\b/.test(await h.screen()), 5000);
+  const select = () => page.evaluate(() => {
+    const l = [...document.querySelectorAll('#chat-live .chat-line')].find((x) => /^tick-\d/.test(x.textContent));
+    getSelection().selectAllChildren(l); return String(getSelection());
+  });
+  const now = () => page.evaluate(() => String(getSelection()));
+  const picked = await select();
+  await sleep(1500);
+  await check(page, `${P} it outlives new output`, picked && (await now()) === picked, `${picked} -> ${await now()}`);
+  await page.evaluate(() => getSelection().removeAllRanges());
+  await check(page, `${P} the page catches up once let go`, await waitFor(() => page.evaluate(() => /tick-24/.test(document.getElementById('chat-scroll').textContent)), 9000));
+  // Across the scrolled-off part and the screen, then another window.
+  await settledShell(page, h);
+  await setText(page, 'seq 1 150; echo tick-end'); await sendIt(page);
+  await waitFor(async () => /\ntick-end/.test(await h.screen()), 5000); await sleep(700);
+  const across = await page.evaluate(() => {
+    const a = document.querySelector('#chat-history .chat-line:last-child') || document.querySelector('#chat-older'), b = document.querySelector('#chat-live .chat-line');
+    if (!a || !a.firstChild || !b) return null;
+    getSelection().setBaseAndExtent(a.firstChild, 0, b, b.childNodes.length); return chatHeld();
+  });
+  if (ENGINE === 'native') await check(page, `${P} a selection across both parts`, across === true, String(across));
+  await h.openWindow('e2e-agent2');
+  await check(page, `${P} another window is drawn`, await waitFor(() => page.evaluate(() => !chatHeld() && document.getElementById('chat-scroll').textContent.trim() !== ''), 3000));
+  await h.openWindow('e2e-shell'); await sleep(500);
+  // A new theme, or a new connection, while text is selected.
+  const lines = () => page.evaluate(() => document.querySelectorAll('#chat-history .chat-line, #chat-live .chat-line').length);
+  const n0 = await lines();
+  await page.evaluate(() => { const l = [...document.querySelectorAll('#chat-live .chat-line')].find((x) => /^tick-end/.test(x.textContent)); getSelection().selectAllChildren(l); applyChatTheme(nativeTerm.term.options.theme); });
+  await sleep(500);
+  await check(page, `${P} a theme change leaves the lines and the selection`, (await lines()) === n0 && /^tick-/.test(await now()), `${n0} -> ${await lines()}, ${await now()}`);
+  await page.evaluate(() => getSelection().removeAllRanges());
+  // In the messages: let go, the view is at its end again; and what is selected
+  // there does not hold up the Screen view.
+  await h.openWindow('e2e-agent2');
+  const msgs = await page.evaluate(async () => {
+    const wait = (ms) => new Promise((res) => setTimeout(res, ms));
+    const real = setCcMode; real(true); setCcMode = () => {}; // (this agent has no transcript: the page would leave them)
+    chat.stick = true;
+    const tr = document.getElementById('cc-transcript'), sc = document.getElementById('chat-scroll');
+    const box = document.createElement('div'); tr.append(box);
+    const add = (n) => { for (let i = 0; i < n; i++) { const p = document.createElement('p'); p.textContent = 'message ' + i; box.append(p); } };
+    const gap = () => Math.round(sc.scrollHeight - sc.scrollTop - sc.clientHeight);
+    add(60); await wait(200);
+    getSelection().selectAllChildren(box.lastChild); await wait(50);
+    add(10); await wait(200);
+    const held = gap();
+    getSelection().removeAllRanges(); await wait(300);
+    const after = gap();
+    getSelection().selectAllChildren(box.lastChild); await wait(50);
+    setScreenView(true); await wait(50);
+    const out = { cc: ccMode(), held, after, screenHeld: chatHeld() };
+    setScreenView(false); box.remove(); setCcMode = real; return out;
+  });
+  await check(page, `${P} the messages stay while held, and are at their end after`, msgs.cc && msgs.held > 50 && msgs.after < 3, JSON.stringify(msgs));
+  await check(page, `${P} the Screen view is not held by what was selected in them`, msgs.screenHeld === false);
+  await h.openWindow('e2e-shell');
+  // The Screen view that opened by itself stays while text in it is selected.
+  const hands = await page.evaluate(() => { chat.touching = true; const a = chatHandsOn(); chat.touching = false; return [a, chatHandsOn()]; });
+  await check(page, `${P} hands on, hands off`, hands[0] === true && hands[1] === false, JSON.stringify(hands));
+};
+
+// A sheet with a text box: the tap that ends a paste does not close it.
+scenarios.sheettaps = async (page, h) => {
+  const P = 'sheettaps:';
+  await h.openWindow('e2e-shell');
+  const open = () => page.evaluate(() => document.getElementById('input-modal').classList.contains('open'));
+  const ask = async () => { await page.evaluate(() => { window.__ans = undefined; inputDialog({ title: 'T', message: 'm' }).then((v) => { window.__ans = v; }); }); await sleep(300); };
+  const beside = async () => { const top = await page.evaluate(() => document.querySelector('#input-modal .sheet-card').getBoundingClientRect().top); await page.touchscreen.tap(190, top / 2); await sleep(300); };
+  await ask();
+  await page.tap('#input-modal-input'); await page.keyboard.insertText('pasted text');
+  await beside();
+  await check(page, `${P} the first tap beside the card keeps the sheet and the text`, (await open()) && (await page.inputValue('#input-modal-input')) === 'pasted text');
+  await beside();
+  await check(page, `${P} the next one closes it`, !(await open()));
+  await ask();
+  await beside();
+  await check(page, `${P} one tap closes a sheet nothing was typed in`, !(await open()));
+  await ask();
+  await page.tap('#input-modal-input'); await page.keyboard.insertText('x'); await page.keyboard.press('Enter'); await sleep(300);
+  await ask(); await beside();
+  await check(page, `${P} ... also when something was typed in it the last time`, !(await open()));
+  // Selecting with a mouse, let go beside the card.
+  await ask();
+  const b = await page.locator('#input-modal-input').boundingBox();
+  await page.mouse.move(b.x + 20, b.y + b.height / 2); await page.mouse.down(); await page.mouse.move(b.x + 60, 40, { steps: 4 }); await page.mouse.up();
+  await sleep(200);
+  await check(page, `${P} a drag that ends beside the card keeps it`, await open());
+  await page.keyboard.press('Escape'); await sleep(200);
+  // Opened under a finger: letting go is no tap on it.
+  const cdp = await page.context().newCDPSession(page).catch(() => null); // Chromium only
+  if (cdp) {
+    const touch = (type) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x: 190, y: 60 }] });
+    await touch('touchStart'); await sleep(100); await ask(); await touch('touchEnd'); await sleep(300);
+    await check(page, `${P} the release of the press that opened it does not close it`, await open());
+    await page.evaluate(() => { const c = document.querySelector('#input-modal [data-input="cancel"], #input-modal .btn-close'); if (c) c.click(); });
+  }
+};
+
+// Hold on the terminal to copy: the overlay opens under the finger.
+scenarios.grabhold = async (page, h) => {
+  const P = 'grabhold:';
+  const cdp = await page.context().newCDPSession(page).catch(() => null); // Chromium only
+  if (!cdp) return;
+  await h.openWindow('e2e-shell');
+  await settledShell(page, h);
+  await setText(page, 'seq 1 200'); await sendIt(page);
+  await waitFor(async () => /\n200\b/.test(await h.screen()), 5000);
+  await page.evaluate(() => { if (chatActive()) toggleChatView(); }); await sleep(600);
+  const touch = (type, x, y) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' || type === 'touchCancel' ? [] : [{ x, y }] });
+  const st = () => page.evaluate(() => ({ open: !document.getElementById('grab-overlay').hidden, sel: document.querySelectorAll('.grab-line.sel').length, lines: grabLines.length, send: document.getElementById('grab-send-modal').classList.contains('open'), at: nativeTerm.term.buffer.active.viewportY, copy: inCopyMode, focus: document.activeElement.className }));
+  const was = await st();
+  await touch('touchStart', 200, 300); await sleep(900);
+  for (let i = 1; i <= 9; i++) { await touch('touchMove', 200, 300 + i * 20); await sleep(20); }
+  await touch('touchEnd'); await sleep(500);
+  let r = await st();
+  await check(page, `${P} a hold opens it, and letting go picks nothing`, r.open && r.lines > 20 && !r.sel && !r.send, JSON.stringify(r));
+  await check(page, `${P} a drag does not scroll the terminal under it`, r.at === was.at && !r.copy, JSON.stringify([was, r]));
+  await check(page, `${P} the terminal under it has no focus`, !/xterm/.test(r.focus), r.focus);
+  await page.evaluate(() => closeGrab()); await sleep(300);
+  await touch('touchStart', 60, 300);
+  for (let i = 1; i <= 14; i++) { await touch('touchMove', 60 + i * 15, 300); await sleep(50); }
+  await touch('touchEnd'); await sleep(200);
+  await check(page, `${P} a slow sideways swipe is no hold`, !(await st()).open);
+  await touch('touchStart', 200, 300); await sleep(150); await touch('touchCancel'); await sleep(700);
+  await check(page, `${P} nor is a touch the system took over`, !(await st()).open);
+  // Into the message box.
+  await page.evaluate(() => { if (!chatActive()) toggleChatView(); }); await sleep(500);
+  await h.openWindow('e2e-agent2'); await clearComposer(page);
+  await setText(page, 'look:'); await sleep(300);
+  await page.evaluate(() => openGrab()); await sleep(500);
+  await page.evaluate(() => grabSendTo({ session: currentSession, index: currentIndex }, 'GRABBED A\nGRABBED B', false)); await sleep(500);
+  await check(page, `${P} text sent to the open window joins the message`, (await h.val()) === 'look: GRABBED A\nGRABBED B' && !(await st()).open, await h.val());
+  await sendIt(page);
+  await check(page, `${P} ... and is sent with it`, await waitFor(async () => /look: GRABBED A\s*\n\s*GRABBED B/.test(await h.screen()), 6000), await tail(h, 6));
+  // (An agent that finishes in another window would disturb the next scenario.)
+  await waitFor(async () => /esc to interrupt/.test(await h.screen()), 3000);
+  await waitFor(async () => !/esc to interrupt/.test(await h.screen()), 6000);
+};
+
 scenarios.working = async (page, h, w) => {
   await h.openWindow('e2e-agent');
   await h.type('hello there');
@@ -431,6 +685,8 @@ scenarios.sessions = async (page, h, w) => {
   if (!s) return;
   await sleep(1200);
   s = await seen();
+  await page.evaluate(() => ccStart()); await sleep(300); // its conversation was found
+  await check(page, `${P} still there when the terminal is linked to a conversation`, (await seen()).up, JSON.stringify(await seen()));
   await check(page, `${P} instead of the screen, the arrow keys and "ready"`, s.up && !s.screen && !s.pad && !s.ready && (args.feed || s.ph === 'Pick a conversation above'), JSON.stringify(s));
   await check(page, `${P} the terminal keeps its width`, s.cols === cols, `${cols} -> ${s.cols}`);
   await page.tap('#cc-sessions .ss-down');

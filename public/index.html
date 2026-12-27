@@ -992,6 +992,7 @@
       const i = openDialogs.findIndex((d) => d.overlay === overlay);
       const rec = i >= 0 ? openDialogs.splice(i, 1)[0] : null;
       delete overlay.dataset.dialogOpen;
+      for (const f of overlay.querySelectorAll('input, textarea')) usedFields.delete(f);
       overlay.setAttribute('aria-hidden', 'true');
       dialogPanel(overlay).removeAttribute('aria-modal');
       syncInert();
@@ -1002,6 +1003,44 @@
         try { back.focus({ preventScroll: true }); } catch (_) {}
       }
     }
+
+    // A sheet closes on a tap beside its card. Not every click there is one:
+    //   - the finger that opened the sheet lifts over it (a hold on Mute, a tap
+    //     on the keybar's +): a press that began elsewhere does nothing here
+    //   - selecting text in a field ends beside the card
+    //   - the tap that puts away the Paste bubble or the keyboard: the first
+    //     one after typing, pasting or holding in a field only leaves the field
+    const usedFields = new WeakSet(); // fields with something to lose, or held; until their sheet closes
+    (function guardSheetTaps() {
+      const FIELD = 'textarea, input:not([type]), input[type="text"], input[type="password"], input[type="search"]';
+      let press = null;
+      window.addEventListener('pointerdown', (e) => {
+        const at = e.target.closest ? e.target : null;
+        const sheet = at && at.closest('.sheet.open');
+        const f = document.activeElement;
+        press = {
+          target: e.target, sheet, t: performance.now(),
+          field: e.pointerType === 'touch' && sheet && f && f.matches(FIELD) && sheet.contains(f) ? f : null,
+        };
+      }, { capture: true, passive: true });
+      const up = () => {
+        const f = press && press.sheet && press.target.closest(FIELD);
+        if (f && performance.now() - press.t > 400) usedFields.add(f);
+      };
+      window.addEventListener('pointerup', up, { capture: true, passive: true });
+      window.addEventListener('pointercancel', up, { capture: true, passive: true });
+      window.addEventListener('input', (e) => { if (e.target.matches && e.target.matches(FIELD)) usedFields.add(e.target); }, { capture: true, passive: true });
+      window.addEventListener('click', (e) => {
+        const sheet = e.detail && press && e.target.closest && e.target.closest('.sheet.open'); // (detail 0: a key, or a script)
+        if (!sheet) return;
+        const beside = e.target === sheet;
+        const leave = beside && press.field && usedFields.has(press.field) ? press.field : null;
+        if (press.sheet === sheet && !(beside && press.target !== sheet) && !leave) return;
+        e.preventDefault();
+        e.stopImmediatePropagation();
+        if (leave) { usedFields.delete(leave); leave.blur(); }
+      }, { capture: true });
+    })();
 
     // Focus containment. `inert` already does this in every browser we target;
     // this keeps the no-inert fallback honest and stops Tab from escaping into
@@ -3643,7 +3682,8 @@
         if (nativeTerm.resetOnData) {
           nativeTerm.resetOnData = false;
           nativeTerm.term.reset();
-          if (chat.renderer) chat.renderer.reset();
+          chat.resetDue = true;
+          scheduleChatRender();
         }
         if (typeof e.data !== 'string') { // a control message; output is text
           let m = null;
@@ -3767,13 +3807,13 @@
         .then(() => Promise.all([
           window.FitAddon ? null : loadScriptRetry('/vendor/xterm/addon-fit.js'),
           window.WebglAddon ? null : loadScriptRetry('/vendor/xterm/addon-webgl.js'),
-          window.HearthChat ? null : loadScriptRetry('/chat-view.js?v=30').catch(() => {}),
+          window.HearthChat ? null : loadScriptRetry('/chat-view.js?v=31').catch(() => {}),
           window.HearthLinks ? null : loadScriptRetry('/file-links.js?v=6').catch(() => {}),
           window.HearthAgents ? null : loadScriptRetry('/agents.js?v=5').catch(() => {}),
           window.HearthPredict ? null : loadScriptRetry('/predict-echo.js?v=1').catch(() => {}),
           window.HearthFling ? null : loadScriptRetry('/fling.js?v=1').catch(() => {}),
           window.HearthClaude ? null : loadScriptRetry('/claude-chat.js?v=10').catch(() => {}),
-          window.HearthTui ? null : loadScriptRetry('/tui-detect.js?v=3').catch(() => {}),
+          window.HearthTui ? null : loadScriptRetry('/tui-detect.js?v=4').catch(() => {}),
           window.HearthStart ? null : loadScriptRetry('/agent-start.js?v=1').catch(() => {}),
           window.HearthSessions ? null : loadScriptRetry('/session-list.js?v=1').catch(() => {}),
         ]));
@@ -4021,7 +4061,7 @@
       if (!v) return;
       v.style.background = (pal && pal.background) || '';
       v.style.color = (pal && pal.foreground) || '';
-      if (chat.renderer && pal) { chat.renderer.setTheme(pal); scheduleChatRender(); }
+      if (chat.renderer && pal) { chat.renderer.setTheme(pal, true); chat.resetDue = true; scheduleChatRender(); }
     }
 
     function chatAttach(term) {
@@ -4061,7 +4101,8 @@
           // holds (typed here, mirrored there): one draft, shown once. A draft
           // typed at the desk stays in view.
           const flat = (s) => s.replace(/\s+/g, ' ').trim();
-          const same = !!r && !!chat.link && flat(r.text) === flat(chatEl('chat-input').value);
+          const mine = flat(chatEl('chat-input').value);
+          const same = !!r && !!chat.link && (r.cut ? mine.replace(/ /g, '').includes(r.text.replace(/\s/g, '')) : flat(r.text) === mine);
           if (!r || (r.text !== '' && !same)) return null;
           const top = same && r.menuTop !== null && r.menuTop !== undefined && !chatEl('chat-suggest').hidden ? r.menuTop : r.top;
           let i = lines.findIndex(([s0, e0]) => s0 <= top && top < e0);
@@ -4079,7 +4120,7 @@
           chat.quietTimer = setTimeout(scheduleChatRender, 500);
         }),
         // A resize reflows every row, so frozen history is stale.
-        term.onResize(() => { if (chat.renderer) chat.renderer.reset(); chat.sizedAt = Date.now(); chat.keyedAt = 0; scheduleChatRender(); }),
+        term.onResize(() => { chat.resetDue = true; chat.sizedAt = Date.now(); chat.keyedAt = 0; scheduleChatRender(); }),
       ];
       chat.stick = true; chat.touching = false;
       chat.attachedAt = performance.now();
@@ -4092,6 +4133,7 @@
     }
     function chatDetach() {
       ccStop();
+      chatLetGo(); chat.resetDue = false;
       recSave(); // the draft and the queue stay with their window
       chat.windowKey = null; chat.windowUid = null;
       setComposerText('');
@@ -4120,6 +4162,30 @@
       if (chat.raf) { cancelAnimationFrame(chat.raf); chat.raf = 0; }
       if (chat.renderer) { chat.renderer.dispose(); chat.renderer = null; }
     }
+
+    // Text on the page is selected, to be copied. Drawing would replace the
+    // lines it is in, and the selection with them, before Copy can be tapped:
+    // the page waits until it is copied or let go. (The terminal itself is read
+    // on all the while: the card, the composer.)
+    function chatSelection() {
+      const s = window.getSelection && window.getSelection();
+      const sc = chatEl('chat-scroll');
+      return s && s.rangeCount && !s.isCollapsed && (sc.contains(s.anchorNode) || sc.contains(s.focusNode)) ? s : null;
+    }
+    function chatHeld() { const s = !chat.copied && chatSelection(); return !!s && String(s) !== ''; }
+    // ... in the lines that drawing replaces (not in the messages, which stay).
+    function chatLinesHeld() {
+      if (!chatHeld()) return false;
+      const r = window.getSelection().getRangeAt(0);
+      return ['chat-older', 'chat-history', 'chat-live'].some((id) => { const el = chatEl(id); return el && el.getClientRects().length && r.intersectsNode(el); });
+    }
+    // What it was in goes out of view: nothing is held any more.
+    function chatLetGo() {
+      if (chatSelection()) window.getSelection().removeAllRanges();
+      chat.copied = chat.wasHeld = false;
+    }
+    // Nor does the view move, or change to another, under a finger.
+    function chatHandsOn() { return chat.touching || chatHeld(); }
 
     // Coalesce output bursts: at most one render per ~60ms, on a frame.
     function scheduleChatRender() {
@@ -4230,7 +4296,9 @@
       if (!chat.renderer || !chatActive()) return;
       const sc = chatEl('chat-scroll');
       syncTarget();
-      const changed = chat.renderer.render();
+      const held = chatLinesHeld();
+      if (!held && chat.resetDue) { chat.resetDue = false; chat.renderer.reset(); }
+      const changed = !held && chat.renderer.render();
       chatFocusIn();
       if (changed) chatOlderSoon();
       sc.classList.toggle('chat-app-scroll', chatAppScrolls());
@@ -4246,7 +4314,7 @@
       // input box before it is actually sent.
       if (!ccMode() && changed) reconcilePending();
       shellTick();
-      if (changed && chat.stick && !chat.touching) sc.scrollTop = sc.scrollHeight;
+      if (changed && chat.stick && !chatHandsOn()) sc.scrollTop = sc.scrollHeight;
       chatEl('chat-jump').hidden = chat.stick;
     }
 
@@ -4288,14 +4356,14 @@
       if (!t || !chatActive() || !p || p.alt !== false || t.buffer.active.type !== 'alternate') return;
       if (ccMode() && !chatEl('chat-view').classList.contains('cc-screen')) return;
       const el = chatEl('chat-older');
-      if (chat.olderBusy || chat.olderAt > chat.lastWrite || (chat.stick && el.textContent.trim())) return;
+      if (chatLinesHeld() || chat.olderBusy || chat.olderAt > chat.lastWrite || (chat.stick && el.textContent.trim())) return;
       chat.olderBusy = true;
       const key = chat.windowKey, at = performance.now();
       try {
         const get = (n) => fetch(`/api/capture/${encodeURIComponent(nativeTerm.session)}/${nativeTerm.index}?scrollback=${n}`).then((r) => (r.ok ? r.text() : null));
         const [screen, all] = await Promise.all([get(0), get(1500)]);
         // Taken at two moments: only if they agree is the rest the older part.
-        if (screen === null || all === null || !all.endsWith(screen) || chat.windowKey !== key) return;
+        if (screen === null || all === null || !all.endsWith(screen) || chat.windowKey !== key || chatLinesHeld()) return;
         chat.olderAt = at;
         const text = all.slice(0, all.length - screen.length).replace(/\n$/, '');
         if (text === el.textContent) return;
@@ -4338,6 +4406,7 @@
       const known = chat.ccKnown.has(chat.windowKey);
       setCcMode(known || ccWaiting());
       if (known) chatEl('cc-transcript').dataset.empty = 'Loading the conversation…';
+      scheduleChatRender(); // ccStop hid the card: a list or a question open now draws nothing by itself
       chat.ccTimer = setTimeout(ccPoll, 0);
     }
     function ccStop() {
@@ -4383,7 +4452,7 @@
             // (Not over a shell: its agent has gone, the server drops the
             // transcript shortly.)
             setCcMode(paneFg() !== 'shell');
-            if (added && chat.stick && !chat.touching) sc.scrollTop = sc.scrollHeight;
+            if (added && chat.stick && !chatHandsOn()) sc.scrollTop = sc.scrollHeight;
             if (j.more) next = 0;
           }
         } catch (_) {
@@ -4424,6 +4493,7 @@
           : `${(a && a.label) || 'The agent'} is ready. Send a message to start.`;
       }
       if (on === v.classList.contains('cc-mode')) return;
+      chatLetGo();
       v.classList.toggle('cc-mode', on);
       if (!on) v.classList.remove('cc-screen');
       chatEl('cc-transcript').hidden = !on;
@@ -4440,6 +4510,7 @@
     function setScreenView(on) {
       const v = chatEl('chat-view');
       if (!v.classList.contains('cc-mode')) return;
+      if (on !== v.classList.contains('cc-screen')) chatLetGo();
       v.classList.toggle('cc-screen', on);
       chatEl('cc-screen-btn').setAttribute('aria-pressed', String(on));
       chat.stick = true;
@@ -4522,7 +4593,7 @@
       chatEl('cc-card').hidden = !chat.asking;
       const a = currentAgent();
       if (a && !chat.asking && chat.target && chat.target.kind === 'agent') chatEl('chat-input').placeholder = `Message ${a.label}`;
-      if (chat.autoScreen) { chat.autoScreen = false; setTimeout(() => setScreenView(false), 0); }
+      if (chat.autoScreen && !chatHandsOn()) { chat.autoScreen = false; setTimeout(() => setScreenView(false), 0); }
     }
 
     const LIST_HOLD_MS = 800;
@@ -4653,11 +4724,11 @@
         chatEl('agent-elsewhere').firstElementChild.textContent = question ? `${a.label} has a question. Send an answer, or skip it.`
           : chat.wantsText ? `${a.label} asks for something: type or paste it below`
           : `${agent ? a.label : 'The program'} has something open. Use these keys:`;
-        if (ccMode() && !view.classList.contains('cc-screen') && !chat.screenLeft) { chat.autoScreen = true; setTimeout(() => { if (chat.autoScreen) setScreenView(true); }, 0); }
+        if (ccMode() && !view.classList.contains('cc-screen') && !chat.screenLeft && !chatHandsOn()) { chat.autoScreen = true; setTimeout(() => { if (chat.autoScreen) setScreenView(true); }, 0); }
       }
       if (boxUp) {
         chat.screenLeft = false;
-        if (chat.autoScreen) { chat.autoScreen = false; if (view.classList.contains('cc-screen')) setTimeout(() => setScreenView(false), 0); }
+        if (chat.autoScreen && !chatHandsOn()) { chat.autoScreen = false; if (view.classList.contains('cc-screen')) setTimeout(() => setScreenView(false), 0); }
       }
       if (agent) {
         const input = chatEl('chat-input');
@@ -5279,7 +5350,7 @@
         return HearthChat.readShellInput(t.buffer.active, t.cols, chat.link.promptLen, start);
       }
       const r = agentRead();
-      return r ? r.text : null;
+      return r && !r.cut ? r.text : null;
     }
 
     // Is the app's line still what was typed into it from here? Someone at the
@@ -5295,6 +5366,8 @@
       if (l.kind === 'agent') {
         const r = agentRead();
         if (!r) return { is: 'unknown' };
+        // Only the end of a long draft is in view: enough to know it by.
+        if (r.cut) return { is: !r.cutEnd && norm(l.sent).endsWith(norm(r.text)) ? 'same' : 'unknown' };
         return { is: norm(r.text) === norm(l.sent) ? 'same' : r.text ? 'edited' : 'moved', text: r.text };
       }
       const at = HearthChat.findShellLine(t.buffer.active, t.cols, l.prompt);
@@ -5314,6 +5387,7 @@
       const l = chat.link;
       if (!l || chat.rbActive) return;
       const st = lineState();
+      if (st.is === 'same' && l.behind) { l.behind = false; onComposerInput(); return; } // the box is back
       if (st.is === 'same') { l.ok = l.sent; return; }
       if (st.is === 'unknown' || l.ok !== l.sent || performance.now() - chat.lastWrite < 250) return;
       const input = chatEl('chat-input');
@@ -5358,6 +5432,11 @@
       if (!chat.draftFor) chat.draftFor = draftTarget(chat.target);
     }
 
+    // Not typed into the app's line as it is written, but pasted on Send:
+    // several lines, and for an agent a long text (Claude Code turns 800
+    // characters at once into "[Pasted text]", which one DEL then removes).
+    function sendsWhole(kind, v) { return HearthChat.needsPaste(v) || (kind === 'agent' && v.length > 500); }
+
     function onComposerInput() {
       const input = chatEl('chat-input');
       let v = input.value;
@@ -5384,15 +5463,18 @@
         if (v === '') return;
         // Only a shell at its prompt or an agent's own box takes the text as
         // it is typed. Anything else gets it on send.
-        if (kind === 'shell' ? chat.shellBusy : kind !== 'agent' || !agentBoxVisible()) return;
+        const r = kind === 'agent' ? agentRead() : null;
+        if (kind === 'shell' ? chat.shellBusy : !r || r.cut) return;
         linkStart(kind);
         const had = chat.link.had;
         if (kind === 'shell' && had && !v.startsWith(had) && !had.startsWith(v)) showToast(`That line held \u201C${had.slice(0, 60)}\u201D. Replaced.`);
       }
+      // Something is open over the agent's box: typed or pasted text would answer
+      // it. It follows once the box is back (linkCheck), or on Send.
       chat.link.adopted = false;
-      if (HearthChat.needsPaste(v)) {
-        // Several lines, or a literal tab: take it back out of the app's line;
-        // it is pasted on send.
+      if (chat.link.kind === 'agent' && !agentBoxVisible()) { chat.link.behind = true; return; }
+      if (sendsWhole(chat.link.kind, v)) {
+        // Take it back out of the app's line; it is pasted on send.
         wsType('\x7f'.repeat(Array.from(chat.link.sent).length));
         chat.link = null;
         chat.linkOff = true;
@@ -5426,6 +5508,7 @@
         // first Tab completion takes seconds.
         if (now - t0 < 8000 && (!answered || now - chat.lastWrite < 100)) { setTimeout(step, 40); return; }
         // Never copy a read from an unconfirmed anchor into the composer.
+        if (chat.link.behind) { done(); scheduleChatRender(); return; } // more was typed here meanwhile (linkCheck)
         const r = linkVerify() ? linkRead() : null;
         if (r === null) {
           // The shell's line can't be made out: what it holds is no longer
@@ -5440,9 +5523,11 @@
         done();
         chat.link.sent = r;
         if (input.value === before) {
-          input.value = r;
-          input.setSelectionRange(r.length, r.length);
-          autosizeChatInput();
+          if (r !== before) { // (else the caret, or what is selected, stays)
+            input.value = r;
+            input.setSelectionRange(r.length, r.length);
+            autosizeChatInput();
+          }
           if (r && !chat.draftFor) chat.draftFor = draftTarget(chat.target);
           recSaveSoon();
         } else {
@@ -5455,21 +5540,31 @@
 
     // A key from the strip or a hardware keyboard, in linked mode. Returns
     // false to let the normal path (pressKey over HTTP) handle it.
+    function caretStep(k) {
+      const input = chatEl('chat-input');
+      const c = Math.max(0, Math.min(input.value.length, input.selectionStart + (k === 'left' ? -1 : 1)));
+      input.setSelectionRange(c, c);
+      return true;
+    }
     function linkedKey(k) {
       const tg = syncTarget();
       const kind = tg && tg.kind;
+      if (kind === 'agent' && chat.linkOff && chatEl('chat-input').value && !draftWrong()) {
+        // A long message, only here until it is sent: these are about it.
+        if (k === 'left' || k === 'right') return caretStep(k);
+        if (k === 'ctrl-c' && !chat.workStart) { setComposerText(''); return true; }
+      }
       if ((kind !== 'shell' && kind !== 'agent') || chat.linkOff || draftWrong()) return false; // keys go to the running program
       if (kind === 'shell' && chat.shellBusy && !chat.link) return false;
-      if (kind === 'agent' && !chat.link && !agentBoxVisible()) return false;
+      const box = kind === 'agent' ? agentRead() : null;
+      // (Only part of a long draft in view: that can't be taken over.)
+      if (kind === 'agent' && !chat.link && (!box || box.cut)) return false;
       if (typeof modState !== 'undefined' && (modState.ctrl !== 'idle' || modState.shift !== 'idle')) return false;
       const input = chatEl('chat-input');
       if (k === 'enter') { chatSend(); return true; }
       if (k === 'left' || k === 'right') {
         // The composer is the line editor: move its caret, not the app's.
-        if (!input.value) return false;
-        const c = Math.max(0, Math.min(input.value.length, input.selectionStart + (k === 'left' ? -1 : 1)));
-        input.setSelectionRange(c, c);
-        return true;
+        return !!input.value && caretStep(k);
       }
       const t = nativeTerm.term;
       const app = t.modes && t.modes.applicationCursorKeysMode;
@@ -5490,6 +5585,7 @@
         chat.link = null;
         return true;
       }
+      if (kind === 'agent' && !box) { scheduleChatRender(); return true; } // to what is open over the box: no line to read back
       linkReadBack();
       return true;
     }
@@ -5512,7 +5608,7 @@
         const r = agentRead();
         const mine = input.value;
         const same = !!r && !!mine && r.text.trimEnd() === mine.trimEnd(); // our own draft, back again
-        if (r && r.text && !r.text.includes('\n') && !/[\u2500-\u259F]/.test(r.text) && r.text.trim()
+        if (r && r.text && !r.cut && !r.text.includes('\n') && !/[\u2500-\u259F]/.test(r.text) && r.text.trim()
             && (same || (mine === '' && (document.activeElement !== input || adopting())))) {
           if (!same) setComposerText(r.text);
           linkStart('agent');
@@ -6140,11 +6236,16 @@
       if (!input) return;
       const ref = p.replace(/(?::\d+(?:[-–]\d+|:\d+)?|#L\d+(?:-L?\d+)?)$/, '');
       const word = (composerKind() === 'agent' ? '@' : '') + ref;
+      insertInComposer(word + ' ');
+    }
+    // Into the message being written, where the caret is.
+    function insertInComposer(text) {
+      const input = chatEl('chat-input');
       const at = input.selectionStart != null ? input.selectionStart : input.value.length;
       const before = input.value.slice(0, at), after = input.value.slice(at);
       const pad = before && !/\s$/.test(before) ? ' ' : '';
-      input.value = before + pad + word + ' ' + after;
-      const c = (before + pad + word + ' ').length;
+      input.value = before + pad + text + after;
+      const c = (before + pad + text).length;
       input.dispatchEvent(new Event('input', { bubbles: true }));
       try { input.focus({ preventScroll: true }); input.setSelectionRange(c, c); } catch (_) {}
     }
@@ -6263,6 +6364,7 @@
         scrollBackDown();
         // Rendering pauses while hidden; rebuild from the buffer on show.
         if (nativeTerm.term) { try { nativeTerm.term.blur(); } catch (_) {} }
+        chatLetGo();
         chat.renderer.reset();
         chat.stick = true;
         updateChatInset();
@@ -6320,7 +6422,7 @@
     // While following the output, be at its end. Called whenever the box or
     // its contents change size for a reason other than the user's finger.
     function chatPin() {
-      if (!chat.stick || chat.touching) return;
+      if (!chat.stick || chatHandsOn()) return;
       const sc = chatEl('chat-scroll');
       if (sc && sc.scrollHeight - sc.scrollTop - sc.clientHeight > 1) sc.scrollTop = sc.scrollHeight;
     }
@@ -6356,6 +6458,7 @@
       }
       const text = input.value;
       // Sending means "show me what happens next".
+      chatLetGo();
       chat.stick = true;
       chatEl('chat-jump').hidden = true;
       chatPin();
@@ -6377,6 +6480,11 @@
         return;
       }
       if (kind === 'agent' && text && (ccMode() || chat.ccFresh) && !chat.chatAvail && !chat.ccSentAt) chat.ccSentAt = Date.now(); // (also just before the empty view comes up)
+      // (deliver() takes what its box still holds out first.)
+      if (chat.link && kind === 'agent') {
+        const r = agentRead();
+        if (!r || sendsWhole(kind, text) || (r.cut && lineState().is !== 'same')) { chat.link = null; chat.rbTok++; }
+      }
       if (chat.link) {
         // The app's line should hold the text already: then just Enter. If
         // someone at the desk changed it, put the composer's text back; if
@@ -6472,6 +6580,13 @@
           busy = chat.shellBusy;
           busy.held = true;
         }
+        if (kind === 'agent' && !asked) {
+          // A draft left in its box (typed at the desk, or here before something
+          // opened over it): this replaces it.
+          const empty = await emptyAgentBox(key);
+          if (chat.windowKey !== key) throw new Error('the window was closed');
+          if (!empty) throw new Error(`${tg.name || 'the agent'}'s input box still holds other text, or something opened over it`);
+        }
         const r = await fetch(`/api/paste/${currentSession}/${currentIndex}`, {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
@@ -6505,6 +6620,33 @@
         recPut(key, { ...rec, text: rec.text ? text + '\n' + rec.text : text, for: mine });
         showToast(`Not sent to ${name}. Kept there as a draft.`);
       }
+    }
+    // Takes out whatever the agent's box holds. -> true once it is seen empty,
+    // false when it is not to be had: then nothing may be pasted there.
+    async function emptyAgentBox(key) {
+      const t0 = performance.now();
+      let was = null, since = t0, gone = 0, tries = 0, changed = false;
+      while (chat.windowKey === key && performance.now() - t0 < 15000) {
+        const r = agentRead(), now = performance.now();
+        const text = r ? r.hidden + ':' + r.text : '';
+        if (r) gone = 0;
+        if (r && !r.text && !r.cut) return true;
+        if (!r) { // half a frame, or something is open
+          if (!gone) gone = now;
+          if (now - gone > 1500) return false;
+        } else if (text !== was || (now - since > 1200 && tries < 2)) {
+          // Before the caret, and after it if it isn't at the end: more does no harm.
+          if (text !== was) { if (was) changed = true; tries = 0; }
+          const n = Array.from(r.text).length + (r.hidden || 0) * nativeTerm.term.cols;
+          if (!wsType('\x7f'.repeat(n) + (r.cutEnd || tries ? '\x1b[3~'.repeat(n) : ''))) return false;
+          was = text; since = now; tries++;
+        } else if (now - since > 3000) {
+          // Never moved: another agent's hint, taken for text. Claude's are known.
+          return !changed && currentAgent().id !== 'claude';
+        }
+        await new Promise((res) => setTimeout(res, 40));
+      }
+      return false;
     }
     // A password goes straight to the program and is kept nowhere: no bubble,
     // no draft, and no queue for a connection that is down.
@@ -6715,6 +6857,7 @@
         for (const k of Object.keys(onTouch)) t.removeEventListener(k, relay);
         touched.delete(t);
         chat.touching = touched.size > 0;
+        if (!chat.touching) scheduleChatRender(); // what waited for the finger
       };
       sc.addEventListener('touchstart', (e) => {
         if (e.touches.length === 1) { // the first finger: nothing left from before
@@ -6780,6 +6923,14 @@
         for (let n = 0; Math.abs(wheelLeft) >= 40 && n < 6; n++) { wheelLeft -= dir * 40; nativeScrollStep(dir); }
         if (Math.abs(wheelLeft) >= 40) wheelLeft = 0;
       }, { passive: true });
+      // Selecting text, or dragging the end of a selection, is no swipe.
+      document.addEventListener('selectionchange', () => {
+        chat.copied = false;
+        if (!chatHeld()) { if (chat.wasHeld) { chat.wasHeld = false; chatPin(); scheduleChatRender(); chatOlderSoon(); } return; }
+        chat.wasHeld = true;
+        if (appDrag) { appDrag = false; appFling.stop(); }
+      });
+      document.addEventListener('copy', () => setTimeout(() => { if (chatHeld()) { chat.copied = true; chatPin(); scheduleChatRender(); chatOlderSoon(); } }, 0));
       const endAppDrag = (e) => {
         if (!appDrag) return;
         appDrag = false;
@@ -7479,6 +7630,7 @@
       const overlay = document.getElementById('touch-overlay');
       if (!overlay) return;
 
+      let startX = 0;
       let startY = 0;
       let lastY = 0;
       let accum = 0;
@@ -7519,6 +7671,7 @@
         cancelLongPress();
         caughtFling = !!(fling && fling.stop());
         if (e.touches.length > 1) { if (e.cancelable) e.preventDefault(); return; }
+        startX = e.touches[0].clientX;
         startY = e.touches[0].clientY;
         if (termBackend === 'native' && getFling()) fling.start(startY);
         lastY = startY;
@@ -7536,9 +7689,11 @@
 
       overlay.addEventListener('touchmove', function(e) {
         if (e.cancelable) e.preventDefault(); // always prevent pull-to-refresh
+        if (lpFired) return; // Grab is open over it: don't scroll what can't be seen
         if (e.touches.length !== 1) return;
         const y = e.touches[0].clientY;
         const totalDelta = Math.abs(y - startY);
+        if (Math.hypot(e.touches[0].clientX - startX, y - startY) > SWIPE_THRESHOLD) cancelLongPress(); // sideways too
 
         if (!isSwiping && totalDelta > SWIPE_THRESHOLD) {
           isSwiping = true;
@@ -7569,7 +7724,11 @@
 
       overlay.addEventListener('touchend', function(e) {
         cancelLongPress();
-        if (lpFired) { lpFired = false; return; } // long-press already opened Grab
+        if (lpFired) { // long-press already opened Grab: letting go is no tap on it
+          lpFired = false;
+          if (e.cancelable) e.preventDefault();
+          return;
+        }
         if (isSwiping && fling && e.touches.length === 0 && canFling()) fling.end();
         if (caughtFling && !isSwiping) { caughtFling = false; return; } // tap-to-stop
         if (!isSwiping) {
@@ -7596,7 +7755,8 @@
           document.getElementById('terminal-frame').focus();
           setTimeout(() => { overlay.style.pointerEvents = ''; }, 300);
         }
-      }, { passive: true });
+      }, { passive: false });
+      overlay.addEventListener('touchcancel', () => { cancelLongPress(); lpFired = false; }, { passive: true });
 
       // Keep a tap on the overlay from stealing focus off the xterm textarea.
       // Android Chrome synthesizes a mousedown on this non-focusable div after
@@ -10369,6 +10529,9 @@
       if (!ov || !host) return;
       const gen = ++grabGen;
       const D = debugEnabled ? grabDiagBegin(scrollback) : null;
+      // Keys would go to the terminal under it, and the keyboard cover its end.
+      const f = document.activeElement;
+      if (f && f.matches('input, textarea')) f.blur();
       grabRender('Loading…');
       ov.hidden = false;
       // Re-entrant: the ∞ button re-opens with full history while the overlay
@@ -10500,6 +10663,15 @@
     }
 
     async function grabSendTo({ session, index, uid }, text, submit) {
+      // The window that is open: into the message being written. (In the
+      // agent's own box, the next key typed in the composer would replace it.)
+      const here = session === currentSession && String(index) === String(currentIndex);
+      if (here && !submit && chatActive() && ['agent', 'shell'].includes((syncTarget() || {}).kind)) {
+        closeGrab();
+        insertInComposer(text);
+        showToast('Added to your message', { ttl: 2500 });
+        return;
+      }
       const res = await fetch(`/api/paste/${session}/${index}`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
