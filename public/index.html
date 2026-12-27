@@ -3807,7 +3807,7 @@
         .then(() => Promise.all([
           window.FitAddon ? null : loadScriptRetry('/vendor/xterm/addon-fit.js'),
           window.WebglAddon ? null : loadScriptRetry('/vendor/xterm/addon-webgl.js'),
-          window.HearthChat ? null : loadScriptRetry('/chat-view.js?v=31').catch(() => {}),
+          window.HearthChat ? null : loadScriptRetry('/chat-view.js?v=32').catch(() => {}),
           window.HearthLinks ? null : loadScriptRetry('/file-links.js?v=6').catch(() => {}),
           window.HearthAgents ? null : loadScriptRetry('/agents.js?v=5').catch(() => {}),
           window.HearthPredict ? null : loadScriptRetry('/predict-echo.js?v=1').catch(() => {}),
@@ -4302,6 +4302,8 @@
       chatFocusIn();
       if (changed) chatOlderSoon();
       sc.classList.toggle('chat-app-scroll', chatAppScrolls());
+      // (What scrolled off before a full-screen app started is not above its screen.)
+      if (!held) chatEl('chat-older').hidden = !!(nativeTerm.pane && nativeTerm.pane.alt);
       tuiTick();
       if (chat.link && !chat.link.verified) linkVerify();
       linkCheck();
@@ -5893,7 +5895,8 @@
           }
           // (Not `> `, `quote> `: a command that goes on.)
           if (chat.prompt && HearthChat.isReplPrompt(lineBefore()) && !HearthChat.isReplPrompt(chat.prompt)) return;
-          chat.prompt = lineBefore();
+          // (Nor the known prompt with text on it already: an uploaded file's path.)
+          if (!HearthChat.findShellLine(t.buffer.active, t.cols, chat.prompt)) chat.prompt = HearthChat.learnPrompt(t.buffer.active, t.cols, true) || chat.prompt;
         } else if (!b.sawRun && Date.now() - b.since < (b.held ? 10000 : 1500)) { setTimeout(scheduleChatRender, 300); return; }
         chat.shellBusy = false;
       }
@@ -5901,7 +5904,7 @@
       if (chat.link || quiet < 200) return;
       const before = lineBefore();
       if (at) chat.prompt = before;
-      else if (!chat.prompt) chat.prompt = HearthChat.promptPart(before) || (fg === 'shell' && quiet > 600 && HearthChat.maybePrompt(before) ? before : '');
+      else if (!chat.prompt) chat.prompt = HearthChat.learnPrompt(t.buffer.active, t.cols, fg === 'shell' && quiet > 600);
     }
     function shellTick() {
       const i = chat.shellQueue.findIndex((x) => !x.held);
@@ -6446,13 +6449,16 @@
       const input = chatEl('chat-input');
       if (currentSession === null) return;
       if (nativeTerm.ended) { showToast('This terminal has ended'); return; }
-      if ((paneScrolled() || chat.boxCut) && !agentBoxVisible() && (syncTarget() || {}).kind === 'agent') {
+      // Gone only just: the agent is drawing it again, or something opens over it.
+      const blink = () => chat.boxSeen && !chat.agentAway && !chat.asking && !chat.wantsText;
+      const cut = paneScrolled() || chat.boxCut;
+      if ((cut || blink()) && !agentBoxVisible() && (syncTarget() || {}).kind === 'agent') {
         // Its box is there once the pane is back at its end, or drawn again.
         if (chat.returning) return;
         const key = chat.returning = chat.windowKey;
         try {
           if (paneScrolled()) await leaveCopyMode();
-          for (let i = 0; i < 60 && chat.windowKey === key && !agentBoxVisible(); i++) await new Promise((r) => setTimeout(r, 50));
+          for (let i = 0; i < 60 && chat.windowKey === key && !agentBoxVisible() && (cut || blink()); i++) await new Promise((r) => setTimeout(r, 50));
         } finally { chat.returning = null; }
         if (chat.windowKey !== key) return;
       }
@@ -6475,7 +6481,9 @@
       // in whatever is open. Keep it, and show what Claude is showing.
       if (kind === 'agent' && text && !agentBoxVisible() && !chat.wantsText) {
         if (chat.link) { chat.link = null; chat.rbTok++; }
-        if (!chatEl('chat-view').classList.contains('agent-picking')) setScreenView(true);
+        const view = chatEl('chat-view').classList;
+        // (Until its box is back, unless the screen was their own choice.)
+        if (ccMode() && !view.contains('cc-screen') && !view.contains('agent-picking')) { chat.autoScreen = true; setScreenView(true); }
         showToast(chat.asking ? 'Pick an option first — your message is kept' : `${tg.name || 'The agent'} isn't at its input box — see the screen (Esc closes most dialogs). Your message is kept.`);
         return;
       }

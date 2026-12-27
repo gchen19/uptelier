@@ -749,6 +749,13 @@ scenarios.sessions = async (page, h, w) => {
 scenarios.firstrun = async (page, h, w) => {
   const P = 'firstrun:';
   const x = await freshWindow(page, h, w);
+  // Output that scrolled off (tmux keeps it, the page asks for it).
+  const older = () => page.evaluate(() => { const e = document.getElementById('chat-older'); return e.offsetHeight ? e.textContent.length : 0; });
+  if (ENGINE === 'tmux') {
+    await setText(page, 'seq 70'); await sendIt(page);
+    await check(page, `${P} what scrolled off is there`, await waitFor(async () => (await older()) > 0, 6000));
+    await settledShell(page, h);
+  }
   await h.type(NODE('fake-firstrun.js')); await sendIt(page);
   const card = () => page.evaluate(() => ({
     q: document.getElementById('cc-menu').hidden ? null : document.getElementById('cc-menu-q').textContent,
@@ -800,6 +807,8 @@ scenarios.firstrun = async (page, h, w) => {
 
   // (No transcript: after a while the page shows the screen itself.)
   await waitFor(() => page.evaluate(() => !ccMode()), 12000);
+  await sleep(300);
+  await check(page, `${P} nothing of the shell above its screen`, (await older()) === 0, String(await older()));
   // Rows that only count as wrapped (Windows' console) keep their indent.
   const lines = () => page.evaluate(() => [...document.querySelectorAll('#chat-live .chat-line')].map((e) => e.textContent));
   await check(page, `${P} rows stay rows, with their indent`, (await lines()).some((l) => /^ {3}indented three\s*$/.test(l)), JSON.stringify((await lines()).slice(0, 6)));
@@ -1985,6 +1994,16 @@ scenarios.scrolling = async (page, h, w) => {
     await check(page, `${P} a swipe in the terminal view scrolls the agent`, await waitFor(below, 3000), await tail(h, 5));
     await same('back in the messages it is at its end again', () => page.evaluate(() => toggleChatView()));
     await check(page, `${P} ... on its screen, too`, !(await below()), await tail(h, 5));
+    // Sent just while the agent draws its box again.
+    const noBox = (ms) => page.evaluate((ms) => { const f = agentRead; agentRead = () => null; setTimeout(() => { agentRead = f; scheduleChatRender(); }, ms); }, ms); // eslint-disable-line no-global-assign
+    await same('sent while its box is being drawn', async () => { await setText(page, '/help drawn'); await sleep(300); await noBox(400); await sendIt(page); });
+    await check(page, `${P} ... it arrives`, (await h.val()) === '' && /help drawn/.test(await h.screen()), JSON.stringify([await h.val(), await tail(h, 8)]));
+    // Gone for longer: kept, and the messages are back when the box is.
+    await setText(page, '/help kept'); await sleep(300); await noBox(2500); await sendIt(page);
+    await sleep(1500);
+    await check(page, `${P} not at its box: the message is kept, its screen shows`, (await h.val()) === '/help kept' && await page.evaluate(() => chatEl('chat-view').classList.contains('cc-screen')), await h.val());
+    await check(page, `${P} ... and the messages come back with it`, await waitFor(() => page.evaluate(() => ccMode() && !chatEl('chat-view').classList.contains('cc-screen')), 4000));
+    await clearComposer(page);
     // What really is open still shows, with its keys, and a swipe leaves it.
     const shows = () => page.evaluate(() => chatEl('chat-view').classList.contains('cc-screen') && !chatEl('agent-elsewhere').hidden);
     await setText(page, '/rewind'); await sleep(400); await sendIt(page);
@@ -2768,6 +2787,13 @@ scenarios.attach = async (page, h, w) => {
   await setText(page, `echo got ${(await h.val()).trim()}`); await sleep(400); await sendIt(page);
   // (tmux joins the output to a command that ends exactly at the edge.)
   await check(page, `${P} ... and in the command`, await waitFor(async () => /(?:\n|\.png)got \S+\.png/.test((await x.cap()).replace(/((?:\n|\.png)got )([\s\S]*)/, (_, a, b) => a + b.replace(/\n/g, ''))), 4000), await x.cap());
+  // Right behind a command: the last row of the path is not the new prompt.
+  await settledShell(page, h);
+  await setText(page, 'echo h""i'); await sendIt(page);
+  await waitFor(async () => /^hi$/m.test(await x.cap()), 4000, 20);
+  await attach();
+  await check(page, `${P} ... also right after a command`, await waitFor(async () => /^\/.*\.png\s*$/.test(await h.val()), 6000), JSON.stringify([await h.val(), await page.evaluate(() => chat.prompt)]));
+  await clearComposer(page);
   await settledShell(page, h);
   await h.type(NODE('fake-inline-agent.js')); await sendIt(page);
   await waitFor(async () => (await h.target()) === 'agent', 8000);

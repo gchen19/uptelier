@@ -917,6 +917,17 @@
         return genericPrompt(p) && samePrompt(p, prompt) ? p.length : -1;
       });
   }
+  // The prompt of a shell whose prompt isn't known yet, from the line the
+  // cursor is on, or ''. The line may hold text already (an uploaded file's
+  // path, a draft) and run over several rows: its last row is not a prompt.
+  // loose: take anything that could be one (maybePrompt).
+  function learnPrompt(buf, cols, loose) {
+    const before = readShellInput(buf, cols, 0) || '';
+    let prompt = '', rows = 0;
+    shellLineAt(buf, cols, (full) => { rows++; prompt = promptPart(full); return prompt ? 0 : -1; });
+    // (Under a row that is full to the edge it may be the rest of that one.)
+    return prompt || (loose && rows === 1 + (cursorOffset(buf, cols) - buf.cursorX) / cols && maybePrompt(before) ? before : '');
+  }
   function shellLineAt(buf, cols, promptLen) {
     const cur = buf.baseY + buf.cursorY;
     const cell = buf.getNullCell();
@@ -1488,5 +1499,5 @@
 
   return { ChatRenderer, buildPalette, rowsToHtml, logicalLines, continues, bufferText, escapeHtml, findInputBox, findPaths, findLonger, linkTarget, looksLikePath, LINK_EXT, linkText, rowsCells, screenSpans, findUrls, findLinks, linkSpans, crossLonger, treePaths, TREE_RE, rowsText, joinWrapped, trimAlternate,
     composerEdit, plainPunct, cursorOffset, readShellInput, readClaudeInput, parseSuggestMenu, filterCommands,
-    needsPaste, findShellLine, lineTail, isWinPrompt, isReplPrompt, genericPrompt, samePrompt, isPrompt, maybePrompt, promptPart, asksPassword, composerTarget, draftFits, targetText, setKnownPrompt, boxLeftOver };
+    needsPaste, findShellLine, learnPrompt, lineTail, isWinPrompt, isReplPrompt, genericPrompt, samePrompt, isPrompt, maybePrompt, promptPart, asksPassword, composerTarget, draftFits, targetText, setKnownPrompt, boxLeftOver };
 });
