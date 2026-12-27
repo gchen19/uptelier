@@ -116,6 +116,7 @@ A Host/Origin allowlist on every request is on by default. The threat model and 
 | [Configuration](docs/configuration.md) | Every setting |
 | [Deployment](docs/deployment.md) | Updating your machines from `main` |
 | [Development](docs/development.md) | Tests, live reload, demos |
+| [Known limitations](docs/limitations.md) | What it does not do, and what has not been tested |
 
 ## The name
 

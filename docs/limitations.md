@@ -1,0 +1,249 @@
+# Known limitations and what has not been tested
+
+What Hearthbay does not do, does only in part, or has not been tried with.
+Checked against the code on December 27, 2026.
+
+- [The ones to know first](#the-ones-to-know-first)
+- **Limitations:** [access](#access-and-security) · [terminals](#terminals) · [phone and messages](#phone-and-messages) · [agents](#agents) · [files and git](#files-and-git) · [viewers](#viewers) · [size limits](#size-limits) · [Windows and WSL](#windows-and-wsl) · [notifications and the installed app](#notifications-and-the-installed-app) · [install and update](#install-and-update)
+- **Not tested yet:** [overview](#not-tested-yet) · [devices and browsers](#devices-and-browsers) · [systems](#systems) · [agents](#agents-1) · [viewers](#viewers-1) · [open questions](#open-questions)
+- [Keeping this page right](#keeping-this-page-right)
+
+## The ones to know first
+
+- **There is no login.** Whoever reaches the port has a terminal as your user. Keep it behind Tailscale or another private network.
+- **Terminals end when the computer restarts.** They survive a restart of the server, not of the machine.
+- **On a phone, terminals work upright only.** File viewers can be turned.
+- **The file browser and git review only read.** Changes are made by the agent or in the terminal.
+- **Only Claude Code, Gemini CLI, Copilot CLI and Codex have a messages view.** Other agents show their screen.
+- **Automated browser tests in CI run in Chromium on Linux only.** Safari, iPhones and Macs are tried by hand, and not for every change. No test on a real Android phone is recorded.
+
+# Limitations
+
+## Access and security
+
+The threat model and accepted risks are in [security.md](../security.md).
+
+- No second factor such as a passkey. A lost or shared device that is still signed in to your tailnet has full access until you remove it there.
+- Checking who you are (`HEARTHBAY_REQUIRE_TS_USER`) is off by default and works only behind `tailscale serve`. On another VPN, everyone on it can open your terminals.
+- It is made for one person: no accounts, no separate permissions.
+- By default it answers only on its own computer. A phone needs `tailscale serve`, or `HEARTHBAY_HOST` set.
+- With `HEARTHBAY_HOST=tailscale`, `tailscale serve` can't reach the server, and the check after an automatic update fails. Use `127.0.0.1` with `tailscale serve`.
+- Files that look like secrets are blocked by name and path. A hard link with another name is not recognized.
+- Administrator terminals on Windows don't protect against a program that already runs as you: it can type into them while they are unlocked.
+
+## Terminals
+
+- A terminal has one size at a time, set by the device you typed on last. Others get that size and a tap to fit it to their screen.
+- Only sessions named in `TMUX_SESSIONS` are listed (default `claude-hub`, `gemini-hub`, `copilot-hub`). Add others there and restart the server.
+- In a program that takes the mouse (a full-screen agent, vim, htop), hold Shift to select text, or Option on a Mac.
+- A name you give a terminal stays in Hearthbay. It does not rename the conversation in Claude Code; use `/rename` there.
+- History ends where the engine stops keeping it: 5,000 lines on the native engine, tmux's own `history-limit` on tmux.
+- **tmux:** when a terminal gets wider and its prompt was long enough to wrap, bash redraws the prompt over the last lines of output. A short prompt avoids it, and so does the native engine.
+- **tmux older than 3.2:** a shared terminal has the size of the smallest device, and colors are rounded to 256. Clickable links that programs print need 3.4.
+- **tmux mirror:** needs tmux and does not exist on Windows. A window you create in tmux does not become a Hearthbay terminal.
+- **ttyd** (`HEARTHBAY_TERM=ttyd`): no chat view, one shared view for all devices, and not with the native engine.
+- Memory for the agents runs out first: about 300 MB per Claude Code. The figures are under [How many terminals](terminals.md).
+
+## Phone and messages
+
+- Help pages, settings lists and other agent screens are not turned into buttons. They are shown as they are, with large keys.
+- A long conversation starts with about its last 1.5 MB, and each tool call or result is cut at 4,000 characters. The terminal has the rest.
+- In a Claude conversation, pictures show as "[image]" and the messages of sub-agents are left out.
+- The attach button takes one picture at a time (PNG, JPEG, WebP, GIF, HEIC), not from the clipboard, and no other kind of file.
+- Uploaded photos keep their hidden data, including where they were taken.
+- The path of an uploaded picture is typed at once, without checking that the agent is ready. While it is busy, look where the path landed before you send.
+- There is no voice input. Use the dictation of the phone's keyboard.
+- Snippets and the key bar layout are kept in one browser and don't follow you to another device.
+- On an iPhone, typing straight into the terminal: holding backspace does not repeat, and a double space makes no full stop. Hold ⌫ on the key bar, or type in the message box.
+- Browsers don't reliably say whether the keyboard is open, so the key bar can sit in the wrong place. Long-press × on it to pin it above the keyboard. After switching apps, the message box can stay too high until you touch the page.
+- On tmux, a dialog opened at the desk within about 2 seconds of a size change can appear on the phone late: 3 seconds, or up to 30 if it is animated.
+- Holding on scrolled-back text to copy it opens the copy screen at the newest output. When a computer has the terminal's size, the first hold on the phone can reflow the text.
+- Key taps vibrate on Android only.
+
+## Agents
+
+- The **+** sheet offers a shell, Claude, Gemini and Copilot. For others, type the command in a shell, or add a button with `HEARTHBAY_TOOLS` or [agents.json](agents.md).
+- **Continue a Claude conversation** is for Claude only: the 40 newest of the last 30 days. For other agents, type their own resume command.
+- Continuing a conversation that is still open at the computer makes two copies write to one history. The app warns only if it was active in the last two minutes.
+- **Lists of earlier conversations** (`claude --resume` and the like): titles are as long as the agent draws them, and Codex cuts them very short on a phone. `claude --resume` lists the current folder; a button under the list opens the one for all folders.
+- A run that prints and ends (`claude -p`, `codex exec`, `opencode run`) stays a shell and is not shown as a conversation.
+- **Codex** does not say which conversation it opened, so the newest in the folder is taken. Two started in one folder at the same time can be mixed up, and a resumed one shows the terminal until something new is written.
+- **Claude Code from before about March 2026**, started by yourself, shows its terminal until the next message is sent.
+- Agents inside a WSL distribution or an administrator terminal don't get Hearthbay's session hook, so their screen may show instead of their messages.
+- **Link transcript** offers at most five conversations, from the same folder and the last 12 hours.
+- Hearthbay does no automation, on purpose: it schedules, resumes and approves nothing for you.
+
+## Files and git
+
+- Files that look like secrets (`.env`, `.git`, `.ssh`, `*.pem`, `*.key`, logins of tools) never open, and no setting allows them. Git review leaves them out without saying so.
+- A linked file outside the project opens after you confirm it, only that one, until it has not been used for 30 minutes (12 hours at most).
+- **Recently changed** shows at most 40 files and stops looking after 2.5 seconds, so a file deep in a big project can be missing.
+- **Git review** compares with HEAD only: no history, no other branch. Diffs have no code colors or side-by-side view, and new files show no line counts.
+- Which terminal works in which worktree is worked out from running processes on Linux only. Elsewhere it goes by the terminal's folder at best.
+- The optional worktree hook works only for Claude Code inside tmux.
+- **Ask** sends only to an agent that is in front and not waiting for an answer. Otherwise it is refused and your message is kept.
+- **Page preview:** a page loads only files of its project and the common script and font libraries (`HEARTHBAY_PREVIEW_NETWORK=1` lifts this). It reloads by itself only when its own file changes, not its CSS or scripts.
+- **Logs** of known chip and FPGA tools open as a summary; any other is plain text up to 1 MiB. One that is written to without a pause is followed live up to 2 MB.
+- About 1 MB of colored code scrolls a little roughly on a phone, and switching word wrap there takes up to 2 seconds.
+
+## Viewers
+
+No viewer: DWG, SolidWorks, Inventor, Fusion, Parasolid, JT, Altium, Eagle projects, IFC, VTK and FEA results, HDF5, MAT, AMF, DAE, FBX, 3DS, TIFF. Have the agent export STEP, GLB, DXF, Gerber, CSV or PNG.
+
+| Kind | What to know |
+|---|---|
+| Pictures | HEIC opens only where the browser can read it, such as Safari |
+| glTF, GLB | Data in separate files, Draco, meshopt and KTX2 are refused. Export a plain `.glb` |
+| OBJ | Drawn in gray: the colors in `.mtl` are not loaded |
+| FreeCAD | Shapes saved in the file only, nothing is recomputed. No meshes, points or parts linked from other files; 5,000 objects at most |
+| KiCad | Needs KiCad 6 or later. Single footprints and symbol libraries open as text. At most about 24 other sheets. Built on KiCanvas, which calls itself alpha software |
+| DXF | 3D views on a sheet stay blank. Types it can't draw are named in the status line |
+| G-code | No subprograms, variables, cutter compensation or true splines, and it says so. The first 2.5 million moves; no binary G-code |
+| Gerber | RS-274X only. `.gml`, `.gba` and `.sol` don't open as board files. At most 80 layers |
+| Chip layouts | At most 4,096 layers, 400,000 different cells and about 320 MB of shapes. DEF needs the `.lef` next to it for real cell sizes |
+| Rule-check reports | 20,000 errors per rule and 200,000 in total can be browsed; the counts stay complete |
+| LibreLane | XOR and routing checks open only their logs. `.odb` can only be downloaded |
+| FPGA floorplans | Need an extra step in nextpnr, Vivado or Quartus ([how](files.md)). Connections are shown for nextpnr only. From Quartus, only MAX 10 has its full outline |
+| Netlists | Over 260 cells a module opens as an overview; at most 900 cells are drawn at once |
+| Waveforms | FST opens only once the simulator has closed it. VCD is cut after 30 million changes, and says so |
+| Plots | At most 8 curves and 4 cursors |
+| Office | No `.doc`, `.xls`, `.ppt`, `.xlsb` or files with a password. Sheets that are only a chart are not shown; EMF/WMF pictures and embedded objects are placeholders. A workbook is cut after 3 million cells |
+
+## Size limits
+
+Above these a file can only be downloaded. Settings are in [configuration.md](configuration.md).
+
+| What | Limit | Setting |
+|---|---|---|
+| Text and code | 1 MiB | `FILEBROWSER_INLINE_MAX` |
+| KiCad | 20 MiB | `FILEBROWSER_ECAD_MAX` |
+| Pictures | 25 MiB | `FILEBROWSER_IMAGE_MAX` |
+| 3D meshes | 50 MiB | `FILEBROWSER_MODEL_MAX` |
+| Other viewers | 100 MiB | `FILEBROWSER_VIEW_MAX` |
+| … of them SVG / Yosys netlist / STEP, IGES, BREP, FreeCAD | 40 / 64 / 80 MB | none |
+| Audio and video | no limit | |
+
+Other limits:
+
+| What | Limit | Setting |
+|---|---|---|
+| Entries shown in a folder | 2,000 | `FILEBROWSER_LIST_MAX` |
+| Diff of one file | 1 MiB | `FILEBROWSER_DIFF_MAX` |
+| Changed files in git review | 2,000 | none |
+| Uploaded picture | 10 MB, kept 7 days | `UPLOAD_*` |
+| Lines kept per terminal (native) | 5,000 | `HEARTHBAY_HEARTHD_SCROLLBACK` |
+| Lines a browser gets on opening (native) | 1,000 | `HEARTHBAY_HEARTHD_ATTACH_SCROLLBACK` |
+| Text sent to another terminal | 100 KB | none |
+| Typed while offline, sent on reconnect | 64 KB | none |
+| A snippet, or a file path sent to the terminal | 200 characters | none |
+| Snippets of your own, per session group | 10 | none |
+
+## Windows and WSL
+
+- tmux on native Windows crashes when Claude Code draws its screen. Use the default native engine, or `wsl`.
+- With `HEARTHBAY_ENGINE=wsl` only the chosen distribution, PowerShell and Command Prompt can be opened.
+- A computer runs either the native or the WSL2 service, not both.
+- The current folder is known only from the prompt of PowerShell, Command Prompt or Git Bash: not in a WSL shell, in a PowerShell started with its own arguments, or on a network folder.
+- The hidden password field appears only when the prompt on the screen reads like a password question.
+- PowerShell drops table columns that don't fit a phone. This is corrected for folder listings and the process list; pipe other tables to `Format-List`.
+- A custom agent you started by hand is not recognized by its process. Give it a `screen` pattern or start it from **+**.
+- A second, named Claude started inside the same terminal can give the terminal its name.
+- An idle PowerShell takes about 77 MB, against about 1 MB for a shell on Linux.
+- Administrator terminals need native Windows. On Linux and macOS, use `sudo`.
+- Stopping the Scheduled Task leaves the old server running. Use `scripts/restart-service.ps1`.
+- The install replaces node-pty's `conpty.node` with a newer one, because the stable one can crash and take every terminal with it. If the install warns that it could not, that can still happen.
+- Inside WSL2, keep the checkout out of `/mnt/c` and use the Linux versions of Node, npm and tmux. Tailscale has to run on Windows.
+
+## Notifications and the installed app
+
+- Notifications are off until `PUSH_ENABLED=1` is in `.env`, and need an https address.
+- On an iPhone or iPad they need iOS 16.4 and the app added to the home screen from Safari.
+- One that can't be delivered within 60 seconds is dropped.
+- A device can stop getting them without a warning when its subscription expires. Opening the app normally renews it; if not, turn notifications off and on in Settings.
+- They name the terminal by what its agent works on, and that can show on a lock screen.
+- The installed app needs a connection to your computer; without one there is only an offline page.
+- On iOS 26, an app added to the home screen before late December 2026 can stay blurred at the top or leave an empty strip at the bottom. Remove it and add it again; that resets drafts and notifications on that phone.
+
+## Install and update
+
+- The service starts when you log in, not when the computer boots. On a Linux server, run `loginctl enable-linger`.
+- On Linux, node-pty is compiled during the install (`make`, `g++`, Python). The steps are written for Ubuntu and Debian, and the service needs systemd.
+- There is no uninstall command on macOS and Linux.
+- After an update, the native engine keeps its old code until `hearth upgrade`. That waits until every terminal is closed; `--now` ends them.
+- A Linux service installed before December 2026 can end its terminals when it restarts. Run `npm run install-systemd` once.
+- Automatic updates need your own GitHub Actions runner on each computer, and never go back to the old version by themselves.
+
+# Not tested yet
+
+"By hand" means somebody tried it at some point, not that it is repeated for each change.
+
+| | Unit and engine tests | Browser tests | On the real thing |
+|---|---|---|---|
+| Linux | every change | every change, Chromium | in use |
+| Windows 11 | part, every change | by hand | by hand, one build |
+| macOS | by hand | terminals, by hand | in use; Safari on a computer not tried |
+| WSL2 | with Linux tmux in its place | none | last in July 2026 |
+| iPhone | | Chromium at its size | by hand |
+| Android | | none | emulator, June 2026 |
+| Windows 10, tablets, Firefox | none | none | none |
+
+## Devices and browsers
+
+- No automated test uses a real phone, Safari or a real on-screen keyboard. The chat tests can be run in WebKit, only by hand.
+- **Not tried on a real iPhone:** word wrap and the "Try again" messages in files, the rule-check view, the FPGA floorplans, KiCad boards, and whether the installed app fills the whole screen on iOS 26.
+- **Not tried on a real Android phone:** everything since the chat view, other keyboards than Gboard, the Back button, and keeping the installed app upright.
+- Copying with Cmd+C and selecting with Option+drag were tried in a browser posing as a Mac.
+- Checked by hand only: pinch zoom, saving to the phone's files, handing a download to a CAD app.
+- No automated test sends a notification through Apple or Google. Use the test button in Settings.
+
+## Systems
+
+- **CI runs part of the chat tests.** Only `sharedsize` and `notch`; the rest (message box, questions, passwords, delivery, two phones) is started by hand. So are the random-tap test (`npm run monkey`) and the load test (`npm run stress`).
+- **macOS:** the CI job is started by hand, has no browser tests, and has never been run. There are no capacity figures.
+- **Windows:** CI runs the session daemon and 12 other test files, no browser tests, and none for the file browser, git review, links, notifications or agents. 16 of the 43 chat scenarios skip themselves there. Not tried: any other Windows version, PowerShell 7 at phone width, prompts such as oh-my-posh, a stopped WSL distribution, an ordinary network share.
+- **Administrator terminals:** the install test is started by hand and has never been run in CI. They were tried by hand on one PC.
+- `hearth install-task` has a test that no CI job turns on.
+- **ttyd:** tested only where it is installed, otherwise skipped without failing. Never with the on-screen keyboard.
+- **Node.js 18**, the oldest supported version, is not run by any CI job.
+- The picture comparison covers three screens. Terminals, chat and viewers have none.
+- Opening a file the server has no permission to read was not tested end to end.
+
+## Agents
+
+- **CI never starts a real agent.** It uses a stand-in that follows a script. No automated test holds a full conversation with a model.
+- **Codex, Copilot, Gemini, OpenCode, Qwen Code and Crush** were tried without an account. What follows after a message is sent, their permission questions included, was not seen. None was tried on Windows.
+- **Codex messages** were written from its public source and never seen with a real conversation. **Gemini** after 0.31 has a new file format, also written from source.
+- **Starting with arguments** was made for the versions below; others may differ.
+
+| Agent | Version | Lists, and starting with arguments |
+|---|---|---|
+| Claude Code | 2.1.358 | tried: list, search, open, `--continue`, `-p` |
+| Qwen Code | 0.32 | tried: list, open |
+| Copilot CLI | 1.0.129 | tried without signing in: list, open |
+| Codex | 0.180 | list and search tried; opening one could not be seen, its servers were blocked |
+| Gemini CLI | 0.74 | from its help text |
+| OpenCode | 1.19 | from its help text |
+| Crush | 1.2 | from its help text |
+
+- Showing the messages of a Claude that was already running was tried with the real program on Linux only.
+- That a conversation stays one after a font or width change was checked with a stand-in, on the native engine.
+
+## Viewers
+
+- **Quartus floorplan:** MAX 10 in Quartus 23.1 only. Other Intel families are untested.
+- **Vivado floorplan:** one routed Artix-7 design in 2025.1. Other families, and colors by block on a real design, are untested. No automated test runs the script.
+- **Vivado reports:** one small design in 2025.1. Not covered: other versions, `report_cdc` without `-details`, a design that failed to route.
+- **Questa, UVM and Xilinx ISE logs:** single messages, no logs of real runs.
+- **Rule-check view:** no report of a full-size chip.
+- Speed, memory and 3D drawing on a real phone are not measured.
+
+## Open questions
+
+Seen, not explained:
+
+- On Windows, a 28 KB paste through `hearth attach` once stopped 763 bytes short. 20 repeats passed.
+- On Windows, two tests of the native engine failed now and then on a busy PC.
+
+# Keeping this page right
+
+A change that leaves something out, or untried, adds a line here. One that fixes or tests it removes the line. Say what was tried, with the version and the device; "tested" alone does not help the next person.
