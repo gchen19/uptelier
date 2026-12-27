@@ -16,6 +16,9 @@
 //   findMode(lines)      the mode ("plan mode", "accepting edits"), or ''
 //   findPrompt(lines)    a numbered choice waiting for an answer (permission,
 //                        trust, pickers): { question, options } | null
+//   endKey               the key that scrolls its conversation to the end, where
+//                        it scrolls by itself. Only one seen to work, and to do
+//                        nothing else (a draft, a menu)
 //   boxStatus(below)     text for the composer placeholder when the empty box
 //                        is hidden ('' = none)
 // Claude keeps its own readers (chat-view.js readClaudeInput, claude-chat.js),
@@ -415,6 +418,7 @@
 
   const claude = {
     id: 'claude', label: 'Claude', transcript: true,
+    endKey: '\x1b[1;5F', // Ctrl+End
     readInput(buf, rows) {
       const r = chatApi().readClaudeInput(buf, rows);
       if (r && r.menu) for (const it of r.menu.items) { const n = slashName(it.label); if (n) it.name = n; }

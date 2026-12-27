@@ -837,6 +837,12 @@ scenarios.firstrun = async (page, h, w) => {
     await check(page, `${P} a swipe brings hidden rows into view`, a.max > 100 && a.top === a.max && b.top < a.top - 50 && (await scrolled()) === 0, JSON.stringify([a, b, await scrolled()]));
     await swipe(200, 440); await swipe(200, 440);
     await check(page, `${P} ... up to the first one, then scrolls the app`, (await at()).top === 0 && await waitFor(async () => (await scrolled()) > 0, 3000), JSON.stringify([await at(), await scrolled()]));
+    // The button brings back both: the page and the app.
+    const latest = () => page.evaluate(() => !document.getElementById('chat-jump').hidden);
+    const shown = await latest();
+    await page.tap('#chat-jump');
+    await check(page, `${P} ... Latest: back at the end of both`, shown && await waitFor(async () => (await scrolled()) === 0 && (await at()).top >= (await at()).max - 1 && !(await latest()), 4000), JSON.stringify([shown, await at(), await scrolled(), await latest()]));
+    await swipe(200, 440); await swipe(200, 440); await swipe(200, 440);
     await swipe(440, 200); await swipe(440, 200); await swipe(440, 200);
     await check(page, `${P} ... and back down again`, (await at()).top >= (await at()).max - 1 && await waitFor(async () => (await scrolled()) === 0, 3000), JSON.stringify([await at(), await scrolled()]));
     // The same with a mouse wheel.
@@ -1994,6 +2000,19 @@ scenarios.scrolling = async (page, h, w) => {
     await check(page, `${P} a swipe in the terminal view scrolls the agent`, await waitFor(below, 3000), await tail(h, 5));
     await same('back in the messages it is at its end again', () => page.evaluate(() => toggleChatView()));
     await check(page, `${P} ... on its screen, too`, !(await below()), await tail(h, 5));
+    // "Jump to live", from the terminal view, with something half written.
+    const jump = async () => { await page.tap('#scroll-menu-btn'); await page.tap('.scroll-menu-item:has-text("Jump to live")'); };
+    await setText(page, 'half'); await sleep(300);
+    await page.evaluate(() => toggleChatView());
+    await sleep(500);
+    await swipe(300); await swipe(300);
+    const up = await waitFor(below, 3000);
+    await jump();
+    await check(page, `${P} Jump to live, for an agent that scrolls by itself`, up && await waitFor(async () => !(await below()), 3000), await tail(h, 5));
+    await check(page, `${P} ... what was half written is still there`, /❯ half/.test(await h.screen()), await tail(h, 5));
+    await page.evaluate(() => toggleChatView());
+    await sleep(500);
+    await clearComposer(page);
     // Sent just while the agent draws its box again.
     const noBox = (ms) => page.evaluate((ms) => { const f = agentRead; agentRead = () => null; setTimeout(() => { agentRead = f; scheduleChatRender(); }, ms); }, ms); // eslint-disable-line no-global-assign
     await same('sent while its box is being drawn', async () => { await setText(page, '/help drawn'); await sleep(300); await noBox(400); await sendIt(page); });
@@ -2012,6 +2031,34 @@ scenarios.scrolling = async (page, h, w) => {
     await check(page, `${P} ... after a swipe, too`, await shows(), await tail(h, 5));
     await h.key('esc');
     await check(page, `${P} ... closed: the messages`, await waitFor(async () => !(await shows()) && page.evaluate(() => ccMode() && !chatEl('chat-view').classList.contains('cc-screen')), 5000), await tail(h, 5));
+
+    // One without a key for it, scrolled far back at the desk: the wheel, until it stands still.
+    await start(withEnv('FAKE_NO_END', 1, withEnv('FAKE_LINES', 1500, NODE('fake-agent.js'))));
+    await page.evaluate(() => toggleChatView());
+    await sleep(500);
+    await page.evaluate(() => { for (let i = 0; i < 400; i++) nativeScrollStep(-1); appBack = 0; });
+    const far = await waitFor(async () => /↓ 1\d{3} lines below/.test(await h.screen()), 4000);
+    await jump();
+    await check(page, `${P} ... and for one without a key for it, 1,400 lines back`, far && await waitFor(async () => !(await below()), 10000), await tail(h, 5));
+    await page.evaluate(() => toggleChatView());
+
+    // An editor or a list that takes the mouse only gets back what was scrolled here.
+    const prog = path.join(OUT, 'mouse.js');
+    fs.writeFileSync(prog, `let up = 0, down = 0; const o = process.stdout;
+o.write('\\x1b[?1049h\\x1b[?1000h\\x1b[?1006h');
+const show = () => o.write('\\x1b[Hup ' + up + ' down ' + down + ' ');
+process.stdin.setRawMode(true); show();
+process.stdin.on('data', (d) => { for (const m of String(d).matchAll(/\\x1b\\[<(6[45]);/g)) { if (m[1] === '64') up++; else down++; } show(); });
+`);
+    await freshWindow(page, h, w, `node ${prog}`);
+    await page.evaluate(() => { if (chatActive()) toggleChatView(); });
+    await waitFor(async () => /up 0 down 0/.test(await h.screen()), 5000);
+    await page.evaluate(() => { for (let i = 0; i < 5; i++) nativeScrollStep(-1); });
+    await waitFor(async () => /up 5 down 0/.test(await h.screen()), 3000);
+    await jump();
+    await sleep(1500);
+    await check(page, `${P} ... another program gets back only what was scrolled here`, /up 5 down 5 /.test(await h.screen()), (await h.screen()).slice(0, 60));
+    await page.evaluate(() => toggleChatView());
 
     if (ENGINE !== 'tmux') return;
     const env = { ...process.env, TMUX_TMPDIR: path.join(OUT, `tmux-${process.pid}`) };

@@ -18,7 +18,10 @@
 //                 arrows opens the row the highlight was on before them (as
 //                 Qwen Code does)
 //   -p            prints for a while and exits, no screen of its own
-//   mouse wheel   scrolls the conversation; "↓ N lines below" over the box
+//   mouse wheel   scrolls the conversation, faster up than down (as Claude
+//                 Code can); "↓ N lines below" over the box
+//   Ctrl+End      back to its end (not with FAKE_NO_END=1)
+//   FAKE_LINES=n  starts with n lines of conversation
 //
 // Env: FAKE_WORK_MS (default 2500), FAKE_FILES (comma list to mention),
 // FAKE_QUERY=1 (ask the terminal for its cursor position and attributes at
@@ -49,6 +52,7 @@ const ESC = '\x1b';
 let cols = out.columns || 80;
 let rows = out.rows || 24;
 const log = [];          // transcript lines
+for (let i = 1; i <= +(process.env.FAKE_LINES || 0); i++) log.push(`earlier line ${i}`);
 let input = '';
 let state = process.argv.includes('--resume') ? 'resume' : 'idle'; // idle | working | picker | ask | resume
 const PAST = Array.from({ length: 15 }, (_, i) => `Conversation ${i + 1} about the ${i % 2 ? 'gripper' : 'bracket'}`);
@@ -270,7 +274,8 @@ const ask = () => { if (QUERY) out.write(`${ESC}[6n${ESC}[c`); };
 process.stdin.on('data', (d) => {
   // eslint-disable-next-line no-control-regex
   const typed = QUERY ? d.replace(/\x1b\[[?>]?[\d;]*[Rc]/g, '') : d;
-  const keyed = typed.replace(MOUSE, (_, b) => { if (b === '64') back += 3; else if (b === '65') back -= 3; return ''; });
+  const keyed = typed.replace(MOUSE, (_, b) => { if (b === '64') back += 4; else if (b === '65') back -= 3; return ''; })
+    .replace(`${ESC}[1;5F`, () => { if (process.env.FAKE_NO_END !== '1') back = 0; return ''; });
   if (keyed !== typed) render();
   held += keyed;
   selWas = sel;

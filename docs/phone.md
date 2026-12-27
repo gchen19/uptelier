@@ -13,6 +13,7 @@ The key bar, snippets, uploads and what gestures do. Files have [a page of their
 - **Swipe up/down** — scrolls terminal history (auto-enters tmux copy-mode)
 - **Tap** — exits copy-mode and focuses terminal for typing
 - **Hold scroll buttons** — continuous scrolling as fallback
+- **⋮ → Jump to live**, or **↓ Latest** in the messages — back to the end, also in an agent that scrolls by itself (full screen)
 - **Pinch/double-tap zoom** — disabled
 
 ## Mobile keybar

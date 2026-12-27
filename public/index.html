@@ -3809,7 +3809,7 @@
           window.WebglAddon ? null : loadScriptRetry('/vendor/xterm/addon-webgl.js'),
           window.HearthChat ? null : loadScriptRetry('/chat-view.js?v=32').catch(() => {}),
           window.HearthLinks ? null : loadScriptRetry('/file-links.js?v=6').catch(() => {}),
-          window.HearthAgents ? null : loadScriptRetry('/agents.js?v=5').catch(() => {}),
+          window.HearthAgents ? null : loadScriptRetry('/agents.js?v=6').catch(() => {}),
           window.HearthPredict ? null : loadScriptRetry('/predict-echo.js?v=1').catch(() => {}),
           window.HearthFling ? null : loadScriptRetry('/fling.js?v=1').catch(() => {}),
           window.HearthClaude ? null : loadScriptRetry('/claude-chat.js?v=11').catch(() => {}),
@@ -4318,7 +4318,7 @@
       if (!ccMode() && changed) reconcilePending();
       shellTick();
       if (changed && chat.stick && !chatHandsOn()) sc.scrollTop = sc.scrollHeight;
-      chatEl('chat-jump').hidden = chat.stick;
+      chatJumpSync();
     }
 
     // Full-screen app in the chat view: its screen IS the conversation (Claude
@@ -4336,6 +4336,9 @@
       const m = t.modes && t.modes.mouseTrackingMode;
       return !!m && m !== 'none';
     }
+
+    // "Latest": the page is not at its end, or the app that scrolls by itself.
+    function chatJumpSync() { chatEl('chat-jump').hidden = chat.stick && !(appBack && chatAppScrolls()); }
 
     // The app's screen can have more rows than fit here. Those come into view
     // first, as in any scroller; what is left of a move is the app's.
@@ -6695,7 +6698,7 @@
         if (atEnd) chat.stick = true;
         else if (resized && chat.stick && Date.now() >= userScrollUntil) chatPin();
         else { chat.stick = false; chatOlder(); }
-        chatEl('chat-jump').hidden = chat.stick;
+        chatJumpSync();
       }, { passive: true });
       if (window.ResizeObserver) {
         // The box (keyboard, composer height) or what is in it changed size.
@@ -6709,6 +6712,7 @@
         chat.stick = true;
         sc.scrollTop = sc.scrollHeight;
         chatEl('chat-jump').hidden = true;
+        if (chatAppScrolls()) appToEnd();
       });
       chatEl('chat-composer').addEventListener('submit', (e) => { e.preventDefault(); chatSend(); });
       // Transcript mode card. pointerdown is cancelled (as on the key strip) so
@@ -7495,6 +7499,8 @@
       const mode = t.modes && t.modes.mouseTrackingMode;
       if (mode && mode !== 'none') {
         appBack = Math.max(0, appBack - dir);
+        if (dir < 0) endRun++; // the other way: no longer to the end
+        chatJumpSync();
         const el = (t.element && t.element.querySelector('.xterm-viewport')) || t.element;
         if (el) {
           const r = el.getBoundingClientRect();
@@ -7518,11 +7524,45 @@
     function scrollBackDown() {
       stopTermFling();
       if (inCopyMode && !localScrollback) leaveCopyMode();
-      const n = appBack;
-      appBack = 0;
-      const t = nativeTerm.term, tg = n ? syncTarget() : null;
-      if (!tg || tg.kind !== 'agent' || !t.modes || t.modes.mouseTrackingMode === 'none') return;
-      for (let i = 0; i < n; i++) nativeScrollStep(1);
+      if (appBack) appToEnd();
+    }
+
+    // A program with the mouse scrolls by itself: back to its end. An agent has
+    // a key for that (endKey), or gets the wheel until its screen stands still:
+    // as many steps down as there were up can stop short (Claude speeds up), and
+    // it can have been scrolled at the desk. Any other program only gets the
+    // steps back that were made here.
+    let endRun = 0;
+    async function appToEnd() {
+      const t = nativeTerm.term, ws = nativeTerm.ws, run = ++endRun, back = appBack;
+      if (!t || !ntOnline() || !t.modes || t.modes.mouseTrackingMode === 'none') return;
+      const here = () => run === endRun && nativeTerm.term === t && nativeTerm.ws === ws;
+      const tg = readTarget();
+      if (!tg || tg.kind !== 'agent') { for (let i = 0; i < back; i++) nativeScrollStep(1); return; }
+      let wrote = 0;
+      const sub = t.onWriteParsed(() => { wrote = performance.now(); });
+      // -> did the screen move? (Not just a clock or a spinner.)
+      const moves = async (act) => {
+        const was = ccScreenLines(), t0 = performance.now();
+        act();
+        while (here()) {
+          await new Promise((r) => setTimeout(r, 30));
+          const now = performance.now();
+          if (wrote > t0 ? now - wrote > 80 || now - t0 > 900 : now - t0 > 700) break;
+        }
+        return here() && ccScreenLines().filter((l, i) => l !== was[i]).length > 3;
+      };
+      try {
+        const a = currentAgent();
+        const moved = !!(a && a.endKey) && await moves(() => ntSend(a.endKey));
+        // (Something open over its box, not scrolled from here: the wheel would
+        // move through that.)
+        if (!here() || moved || (!back && !agentBoxVisible())) return;
+        for (let i = 0; i < 100; i++) if (!await moves(() => { for (let k = 0; k < 30; k++) nativeScrollStep(1); })) return;
+      } finally {
+        sub.dispose();
+        if (here()) { appBack = 0; chatJumpSync(); }
+      }
     }
 
     // One step through tmux's history. Each is a request of its own, and one
@@ -7636,7 +7676,10 @@
     // client-side state tracking needed, no stray key leaked to the app.
     function jumpToLive() {
       if (termBackend === 'native') {
-        leaveCopyMode();
+        stopTermFling();
+        // (The server answers before tmux has acted on it.)
+        const wait = !localScrollback && (inCopyMode || paneScrolled()) ? 60 : 0;
+        leaveCopyMode().then(() => new Promise((r) => setTimeout(r, wait))).then(appToEnd);
       } else {
         // ttyd: Escape + `-X cancel`, which also dismisses a copy-mode search prompt.
         sendAction('scroll-exit');
