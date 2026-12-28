@@ -4,7 +4,15 @@
 
 Before a job changes or stops anything, it asks the new version whether it would start with the live checkout's `.env` (`scripts/check-settings.js`: an engine that was removed, a port that is none). If not, the job fails, names the setting and where it is set, and the server that runs is left as it is. If a server doesn't come back after an update, the job shows the last lines of its log. It also has to be the new version that answers (`scripts/check-serving.js`): an older process, or another copy that holds the port, fails the job, which names the version it found.
 
-The Windows suites (`test-win`) run on the `hearthbay-win` runner too, on every push and PR, next to the live install: each uses its own daemon namespace and temp folders. The one that installs administrator terminals for real (`test-win-admin`) only runs by hand, on a GitHub-hosted machine.
+The Windows suites (`test-win`) run on the `hearthbay-win` runner too, on every push and PR, next to the live install: each uses its own daemon namespace and temp folders. The one that installs administrator terminals for real (`test-win-admin`) only runs by hand, on a GitHub-hosted machine: it needs an elevated process, and the self-hosted runner must not be one, since it runs the code of every pull request. To run it on your own machine, in a folder of its own beside a real install, from an elevated PowerShell in a checkout after `npm ci`:
+
+```powershell
+$env:HEARTHD_TEST_ADMIN = '1'; node --test lib/hearthd/admin-install.test.js
+```
+
+It says at the start what stays behind if it is cut off: end the `node.exe` that runs from that folder, then remove the task and the folder. Don't use `hearth admin uninstall` for it.
+
+The macOS suites (`test-mac`) also run by hand only, on the `hearthbay-mac` runner. They need Homebrew's `node` and `tmux` there and install nothing. Start them from a branch: a run started by hand on `main` also deploys.
 
 ## Security settings
 

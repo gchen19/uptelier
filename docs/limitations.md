@@ -203,9 +203,9 @@ Other limits:
 ## Systems
 
 - **CI runs part of the chat tests.** Only `sharedsize` and `notch`; the rest (message box, questions, passwords, delivery, two phones) is started by hand. So are the random-tap test (`npm run monkey`) and the load test (`npm run stress`).
-- **macOS:** the CI job is started by hand, has no browser tests, and has never been run. There are no capacity figures.
+- **macOS:** the CI job is started by hand and has no browser tests. It passed on 2026-12-28 (Apple silicon, Node 25.9, tmux 3.6a). There are no capacity figures.
 - **Windows:** CI runs the session daemon and 12 other test files, no browser tests, and none for the file browser, git review, links, notifications or agents. 16 of the 43 chat scenarios skip themselves there. Not tried: any other Windows version, PowerShell 7 at phone width, prompts such as oh-my-posh, a stopped WSL distribution, an ordinary network share.
-- **Administrator terminals:** the install test is started by hand and has never been run in CI. They were tried by hand on one PC.
+- **Administrator terminals:** the install test is started by hand, from an elevated prompt, and has never been run in CI. It passed on one PC on 2026-12-28.
 - `hearth install-task` has a test that no CI job turns on.
 - **ttyd:** tested only where it is installed, otherwise skipped without failing. Never with the on-screen keyboard.
 - **Node.js 18**, the oldest supported version, is not run by any CI job.

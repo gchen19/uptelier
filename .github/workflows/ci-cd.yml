@@ -85,20 +85,35 @@ jobs:
           retention-days: 3
 
   test-mac:
-    # By hand only (Actions -> CI/CD -> Run workflow): hosted Mac minutes are
-    # dear, and the self-hosted Mac is a live machine.
+    # By hand only (Actions -> CI/CD -> Run workflow; from a branch, or it deploys
+    # as well), on the Mac deploy-macos deploys to. Nothing is installed.
     if: github.event_name == 'workflow_dispatch'
-    runs-on: macos-latest
+    runs-on: [self-hosted, hearthbay-mac]
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
-      - uses: actions/setup-node@v5
-        with:
-          node-version: 24
-          cache: npm
-      - run: brew install tmux
-      - run: npm ci
-      - run: node --test --test-concurrency=1
+
+      - name: Install dependencies
+        # The host's own Node and tmux, the ones the live server runs on.
+        run: |
+          # The runner's LaunchAgent PATH may not include Homebrew.
+          echo "/opt/homebrew/bin" >> "$GITHUB_PATH"
+          export PATH="/opt/homebrew/bin:$PATH"
+          node --version
+          tmux -V
+          npm ci
+
+      - name: Unit and integration tests
+        # The suites have folders, sockets and ports of their own. The shells they
+        # open read the user's profile, though, and write its history; git asks
+        # its config: so a home of their own too. (In /tmp: a socket's path is
+        # short.)
+        run: |
+          t="$(mktemp -d /tmp/hb-test.XXXXXX)"
+          trap 'rm -rf "$t"' EXIT
+          mkdir "$t/home" "$t/tmux"
+          touch "$t/home/.zshrc" "$t/home/.bash_profile"
+          HOME="$t/home" ZDOTDIR="$t/home" TMUX_TMPDIR="$t/tmux" node --test --test-concurrency=1
 
   test-win:
     # The same machine deploy-win deploys to. Every suite keeps to itself there:
@@ -139,9 +154,11 @@ jobs:
         run: node --test lib/hearthd/deploy-guard.test.js
 
   test-win-admin:
-    # By hand only (Actions -> CI/CD -> Run workflow), and never on the
-    # self-hosted machine: this really installs administrator terminals (Program
-    # Files, ACLs, a Scheduled Task), uses one, and removes them again.
+    # By hand only (Actions -> CI/CD -> Run workflow): this really installs
+    # administrator terminals (Program Files, ACLs, a Scheduled Task), uses one,
+    # and removes them again. It needs an elevated process, and the self-hosted
+    # runner isn't one on purpose: it runs the code of every pull request. On that
+    # machine, run it from an elevated prompt (docs/deployment.md).
     if: github.event_name == 'workflow_dispatch'
     runs-on: windows-latest
     timeout-minutes: 20
