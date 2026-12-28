@@ -16,7 +16,7 @@ Copy `.env.example` to `.env` and adjust as needed. All values have sensible def
 | `HEARTHBAY_HEARTHD_ATTACH_SCROLLBACK` | `1000` | Lines of history a browser gets when it attaches under `HEARTHBAY_ENGINE=native`, so it can scroll back past the screen it opened on |
 | `HEARTHBAY_WSL_DISTRO` | WSL default | Distro for `HEARTHBAY_ENGINE=wsl` (e.g. `Ubuntu`) |
 | `HEARTHBAY_CONPTY_DLL` | by program (Windows) | Which Windows console (ConPTY) terminals run on. Unset: shells on the system's, which draws the screen again after a resize; a program started directly (`hearth new claude`) on the one node-pty ships (`conpty.dll` + `OpenConsole.exe`), which passes on what the program sets before its first text. `0`: the system's for everything. `1`: the shipped one for everything. Applies when the daemon next starts. Ignored off Windows |
-| `TMUX_SESSIONS` | `claude-hub,gemini-hub,copilot-hub` | Comma-separated hub session names to monitor (any engine) |
+| `TMUX_SESSIONS` | `claude-hub,agy-hub,gemini-hub,copilot-hub,opencode-hub` | Comma-separated hub session names to monitor (any engine) |
 | `TTYD_PATH` | auto-detected | Path to ttyd binary (ttyd fallback only) |
 | `TTYD_PORT_RANGE_START` | `7690` | First port for per-session ttyd instances (ttyd fallback only) |
 | `TTYD_FONT_SIZE` | `14` | Terminal font size, tune for your phone (ttyd fallback only) |

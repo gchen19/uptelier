@@ -109,14 +109,16 @@ function Invoke-HearthbayAgent {
 
 # --- Per-agent wrappers -------------------------------------------------------
 function claude      { Invoke-HearthbayAgent -Session 'claude-hub'      -Exe 'claude'  -AgentArgs $args -EnsureUp }
+function agy         { Invoke-HearthbayAgent -Session 'agy-hub'         -Exe 'agy'     -AgentArgs $args -EnsureUp }
 function gemini      { Invoke-HearthbayAgent -Session 'gemini-hub'      -Exe 'gemini'  -AgentArgs $args -EnsureUp }
 function copilot     { Invoke-HearthbayAgent -Session 'copilot-hub'     -Exe 'copilot' -AgentArgs $args -EnsureUp }
+function opencode    { Invoke-HearthbayAgent -Session 'opencode-hub'    -Exe 'opencode' -AgentArgs $args -EnsureUp }
 
 # --- Listing / attaching (mirrors the bashrc *-ls / *-attach helpers) ---------
 function ai-code-ls {
   if (-not $env:HEARTHBAY_TMUX) { hearth ls; return }
   $tmux = $script:HearthbayTmux
-  foreach ($s in 'claude-hub','gemini-hub','copilot-hub') {
+  foreach ($s in 'claude-hub','agy-hub','gemini-hub','copilot-hub','opencode-hub') {
     Write-Host "[$s]"
     & $tmux list-windows -t $s 2>$null | ForEach-Object { "  $_" }
   }

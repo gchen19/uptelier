@@ -162,15 +162,68 @@ copilot-attach() {
   tmux attach-session -t "$gsess" \; set-option destroy-unattached on
 }
 
+# --- Antigravity CLI and OpenCode in tmux ---
+# _hearth_agent <hub session> <command> [arguments]
+_hearth_agent() {
+  local session="$1" cmd="$2"; shift 2
+  if [ -n "$TMUX" ] || [ -n "$HEARTH_WINDOW" ]; then
+    command "$cmd" "$@"
+    return
+  fi
+
+  local dir_name=$(basename "$PWD")
+  local windex
+  if tmux has-session -t "$session" 2>/dev/null; then
+    windex=$(tmux new-window -t "$session" -n "$dir_name" -c "$PWD" -P -F '#{window_index}')
+  else
+    tmux new-session -d -s "$session" -n "$dir_name" -c "$PWD"
+    windex=$(tmux display-message -t "$session" -p '#{window_index}')
+  fi
+  tmux send-keys -t "$session:$windex" "command $cmd$([ $# -gt 0 ] && printf ' %q' "$@")" Enter
+  _hearth_attach "$session" "$windex"
+}
+
+# _hearth_attach <hub session> <window index>
+_hearth_attach() {
+  local gsess="$1-$$"
+  tmux new-session -d -t "$1" -s "$gsess"
+  tmux select-window -t "$gsess:$2"
+  tmux attach-session -t "$gsess" \; set-option destroy-unattached on
+}
+
+agy() { _hearth_agent agy-hub agy "$@"; }
+agy-ls() {
+  echo "Running Antigravity sessions:"
+  tmux list-windows -t agy-hub 2>/dev/null | sed 's/^/  [agy] /' || echo "  (none)"
+}
+agy-attach() {
+  if [ -z "$1" ]; then echo "Usage: agy-attach <window-index>"; echo ""; agy-ls; return 1; fi
+  _hearth_attach agy-hub "$1"
+}
+
+opencode() { _hearth_agent opencode-hub opencode "$@"; }
+opencode-ls() {
+  echo "Running OpenCode sessions:"
+  tmux list-windows -t opencode-hub 2>/dev/null | sed 's/^/  [opencode] /' || echo "  (none)"
+}
+opencode-attach() {
+  if [ -z "$1" ]; then echo "Usage: opencode-attach <window-index>"; echo ""; opencode-ls; return 1; fi
+  _hearth_attach opencode-hub "$1"
+}
+
 # --- List all AI code tool tmux sessions ---
 ai-code-ls() {
   echo "All AI code tool sessions:"
   echo ""
   claude-ls
   echo ""
+  agy-ls
+  echo ""
   gemini-ls
   echo ""
   copilot-ls
+  echo ""
+  opencode-ls
 }
 
 # --- Hearthbay controls ---

@@ -30,6 +30,7 @@
   const AGENT_COMMANDS = {
     claude: 'claude', 'claude-code': 'claude',
     gemini: 'gemini',
+    agy: 'agy',
     codex: 'codex',
     copilot: 'copilot',
     opencode: 'opencode', qwen: 'qwen', crush: 'crush',
@@ -45,6 +46,7 @@
     [/^@openai\/codex\b/, 'codex'],
     [/^@github\/copilot\b/, 'copilot'],
     [/^opencode-ai\b/, 'opencode'],
+    [/^@opencode\/cli\b/, 'opencode'],
     [/^@qwen-code\/qwen-code\b/, 'qwen'],
     [/^@charmland\/crush\b/, 'crush'],
   ];

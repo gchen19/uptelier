@@ -1,0 +1,82 @@
+#!/usr/bin/env node
+// A stand-in for the first start of Antigravity CLI, for the chat-view tests:
+// the pages of agy 1.6.4 as they were seen on a phone-sized terminal (sign-in,
+// Google's page, SSO, colours, terms), and the keys it takes there: arrows and
+// Enter, no numbers; a pasted code; shift+arrows scroll. What follows the terms
+// (a message box) is made up. "TICKED"/"DONE" lines at the end say what it was
+// told. Named agy, so that it is taken for one by its process.
+const out = process.stdout;
+const cols = () => out.columns || 80, rows = () => out.rows || 24;
+const LOGO = ['', '    ▄▀▀▄', '   ▀▀▀▀▀▀', '  ▀▀▀▀▀▀▀▀', ' ▄▀▀    ▀▀▄', '▄▀▀      ▀▀▄', ''];
+const COLOURS = ['terminal', 'light', 'solarized light', 'colorblind-friendly light', 'dark', 'solarized dark', 'colorblind-friendly dark', 'tokyo night'];
+const URL = `https://accounts.google.com/o/oauth2/auth?access_type=offline&client_id=0-stand-in.apps.googleusercontent.com&code_challenge=${'x'.repeat(43)}&redirect_uri=https%3A%2F%2Fantigravity.google%2Foauth-callback&response_type=code&state=stand-in`;
+const link = (t) => `\x1b]8;id=a;${URL}\x1b\\${t}\x1b]8;;\x1b\\`;
+const cut = (s, n) => s.match(new RegExp(`.{1,${n}}`, 'g')) || [''];
+const wrap = (s, n) => s.split(' ').reduce((l, w) => { if ((l[l.length - 1] + ' ' + w).trim().length > n) l.push(w); else l[l.length - 1] = (l[l.length - 1] + ' ' + w).trim(); return l; }, ['']);
+const edge = (s, w) => ' '.repeat(Math.max(0, Math.min(8, w - s.length))) + s;
+let state = 'login', sel = 0, top = 0, ticked = false, text = '', colour = '', code = '', url = '';
+
+// A page longer than the screen has a window on it, and says so.
+function windowed(body, foot) {
+  const room = rows() - foot.length - 2; // (and the model's row)
+  if (body.length <= room) return [...body, ...foot];
+  top = Math.max(0, Math.min(top, body.length - room));
+  return [...body.slice(top, top + room), `  (${top + 1}–${top + room} of ${body.length} lines)`, ...foot];
+}
+function draw() {
+  const w = cols();
+  const mark = (on) => (on ? '> ' : '  ');
+  const signed = ['Welcome to the Antigravity CLI. You are', 'currently not signed in.', ''].map((l) => ` ${l}`);
+  let L;
+  if (state === 'login') L = [...LOGO, ...signed, ' Select login method:', ` ${mark(!sel)}1. Continue with Google`, ` ${mark(sel)}2. Use enterprise SSO`, '', '   ↑/↓ Navigate · enter Select'];
+  else if (state === 'sso') L = [...LOGO, ...signed, ' Use enterprise SSO', '', ...wrap('Use this option if your administrator has provided you with a Google Cloud Workforce Identity Federation URL', w - 2).map((l) => ` ${l}`), '', ' Workforce Identity Federation URL', ` > ${text || 'https://auth.cloud.google/signin/...'}`, '', '   enter Sign in with SSO · esc Back'];
+  else if (state === 'google') {
+    L = windowed([...LOGO, ' Your browser should open automatically. If', ' not:', '', ...cut(URL, w).map(link), '', ' Copy and paste the URL or click on the', ' link below:', ` ${'─'.repeat(w - 2)}`, ` ${link('→ Click here to authenticate')}`, ` ${'─'.repeat(w - 2)}`, '',
+      " If you aren't automatically redirected,", ' paste the authorization code below:', '', ` ${text || 'authorization code...'}`], ['', '  shift+up/down Navigate']);
+  } else if (state === 'error') L = windowed([...LOGO, ' Got an error: token exchange failed:', ' oauth2: "invalid_grant" "Malformed auth', ' code."', '', ' Press any key to go back.'], ['', '  shift+up/down Navigate']);
+  else if (state === 'colours') {
+    const foot = ['', sel === COLOURS.length ? '  >  Next ' : '    [Next]', '', '  ↑/↓ Navigate · enter Confirm'];
+    const body = ['Welcome to Antigravity CLI!', '', 'Choose your color scheme:', '', ...COLOURS.map((c, i) => `  ${mark(i === sel)}${c}`), '  (widen the terminal to see a preview)'];
+    const all = LOGO.length + body.length + foot.length + 1 <= rows();
+    const room = rows() - foot.length - 3;
+    if (!all && body.length > room) { if (4 + sel < top) top = 4 + sel; else if (4 + sel >= top + room) top = 5 + sel - room; }
+    L = windowed(all ? [...LOGO, ...body] : body, body.length > room && !all ? [...foot, '  shift+↑/↓ Scroll'] : foot);
+  }
+  else if (state === 'terms') {
+    const own = wrap('Yes, I agree to help improve Antigravity CLI by allowing Google to collect and use my Interactions data, subject to the Google Antigravity CLI Terms of Service and Google Privacy Policy. I understand I can choose to opt out later whenever I want via my settings.', w - 9);
+    L = windowed(['Terms of Service & Data Use', '', ...wrap('AI coding agents are known to have certain security risks, including autonomous code execution, data exfiltration, prompt injection and supply chain risks. Ensure that you monitor and verify all actions taken by the agent.', w), '', '-'.repeat(w), '',
+      `  ${mark(sel === 0)}[${ticked ? 'x' : ' '}] ${own[0]}`, ...own.slice(1).map((l) => `      ${l}`), '', '      Links:', '      - Terms of Service:', edge('https://antigravity.google/terms', w), '      - Privacy Policy:', edge('https://policies.google.com/privacy', w)],
+    ['', `  ${sel === 1 ? '>  Previous ' : '  [Previous]'}    ${sel === 2 ? '>  Done ' : '  [Done]'}`, '', `  ↑/↓ Navigate · enter ${sel ? 'Confirm' : 'Toggle'}`, '  shift+↑/↓ Scroll']);
+  } else L = [` Antigravity  colour=${colour} code=${code} sso=${url} shares=${ticked}`, '', '─'.repeat(w), `> ${text}`, '─'.repeat(w)];
+  if (!['login', 'sso', 'google', 'error'].includes(state)) L.push('auto · Gemini Helium · high'.padStart(w - 1));
+  out.write(`\x1b[?25l\x1b[2J\x1b[H${L.slice(0, rows()).join('\r\n')}`);
+}
+function go(to) { state = to; sel = 0; top = 0; text = ''; }
+function key(k) {
+  const up = k === '\x1b[A', down = k === '\x1b[B', enter = k === '\r', esc = k === '\x1b';
+  if (k === '\x03') { out.write('\x1b[?2004l\x1b[?1049l\x1b[?25h'); process.exit(0); }
+  if (k === '\x1b[1;2A') top--; else if (k === '\x1b[1;2B') top++;
+  else if (state === 'login') { if (up || down) sel = 1 - sel; else if (enter) go(sel ? 'sso' : 'google'); }
+  else if (state === 'sso' || state === 'google') {
+    if (esc) go('login');
+    else if (enter && text) { if (state === 'sso') url = text; else code = text; go(text === 'wrong' ? 'error' : 'colours'); }
+    else if (k === '\x7f') text = text.slice(0, -1);
+    else if (k[0] !== '\x1b' && k >= ' ') { text += k; top = 99; }
+  } else if (state === 'error') go('login');
+  else if (state === 'colours') { if (up) sel = Math.max(0, sel - 1); else if (down) sel = Math.min(COLOURS.length, sel + 1); else if (enter) { colour = COLOURS[sel] || colour || COLOURS[0]; go('terms'); } }
+  else if (state === 'terms') {
+    if (esc) go('colours');
+    else if (up) sel = 0; else if (down) sel = sel || 1;
+    else if (k === '\x1b[C' && sel) sel = 2; else if (k === '\x1b[D' && sel) sel = 1;
+    else if (enter) { if (!sel) ticked = !ticked; else go(sel === 1 ? 'colours' : 'box'); }
+  } else if (k === '\x7f') text = text.slice(0, -1); else if (enter) text = ''; else if (k[0] !== '\x1b' && k >= ' ') text += k;
+}
+process.stdin.setRawMode(true);
+out.write('\x1b[?1049h\x1b[?2004h');
+out.on('resize', draw);
+process.stdin.on('data', (d) => {
+  // eslint-disable-next-line no-control-regex
+  for (const k of d.toString().replace(/\x1b\[20[01]~/g, '').match(/\x1b(?:\[[\d;]*[A-Za-z~])?|[\s\S]/g) || []) key(k);
+  draw();
+});
+draw();

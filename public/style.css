@@ -3283,6 +3283,10 @@ iframe:focus-visible,
 }
 .cc-menu[hidden] { display: none; }
 .cc-menu-q { font-weight: 600; margin-bottom: var(--space-4); white-space: pre-line; }
+.cc-menu-note { margin-bottom: var(--space-4); color: var(--text-dim); line-height: 1.4; }
+.cc-menu-note[hidden] { display: none; }
+a.cc-opt { box-sizing: border-box; color: var(--accent-hub); text-decoration: none; }
+a.cc-opt .cc-opt-label::after { content: " ↗"; }
 .cc-menu-opts { display: flex; flex-direction: column; gap: var(--space-4); margin-bottom: var(--space-4); }
 .cc-opt {
   min-height: 44px;

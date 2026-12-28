@@ -12,8 +12,8 @@
 // draw as rows to tap.
 //
 // Checked against the help and the screens of Claude Code 2.1.358, Codex
-// 0.180, Gemini CLI 0.74, Copilot CLI 1.0.129, OpenCode 1.19, Qwen Code 0.32
-// and Crush 1.2. Pure functions: tested in lib/agent-start.test.js.
+// 0.180, Gemini CLI 0.74, Antigravity CLI 1.6, Copilot CLI 1.0.129, OpenCode
+// 1.19 and 2.6, Qwen Code 0.32 and Crush 1.2. Pure functions: tested in lib/agent-start.test.js.
 (function (root, factory) {
   const api = factory();
   if (typeof module === 'object' && module.exports) module.exports = api;
@@ -94,14 +94,24 @@
       maybe: set('--bash-env --mouse --share'),
       sub: set('app login help init config update version workflow sessions memories plugin mcp skill instruction lsp sandbox completion'),
     },
-    opencode: {
-      once: set('-v --version -h --help'),
+    agy: {
+      once: set('-p --print --prompt --hub -v --version -h --help'),
+      cont: set('-c --continue --conversation -r --resume'), // (no list: it wants an id)
+      prompt: set('-i --prompt-interactive'),
+      value: set(`--add-dir --agent --effort --hub-port --input-format --json-schema --log-file --mode --model --output-format
+        --print-timeout --project --settings`),
+      sub: set(`acp agent agents changelog conversations help install login logout mcp mic-serve models plugin plugins remote-control
+        server update usage`),
+      text: 'folder', // (a word is ignored)
+    },
+    opencode: { // 1 and 2
+      once: set('-v --version -h --help --completions --wizard'),
       cont: set('-c --continue -s --session'),
-      prompt: set('--prompt'),
-      value: set('--log-level --port --hostname --mdns-domain -m --model --agent --replay-limit'),
+      prompt: set('-p --prompt'),
+      value: set('--log-level --server --port --hostname --mdns-domain -m --model --agent --replay-limit'),
       many: set('--cors'),
       run: set('run'),
-      sub: set('completion acp mcp debug providers auth agent upgrade uninstall serve web models stats export import github session plugin plug db'),
+      sub: set('completion acp mcp debug providers auth agent upgrade uninstall serve web models stats export import github session plugin plug db api update service reload machine pair'),
       text: 'folder',
     },
     crush: {

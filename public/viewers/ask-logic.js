@@ -5,7 +5,7 @@
 // A window counts as an agent only while the server says so AND its screen
 // shows an input box; anything unclear means "don't send".
 
-const LABELS = { claude: 'Claude', gemini: 'Gemini', copilot: 'Copilot', codex: 'Codex', generic: 'The agent' };
+const LABELS = { claude: 'Claude', gemini: 'Gemini', copilot: 'Copilot', codex: 'Codex', agy: 'Antigravity', opencode: 'OpenCode', qwen: 'Qwen', crush: 'Crush', generic: 'The agent' };
 // Agents whose input box readBox() below knows how to find.
 export const BOXED = new Set(['claude', 'gemini', 'copilot', 'codex']);
 

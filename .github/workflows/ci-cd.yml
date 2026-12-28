@@ -61,8 +61,9 @@ jobs:
         # The chat-view suite's sharedsize scenario: its own server and
         # hearthd namespace, a scripted stand-in agent, nothing else touched.
         # With tmux: a second tmux client. notch: what the header may cover.
+        # setup: the first start of an agent, all of it on the phone.
         run: |
-          node e2e/chat-e2e.js --only=sharedsize,notch
+          node e2e/chat-e2e.js --only=sharedsize,notch,setup
           node e2e/chat-e2e.js --engine=tmux --only=sharedsize
 
       - name: Theme-matrix visual regression

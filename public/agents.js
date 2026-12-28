@@ -15,7 +15,18 @@
 //   findWorking(lines)   the "working" line, or ''
 //   findMode(lines)      the mode ("plan mode", "accepting edits"), or ''
 //   findPrompt(lines)    a numbered choice waiting for an answer (permission,
-//                        trust, pickers): { question, options } | null
+//                        trust, pickers): { question, options } | null. As
+//                        claude-chat.js parseMenu gives it, and where an answer
+//                        is not the option's number: option.keys, what to type
+//                        for it, and option.seq, the same as key names (server.js
+//                        /api/key); send, the key that leaves a page of ticks;
+//                        review, a last page that Enter sends; enter, its
+//                        numbers do nothing: Enter on the row does, option.to
+//                        being the key that leads there where up and down
+//                        don't; page, a page of a first start, whole as it is;
+//                        text, what the message field is for meanwhile;
+//                        option.link, a pattern for a link on the screen to
+//                        open, or option.href, the link; note, more to read
 //   endKey               the key that scrolls its conversation to the end, where
 //                        it scrolls by itself. Only one seen to work, and to do
 //                        nothing else (a draft, a menu)
@@ -213,7 +224,7 @@
   // -> { items: [{ label, desc }], selected } | null
   // footer: rows of the agent's own footer, which end the block (at phone
   // width a wrapped footer can look like a menu with one highlighted row).
-  function parseColorMenu(buf, rowsY, footer) {
+  function parseColorMenu(buf, rowsY, footer, boxBg) {
     const rows = [];
     let descCol = null;
     for (const y of rowsY) {
@@ -236,7 +247,7 @@
       const cells = rowCells(buf, y);
       const c = cells.find((x) => x.x >= lead && x.ch.trim());
       if (!c) break;
-      rows.push({ label: split ? split[1] : body.trim(), desc: split ? split[2].trim() : '', style: c.fg + (c.bold ? 'b' : '') + c.bg + (c.inverse ? 'i' : ''), lit: c.bg !== 'd' || c.inverse });
+      rows.push({ label: split ? split[1] : body.trim(), desc: split ? split[2].trim() : '', style: c.fg + (c.bold ? 'b' : '') + c.bg + (c.inverse ? 'i' : ''), lit: (c.bg !== 'd' && c.bg !== boxBg) || c.inverse });
     }
     // At phone width an agent's footer can follow the menu with no blank
     // row (Gemini's ".../project" line): when the whole block has no single
@@ -369,10 +380,12 @@
         if (menu) menuTop = aboveY[0];
         if (!menu && cfg.menuBelow !== false) menu = C.parseSuggestMenu(below);
         if (!menu && cfg.colorMenus && /(?:^|\s)[/@#$]\S*(?: .*)?$/.test(text)) {
-          menu = cfg.colorBelow === false ? null : parseColorMenu(buf, belowY, cfg.footer);
+          // (OpenCode's menu is on the same grey as its box.)
+          const boxBg = (rowCells(buf, box.first).find((c) => c.ch.trim() && !/[│┃]/.test(c.ch)) || {}).bg;
+          menu = cfg.colorBelow === false ? null : parseColorMenu(buf, belowY, cfg.footer, boxBg);
           // (Above is the conversation, unless a command or a file is being picked.)
           if (!menu && (cfg.menuAbove !== false || /^[/@]/.test(text))) {
-            menu = parseColorMenu(buf, aboveY, cfg.footer);
+            menu = parseColorMenu(buf, aboveY, cfg.footer, boxBg);
             if (menu) menuTop = aboveY[0];
           }
         }
@@ -507,15 +520,223 @@
     boxStatus: () => '',
   };
 
-  // OpenCode (1.19): full screen, a bar "┃" with "╹▀▀" under it: the text, a
+  // OpenCode's dialogs (2.6), in the bar where its box was. Which row or button
+  // is highlighted is in the colour alone, so not known here: no answer may
+  // depend on it.
+  //   ┃ △ Permission required          ┃ Questions
+  //   ┃ $ npm test                     ┃ Drink  Parts  Submit     (more than one,
+  //   ┃  Allow once  Always allow  …   ┃ Which parts?              or tick boxes)
+  //   ┃ ctrl+f fullscreen  ⇆ select    ┃ 1. [ ] Bracket
+  //                                    ┃        what it is
+  function opencodePrompt(lines) {
+    let end = lines.length - 1;
+    while (end >= 0 && !lines[end].trim()) end--;
+    const rows = [];
+    for (let y = end; y >= 0 && /^\s*┃/.test(lines[y]); y--) rows.unshift(lines[y].replace(/^\s*┃/, '').replace(/\s+$/, ''));
+    const text = (from, to) => rows.slice(from, to).map((r) => r.trim()).filter(Boolean).join(' ');
+
+    const leave = rows.findIndex((r) => /^\s*△\s*Permission required\s*$/.test(r));
+    if (leave >= 0) {
+      const at = rows.findIndex((r, y) => y > leave && /^\s*Allow once\s+Always allow\s+Reject\s*$/.test(r));
+      if (at < 0) return null; // full screen, or a reason for the refusal: not these buttons
+      // "Always" is highlighted when it says what that would cover. Else it is
+      // "Allow once", as it opens, or "Reject" if somebody moved there: then
+      // Enter refuses, which can be put right. Nothing here can come to mean
+      // "always" that doesn't say so. Esc refuses from anywhere.
+      const always = rows.slice(leave, at).some((r) => /^\s*This will always allow\b/.test(r));
+      const opt = (n, label, seq, keys) => ({ n, label, desc: '', selected: false, seq, keys });
+      return {
+        question: `Permission required: ${text(leave + 1, at)}`,
+        options: [
+          always ? opt(1, 'Allow once', 'Left Enter', '\x1b[D\r') : opt(1, 'Allow once', 'Enter', '\r'),
+          always ? opt(2, 'Always allow', 'Enter', '\r') : opt(2, 'Always allow', 'Right Enter', '\x1b[C\r'),
+          opt(3, 'Reject', 'Escape', '\x1b'),
+        ],
+        above: false, below: false,
+      };
+    }
+
+    const head = rows.findIndex((r) => /^\s*Questions\s*$/.test(r));
+    const foot = rows.findIndex((r, y) => y > head && /\besc\b/.test(r) && /\b(?:enter|⇆|↑↓)/.test(r));
+    if (head < 0 || foot < 0) return null;
+    const tabs = rows.slice(head + 1, foot).findIndex((r) => /\S\s{2,}Submit\s*$/.test(r));
+    const count = tabs < 0 ? 0 : rows[head + 1 + tabs].trim().split(/\s{2,}/).length - 1;
+    const from = head + 1 + (tabs < 0 ? 0 : tabs + 1);
+    const options = [];
+    let multi = false;
+    let first = -1;
+    let col = 0;
+    for (let y = from; y < foot; y++) {
+      const m = /^(\s*)(\d{1,2})\.\s+(?:\[([ ✓])\]\s+)?(\S.*)$/.exec(rows[y]);
+      if (m && +m[2] === options.length + 1) {
+        if (first < 0) first = y;
+        if (m[3]) multi = true;
+        col = m[1].length;
+        options.push({ n: +m[2], label: m[4].trim(), desc: '', selected: false, ...(m[3] ? { checked: m[3] === '✓' } : {}) });
+      } else if (options.length && rows[y].trim() && rows[y].search(/\S/) > col) {
+        const o = options[options.length - 1];
+        o.desc = o.desc ? `${o.desc} ${rows[y].trim()}` : rows[y].trim();
+      }
+    }
+    if (!options.length) { // the last page: what was answered
+      return count ? {
+        question: `Submit these answers? ${text(from, foot)}`, review: true,
+        options: [{ n: 1, label: 'Submit', desc: '', selected: false, seq: 'Enter', keys: '\r' }], above: false, below: false,
+      } : null;
+    }
+    const question = text(from, first);
+    const last = options[options.length - 1];
+    // Its number opens the last one to type on; then the keys are for that.
+    const typing = rows.slice(foot).some((r) => /\besc\s+close\b/.test(r));
+    if (multi) {
+      if (typing) return null;
+      // (Typing among ticks is left to the terminal.)
+      if (/^type your own/i.test(last.label)) options.pop();
+      return { question, options, above: false, below: false, multi: true, space: false, send: '\t', done: { label: count > 1 ? 'Next' : 'Submit', selected: false } };
+    }
+    if (typing || /^type your own/i.test(last.label)) { last.custom = true; last.selected = typing; }
+    return { question, options, above: false, below: false };
+  }
+
+  // OpenCode (1.19, 2.6): full screen, a bar "┃" with "╹▀▀" under it: the text, a
   // blank row, "Build · <model>". Menus above it, framed, selection by colour.
   const opencode = {
-    id: 'opencode', label: 'OpenCode', transcript: false,
+    id: 'opencode', label: 'OpenCode', transcript: true,
+    bareCommands: true, // "/help ", with a space, goes to the model as a message
     readInput: makeReader({ kinds: [], bar: { statusRow: true }, glyphs: '>', colorMenus: true, colorBelow: false }),
     matches(buf, rows) { const r = opencode.readInput(buf, rows, false); return !!r && r.kind === 'bar' && !!r.status; },
     findWorking(lines) { return genericWorking(lines) || (tail(lines, 8).some((l) => /\besc\b.{0,12}\binterrupt\b/i.test(l)) ? 'Working…' : ''); },
     findMode(lines) { for (const l of tail(lines, 20).reverse()) { const m = /^\s*┃\s+([A-Z]\w+) · \S/.exec(l); if (m) return m[1]; } return ''; },
-    findPrompt: promptFinder(null),
+    findPrompt: opencodePrompt,
+    boxStatus: () => '',
+  };
+
+  // Antigravity's first start (1.6.4): sign-in, colours, terms. For many the phone
+  // is where that happens, so each page is something to tap. It takes arrows and
+  // Enter there, no numbers. The terms are for the user alone: what is ticked is
+  // shown as it is, nothing is chosen for them, and "Done" is only offered once
+  // the end of the page, with the links to the terms, has been on the screen.
+  function agyPrompt(lines) {
+    const has = (re) => lines.some((l) => re.test(l));
+    const part = lines.map((l) => /^\s*\((\d+)[–-](\d+) of (\d+) lines\)\s*$/.exec(l)).filter(Boolean).pop();
+    const rest = part ? part[3] - part[2] : 0;
+    const page = (p) => ({ page: true, above: false, below: false, ...p });
+    // (By their headings: with the keyboard up the rows under them may be cut off.)
+    const scrolls = has(/^\s*shift\+up\/down Navigate\s*$/);
+    const wrong = lines.findIndex((l) => /^\s*Got an error:/.test(l));
+    if (scrolls && wrong >= 0) {
+      const said = [];
+      for (let y = wrong; y < lines.length && lines[y].trim() && !/^\s*\(\d/.test(lines[y]); y++) said.push(lines[y].trim());
+      return page({ question: 'Signing in did not work', note: said.join(' '), options: [{ n: 1, label: 'Try again', desc: '', selected: false, keys: '\r' }] });
+    }
+    if (scrolls && has(/Your browser should open|Click here to authenticate|^https:\/\/accounts\.google\.com\/o\/oauth2|paste the authorization code/)) {
+      const link = has(/Click here to authenticate|^https:\/\/accounts\.google\.com\/o\/oauth2/);
+      return page({
+        question: 'Sign in with Google. Open the page, sign in there, then copy the code it shows and send it from the field below.', text: 'Paste the code here',
+        options: [
+          ...(link || !rest ? [] : [{ n: 3, label: 'Show the link to the sign-in page', desc: '', selected: false, keys: '\x1b[1;2B'.repeat(Math.min(rest, part[2] - part[1] + 1)) }]),
+          { n: 1, label: 'Open the sign-in page', desc: 'accounts.google.com', selected: false, link: '^https://accounts\\.google\\.com/' },
+          { n: 2, label: 'Back', desc: '', selected: false, keys: '\x1b' },
+        ],
+      });
+    }
+    const login = lines.findIndex((l) => /^\s*Select login method:\s*$/.test(l));
+    if (login < 0 && has(/^\s*Use enterprise SSO\s*$/)) {
+      return page({
+        question: 'Sign in with your company. Send the Workforce Identity Federation URL from your administrator from the field below.', text: 'Paste the URL here',
+        options: [{ n: 1, label: 'Back', desc: '', selected: false, keys: '\x1b' }],
+      });
+    }
+    if (login >= 0) {
+      const options = [];
+      for (const l of lines.slice(login + 1)) {
+        const m = /^\s*(>)?\s*(\d)\.\s+(\S.*?)\s*$/.exec(l);
+        if (m) options.push({ n: +m[2], label: m[3], desc: '', selected: !!m[1] }); else if (options.length) break;
+      }
+      return options.length ? page({ question: 'Select login method:', enter: true, options }) : null;
+    }
+    let foot = lines.length - 1;
+    while (foot >= 0 && !/^\s*↑\/↓ Navigate · enter (?:Select|Confirm|Toggle)\b/.test(lines[foot])) foot--;
+    if (foot < 0) return null;
+    const above = lines.slice(0, foot);
+
+    const buttons = above.map((l) => /^\s*(>)?\s*\[?Previous\]?\s+(>)?\s*\[?Done\]?\s*$/.exec(l)).filter(Boolean).pop();
+    if (buttons) {
+      const [, onPrevious, onDone] = buttons;
+      const at = above.findIndex((l) => /^\s*(?:>\s*)?\[.\]\s+\S/.test(l));
+      const options = [];
+      // What it links to, before what it asks.
+      above.forEach((l, k) => {
+        const name = /^\s*- (.+):\s*$/.exec(l), href = name && /^\s*(https:\/\/[^\s"<>]+)\s*$/.exec(above[k + 1] || '');
+        const next = (above[k + 2] || '').trim();
+        if (!href || (next && !/^(?:- |\(\d)/.test(next))) return; // (broken over two rows: not a link to follow)
+        options.push({ n: 10 + k, label: name[1], desc: href[1].replace('https://', ''), selected: false, href: href[1] });
+      });
+      let cut = false;
+      if (at >= 0) {
+        const m = /^\s*(>)?\s*\[(.)\]\s+(.*)$/.exec(above[at]);
+        const said = [m[3]];
+        let y = at + 1;
+        for (; y < foot && above[y].trim() && !/^\s*\(\d+[–-]\d+ of /.test(above[y]); y++) said.push(above[y].trim());
+        cut = /^\s*\(\d/.test(above[y] || ''); // nobody agrees to half a sentence: only once all of it is there
+        if (!cut) options.push({ n: 1, label: said.join(' ').trim(), desc: '', selected: !!m[1], checked: m[2] !== ' ', to: '\x1b[A' });
+      }
+      // (On a small screen first to where the box is on top, then to the end.)
+      if (rest > 0) options.push({ n: 4, label: cut ? 'Read on' : 'Show the rest of the page', desc: cut ? '' : 'with the links to the terms and the privacy policy', selected: false, keys: '\x1b[1;2B'.repeat(Math.min(cut && at ? at : rest, 40)) });
+      else {
+        if (at < 0 && part) options.push({ n: 5, label: 'Show the start of the page', desc: '', selected: false, keys: '\x1b[1;2A'.repeat(Math.min(+part[1] - 1, 40)) });
+        options.push({ n: 3, label: 'Done', desc: '', selected: !!onDone, to: onPrevious ? '\x1b[C' : '\x1b[B' });
+      }
+      options.push({ n: 2, label: 'Previous', desc: '', selected: !!onPrevious, to: onDone ? '\x1b[D' : '\x1b[B' });
+      const title = above.findIndex((l) => /^\s*Terms of Service & Data Use\s*$/.test(l));
+      const rule = above.findIndex((l) => /^\s*[-─]{8,}\s*$/.test(l));
+      const note = title >= 0 && rule > title ? above.slice(title + 1, rule).map((l) => l.trim()).filter(Boolean).join(' ') : '';
+      return page({ question: 'Terms of Service & Data Use', note, enter: true, options });
+    }
+
+    let y = foot - 1;
+    while (y >= 0 && !/^\s*>\s+\S/.test(above[y])) y--;
+    if (y < 0) return null;
+    const col = above[y].search(/[^>\s]/);
+    const row = (k) => k >= 0 && k < foot && above[k].trim() && above[k].search(/[^>\s]/) === col;
+    let from = y, to = y;
+    while (row(from - 1)) from--;
+    while (row(to + 1)) to++;
+    const colors = above.some((l) => /^\s*(?:>\s*)?\[?Next\]?\s*$/.test(l));
+    if (from === to && !(colors && part)) return null;
+    const asked = [];
+    let q = from - 1;
+    while (q >= 0 && !above[q].trim()) q--;
+    for (; q >= 0 && above[q].trim(); q--) asked.unshift(above[q].trim());
+    // Numbered by its row on the page: the same option when the list has moved.
+    const first = part ? +part[1] : 1;
+    const options = above.slice(from, to + 1).map((l, j) => ({ n: first + from + j, label: l.slice(col).trim().replace(/^\d+\.\s+/, ''), desc: '', selected: from + j === y }));
+    if (colors && part) { // the list goes along with the marker
+      const below = part[3] - 1 - part[2]; // (its last row is a hint)
+      if (below > 0) options.push({ n: 1000, label: 'Show more', desc: '', selected: false, keys: '\x1b[B'.repeat(to - y + Math.min(below, to - from + 1)) });
+      if (from === 0 && first > 1) options.unshift({ n: 1001, label: 'Show earlier ones', desc: '', selected: false, keys: '\x1b[A'.repeat(y + first) });
+    }
+    return page({
+      question: colors ? 'Choose your color scheme:' : asked.join(' ') || 'Choose', enter: true, options,
+      note: colors ? 'For its own screen in the terminal. The messages here keep the colors of this app.' : '',
+    });
+  }
+
+  // Antigravity CLI (1.6). NOT verified on its message box: seen are its start-up
+  // pages and its footer, "auto · Gemini Helium · high" (mode, absent in the
+  // default one; model; effort). Known to run in a window, its box is found by
+  // its edges, else around the cursor. Its file questions are numbered rows, "> 1.
+  // Yes" (antigravity.google/docs/cli/modes).
+  const AGY_FOOT = /(?:^|\s{2,}|^\s*)(?:(auto|plan|accept-edits) · )?\S[^·]* · (?:none|low|medium|high|xhigh|max)\s*$/;
+  const agy = {
+    id: 'agy', label: 'Antigravity', transcript: true,
+    readInput: makeReader({ kinds: ['rule', 'round', 'square', 'panel', 'half', 'labelled'], glyphs: '>❯›!', colorMenus: true, footer: AGY_FOOT }),
+    matches(buf, rows, lines) {
+      return tail(lines || screenLines(buf, rows), 3).some((l) => AGY_FOOT.test(l)) && !!agy.readInput(buf, rows, false);
+    },
+    findWorking: genericWorking,
+    findMode(lines) { for (const l of tail(lines, 3).reverse()) { const m = AGY_FOOT.exec(l); if (m && m[1]) return m[1]; } return ''; },
+    findPrompt(lines) { return agyPrompt(lines) || promptFinder('❯›>●')(lines); },
     boxStatus: () => '',
   };
 
@@ -559,7 +780,7 @@
   };
 
   // Most specific first: Copilot's box would also read as Claude's.
-  const BUILTIN = [copilot, opencode, qwen, crush, gemini, codex, claude, generic];
+  const BUILTIN = [copilot, opencode, agy, qwen, crush, gemini, codex, claude, generic];
   const ADAPTERS = BUILTIN.slice();
   const byId = (id) => ADAPTERS.find((a) => a.id === id) || null;
 

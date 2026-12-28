@@ -5,7 +5,7 @@ Install Hearthbay, reach it from your other devices, and start agents into it. O
 ## Requirements
 
 - macOS, Linux (Ubuntu/Debian), or Windows — natively or via **WSL2** (see [Windows](windows.md))
-- [Node.js](https://nodejs.org/) 18+ (plus `make`/`g++`/`python` so `npm ci` can build node-pty's native addon)
+- [Node.js](https://nodejs.org/) 18+, or 22.13+ for the messages view of Antigravity CLI and OpenCode (plus `make`/`g++`/`python` so `npm ci` can build node-pty's native addon)
 - A terminal engine: [tmux](https://github.com/tmux/tmux) on macOS/Linux/WSL. Native Windows needs none — it runs Hearthbay's own `native` engine (see [Native Windows engines](windows.md#native-windows-engines))
 - [Tailscale](https://tailscale.com/) (for remote/phone access)
 - [ttyd](https://github.com/nicedining/ttyd) — **optional**, only for the `HEARTHBAY_TERM=ttyd` fallback backend
@@ -107,11 +107,11 @@ Then open `http://localhost:7682`, or the `tailscale serve` address from a phone
 
 ### Bash helpers
 
-See [`bashrc.example`](../bashrc.example) for a complete set of shell functions that wrap `claude`, `gemini`, and `copilot` to run inside tmux hub sessions, with `hearth-start`/`hearth-stop`/`hearth-restart` helpers for both macOS and Linux. Copy what you need into your `~/.bashrc`.
+See [`bashrc.example`](../bashrc.example) for a complete set of shell functions that wrap `claude`, `agy`, `opencode`, `gemini`, and `copilot` to run inside tmux hub sessions, with `hearth-start`/`hearth-stop`/`hearth-restart` helpers for both macOS and Linux. Copy what you need into your `~/.bashrc`.
 
 ### PowerShell helpers (native Windows)
 
-[`profile.example.ps1`](../profile.example.ps1) is the Windows-native counterpart: it wraps `claude`, `gemini`, and `copilot` so that starting one from your PowerShell prompt runs it inside the same hub the dashboard monitors — so a session you launch locally shows up on your phone. It also provides `hearth-start`/`hearth-stop`/`hearth-restart`. Dot-source it from your `$PROFILE` (sourcing the deploy-managed live checkout keeps it current):
+[`profile.example.ps1`](../profile.example.ps1) is the Windows-native counterpart: it wraps `claude`, `agy`, `opencode`, `gemini`, and `copilot` so that starting one from your PowerShell prompt runs it inside the same hub the dashboard monitors — so a session you launch locally shows up on your phone. It also provides `hearth-start`/`hearth-stop`/`hearth-restart`. Dot-source it from your `$PROFILE` (sourcing the deploy-managed live checkout keeps it current):
 
 ```powershell
 . "$HOME\hearthbay-live\profile.example.ps1"

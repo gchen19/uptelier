@@ -4,7 +4,7 @@
 
 [![CI/CD](https://github.com/gchen19/hearthbay/actions/workflows/ci-cd.yml/badge.svg?branch=main)](https://github.com/gchen19/hearthbay/actions/workflows/ci-cd.yml)
 
-Hearthbay runs on your own computer and puts every agent working there on one page: Claude Code, Codex, Gemini CLI, Copilot CLI and others, on macOS, Linux and Windows. Open it on your phone and you are in the same live terminals. You can read, answer, type, and look at what was just made.
+Hearthbay runs on your own computer and puts every agent working there on one page: Claude Code, Codex, Antigravity CLI, OpenCode, Copilot CLI and others, on macOS, Linux and Windows. Open it on your phone and you are in the same live terminals. You can read, answer, type, and look at what was just made.
 
 [![A STEP model opened from an agent's message, marked up on the phone, and updated in place when the agent rewrites it](docs/demos/part-review.gif)](docs/demos/part-review.mp4)
 

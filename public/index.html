@@ -291,6 +291,7 @@
           </div>
           <div id="cc-menu" class="cc-menu" hidden>
             <div id="cc-menu-q" class="cc-menu-q"></div>
+            <div id="cc-menu-note" class="cc-menu-note" hidden></div>
             <div id="cc-menu-opts" class="cc-menu-opts" role="group" aria-labelledby="cc-menu-q"></div>
             <div class="cc-menu-end">
               <button type="button" id="cc-menu-more" class="cc-menu-more" data-menu="more" hidden>Show more options</button>
@@ -1541,8 +1542,10 @@
     // Stored: hearthbay:term-palette (global) and :<agent> (per agent).
     const AGENTS = [
       { id: 'hub',     label: 'Claude' },
+      { id: 'agy',     label: 'Antigravity' },
       { id: 'gemini',  label: 'Gemini' },
       { id: 'copilot', label: 'Copilot' },
+      { id: 'opencode', label: 'OpenCode' },
     ];
     // What runs in the window decides; the session's name only while that is unknown.
     function agentTypeForWindow(session, index) {
@@ -2787,9 +2790,9 @@
             showToast('That question is no longer open', { type: 'info' });
             return refresh();
           }
-          // The agent's own menu takes the option's number as a keypress.
+          // The agent's own menu takes the option's number as a keypress, or says what it takes.
           const r = await fetch(`/api/key/${session}/${index}`, {
-            method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ seq: opt.dataset.n, uid: JSON.parse(answerSig)[0] || undefined }),
+            method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ seq: opt.dataset.seq || opt.dataset.n, uid: JSON.parse(answerSig)[0] || undefined }),
           });
           if (!r.ok) throw new Error((await r.json().catch(() => ({}))).error || `HTTP ${r.status}`);
           hideNeed();
@@ -2803,11 +2806,11 @@
     // Options a tap can pick. "Type something else" wants typing: that one
     // is what "Open the terminal" is for.
     function answerable(ask) {
-      return (ask.options || []).filter((o) => !/^(type something|other\b|something else)/i.test(o.label));
+      return (ask.options || []).filter((o) => !/^(type something|type your own|other\b|something else)/i.test(o.label));
     }
     let answerSig = '';
     function askSig(w) {
-      return JSON.stringify([w.uid || '', w.ask.question || '', w.ask.summary || '', (w.ask.options || []).map((o) => [o.n, o.label])]);
+      return JSON.stringify([w.uid || '', w.ask.question || '', w.ask.summary || '', (w.ask.options || []).map((o) => [o.n, o.label, o.seq])]);
     }
     // Is what the answer sheet shows still what its terminal asks?
     function stillAsks(windows) {
@@ -2824,7 +2827,7 @@
       document.getElementById('answer-question').textContent =
         (w.ask.summary ? `${w.ask.tool ? w.ask.tool + ': ' : ''}${w.ask.summary}\n` : '') + (w.ask.question || '');
       document.getElementById('answer-options').innerHTML = answerable(w.ask).map((o) =>
-        `<button type="button" class="new-session-btn answer-opt" data-n="${o.n}" data-label="${escapeHtml(o.label)}"><span class="answer-n">${o.n}</span>${escapeHtml(o.label)}</button>`).join('');
+        `<button type="button" class="new-session-btn answer-opt" data-n="${o.n}"${o.seq ? ` data-seq="${escapeHtml(o.seq)}"` : ''} data-label="${escapeHtml(o.label)}"><span class="answer-n">${o.n}</span>${escapeHtml(o.label)}</button>`).join('');
       sheet.classList.add('open');
       openDialog(sheet);
       pushOverlay('answer', closeAnswerSheet);
@@ -4079,7 +4082,7 @@
       const row = lastWindows.find((w) => w.session === nativeTerm.session && w.index === nativeTerm.index);
       chat.windowUid = (row && row.uid) || null;
       chat.windowKey = recKey(chat.windowUid);
-      chat.agentHint = null; chat.agentId = null; chat.chatAvail = null; chat.attachMenu = null;
+      chat.agentHint = null; chat.agentId = null; chat.chatAvail = null; chat.attachMenu = null; chat.setup = false;
       chat.boxSeen = false; chat.boxCut = false; chat.sizedAt = 0; chat.keyedAt = 0; chat.boxGoneAt = 0; chat.autoScreen = false; chat.screenLeft = false; chat.wantsText = false; clearTimeout(chat.goneTimer);
       chat.launch = null; chat.autoLink = null; chat.ccFresh = false; chat.ccSentAt = 0; chat.shellSeen = false; chat.openingUntil = 0;
       chat.list = null; chat.listGoneAt = 0; clearTimeout(chat.listTimer);
@@ -4505,7 +4508,8 @@
       if (on) {
         const a = currentAgent(true) || (chat.tuiSw && agentApi().byId(chat.tuiSw.agent));
         chatEl('cc-transcript').dataset.empty = Date.now() < chat.openingUntil ? 'Loading the conversation…'
-          : `${(a && a.label) || 'The agent'} is ready. Send a message to start.`;
+          : chat.setup ? `Setting up ${(a && a.label) || 'the agent'}. The first start asks a few things.`
+            : `${(a && a.label) || 'The agent'} is ready. Send a message to start.`;
       }
       if (on === v.classList.contains('cc-mode')) return;
       chatLetGo();
@@ -4642,10 +4646,12 @@
       const working = agent ? a.findWorking(lines) : '';
       const mode = agent ? a.findMode(lines) : '';
       const list0 = menu ? menuMerged(menu) : null;
+      const links = {}; // (a link that isn't on the screen is not offered)
+      if (menu) for (const o of list0.options) if (o.href) links[o.n] = o.href; else if (o.link) links[o.n] = HearthChat.screenLink(nativeTerm.term, new RegExp(o.link));
       if (menu) { chat.menuSeen = list0; chat.menuAt = Date.now(); } else if (Date.now() - chat.menuAt > 600) chat.menuSeen = null; // (not for one frame without it)
       // (Ticks and the highlighted row change in place: a rebuilt button loses the finger on it.)
-      const sig = !menu ? '' : menu.question + '|' + (list0.multi ? 'ticks|' + list0.options.map((o) => o.n + o.label).join('|')
-        : list0.options.map((o) => o.n + o.label + (o.selected ? '*' : '')).join('|'));
+      const sig = !menu ? '' : menu.question + '|' + (menu.note || '') + (menu.enter ? 'e' : '') + '|' + (list0.multi ? 'ticks|' + list0.options.map((o) => o.n + o.label).join('|')
+        : list0.options.map((o) => o.n + o.label + (o.selected && !menu.enter ? '*' : '') + (o.keys || '') + (links[o.n] || '')).join('|'));
       if (sig !== chat.ccMenuSig) {
         chat.ccMenuSig = sig;
         chat.ccPicked = null;
@@ -4657,22 +4663,30 @@
         opts.textContent = '';
         if (menu) {
           chatEl('cc-menu-q').textContent = menu.question;
+          chatEl('cc-menu-note').textContent = menu.note || '';
+          chatEl('cc-menu-note').hidden = !menu.note;
+          // Nothing to type on this page: the keyboard makes room for it.
+          const input = chatEl('chat-input');
+          if (menu.page && !menu.text && !input.value && document.activeElement === input && matchMedia('(pointer: coarse)').matches) input.blur();
           for (const o of list0.options) {
-            const b = document.createElement('button');
-            b.type = 'button';
+            const leads = !!(o.link || o.href);
+            if (leads && !links[o.n]) continue;
+            const b = document.createElement(leads ? 'a' : 'button');
+            if (leads) { b.href = links[o.n]; b.target = '_blank'; b.rel = 'noopener noreferrer'; } else b.type = 'button';
             b.className = 'cc-opt' + (o.selected && !list0.multi ? ' cc-opt-sel' : '');
             b.dataset.n = String(o.n);
             if (o.custom) b.dataset.own = '1';
             if (menu.enter) b.dataset.go = '1';
-            if (list0.multi) { b.dataset.tick = '1'; b.setAttribute('role', 'checkbox'); }
+            if (list0.multi || o.checked !== undefined) { b.dataset.tick = '1'; b.setAttribute('role', 'checkbox'); }
             if (menu.nav) {
               // Arrow presses from the highlighted option, then Enter.
               const from = menu.options.findIndex((x) => x.selected) + 1;
               b.dataset.keys = (o.n > from ? '\x1b[B' : '\x1b[A').repeat(Math.abs(o.n - from)) + '\r';
-            } else if (a.answerKeys) b.dataset.keys = a.answerKeys(o.n);
+            } else if (o.keys) b.dataset.keys = o.keys;
+            else if (a.answerKeys) b.dataset.keys = a.answerKeys(o.n);
             const l = document.createElement('span');
             l.className = 'cc-opt-label';
-            l.textContent = menu.nav || list0.multi ? o.label : `${o.n}. ${o.label}`;
+            l.textContent = menu.nav || menu.page || list0.multi ? o.label : `${o.n}. ${o.label}`;
             b.appendChild(l);
             if (o.desc) {
               const d = document.createElement('span');
@@ -4689,6 +4703,9 @@
       }
       if (menu) menuMarks(list0);
       chat.asking = !!menu || !!picking;
+      // (A page of a first start: not "ready" yet, and there is no conversation to link.)
+      const setup = !!menu && !!menu.page;
+      if (setup !== !!chat.setup) { chat.setup = setup; if (ccMode()) setCcMode(true); updateModeChip(); }
       view.classList.toggle('agent-asking', !!menu);
       // Working: remember when it started, tick the elapsed time.
       const now = Date.now();
@@ -4731,12 +4748,12 @@
       clearTimeout(chat.goneTimer);
       if (chat.boxGoneAt && (goneFor <= 3000 || redrawing)) chat.goneTimer = setTimeout(() => { if (chatActive()) ccUpdateCard(); }, goneFor <= 700 ? 750 - goneFor : redrawing ? 500 : 3050 - goneFor);
       chat.agentAway = goneFor > 700 && !redrawing;
-      chat.wantsText = lines.length && !boxUp && !menu && !picking && window.HearthClaude ? HearthClaude.wantsText(lines) : '';
+      chat.wantsText = menu && menu.text ? 'text' : lines.length && !boxUp && !menu && !picking && window.HearthClaude ? HearthClaude.wantsText(lines) : '';
       const question = chat.wantsText === 'answer';
       const kind = chat.target ? chat.target.kind : '';
       // A first screen without a hint or a list we can read ("Yep!  Nope"). Not for
       // an agent whose box we may never recognise.
-      const known = agent && ['claude', 'gemini', 'copilot', 'codex', 'opencode', 'qwen', 'crush'].includes(a.id);
+      const known = agent && ['claude', 'gemini', 'copilot', 'codex', 'agy', 'opencode', 'qwen', 'crush'].includes(a.id);
       const pad = !menu && !picking && (chat.agentAway ? chat.boxSeen || keysWanted || chat.wantsText || (goneFor > 3000 && known && lines.filter((l) => l.trim()).length > 3) : keysWanted && (kind === 'fullscreen' || kind === 'program'));
       chatEl('agent-elsewhere').hidden = !pad;
       card.hidden = !menu && !picking && st.hidden && !pad;
@@ -4759,7 +4776,7 @@
       }
       if (agent) {
         const input = chatEl('chat-input');
-        const ph = picking ? 'Pick a conversation above' : menu ? (menuOwn() ? 'Type your own answer' : 'Pick an option above') : question ? 'Type your answer' : chat.wantsText ? 'Type or paste it here' : pad ? 'Use the keys above' : mode ? `Message · ${mode}` : `Message ${a.label}`;
+        const ph = picking ? 'Pick a conversation above' : menu ? (menu.text || (menuOwn() ? 'Type your own answer' : 'Pick an option above')) : question ? 'Type your answer' : chat.wantsText ? 'Type or paste it here' : pad ? 'Use the keys above' : mode ? `Message · ${mode}` : `Message ${a.label}`;
         if (input.placeholder !== ph) input.placeholder = ph;
       } else if (chat.target && kind === 'program') { // an agent still starting, not known as one yet
         const input = chatEl('chat-input');
@@ -4803,8 +4820,8 @@
       if (b.dataset.menu === 'send') { menuSend(); return; }
       if (b.dataset.menu === 'more') { menuMore(); return; }
       if (b.dataset.own) chatEl('chat-input').focus(); // (iOS: only within the tap)
+      if (b.dataset.go && !b.dataset.keys) { menuPick(+b.dataset.n, b); return; }
       if (b.dataset.tick) { menuTick(+b.dataset.n, !!b.dataset.own); return; }
-      if (b.dataset.go) { menuPick(+b.dataset.n, b); return; }
       const n = b.dataset.n;
       // A second tap before the agent redrew would send the keys again: for an
       // arrow-key menu that overshoots, and the extra Enter lands on whatever
@@ -4840,7 +4857,7 @@
       return run;
     }
     function menuMerged(menu) {
-      return menu.nav || !HearthClaude.mergeMenu ? { ...menu, multi: false, more: false } : HearthClaude.mergeMenu(chat.menuSeen, menu);
+      return menu.nav || menu.page || !HearthClaude.mergeMenu ? { ...menu, multi: false, more: false } : HearthClaude.mergeMenu(chat.menuSeen, menu);
     }
     function menuNow() {
       if (paneScrolled() || !nativeTerm.term) return null;
@@ -4882,8 +4899,10 @@
       for (let i = 0; m && m.question === q && i < 60; i++) {
         if (there(m)) return m;
         const at = m.options.find((o) => o.selected);
+        const row = n && menuRow(m, n);
+        if (m.page && !row) return null; // not on offer any more
         const was = menuState(m);
-        m = await menuPress(n && (!at || at.n > n) ? '\x1b[A' : '\x1b[B', (x) => menuState(x) !== was);
+        m = await menuPress(row && row.to ? row.to : n && (!at || at.n > n) ? '\x1b[A' : '\x1b[B', (x) => menuState(x) !== was);
       }
       return null;
     }
@@ -4914,7 +4933,9 @@
       menuJob(async () => {
         try {
           const m = await menuGo((x) => (menuRow(x, n) || {}).selected, n);
-          if (!m || await menuPress('\r', (x) => x.question !== m.question) === false) menuFailed();
+          // (A page may stay, with a box ticked on it.)
+          const was = m && menuRow(m, n).checked;
+          if (!m || await menuPress('\r', (x) => x.question !== m.question || (was !== undefined && (menuRow(x, n) || {}).checked === !was)) === false) menuFailed();
         } finally { b.classList.remove('cc-opt-sending'); b.removeAttribute('aria-busy'); }
       });
     }
@@ -4927,6 +4948,13 @@
         try {
           let m = await menuStill();
           if (!m || !m.multi) return;
+          if (m.send) { // a key leaves the page; after the last one, Enter sends what the next page sums up
+            const q = m.question, last = !!m.done && m.done.label === 'Submit';
+            m = await menuPress(m.send, (x) => !x.multi || x.question !== q);
+            if (m && last && m.review) m = await menuPress('\r', (x) => !x.review);
+            if (m === false) menuFailed(); else { chat.menuSeen = null; menuNow(); }
+            return;
+          }
           if (!m.space) m = await menuGo((x) => !!x.done && x.done.selected);
           if (!m) { menuFailed(); return; }
           const q = m.question;
@@ -4998,6 +5026,7 @@
     function menuMarks(list) {
       for (const b of chatEl('cc-menu-opts').children) {
         const o = list.options.find((x) => String(x.n) === b.dataset.n);
+        if (o && b.dataset.go && !b.dataset.tick) b.classList.toggle('cc-opt-sel', !!o.selected);
         if (!o || !b.dataset.tick) continue;
         b.setAttribute('aria-checked', String(!!o.checked));
         b.classList.toggle('cc-opt-sel', !!o.checked || (!!o.custom && o.selected));
@@ -5293,7 +5322,7 @@
       const att = chatEl('cc-attach-btn');
       if (att) {
         const a = tg && tg.kind === 'agent' ? currentAgent() : null;
-        att.hidden = !(a && a.transcript && chat.chatAvail === false);
+        att.hidden = !(a && a.transcript && chat.chatAvail === false) || !!chat.setup;
       }
     }
 
@@ -5847,7 +5876,8 @@
           }
         }
         const hits = HearthChat.filterCommands(chat.commands || [], input.value.slice(1), 60);
-        if (hits.length) menu = { items: hits.map((c) => ({ label: '/' + c.name, desc: c.desc, fill: '/' + c.name + ' ' })), selected: -1 };
+        const bare = (currentAgent() || {}).bareCommands;
+        if (hits.length) menu = { items: hits.map((c) => ({ label: '/' + c.name, desc: c.desc, fill: '/' + c.name + (bare && c.kind === 'builtin' ? '' : ' ') })), selected: -1 };
       }
       if (!menu && agent && input.value && !(slash && chat.commands)) {
         // Anything else the agent offers by its box (@ files): as drawn.
@@ -6703,7 +6733,7 @@
         showToast(chat.asking ? 'Pick an option first — your message is kept' : `${tg.name || 'The agent'} isn't at its input box — see the screen (Esc closes most dialogs). Your message is kept.`);
         return;
       }
-      if (kind === 'agent' && text && (ccMode() || chat.ccFresh) && !chat.chatAvail && !chat.ccSentAt) chat.ccSentAt = Date.now(); // (also just before the empty view comes up)
+      if (kind === 'agent' && text && (ccMode() || chat.ccFresh) && !chat.chatAvail && !chat.ccSentAt && !chat.setup) chat.ccSentAt = Date.now(); // (also just before the empty view comes up)
       // (deliver() takes what its box still holds out first.)
       if (chat.link && kind === 'agent') {
         const r = agentRead();

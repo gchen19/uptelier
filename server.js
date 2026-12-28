@@ -90,7 +90,7 @@ const REQUIRED_TS_USER = (process.env.HEARTHBAY_REQUIRE_TS_USER || '').trim();
 // HEARTHBAY_TERM=ttyd; otherwise absence yields a null path and a warning.
 const TTYD_REQUIRED = (process.env.HEARTHBAY_TERM || 'native').trim().toLowerCase() === 'ttyd';
 const TTYD_PATH = process.env.TTYD_PATH || findBinary('ttyd', { required: TTYD_REQUIRED });
-const SESSIONS = (process.env.TMUX_SESSIONS || 'claude-hub,gemini-hub,copilot-hub').split(',').map((s) => s.trim());
+const SESSIONS = (process.env.TMUX_SESSIONS || 'claude-hub,agy-hub,gemini-hub,copilot-hub,opencode-hub').split(',').map((s) => s.trim());
 // Administrator terminals (Windows, lib/admin-backend.js) are one more session.
 const { ADMIN_SESSION, COOKIE: ADMIN_COOKIE, cookieOf, namesAdmin } = require('./lib/admin-backend');
 const adminTerminals = getBackend().admin || null;
@@ -134,8 +134,8 @@ const SESSION_CWD =
 
 // Chat view transcript mode (#144): agent windows launched from here learn
 // their session -- Claude and Gemini through a per-launch hook (`claude
-// --settings <file>`, GEMINI_CLI_SYSTEM_DEFAULTS_PATH), Copilot by choosing
-// the session id, Codex by discovery (lib/agents). HEARTHBAY_CHAT_TRANSCRIPT=0
+// --settings <file>`, GEMINI_CLI_SYSTEM_DEFAULTS_PATH), Copilot and OpenCode by
+// choosing the session id, Codex and Antigravity by discovery (lib/agents). HEARTHBAY_CHAT_TRANSCRIPT=0
 // turns it off; the chat view then renders the terminal.
 const LAUNCH_SETTINGS = process.env.HEARTHBAY_CHAT_TRANSCRIPT === '0'
   ? { claude: null, gemini: null }
@@ -1323,8 +1323,9 @@ app.post('/api/session/:session', async (req, res) => {
   // them, so its chat view reads the screen. Nor does an administrator window
   // get them: files any program of this user can edit must not run elevated.
   const elevated = session === ADMIN_SESSION;
-  const l = cmd ? agents.launch(cmd, (typedInto && typedInto.wsl) || elevated ? {} : LAUNCH_SETTINGS,
-    { cwd: startDir, tool: body.tool || null, syntax: typedInto ? typedInto.syntax : null }) : null;
+  const elsewhere = (typedInto && typedInto.wsl) || elevated;
+  const l = cmd ? agents.launch(cmd, elsewhere ? {} : LAUNCH_SETTINGS,
+    { local: !elsewhere, cwd: startDir, tool: body.tool || null, syntax: typedInto ? typedInto.syntax : null }) : null;
   const launch = l ? l.line : null;
   const opts = { name, cwd: startDir };
   if (shell && shell.cmd) opts.shell = shell;
@@ -1594,7 +1595,7 @@ async function chatRecord(session, index) {
 
 // Chat view transcript mode (#144): the conversation of the agent running in
 // a window, as display events, from `offset` of its transcript (bytes for
-// JSONL transcripts, messages for Gemini's JSON). offset omitted or -1 =
+// JSONL transcripts, messages for Gemini and OpenCode). offset omitted or -1 =
 // first load (the tail). `sid` is the session the client has rendered; a
 // different one (after /clear or resume) restarts it with reset:true.
 // available:false = no transcript known for this window (not an agent, an
@@ -1672,24 +1673,8 @@ async function attachCandidates(session, index, agent) {
   if (!cwd) { try { cwd = await backend.paneCwd(session, index); } catch (_) { /* unknown */ } }
   if (!cwd) return { cwd: null, running: !!proc, list: [] };
   const list = a.discover({ cwd, since: Date.now() - ATTACH_WINDOW_MS }).slice(0, 5);
-  return { cwd, running: proc ? true : proc === null ? false : null, list, files: w.files };
-}
-
-// Sessions another window's record already shows: never auto-linked here
-// (two agents in one folder write side by side).
-function takenSessions(ownFiles) {
-  const own = new Set(ownFiles || []);
-  const out = new Set();
-  let names = [];
-  try { names = fs.readdirSync(transcript.sessionsDir()); } catch (_) { return out; }
-  for (const n of names) {
-    if (!n.endsWith('.json') || own.has(n)) continue;
-    try {
-      const j = JSON.parse(fs.readFileSync(path.join(transcript.sessionsDir(), n), 'utf8'));
-      if (j && typeof j.session_id === 'string') out.add(j.session_id);
-    } catch (_) { /* unreadable */ }
-  }
-  return out;
+  // sure: the process says which is its own (linkRunning), so none is guessed.
+  return { cwd, running: proc ? true : proc === null ? false : null, sure: !!(proc && a.asksProcess && a.asksProcess()), list, files: w.files };
 }
 
 // A hand-started agent (typed at the shell prompt) gets its transcript linked
@@ -1700,9 +1685,10 @@ function takenSessions(ownFiles) {
 // chat view switches.
 const AUTO_SLACK_MS = 3000;
 function autoCandidate(r, fresh) {
-  if (!Number.isFinite(fresh) || fresh < 0 || r.running === false) return null;
+  if (!Number.isFinite(fresh) || fresh < 0 || r.running === false || r.sure) return null;
   const since = Date.now() - Math.min(fresh, ATTACH_WINDOW_MS) - AUTO_SLACK_MS;
-  const taken = takenSessions(r.files);
+  // (Two agents in one folder write side by side.)
+  const taken = agents.takenSessions(r.files);
   const hit = r.list.find((c) => c.mtime >= since && !taken.has(c.id));
   return hit ? hit.id : null;
 }

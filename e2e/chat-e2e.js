@@ -54,7 +54,14 @@ const REAL = !!args['real-claude'];
 // (GEMINI_CLI_HOME under OUT, dummy API key: never the user's account).
 // Copilot uses the user's login but its sessions go under OUT
 // (XDG_STATE_HOME), and only local commands are sent -- no prompts.
+// opencode runs in its own folders under OUT, with e2e/fake-model.js for a
+// model, so messages, permissions and questions are real ones.
+// agy is only started, in an empty home, and closed again: it goes no further
+// than its first page without somebody's account and consent.
 const AGENTS = args.agents ? String(args.agents).split(',') : [];
+
+const MODEL_PORT = PORT + 20;
+const OPENCODE = 'opencode --standalone';
 
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const results = [];
@@ -112,6 +119,14 @@ async function startServer() {
     Object.assign(env, { GEMINI_CLI_HOME: gh, GEMINI_API_KEY: 'e2e-dummy-key-not-real' });
   }
   if (AGENTS.includes('copilot')) env.XDG_STATE_HOME = path.join(OUT, 'xdg-state');
+  if (AGENTS.includes('opencode')) {
+    const home = path.join(OUT, `opencode-${process.pid}`);
+    for (const k of ['DATA', 'CONFIG', 'STATE', 'CACHE']) env[`XDG_${k}_HOME`] = path.join(home, k.toLowerCase());
+    fs.mkdirSync(path.join(home, 'config', 'opencode'), { recursive: true });
+    fs.writeFileSync(path.join(home, 'config', 'opencode', 'opencode.json'), JSON.stringify(require('./fake-model').opencodeConfig(MODEL_PORT)));
+    // --standalone: no background service left behind.
+    env.HEARTHBAY_TOOLS = JSON.stringify({ opencode: { label: 'OpenCode', cmd: OPENCODE } });
+  }
   const log = fs.openSync(path.join(OUT, 'server.log'), 'w');
   const srv = spawn(process.execPath, ['server.js'], { cwd: ROOT, env, stdio: ['ignore', log, log] });
   const up = await waitFor(() => fetch(DIRECT + '/api/hostname').then((r) => r.ok).catch(() => false), 15000, 200);
@@ -1369,6 +1384,186 @@ scenarios.agent_gemini = (page, h, w) => agentScenario(page, h, w, 'gemini', 'Ge
 });
 scenarios.agent_copilot = (page, h, w) => agentScenario(page, h, w, 'copilot', 'Copilot', {
   helpRe: /Global shortcuts|Commands|\/clear|Usage/i, at: true, quit: '/exit', atQuery: '@e2e',
+});
+
+// ---- OpenCode: a conversation, and what it asks (#188) ------------------------
+const transcriptText = (page) => page.evaluate(() => document.getElementById('cc-transcript').textContent);
+const cardSays = (page, re) => waitFor(async () => { const s = await agentState(page); return re.test(s.menu) && s.menu; }, 12000, 200);
+const tapOption = (page, text) => page.locator('#cc-menu-opts button', { hasText: text }).first().tap();
+async function say(page, h, text) { await clearComposer(page); await h.type(text); await sleep(400); await page.tap('.chat-send'); }
+
+async function opencodeTalk(page, h, P) {
+  await say(page, h, 'hello there');
+  const cc = await waitFor(async () => /hello there[\s\S]*All done\. See README\.md/.test(await transcriptText(page)) && 'ok', 15000, 300);
+  await check(page, `${P} the message and its answer are bubbles`, cc, (await transcriptText(page)).slice(0, 300) + ' | ' + await tail(h));
+}
+scenarios.agent_opencode = (page, h, w) => agentScenario(page, h, w, 'opencode', 'OpenCode', {
+  helpRe: /Press ctrl\+p to see/i, quit: '/exit',
+  async prompt(page, h, w, P) {
+    await opencodeTalk(page, h, P);
+
+    await say(page, h, 'run shell');
+    const perm = await cardSays(page, /Permission required/);
+    await check(page, `${P} a permission question is a card`, perm && /echo from-the-shell; exit 3 :: .*Allow once.*Always allow.*Reject/.test(perm), perm || await tail(h));
+    if (perm) {
+      const seen = await waitFor(async () => (await api('/api/windows')).find((x) => x.name === 'e2e-opencode' && x.status === 'asking'), 6000, 300);
+      await check(page, `${P} the list has it asking, with the keys that answer`, seen && seen.ask && JSON.stringify(seen.ask.options.map((o) => o.seq)) === '["Enter","Right Enter","Escape"]', JSON.stringify(seen && seen.ask));
+      await tapOption(page, 'Allow once');
+      const ran = await waitFor(async () => /You answered: .*from-the-shell/.test(await transcriptText(page)) && 'ok', 12000, 300);
+      await check(page, `${P} "Allow once" lets it run`, ran, await tail(h));
+      await say(page, h, 'run shell again');
+      const again = await cardSays(page, /Permission required/);
+      await check(page, `${P} ... that once only: the next one asks again`, again, await tail(h));
+      if (again) {
+        await tapOption(page, 'Reject');
+        await check(page, `${P} "Reject" closes it, nothing is run`, await waitFor(async () => !(await agentState(page)).menu && (await agentState(page)).box === '' && 'ok', 8000, 200), await tail(h));
+      }
+    }
+
+    await say(page, h, 'please ask me');
+    const q = await cardSays(page, /Tea or coffee/);
+    await check(page, `${P} a question is a card`, q && /Tea.*Coffee/.test(q), q || await tail(h));
+    if (q) {
+      await tapOption(page, 'Coffee');
+      await check(page, `${P} a tap answers it`, await waitFor(async () => /You answered: .*Coffee/.test(await transcriptText(page)) && 'ok', 12000, 300), await tail(h));
+    }
+
+    await say(page, h, 'two questions');
+    if (await cardSays(page, /Tea or coffee/)) {
+      await tapOption(page, 'Tea');
+      const ticks = await cardSays(page, /Which parts/);
+      await check(page, `${P} the next question follows`, ticks, await tail(h));
+      if (ticks) {
+        await tapOption(page, 'Plate');
+        const on = await waitFor(async () => /\[✓\] Plate/.test(await h.screen()) && 'ok', 6000, 200);
+        await check(page, `${P} a tap ticks a box`, on, await tail(h));
+        const go = page.locator('#cc-menu button', { hasText: /^(Next|Submit)$/ }).first();
+        await go.tap();
+        const last = await cardSays(page, /Submit these answers/);
+        await check(page, `${P} the last page sums up the answers`, last && /Tea/.test(last) && /Plate/.test(last), last || await tail(h));
+        if (last) await tapOption(page, 'Submit');
+        await check(page, `${P} and sends them`, await waitFor(async () => /You answered: .*Tea.*Plate/.test(await transcriptText(page)) && 'ok', 12000, 300), await tail(h));
+      }
+    } else await check(page, `${P} two questions: the first is a card`, false, await tail(h));
+
+    await say(page, h, 'tick boxes');
+    if (await cardSays(page, /Which parts/)) {
+      await tapOption(page, 'Bracket');
+      await waitFor(async () => /\[✓\] Bracket/.test(await h.screen()), 6000, 200);
+      await page.locator('#cc-menu button', { hasText: /^Submit$/ }).first().tap();
+      await check(page, `${P} one page of ticks is sent by one tap`, await waitFor(async () => /You answered: .*Which parts.*Bracket[^/]*$/.test(await transcriptText(page)) && 'ok', 12000, 300), await tail(h));
+    } else await check(page, `${P} tick boxes are a card`, false, await tail(h));
+
+    // Now that it has a database, a new window's session is chosen for it.
+    w.oc2 = await newWindow('e2e-oc2', 'opencode');
+    const at = await waitFor(async () => { const j = await api(`/api/chat/${S}/${w.oc2}`); return j.available && j; }, 5000, 300);
+    await check(page, `${P} a second window has its own conversation from the start`, at && /^ses_/.test(at.sid) && at.events.length === 0, JSON.stringify(at));
+  },
+});
+
+// ---- typed at the prompt, not started by a button (#187, #188) ------------------
+async function typedAgent(page, h, w, id, line, body) {
+  const P = `typed ${id}:`;
+  w[`typed_${id}`] = await newWindow(`e2e-typed-${id}`);
+  await h.openWindow(`e2e-typed-${id}`);
+  await waitFor(async () => (await agentState(page)).kind === 'shell', 10000, 200);
+  await clearComposer(page);
+  await h.type(line); await page.keyboard.press('Enter');
+  const t0 = Date.now();
+  const up = await waitFor(() => page.evaluate((id) => { const t = window.hbTui && hbTui(); return !!t && t.kind === 'agent' && t.agent === id && composerKind() === 'agent'; }, id), 25000, 200);
+  await check(page, `${P} recognised, the composer is its own`, up, JSON.stringify(await page.evaluate(() => hbTui())) + ' | ' + await tail(h));
+  if (up) console.log(`  ${id}: recognised ${Date.now() - t0}ms after Enter`);
+  const listed = await waitFor(async () => (await api('/api/windows')).find((x) => x.name === `e2e-typed-${id}` && x.agent === id), 8000, 300);
+  await check(page, `${P} the list names it`, listed, JSON.stringify((await api('/api/windows')).find((x) => x.name === `e2e-typed-${id}`)));
+  await body(P);
+  const back = await waitFor(async () => (await agentState(page)).kind === 'shell' && 'ok', 15000, 300);
+  await check(page, `${P} closed, the composer is the shell's again`, back, JSON.stringify(await agentState(page)) + ' | ' + await tail(h, 5));
+}
+scenarios.agent_opencode_typed = (page, h, w) => typedAgent(page, h, w, 'opencode', OPENCODE, async (P) => {
+  await waitFor(async () => (await agentState(page)).box === '', 15000, 200);
+  await opencodeTalk(page, h, P);
+  await say(page, h, '/exit');
+});
+// The first start of agy, which for many is on the phone: its pages as cards.
+// (e2e/stand-ins/agy: no account, and nobody's consent is given.)
+scenarios.setup = async (page, h, w) => {
+  const P = 'setup:';
+  if (WIN) return; // (it is known by its process)
+  await freshWindow(page, h, w);
+  await h.type(NODE('stand-ins/agy')); await sendIt(page);
+  const card = () => page.evaluate(() => ({
+    q: document.getElementById('cc-menu').hidden ? '' : document.getElementById('cc-menu-q').textContent,
+    note: document.getElementById('cc-menu-note').hidden ? '' : document.getElementById('cc-menu-note').textContent,
+    opts: [...document.querySelectorAll('#cc-menu-opts .cc-opt-label')].map((b) => b.textContent),
+    links: [...document.querySelectorAll('#cc-menu-opts a')].map((a) => a.href),
+    ticked: [...document.querySelectorAll('#cc-menu-opts [role="checkbox"]')].map((b) => b.getAttribute('aria-checked')).join(),
+    ph: document.getElementById('chat-input').placeholder, empty: document.getElementById('cc-transcript').dataset.empty,
+    link: !document.getElementById('cc-attach-btn').hidden,
+  }));
+  const asks = (re) => waitFor(async () => { const c = await card(); return re.test(c.q) && c; }, 8000);
+  const seen = async () => JSON.stringify(await card());
+  let c = await asks(/^Select login method/);
+  if (c && /^1/.test(c.opts[0])) c = await waitFor(async () => { const x = await card(); return !/^1/.test(x.opts[0]) && x; }, 4000); // (known to be agy a moment later)
+  await check(page, `${P} signing in is a choice of two`, c && c.opts.join() === 'Continue with Google,Use enterprise SSO', await seen());
+  if (!c) return;
+  await check(page, `${P} it isn't called ready before it is`, await waitFor(async () => { const x = await card(); return /^Setting up Antigravity/.test(x.empty) && !x.link; }, 4000), await seen());
+  const listed = (await api('/api/windows')).find((x) => x.agent === 'agy');
+  await check(page, `${P} the list doesn't offer numbers that do nothing`, await waitFor(async () => { const x = (await api('/api/windows')).find((y) => y.agent === 'agy' && y.ask); return x && x.ask.nav; }, 6000, 300), JSON.stringify(listed));
+
+  await tapOption(page, 'Use enterprise SSO');
+  c = await asks(/^Sign in with your company/);
+  await check(page, `${P} SSO asks for the address`, c && c.ph === 'Paste the URL here', await seen());
+  await tapOption(page, 'Back');
+  await asks(/^Select login method/);
+  await tapOption(page, 'Continue with Google');
+  c = await asks(/^Sign in with Google/);
+  await check(page, `${P} the sign-in page opens by one tap, its address whole`, c && c.links.length === 1 && /^https:\/\/accounts\.google\.com\/.*&state=stand-in$/.test(c.links[0]) && c.ph === 'Paste the code here', await seen());
+  await setText(page, 'wrong'); await sendIt(page);
+  c = await asks(/^Signing in did not work/);
+  await check(page, `${P} a wrong code: what is wrong, and a way back`, c && /invalid_grant/.test(c.note), await seen());
+  await tapOption(page, 'Try again');
+  await asks(/^Select login method/);
+  await tapOption(page, 'Continue with Google');
+  await asks(/^Sign in with Google/);
+  await setText(page, 'abc-123'); await sendIt(page);
+  c = await asks(/^Choose your color scheme/);
+  await check(page, `${P} the code is sent; the colors follow, and what they are for`, c && c.opts.length > 2 && c.opts[0] === 'terminal' && /terminal/.test(c.note), await seen());
+  if (!c) return;
+  await check(page, `${P} and the keyboard makes room for them`, (await h.focused()) !== 'chat-input', await h.focused());
+  for (let i = 0; i < 6 && !(await card()).opts.includes('tokyo night'); i++) { await tapOption(page, 'Show more'); await sleep(700); }
+  await page.locator('#cc-menu-opts button', { hasText: /^tokyo night$/ }).tap();
+
+  c = await asks(/^Terms of Service/);
+  await check(page, `${P} the terms: the notice is in the card, nothing is ticked`, c && /security risks.*monitor and verify/.test(c.note) && /^(false)?$/.test(c.ticked), await seen());
+  // On a short screen the page comes in parts; its end before "Done".
+  const readOn = async (until) => { for (let i = 0; i < 8 && !(await until()); i++) { await page.locator('#cc-menu-opts button', { hasText: /^(Read on|Show the)/ }).first().tap(); await sleep(700); } };
+  await readOn(async () => (await card()).opts.includes('Done'));
+  c = await card();
+  await check(page, `${P} and both links, before "Done"`, c.links.join() === 'https://antigravity.google/terms,https://policies.google.com/privacy' && c.opts.includes('Done'), await seen());
+  const boxed = () => readOn(async () => (await card()).ticked !== '');
+  await boxed();
+  if (!c) return;
+  await tapOption(page, 'Yes, I agree');
+  await check(page, `${P} a tap ticks the box and stays on the page`, await waitFor(async () => (await card()).ticked === 'true', 5000), await seen());
+  await tapOption(page, 'Previous');
+  c = await asks(/^Choose your color scheme/);
+  await check(page, `${P} Previous goes back`, c, await seen());
+  for (let i = 0; i < 6 && !(await card()).opts.includes('dark'); i++) { await page.locator('#cc-menu-opts button', { hasText: /^Show (more|earlier)/ }).first().tap(); await sleep(700); }
+  await page.locator('#cc-menu-opts button', { hasText: /^dark$/ }).tap();
+  await asks(/^Terms of Service/);
+  await boxed();
+  await tapOption(page, 'Yes, I agree');
+  await check(page, `${P} and it can be taken out again`, await waitFor(async () => (await card()).ticked === 'false', 5000), await seen());
+  await readOn(async () => (await card()).opts.includes('Done'));
+  await tapOption(page, 'Done');
+  await check(page, `${P} it was told what was tapped, no more`, await waitFor(async () => /colour=dark code=abc-123 sso= shares=false/.test((await h.screen()).replace(/\n/g, '')), 6000), await tail(h, 6));
+  await check(page, `${P} then it is ready`, await waitFor(async () => { const x = await card(); return !x.q && /is ready/.test(x.empty); }, 5000), await seen());
+  await h.key('ctrl-c');
+};
+scenarios.agent_agy_typed = (page, h, w) => typedAgent(page, h, w, 'agy', withEnv('HOME', path.join(OUT, `agy-${process.pid}`), 'agy'), async (P) => {
+  await sleep(3000);
+  if (process.env.E2E_DEBUG) console.log(await h.screen());
+  await h.key('ctrl-c'); await sleep(400); await h.key('ctrl-c'); await sleep(400); await h.key('ctrl-c');
 });
 
 // ---- a custom agent, from config only (#144) ---------------------------------
@@ -3181,9 +3376,10 @@ let curScenario = '';
 // ---- main -------------------------------------------------------------------
 (async () => {
   fs.mkdirSync(OUT, { recursive: true });
-  let srv, px, browser;
+  let srv, px, browser, model;
   const w = {};
   try {
+    if (AGENTS.includes('opencode')) model = require('./fake-model').start(MODEL_PORT);
     srv = await startServer();
     px = proxy.start(PROXY_PORT, PORT, DELAY);
     w.shell = await newWindow('e2e-shell');
@@ -3193,7 +3389,9 @@ let curScenario = '';
     await paste(w.agent, withEnv('FAKE_WORK_MS', 2500, 'node e2e/fake-agent.js'));
     await paste(w.agent2, withEnv('FAKE_WORK_MS', 1500, 'node e2e/fake-agent.js'));
     if (REAL) w.claude = await newWindow('e2e-claude', 'claude');
-    for (const a of AGENTS) w[a] = await newWindow(`e2e-${a}`, a);
+    // (Before OpenCode has a database, one that waits in this folder would take
+    // the typed one's conversation for its own.)
+    for (const a of AGENTS) if (a !== 'agy' && (!ONLY || ONLY.includes('agent') || ONLY.includes(`agent_${a}`))) w[a] = await newWindow(`e2e-${a}`, a);
     w.fakerepl = await newWindow('e2e-fakerepl', 'fakerepl');
     w.links = await newWindow('e2e-links');
     w.size = await newWindow('e2e-size');
@@ -3242,7 +3440,7 @@ let curScenario = '';
       curScenario = name;
       if (ONLY && !ONLY.includes(name) && !ONLY.includes(name.split('_')[0])) continue; // links: links_files and links_cards too
       if (name.startsWith('real') && !REAL) continue;
-      const ag = /^agent_(\w+)$/.exec(name);
+      const ag = /^agent_([a-z]+)/.exec(name);
       if (ag && !AGENTS.includes(ag[1])) continue;
       const t0 = Date.now();
       try { await fn(page, h, w, { proxy: px }); }
@@ -3255,6 +3453,7 @@ let curScenario = '';
   } finally {
     if (browser) await browser.close();
     if (px) px.close();
+    if (model) { model.close(); model.closeAllConnections(); }
     if (srv) srv.kill('SIGTERM');
     if (ENGINE === 'tmux') endTmux({ ...process.env, TMUX_TMPDIR: path.join(OUT, `tmux-${process.pid}`) });
     try { execFileSync(process.execPath, [path.join(ROOT, 'bin/hearth'), `--ns=${NS}`, 'shutdown'], { stdio: 'ignore', timeout: 10000 }); } catch (_) {}

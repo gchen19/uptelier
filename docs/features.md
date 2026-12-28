@@ -2,7 +2,7 @@
 
 The full list. The [README](../README.md) has the short version.
 
-- **Session list** — shows all `claude-hub`, `gemini-hub`, and `copilot-hub` tmux windows, auto-refreshes every 3s
+- **Session list** — shows the windows of every hub (`claude-hub`, `agy-hub`, `gemini-hub`, `copilot-hub`, `opencode-hub`), auto-refreshes every 3s
 - **What each agent is on** — a row is named by its topic: the name Claude Code and its desktop app show for the session, renames included, or else the terminal's own title — see [What a terminal is called](terminals.md#what-a-terminal-is-called)
 - **Sections by project** — the list is split by repository, a repo's worktrees together. Tap a header to collapse it; it still shows when something in it needs you — see [How the list is sorted](terminals.md#how-the-list-is-sorted)
 - **Bell alerts** — windows with pending bells are highlighted red (pulsing)

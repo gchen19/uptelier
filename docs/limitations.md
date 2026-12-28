@@ -14,7 +14,7 @@ Checked against the code on December 27, 2026.
 - **Terminals end when the computer restarts.** They survive a restart of the server, not of the machine.
 - **On a phone, terminals work upright only.** File viewers can be turned.
 - **The file browser and git review only read.** Changes are made by the agent or in the terminal.
-- **Only Claude Code, Gemini CLI, Copilot CLI and Codex have a messages view.** Other agents show their screen.
+- **Only Claude Code, Antigravity CLI, Gemini CLI, Copilot CLI, Codex and OpenCode 2 have a messages view.** Other agents show their screen.
 - **Automated browser tests in CI run in Chromium on Linux only.** Safari, iPhones and Macs are tried by hand, and not for every change. No test on a real Android phone is recorded.
 
 # Limitations
@@ -62,9 +62,13 @@ The threat model and accepted risks are in [security.md](../security.md).
 
 ## Agents
 
-- The **+** sheet offers a shell, Claude, Gemini and Copilot. For others, type the command in a shell, or add a button with `HEARTHBAY_TOOLS` or [agents.json](agents.md).
+- The **+** sheet offers a shell, Claude, Antigravity, Copilot and OpenCode. For others, type the command in a shell, or add a button with `HEARTHBAY_TOOLS` or [agents.json](agents.md).
 - **Continue a Claude conversation** is for Claude only: the 40 newest of the last 30 days. For other agents, type their own resume command.
 - Continuing a conversation that is still open at the computer makes two copies write to one history. The app warns only if it was active in the last two minutes.
+- **Antigravity and OpenCode messages** need Node 22.13 or newer on the server, and OpenCode 2. Otherwise their screen is shown.
+- **Another conversation opened inside OpenCode** (`/new`, `/sessions`, its tabs) isn't followed: the messages stay with the one the window started with. The same goes for `/clear` and `/resume` in Antigravity on macOS and Windows. **Screen** shows the right one.
+- **Two agents of one kind in one folder:** which conversation is whose can be mixed up for Codex, for an OpenCode typed at a prompt, and for Antigravity on macOS and Windows. **Link transcript** corrects it.
+- **OpenCode answers** show when a step is finished, not word by word.
 - **Lists of earlier conversations** (`claude --resume` and the like): titles are as long as the agent draws them, and Codex cuts them very short on a phone. `claude --resume` lists the current folder; a button under the list opens the one for all folders.
 - A run that prints and ends (`claude -p`, `codex exec`, `opencode run`) stays a shell and is not shown as a conversation.
 - **Codex** does not say which conversation it opened, so the newest in the folder is taken. Two started in one folder at the same time can be mixed up, and a resumed one shows the terminal until something new is written.
@@ -211,7 +215,9 @@ Other limits:
 ## Agents
 
 - **CI never starts a real agent.** It uses a stand-in that follows a script. No automated test holds a full conversation with a model.
-- **Codex, Copilot, Gemini, OpenCode, Qwen Code and Crush** were tried without an account. What follows after a message is sent, their permission questions included, was not seen. None was tried on Windows. Questions with tick boxes were tried in the real Claude Code, Gemini CLI and Qwen Code on Linux, against a local stand-in for the model.
+- **Antigravity's first start** was tried with the real program up to the terms; accepting them, and signing in with a real code or a company address, was not. **What follows** (its message box, permission questions and busy line) is written from its documentation. Its messages were checked against real conversations.
+- **OpenCode 2.6** was tried on Linux with a full conversation, permission and tick-box questions included, against a local stand-in for the model. Not tried on Windows or macOS.
+- **Codex, Copilot, Gemini, Qwen Code and Crush** were tried without an account. What follows after a message is sent, their permission questions included, was not seen. None was tried on Windows. Questions with tick boxes were tried in the real Claude Code, Gemini CLI and Qwen Code on Linux, against a local stand-in for the model.
 - **Codex messages** were written from its public source and never seen with a real conversation. **Gemini** after 0.31 has a new file format, also written from source.
 - **Starting with arguments** was made for the versions below; others may differ.
 
@@ -222,7 +228,8 @@ Other limits:
 | Copilot CLI | 1.0.129 | tried without signing in: list, open |
 | Codex | 0.180 | list and search tried; opening one could not be seen, its servers were blocked |
 | Gemini CLI | 0.74 | from its help text |
-| OpenCode | 1.19 | from its help text |
+| Antigravity CLI | 1.6 | from its help text; `-p` tried |
+| OpenCode | 1.19, 2.6 | from its help text; `--session` tried |
 | Crush | 1.2 | from its help text |
 
 - Showing the messages of a Claude that was already running was tried with the real program on Linux only.

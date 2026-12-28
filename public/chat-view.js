@@ -647,6 +647,22 @@
     } catch (_) { return []; }
     return out;
   }
+  // The whole link on the screen that matches: as the program marked it, else
+  // put together from the rows it was broken over, if its end is there. -> '' if none.
+  function screenLink(term, re) {
+    const buf = term.buffer.active, from = buf.baseY, to = buf.baseY + term.rows;
+    const hit = oscSpans(term, buf, from, to).find((s) => s.url && re.test(s.url));
+    if (hit) return hit.url;
+    const rows = [];
+    for (let y = from; y < to; y++) { const l = buf.getLine(y); rows.push(l ? l.translateToString(true) : ''); }
+    for (let y = 0; y < rows.length; y++) {
+      if (!/^\s*https:\/\//.test(rows[y])) continue;
+      let url = rows[y].trim(), k = y;
+      while (rows[k].length >= term.cols && k + 1 < rows.length && /^\S+$/.test(rows[k + 1])) url += rows[++k];
+      if (k + 1 < rows.length && !rows[k + 1].trim() && url.length <= 2048 && /^https:\/\/[^\s"<>]+$/.test(url) && re.test(url)) return url;
+    }
+    return '';
+  }
   // The links of these logical lines of a screen: what programs marked wins
   // over what is found in the text.
   function screenSpans(term, buf, lines) {
@@ -1497,7 +1513,7 @@
     }
   }
 
-  return { ChatRenderer, buildPalette, rowsToHtml, logicalLines, continues, bufferText, escapeHtml, findInputBox, findPaths, findLonger, linkTarget, looksLikePath, LINK_EXT, linkText, rowsCells, screenSpans, findUrls, findLinks, linkSpans, crossLonger, treePaths, TREE_RE, rowsText, joinWrapped, trimAlternate,
+  return { ChatRenderer, buildPalette, rowsToHtml, logicalLines, continues, bufferText, escapeHtml, findInputBox, findPaths, findLonger, linkTarget, looksLikePath, LINK_EXT, linkText, rowsCells, screenSpans, screenLink, findUrls, findLinks, linkSpans, crossLonger, treePaths, TREE_RE, rowsText, joinWrapped, trimAlternate,
     composerEdit, plainPunct, cursorOffset, readShellInput, readClaudeInput, parseSuggestMenu, filterCommands,
     needsPaste, findShellLine, learnPrompt, lineTail, isWinPrompt, isReplPrompt, genericPrompt, samePrompt, isPrompt, maybePrompt, promptPart, asksPassword, composerTarget, draftFits, targetText, setKnownPrompt, boxLeftOver };
 });

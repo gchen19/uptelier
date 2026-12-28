@@ -1,7 +1,31 @@
-# Custom agents
+# Agents
 
-The phone chat view knows Claude Code, Gemini CLI, Copilot CLI, Codex, OpenCode,
-Qwen Code and Crush. What it can't turn into buttons (a help page, a settings
+## Antigravity, OpenCode and Gemini
+
+- **Antigravity CLI** (`agy`) and **OpenCode** 2 have a button under **+** and a
+  messages view. Both keep their conversations in a database, which the server
+  can read with Node 22.13 or newer; with an older one their screen is shown.
+- **Typed at a shell prompt** they are recognised as well, by the command and by
+  the process, and the page switches as it does for a button. The messages show
+  once the first one is sent, because the conversation is only made then.
+- **OpenCode** asks for permission with a row of buttons that has no numbers.
+  "Allow once" on the phone can't turn into "Always allow": the keys for each
+  are chosen from what the screen says (`opencodePrompt` in `public/agents.js`).
+- **Antigravity's first start** can be done on the phone: signing in (a button
+  opens Google's page; the code it gives you goes into the message field), the
+  colors, and the terms with the question about sharing data. Those are yours
+  to answer: the card shows the whole text and both links, ticks nothing, and
+  offers "Done" only once the end of the page was on the screen.
+- **Gemini CLI** has no button any more. Google closed it to personal accounts
+  on 18 June 2026 and points them to Antigravity; it goes on for Code Assist
+  Standard and Enterprise and for paid API keys. It is still recognised and
+  shown as before. To have the button back:
+  `HEARTHBAY_TOOLS={"gemini":{"label":"Gemini","cmd":"gemini"}}`.
+
+## Custom agents
+
+The phone chat view knows Claude Code, Antigravity CLI, Gemini CLI, Copilot CLI,
+Codex, OpenCode, Qwen Code and Crush. What it can't turn into buttons (a help page, a settings
 list) is shown as it is, with large keys to drive it. Any other terminal AI
 coding CLI can be added in `~/.hearthbay/agents.json`, with
 no code changes and no restart (the file is re-read when it changes). The
@@ -37,7 +61,7 @@ cards, its busy line as status, and a button in the New window picker.
 | `choice` | `key` | Answering a numbered choice: `key` (the digit, as full-screen TUIs take it) or `enter` (digit and Enter, for line-based CLIs) |
 
 Ids are lowercase (`a-z`, `0-9`, `-`, `_`); the built-in ones (`claude`,
-`gemini`, `copilot`, `codex`) can't be redefined. Mistakes are logged by the
+`agy`, `gemini`, `copilot`, `codex`, `opencode`) can't be redefined. Mistakes are logged by the
 server as `[agents] ...` and that entry is skipped. Custom agents have no
 conversation (bubble) view: the chat view shows their screen. The browser
 receives the patterns but never the launch commands.
@@ -51,9 +75,9 @@ type) and by the server (the process list).
 | Started so that it… | Examples | The chat view |
 |---|---|---|
 | opens a list of earlier conversations | `claude --resume`, `codex resume`, `codex fork`, `qwen -r`, `copilot --resume` | shows them as rows to tap, page by page; **Screen** shows the terminal instead |
-| goes on with one | `claude -c`, `claude -r <id>`, `codex resume --last`, `gemini -r`, `opencode -c`, `crush -C` | waits for the conversation instead of saying it is ready for a first message |
-| has its first message already | `claude "fix it"`, `gemini -i "…"`, `opencode --prompt "…"` | the same |
-| prints an answer and ends | `claude -p`, `gemini -p`, `copilot -p`, `qwen "…"`, `codex exec`, `opencode run`, `crush run` | stays a shell: it is a command with output, there is nobody to chat with |
+| goes on with one | `claude -c`, `claude -r <id>`, `codex resume --last`, `gemini -r`, `agy -c`, `opencode -c`, `crush -C` | waits for the conversation instead of saying it is ready for a first message |
+| has its first message already | `claude "fix it"`, `gemini -i "…"`, `agy -i "…"`, `opencode --prompt "…"` | the same |
+| prints an answer and ends | `claude -p`, `gemini -p`, `agy -p`, `copilot -p`, `qwen "…"`, `codex exec`, `opencode run`, `crush run` | stays a shell: it is a command with output, there is nobody to chat with |
 
 - The same letter means different things: `-p` prints in Claude, Gemini, Copilot
   and Qwen, and names a profile in Codex. `-c` continues in Claude, Qwen and
