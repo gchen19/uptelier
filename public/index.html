@@ -55,7 +55,7 @@
       } catch (e) {}
     })();
   </script>
-  <link rel="stylesheet" href="style.css?v=60">
+  <link rel="stylesheet" href="style.css?v=61">
   <link rel="stylesheet" href="terminals.css?v=1">
   <script>
     // Reading fonts (#144): applied before first paint, so the page doesn't
@@ -413,37 +413,41 @@
     <div id="keybar" class="keybar">
       <button class="keybar-fab" aria-label="Show keys" data-icon="keyboard" ontouchstart="if (event.cancelable) event.preventDefault(); toggleKeybar(true)" onclick="toggleKeybar(true)"></button>
       <div class="keybar-rows">
-        <div class="keybar-row">
-          <button class="key" data-key="esc">Esc</button>
-          <button class="key" data-key="tab">Tab</button>
-          <button class="key" data-key="enter">↵</button>
-          <button class="key" data-key="esc-esc" title="Double Escape — Claude rewind">Esc²</button>
-          <button class="key key-mod" data-mod="ctrl" data-state="idle" aria-pressed="false">Ctrl</button>
-          <button class="key key-mod" data-mod="shift" data-state="idle" aria-pressed="false">Shift</button>
+        <!-- Floats over the terminal: it must not change the bar's height, which
+             would resize the terminal under the program (#71). -->
+        <div class="keybar-panel" id="keybar-panel" role="group" aria-label="More keys" hidden>
+          <div class="key-strip" aria-label="Text editing keys" role="group">
+            <button class="key" data-key="home" title="Beginning of line (Ctrl+A)">Home</button>
+            <button class="key" data-key="end" title="End of line (Ctrl+E)">End</button>
+            <button class="key" data-key="backspace" title="Backspace — hold to repeat">⌫</button>
+            <button class="key" data-key="del" title="Delete forward">Del</button>
+            <button class="key" data-key="ctrl-w" title="Delete word back">⌃W</button>
+            <button class="key" data-key="ctrl-u" title="Clear line">⌃U</button>
+            <button class="key" data-key="ctrl-k" title="Kill to end of line">⌃K</button>
+          </div>
+          <div class="key-strip" id="keybar-macros-row" aria-label="Macros" role="group">
+            <!-- populated from MACROS at runtime -->
+          </div>
         </div>
         <div class="keybar-row">
-          <button class="key" data-key="up">↑</button>
-          <button class="key" data-key="down">↓</button>
-          <button class="key" data-key="left">←</button>
-          <button class="key" data-key="right">→</button>
-          <button class="key key-danger" data-key="ctrl-c">^C</button>
-          <button class="key keybar-toggle" data-toggle="edit" data-state="idle" title="Text editing keys">⋯</button>
-          <button class="key keybar-toggle" data-toggle="macros" data-state="idle" title="Macros / slash commands">/</button>
-          <button type="button" class="key key-upload" data-action="upload" data-icon="paperclip" aria-label="Attach image" title="Upload image" onclick="triggerImageUpload()"></button>
+          <!-- One row, swiped sideways. -->
+          <div class="key-strip" id="keybar-strip">
+            <button class="key" data-key="esc">Esc</button>
+            <button class="key" data-key="tab">Tab</button>
+            <button class="key" data-key="up" aria-label="Up">↑</button>
+            <button class="key" data-key="down" aria-label="Down">↓</button>
+            <button class="key" data-key="enter" aria-label="Enter">↵</button>
+            <button class="key key-danger" data-key="ctrl-c">^C</button>
+            <button class="key key-mod" data-mod="ctrl" data-state="idle" aria-pressed="false">Ctrl</button>
+            <button class="key key-mod" data-mod="shift" data-state="idle" aria-pressed="false">Shift</button>
+            <button class="key" data-key="left" aria-label="Left">←</button>
+            <button class="key" data-key="right" aria-label="Right">→</button>
+            <button class="key" data-key="esc-esc" title="Double Escape — Claude rewind">Esc²</button>
+            <button type="button" class="key key-upload" data-action="upload" data-icon="paperclip" aria-label="Attach image" title="Upload image" onclick="triggerImageUpload()"></button>
+          </div>
           <button class="key key-pin-badge" data-pin-clear data-icon="pin" title="Keybar pinned above keyboard — tap to unpin" aria-label="Unpin keybar" hidden></button>
+          <button class="key keybar-toggle" data-toggle="more" data-state="idle" title="Text editing keys and macros" aria-label="More keys" aria-expanded="false" aria-controls="keybar-panel">⋯</button>
           <button class="key keybar-close" aria-label="Hide keys">×</button>
-        </div>
-        <div class="keybar-row keybar-row-edit">
-          <button class="key" data-key="home" title="Beginning of line (Ctrl+A)">Home</button>
-          <button class="key" data-key="end" title="End of line (Ctrl+E)">End</button>
-          <button class="key" data-key="backspace" title="Backspace — hold to repeat">⌫</button>
-          <button class="key" data-key="del" title="Delete forward">Del</button>
-          <button class="key" data-key="ctrl-w" title="Delete word back">⌃W</button>
-          <button class="key" data-key="ctrl-u" title="Clear line">⌃U</button>
-          <button class="key" data-key="ctrl-k" title="Kill to end of line">⌃K</button>
-        </div>
-        <div class="keybar-row keybar-row-macros" id="keybar-macros-row">
-          <!-- populated from MACROS at runtime -->
         </div>
       </div>
     </div>
@@ -4490,8 +4494,9 @@
     function ccWaiting() {
       const sw = chat.tuiSw;
       if (chat.ccSentAt && Date.now() - chat.ccSentAt > CC_WAIT_MS) { chat.ccFresh = false; chat.ccSentAt = 0; }
-      if (!chat.ccFresh || pinMode() !== 'auto' || !sw || sw.kind !== 'agent') return false;
-      const a = currentAgent(true) || agentApi().byId(sw.agent);
+      // (unknown: a page of its own is open, without its box.)
+      if (!chat.ccFresh || pinMode() !== 'auto' || !sw || (sw.kind !== 'agent' && sw.kind !== 'unknown')) return false;
+      const a = currentAgent(true) || agentApi().byId(sw.agent || chat.agentId);
       return !!(a && a.transcript);
     }
 
@@ -6567,6 +6572,7 @@
       const was = !view.hidden;
       view.hidden = !on;
       document.body.classList.toggle('chat-on', on); // hides the keybar (CSS)
+      if (on) toggleMoreKeys(false);
       const btn = chatEl('chat-toggle');
       btn.hidden = !avail;
       btn.innerHTML = icon(on ? 'terminal' : 'chat');
@@ -8070,7 +8076,8 @@
 
       // Reset transient keybar state so next session opens clean.
       const kb = document.getElementById('keybar');
-      kb.classList.remove('expanded', 'kb-open', 'show-edit', 'show-macros');
+      kb.classList.remove('expanded', 'kb-open');
+      toggleMoreKeys(false);
       kb.style.setProperty('--kb-bottom', '0px');
       delete kb.dataset.kbFallback;
       userPinned = false;
@@ -8148,6 +8155,7 @@
       } else {
         keybar.classList.remove('expanded');
         keybar.classList.remove('kb-open');
+        toggleMoreKeys(false);
         keybar.style.setProperty('--kb-bottom', '0px');
         delete keybar.dataset.kbFallback;
         userPinned = false;
@@ -8262,17 +8270,20 @@
 
     function startHoldKey(name) {
       pressKey(name);
-      holdTimer = setTimeout(() => {
-        // On a slow link it repeats as fast as the link allows, and stops
-        // when it is let go.
-        holdInterval = setInterval(() => { if (keysOut < 2) pressKey(name); }, 80);
-      }, 250);
+      holdTimer = setTimeout(() => repeatKey(name), 250);
+    }
+    function repeatKey(name) {
+      // On a slow link it repeats as fast as the link allows, and stops
+      // when it is let go.
+      const again = () => { if (keysOut < 2) pressKey(name); };
+      again();
+      holdInterval = setInterval(again, 80);
     }
 
-    // Keybar event delegation. All buttons visible (rows 1 & 2 always,
-    // row 3 toggled via ⋯, row 4 via /). Default behavior fires on
-    // pointerdown for instant feedback; preventDefault keeps focus on
-    // the terminal iframe so the soft keyboard doesn't dismiss.
+    // Keybar event delegation. Keys fire on pointerdown for instant feedback;
+    // preventDefault keeps focus on the terminal iframe so the soft keyboard
+    // doesn't dismiss. In a row that scrolls a finger may be starting a swipe:
+    // there a key fires as it is let go, or once it is held.
     // Custom macros are the exception: a 700ms hold triggers delete
     // instead of send, so they need pointer-move + pointerup tracking.
     (function setupKeybarPointer() {
@@ -8281,7 +8292,28 @@
       const ARROW_KEYS = new Set(['up', 'down', 'left', 'right']);
       const LONG_PRESS_MS = 700;
       const LONG_PRESS_MOVE = 8;
+      const HOLD_MS = 250;
       let pending = null;
+      const strips = [...wrapper.querySelectorAll('.key-strip')];
+      const overflows = (strip) => strip.scrollWidth - strip.clientWidth > 1;
+      // Faded where there is more.
+      const edges = (strip) => {
+        const more = strip.scrollWidth - strip.clientWidth;
+        strip.classList.toggle('more-left', more > 1 && strip.scrollLeft > 1);
+        strip.classList.toggle('more-right', more > 1 && strip.scrollLeft < more - 1);
+      };
+      for (const strip of strips) {
+        const look = () => edges(strip);
+        strip.addEventListener('scroll', look, { passive: true });
+        if (typeof ResizeObserver === 'function') new ResizeObserver(look).observe(strip);
+        new MutationObserver(look).observe(strip, { childList: true, subtree: true, attributes: true, attributeFilter: ['class', 'data-state'] });
+        // A key held down, or a macro picked up: the finger no longer swipes.
+        strip.addEventListener('touchmove', (e) => { if (pending && pending.fired && e.cancelable) e.preventDefault(); }, { passive: false });
+      }
+      function tapKey(el) {
+        if (el.dataset.mod) cycleMod(el.dataset.mod); else pressKey(el.dataset.key);
+        if (termBackend === 'native') focusNativeTerminal();
+      }
 
       function clearPending(commit) {
         if (!pending) return;
@@ -8299,7 +8331,9 @@
         if (commit) {
           if (!p.fired) {
             // Quick tap (long-press timer didn't fire).
-            if (p.kind === 'macro') sendMacro(p.idx);
+            if (p.kind === 'macro') { sendMacro(p.idx); toggleMoreKeys(false); }
+            else if (p.kind === 'key') { buzz(); tapKey(p.el); }
+            else if (p.kind === 'add') { buzz(); addCustomMacro(); }
             else if (p.kind === 'close') toggleKeybar(false);
           } else if (p.kind === 'macro') {
             // Long-pressed a custom macro:
@@ -8363,7 +8397,15 @@
           return;
         }
         e.preventDefault();
-        buzz();
+        const strip = el.closest('.key-strip');
+        const swipes = !!strip && e.pointerType !== 'mouse' && overflows(strip);
+        if (swipes && (el.dataset.mod || el.dataset.key)) {
+          pending = { kind: 'key', el, x: e.clientX, y: e.clientY, fired: false };
+          const repeats = ARROW_KEYS.has(el.dataset.key) || el.dataset.key === 'del' || el.dataset.key === 'backspace';
+          if (repeats) pending.timer = setTimeout(() => { if (pending) { pending.fired = true; buzz(); repeatKey(el.dataset.key); } }, HOLD_MS);
+          return;
+        }
+        if (!swipes || el.dataset.custom) buzz();
         if (el.dataset.pinClear !== undefined) {
           // The always-visible 📌 badge: tap unpins so the manual pin is a
           // reversible escape hatch, not a trap reachable only via the drawer.
@@ -8381,11 +8423,12 @@
           return;
         }
         if (el.dataset.toggle) {
-          togglePalette(el.dataset.toggle, el);
+          toggleMoreKeys();
           return;
         }
         if (el.dataset.macroAction === 'add') {
-          addCustomMacro();
+          if (swipes) pending = { kind: 'add', x: e.clientX, y: e.clientY, fired: false };
+          else addCustomMacro();
           return;
         }
         if (el.dataset.macroIdx !== undefined) {
@@ -8406,8 +8449,11 @@
               pending.el.classList.add('picked-up');
               buzz(); // second haptic = "you've picked it up"
             }, LONG_PRESS_MS);
+          } else if (swipes) {
+            pending = { kind: 'macro', idx, x: e.clientX, y: e.clientY, fired: false };
           } else {
             sendMacro(idx);
+            toggleMoreKeys(false);
           }
           return;
         }
@@ -8430,9 +8476,10 @@
       wrapper.addEventListener('pointermove', (e) => {
         if (!pending) return;
         if (!pending.fired) {
-          // Pre-long-press: significant movement cancels the gesture.
+          // Pre-long-press: significant movement cancels the gesture. (Down or
+          // up is no swipe: a thumb rolls.)
           if (Math.abs(e.clientX - pending.x) > LONG_PRESS_MOVE
-              || Math.abs(e.clientY - pending.y) > LONG_PRESS_MOVE) {
+              || Math.abs(e.clientY - pending.y) > (pending.kind === 'key' ? 24 : LONG_PRESS_MOVE)) {
             clearPending(false);
           }
         } else if (pending.kind === 'macro') {
@@ -8456,23 +8503,47 @@
       });
     })();
 
-    // Phase 3: text-editing palette toggle (row 3 visibility).
-    // Phase 4 backlog: macro palette toggle (row 4 visibility).
-    // Only one of edit/macros may be open at a time.
-    function togglePalette(name, btn) {
-      const otherName = name === 'edit' ? 'macros' : 'edit';
-      const cls = 'show-' + name;
-      const otherCls = 'show-' + otherName;
-      const open = !keybar.classList.contains(cls);
-      keybar.classList.toggle(cls, open);
-      // Close the other palette + reset its toggle state
-      if (open && keybar.classList.contains(otherCls)) {
-        keybar.classList.remove(otherCls);
-        const other = document.querySelector(`[data-toggle="${otherName}"]`);
-        if (other) other.dataset.state = 'idle';
-      }
-      if (btn) btn.dataset.state = open ? 'locked' : 'idle';
+    // ⋯: the text-editing keys and the macros, floating over the terminal's
+    // last lines. The terminal keeps its size (#71); its picture moves up, only
+    // as far as it takes to keep what is on the screen above the panel.
+    function toggleMoreKeys(open = document.getElementById('keybar-panel').hidden) {
+      const panel = document.getElementById('keybar-panel');
+      if (panel.hidden === !open) return;
+      panel.hidden = !open;
+      const btn = document.querySelector('[data-toggle="more"]');
+      btn.dataset.state = open ? 'locked' : 'idle';
+      btn.setAttribute('aria-expanded', String(open));
+      document.getElementById('terminal-wrapper').classList.toggle('terminal-slid', open);
+      slideTerminal();
+      moreKeysRender = open && nativeTerm.term ? nativeTerm.term.onRender(slideTerminal) : (moreKeysRender && moreKeysRender.dispose(), null);
     }
+    let moreKeysRender = null;
+    function slideTerminal() {
+      const wrap = document.getElementById('terminal-wrapper');
+      const panel = document.getElementById('keybar-panel');
+      let by = panel.hidden ? 0 : panel.offsetHeight;
+      const t = by && termBackend === 'native' && nativeTerm.term;
+      const screen = t && document.querySelector('#terminal-native .xterm-screen');
+      if (screen && screen.clientHeight) {
+        const b = t.buffer.active;
+        let last = b.viewportY === b.baseY ? b.cursorY : t.rows - 1;
+        for (let y = t.rows - 1; y > last; y--) { const l = b.getLine(b.viewportY + y); if (l && l.translateToString(true).trim()) last = y; }
+        const end = screen.offsetTop + (last + 1) * screen.clientHeight / t.rows + 4;
+        by = Math.round(Math.max(0, Math.min(by, end - (wrap.clientHeight - by))));
+      }
+      if (wrap.style.getPropertyValue('--slide') === by + 'px') return;
+      wrap.style.setProperty('--slide', by + 'px');
+      if (nativeTerm.links) nativeTerm.links.soon();
+    }
+    if (typeof ResizeObserver === 'function') {
+      const ro = new ResizeObserver(() => { if (!document.getElementById('keybar-panel').hidden) slideTerminal(); });
+      ro.observe(document.getElementById('keybar-panel'));
+      ro.observe(document.getElementById('terminal-wrapper'));
+    }
+    // A tap anywhere else in the session closes it.
+    document.getElementById('session-view').addEventListener('pointerdown', (e) => {
+      if (!e.target.closest('#keybar')) toggleMoreKeys(false);
+    }, { capture: true, passive: true });
 
     // Macros: literal text snippets sent via /api/macro using
     // tmux send-keys -l. Tap a macro to drop its text on the prompt.
@@ -11407,13 +11478,13 @@
         document.documentElement.style.setProperty('--terminal-bottom-inset', inset + 'px');
         updateChatInset(); // it goes by where the wrapper ends, which has just moved
       }
-      // Watch class changes (expanded, kb-open, show-edit) and inline-style
+      // Watch class changes (expanded, kb-open) and inline-style
       // updates (--kb-bottom). MutationObserver covers both.
       new MutationObserver(sync).observe(keybar, {
         attributes: true,
         attributeFilter: ['class', 'style'],
       });
-      // Catch row-height changes when row 3 toggles or rows reflow.
+      // Catch height changes (text size, safe area).
       if (typeof ResizeObserver === 'function' && rowsEl) {
         new ResizeObserver(sync).observe(rowsEl);
       }
@@ -11495,8 +11566,8 @@
         const inset = Math.round(parseFloat(
           getComputedStyle(document.documentElement)
             .getPropertyValue('--terminal-bottom-inset')) || 0);
-        const cls = ['expanded', 'kb-open', 'show-edit', 'show-macros']
-          .filter((c) => keybar.classList.contains(c)).join('.') || '(collapsed)';
+        const cls = ['expanded', 'kb-open'].filter((c) => keybar.classList.contains(c))
+          .concat(document.getElementById('keybar-panel').hidden ? [] : 'more').join('.') || '(collapsed)';
         const ae = document.activeElement;
         const aeDesc = ae
           ? `${ae.tagName.toLowerCase()}${ae.className ? '.' + String(ae.className).split(' ')[0] : ''}`

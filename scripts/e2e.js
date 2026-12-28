@@ -1367,8 +1367,8 @@ async function runSessionBackTest(page) {
 //
 //  1. a failed fetch renders .error-state, NOT the .empty-state it used to share
 //     with "you have no sessions";
-//  2. the landscape query caps the keybar stack without dropping .key below the
-//     44px floor #55 established;
+//  2. the keybar is one row either way up, and more keys float above it (#71),
+//     without dropping .key below the 44px floor #55 established;
 //  3. list placeholders carry a spinner and one spelling of the ellipsis;
 //  4. icons are inline SVG (theme-following) rather than OS emoji;
 //  5. the debug HUD's × clears the localStorage key and unmounts.
@@ -1415,60 +1415,32 @@ async function runPolishTests(page) {
   const probeKeybar = () => page.evaluate(() => {
     const bar = document.createElement('div');
     bar.className = 'keybar expanded';
-    const rows = document.createElement('div');
-    rows.className = 'keybar-rows';
-    const row = document.createElement('div');
-    row.className = 'keybar-row';
-    const key = document.createElement('button');
-    key.className = 'key';
-    row.appendChild(key); rows.appendChild(row); bar.appendChild(rows);
+    bar.innerHTML = '<div class="keybar-rows"><div class="keybar-panel" hidden><div class="key-strip"><button class="key">a</button></div></div>'
+      + '<div class="keybar-row"><div class="key-strip">' + '<button class="key">k</button>'.repeat(40) + '</div><button class="key">x</button></div></div>';
     document.body.appendChild(bar);
+    const rows = bar.querySelector('.keybar-rows'), panel = bar.querySelector('.keybar-panel');
+    const closed = rows.offsetHeight;
+    panel.hidden = false;
+    const p = panel.getBoundingClientRect(), r = rows.getBoundingClientRect();
     const out = {
-      coarse: matchMedia('(pointer: coarse)').matches,
-      landscape: matchMedia('(orientation: landscape)').matches,
-      maxHeight: getComputedStyle(rows).maxHeight,
-      overflowY: getComputedStyle(rows).overflowY,
-      keyHeight: getComputedStyle(key).height,
-      rowShrink: getComputedStyle(row).flexShrink,
+      closed, open: rows.offsetHeight, above: p.height > 44 && Math.abs(p.bottom - r.top) <= 2,
+      smallest: Math.min(...[...bar.querySelectorAll('.key')].map((k) => Math.min(k.offsetWidth, k.offsetHeight))),
+      last: bar.querySelector('.keybar-row > .key').getBoundingClientRect().right <= innerWidth,
     };
     bar.remove();
     return out;
   });
 
-  // --- 2. landscape caps the keybar stack, and does it without shrinking keys
+  // --- 2. one row either way up: more keys never make the bar higher (#71)
   const portraitViewport = page.viewportSize();
   try {
-    const portrait = await probeKeybar();
-    assert(portrait.maxHeight === 'none', `portrait leaves the keybar uncapped (got ${portrait.maxHeight})`);
-
-    await page.setViewportSize({ width: 844, height: 390 });
-    await page.waitForTimeout(60);
-    const landscape = await probeKeybar();
-    assert(landscape.landscape, 'the 844x390 viewport matches (orientation: landscape)');
-    if (!landscape.coarse) {
-      // The cap is deliberately scoped to touch devices; a fine-pointer run
-      // can't exercise it, so fall back to asserting the rule exists.
-      console.log('  • (pointer: coarse) not emulated — asserting the rule source instead');
-      const css = await page.evaluate(async () => (await fetch('/style.css')).text());
-      assert(
-        /@media \(orientation: landscape\)[^{]*\{[\s\S]*?\.keybar-rows\s*\{[^}]*max-height/.test(css),
-        'style.css caps .keybar-rows inside an (orientation: landscape) query',
-      );
-    } else {
-      const cap = parseFloat(landscape.maxHeight);
-      assert(landscape.maxHeight !== 'none', `landscape caps .keybar-rows (got ${landscape.maxHeight})`);
-      assert(
-        cap >= 88 && cap <= 160,
-        `the cap is about two full rows, not a squeeze (got ${landscape.maxHeight})`,
-      );
-      assert(landscape.overflowY === 'auto', `rows past the cap scroll (overflow-y ${landscape.overflowY})`);
-      assert(landscape.rowShrink === '0', `rows don't compress to fit the cap (flex-shrink ${landscape.rowShrink})`);
+    for (const [name, size] of [['portrait', portraitViewport], ['landscape', { width: 844, height: 390 }]]) {
+      await page.setViewportSize(size);
+      await page.waitForTimeout(60);
+      const k = await probeKeybar();
+      assert(k.closed < 100 && k.open === k.closed && k.above, `${name}: the keybar is one row, and more keys float above it (${JSON.stringify(k)})`);
+      assert(k.smallest >= 44 && k.last, `${name}: keys keep the 44px floor, the fixed ones on the screen (${JSON.stringify(k)})`);
     }
-    // The point of capping the stack rather than the keys: the #55 floor holds.
-    assert(
-      parseFloat(landscape.keyHeight) >= 44,
-      `.key keeps the 44px floor in landscape (got ${landscape.keyHeight})`,
-    );
   } catch (err) {
     console.error(`  ✗ landscape keybar errored: ${err.message}`);
     failures += 1;

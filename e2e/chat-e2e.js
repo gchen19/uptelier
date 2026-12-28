@@ -640,8 +640,9 @@ async function boxesOn(page, h) {
       await page.setViewportSize(was); await sleep(500);
     }
     await setText(page, 'glue and tape'); await sendIt(page);
-    const own = await waitFor(async () => (await card()).boxes[4] === '+glue and tape', 9000);
-    await check(page, `${name}: an answer of one's own`, own && await page.evaluate(() => document.getElementById('chat-input').value === ''), JSON.stringify(await card()));
+    // (The message box empties once the agent's screen has settled.)
+    const own = await waitFor(async () => (await card()).boxes[4] === '+glue and tape' && (await h.val()) === '', 9000);
+    await check(page, `${name}: an answer of one's own`, own, JSON.stringify([await card(), await h.val()]));
     await page.tap('#cc-menu-send');
     await check(page, `${name}: ... is sent with the rest`, await built(/Building: Bracket, glue and tape/), (await h.screen()).slice(-400));
   }
@@ -870,6 +871,10 @@ scenarios.firstrun = async (page, h, w) => {
   await h.type('/code'); await sleep(500); await sendIt(page);
   await waitFor(async () => /Paste code here/.test(await h.screen()), 4000);
   await sleep(1200);
+  // (While such a page is open the agent isn't recognised: a poll just then.)
+  await waitFor(() => page.evaluate(() => chat.tuiSw.kind === 'unknown'), 5000);
+  const views = await page.evaluate(async () => { const was = ccMode(); clearTimeout(chat.ccTimer); await ccPoll(); return [was, ccMode()]; });
+  await check(page, `${P} an open page doesn't switch the view`, views[0] && views[1], String(views));
   await setText(page, 'abc-123#xyz'); await sendIt(page);
   await check(page, `${P} a sign-in code can be pasted and sent`, await waitFor(async () => /signed in with abc-123#xyz/.test(await h.screen()), 5000), await tail(h, 6));
   await waitFor(async () => (await h.agentBox()) !== null, 4000);
@@ -972,6 +977,113 @@ scenarios.covered = async (page, h, w) => {
     await page.goBack();
     await check(page, `${P} ... and has it again when it is in view`, await waitFor(async () => (await size()) === mine, 5000), `${await size()} / ${mine}`);
   } finally { await page.setViewportSize(full); desk.close(); }
+};
+
+// The key bar of the terminal view: one row, swiped; ⋯ floats over the terminal.
+scenarios.keys = async (page, h) => {
+  await h.openWindow('e2e-shell');
+  await page.evaluate(() => { chat.forceTerm = true; updateChatVisibility(); toggleKeybar(true); });
+  await sleep(700);
+  const sent = [];
+  const onRequest = (r) => { const m = /\/api\/(?:action\/[^/]+\/[^/]+\/key-(.*)|(key|macro)\/)/.exec(r.url()); if (m) sent.push(m[1] || JSON.parse(r.postData() || '{}').seq || JSON.parse(r.postData() || '{}').text); };
+  page.on('request', onRequest);
+  const cdp = await page.context().newCDPSession(page).catch(() => null); // Chromium only
+  const at = (sel) => page.evaluate((q) => { const r = document.querySelector(q).getBoundingClientRect(); return { x: r.left + r.width / 2, y: r.top + r.height / 2, w: r.width, h: r.height }; }, sel);
+  const touch = (type, x, y) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y }] });
+  const size = () => page.evaluate(() => [nativeTerm.term.cols, nativeTerm.term.rows, document.getElementById('terminal-wrapper').clientHeight, document.querySelector('.keybar-rows').offsetHeight].join());
+  const got = async (want) => { await waitFor(async () => sent.length >= want.length, 3000); await sleep(150); const s = sent.splice(0); return s.join() === want.join() || s; };
+  const strip = () => page.evaluate(() => Math.round(document.getElementById('keybar-strip').scrollLeft));
+  const type = async (t) => { await page.evaluate(() => nativeTerm.term.focus()); await page.keyboard.type(t); };
+  const vp = page.viewportSize();
+  try {
+    const small = await page.evaluate(() => [...document.querySelectorAll('.keybar-rows .key')].filter((b) => b.offsetParent && (b.offsetWidth < 44 || b.offsetHeight < 44)).map((b) => b.textContent));
+    await check(page, 'keys: one row, each key at least 44 px', !small.length && (await page.evaluate(() => document.querySelector('.keybar-rows').offsetHeight)) < 80, small.join());
+    const first = await page.evaluate(() => [...document.querySelectorAll('#keybar-strip .key')].filter((b) => b.getBoundingClientRect().right <= document.getElementById('keybar-strip').getBoundingClientRect().right + 1).map((b) => b.dataset.key || b.dataset.mod).join());
+    await check(page, 'keys: the most used are in sight', /^esc,tab,up,down,enter/.test(first), first);
+
+    // ⋯: nothing about the terminal's size changes.
+    const before = await size();
+    await page.evaluate(() => { window.fits = 0; const f = nativeTerm.ws.send; nativeTerm.ws.send = function (d) { if (/"type":"resize"/.test(d)) window.fits++; return f.call(this, d); }; });
+    await page.tap('[data-toggle="more"]'); await sleep(700);
+    const open = await page.evaluate(() => ({ panel: document.getElementById('keybar-panel').offsetHeight, fits: window.fits, row: (() => { const b = nativeTerm.term.buffer.active, s = document.querySelector('#terminal-native .xterm-screen').getBoundingClientRect(); return s.top + (b.cursorY + 1) * s.height / nativeTerm.term.rows; })(), top: document.getElementById('keybar-panel').getBoundingClientRect().top }));
+    await check(page, 'keys: ⋯ opens over the terminal, which keeps its size', open.panel > 88 && open.fits === 0 && await size() === before, JSON.stringify([open, before, await size()]));
+    await check(page, 'keys: the line being typed on stays above it', open.row <= open.top + 1, JSON.stringify(open));
+    await type('abc'); await sleep(300); sent.length = 0;
+    await page.tap('.keybar-panel [data-key="backspace"]');
+    await check(page, 'keys: its keys work, and it stays open for the next', await got(['backspace']) === true && await page.evaluate(() => !document.getElementById('keybar-panel').hidden));
+    // Fill the screen: the prompt is on the last line now.
+    await type('x; for i in $(seq 80); do echo line $i; done'); await page.keyboard.press('Enter');
+    const last = await waitFor(() => page.evaluate(() => {
+      const b = nativeTerm.term.buffer.active, s = document.querySelector('#terminal-native .xterm-screen').getBoundingClientRect(), p = document.getElementById('keybar-panel').getBoundingClientRect();
+      return b.cursorY > nativeTerm.term.rows - 4 && s.top + (b.cursorY + 1) * s.height / nativeTerm.term.rows <= p.top + 1;
+    }), 5000);
+    await check(page, 'keys: ... also as the output reaches the bottom', last && await size() === before, await size());
+    sent.length = 0;
+    await page.tap('.keybar-panel [data-macro-idx="1"]');
+    await check(page, 'keys: a macro is typed, and the panel makes way', await got(['/clear']) === true && await page.evaluate(() => document.getElementById('keybar-panel').hidden && !document.getElementById('terminal-wrapper').classList.contains('terminal-slid')));
+    await page.tap('[data-toggle="more"]'); await sleep(200);
+    const mid = await at('#terminal-wrapper');
+    await page.touchscreen.tap(mid.x, mid.y - mid.h / 4); await sleep(300);
+    await check(page, 'keys: a tap elsewhere closes it', await page.evaluate(() => document.getElementById('keybar-panel').hidden && document.querySelector('[data-toggle="more"]').getAttribute('aria-expanded') === 'false') && await size() === before);
+
+    // The row.
+    sent.length = 0;
+    for (const k of ['esc', 'up', 'enter']) await page.tap(`#keybar-strip [data-key="${k}"]`);
+    const taps = await got(['esc', 'up', 'enter']);
+    await check(page, 'keys: a tap sends its key, once', taps === true, String(taps));
+    if (cdp) {
+      const c = await at('#keybar-strip [data-key="enter"]');
+      await touch('touchStart', c.x, c.y);
+      for (let i = 1; i <= 12; i++) { await touch('touchMove', c.x - i * 14, c.y); await sleep(16); }
+      await touch('touchEnd'); await sleep(500);
+      await check(page, 'keys: a swipe that starts on a key moves the row and sends nothing', await strip() > 60 && !sent.length, JSON.stringify([await strip(), sent]));
+      sent.length = 0;
+      await page.evaluate(() => { document.getElementById('keybar-strip').scrollLeft = 0; });
+      const d = await at('#keybar-strip [data-key="down"]');
+      await touch('touchStart', d.x, d.y); await sleep(900);
+      const held = sent.length;
+      for (let i = 1; i <= 6; i++) { await touch('touchMove', d.x - i * 5, d.y); await sleep(16); }
+      await sleep(400);
+      const on = sent.length;
+      await touch('touchEnd'); await sleep(500);
+      const end = sent.length; await sleep(400);
+      await check(page, 'keys: held it repeats, also as the finger drifts, and stops when let go', held > 1 && on > held && sent.length === end && sent.every((k) => k === 'down') && await strip() === 0, JSON.stringify([held, on, end, sent.length, await strip()]));
+    }
+    if (cdp) { // more macros than fit: swiped as well, and still picked up to reorder
+      await page.evaluate(() => { userMacros = ['one', 'two', 'three', 'four'].map((t) => ({ label: `my ${t}`, text: t })); renderMacros(); });
+      await page.tap('[data-toggle="more"]'); await sleep(300);
+      sent.length = 0;
+      const m = await at('#keybar-macros-row [data-macro-idx="2"]');
+      await touch('touchStart', m.x, m.y);
+      for (let i = 1; i <= 20; i++) { await touch('touchMove', m.x - i * 14, m.y); await sleep(16); }
+      await touch('touchEnd'); await sleep(500);
+      const swiped = await page.evaluate(() => document.getElementById('keybar-macros-row').scrollLeft);
+      await page.evaluate(() => { document.getElementById('keybar-macros-row').scrollLeft = 9999; }); await sleep(300);
+      const from = await at('#keybar-macros-row [data-macro-idx="8"]'), to = await at('#keybar-macros-row [data-macro-idx="6"]');
+      await touch('touchStart', from.x, from.y); await sleep(900);
+      for (let i = 1; i <= 10; i++) { await touch('touchMove', from.x + (to.x - to.w / 4 - from.x) * i / 10, from.y); await sleep(16); }
+      await touch('touchEnd'); await sleep(400);
+      const order = await page.evaluate(() => userMacros.map((x) => x.text).join());
+      await check(page, 'keys: many macros are swiped, and one held is moved', swiped > 60 && !sent.length && order === 'one,four,two,three', JSON.stringify([swiped, sent, order]));
+      await page.evaluate(() => { userMacros = []; saveUserMacros([]); renderMacros(); toggleMoreKeys(false); });
+    }
+    // Ctrl is far along the row: once on, it stays in sight.
+    sent.length = 0;
+    await page.evaluate(() => { document.getElementById('keybar-strip').scrollLeft = 9999; }); await sleep(200);
+    await page.tap('[data-mod="shift"]');
+    await page.evaluate(() => { document.getElementById('keybar-strip').scrollLeft = 0; }); await sleep(200);
+    const mod = await page.evaluate(() => { const r = document.querySelector('[data-mod="shift"]').getBoundingClientRect(), v = document.getElementById('keybar-strip').getBoundingClientRect(); return { on: document.querySelector('[data-mod="shift"]').dataset.state, seen: r.left >= v.left - 1 && r.right <= v.right + 1 }; });
+    await page.tap('#keybar-strip [data-key="tab"]');
+    const chord = await got(['BTab']);
+    await check(page, 'keys: a modifier that is on stays in sight, and is used', mod.on === 'armed' && mod.seen && chord === true, JSON.stringify([mod, chord]));
+    await page.setViewportSize({ width: 320, height: 568 }); await sleep(500);
+    const fits = await page.evaluate(() => [...document.querySelectorAll('.keybar-row > .key')].filter((b) => b.offsetParent).every((b) => { const r = b.getBoundingClientRect(); return r.left >= 0 && r.right <= innerWidth && r.width >= 44; }) && document.documentElement.scrollWidth <= innerWidth);
+    await check(page, 'keys: on a narrow phone ⋯ and × stay on the screen', fits);
+  } finally {
+    page.off('request', onRequest);
+    await page.setViewportSize(vp);
+    await page.evaluate(() => { toggleKeybar(false); chat.forceTerm = false; updateChatVisibility(); });
+  }
 };
 
 scenarios.latency = async (page, h, w, ctx) => {

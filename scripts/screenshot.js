@@ -143,7 +143,7 @@ async function main() {
       const shift = document.querySelector('[data-mod="shift"]');
       if (shift) shift.dataset.state = 'armed';
       // Scroll the row so modifiers are visible.
-      const row = document.querySelector('.keybar-row');
+      const row = document.getElementById('keybar-strip');
       if (row) row.scrollLeft = row.scrollWidth;
     });
     await page.waitForTimeout(200);
@@ -158,30 +158,15 @@ async function main() {
     await page.waitForTimeout(200);
     await shoot(page, 'session-view-keybar-ctrl-locked');
 
-    // Phase 3: edit palette expanded (row 3 visible).
+    // ⋯: the text-editing keys and the macros, over the terminal.
     await page.evaluate(() => {
-      const kb = document.getElementById('keybar');
-      kb.classList.add('show-edit');
       const ctrl = document.querySelector('[data-mod="ctrl"]');
       if (ctrl) ctrl.dataset.state = 'idle';
-      const toggle = document.querySelector('[data-toggle="edit"]');
-      if (toggle) toggle.dataset.state = 'locked';
+      window.toggleMoreKeys(true);
     });
     await page.waitForTimeout(200);
-    await shoot(page, 'session-view-keybar-edit-open');
-
-    // Phase 4 backlog: macros palette expanded (row 4 visible).
-    await page.evaluate(() => {
-      const kb = document.getElementById('keybar');
-      kb.classList.add('expanded', 'show-macros');
-      kb.classList.remove('show-edit', 'kb-open');
-      const editToggle = document.querySelector('[data-toggle="edit"]');
-      if (editToggle) editToggle.dataset.state = 'idle';
-      const macroToggle = document.querySelector('[data-toggle="macros"]');
-      if (macroToggle) macroToggle.dataset.state = 'locked';
-    });
-    await page.waitForTimeout(200);
-    await shoot(page, 'session-view-keybar-macros-open');
+    await shoot(page, 'session-view-keybar-more-open');
+    await page.evaluate(() => window.toggleMoreKeys(false));
 
     // Phase 4 backlog: settings drawer opened (long-press × in real use).
     await page.evaluate(() => {

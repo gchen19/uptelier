@@ -27,21 +27,20 @@ The key bar, snippets, uploads and what gestures do. Files have [a page of their
 A floating bar inside each session view exposes keys the OS soft keyboard doesn't have. A ⌨ FAB sits in the bottom-right by default; tap to expand. It also auto-expands when you tap inside the terminal (keyboard is about to open).
 
 ```
-Row 1: Esc | Tab | ↵ | Esc² | Ctrl | Shift
-Row 2: ↑ | ↓ | ← | → | ^C | ⋯ | / | 📎 | ×
-Row 3 (⋯ toggles):  Home | End | Del | ⌃W | ⌃U | ⌃K
-Row 4 (/ toggles):  /plan | /clear | /compact | /think | think | + | …custom
+The bar (swipe it sideways):  Esc | Tab | ↑ | ↓ | ↵ | ^C | Ctrl | Shift | ← | → | Esc² | 📎     fixed at the end: ⋯ | ×
+⋯ opens, over the terminal:   Home | End | ⌫ | Del | ⌃W | ⌃U | ⌃K
+                              /plan | /clear | /compact | /think | think | + | …custom
 ```
 
+- The bar is **one row**, so the terminal keeps its height. In a row that scrolls a key is sent as you let go of it, and a swipe sends nothing
 - **`Esc²`** sends two Escape keys back-to-back — Claude's conversation rewind menu
 - **`^C`** is `Ctrl+C` (orange to flag it)
-- **`Ctrl` / `Shift`** are sticky-key toggles: tap once to **arm** (applies to the next key, then disarms), tap twice to **lock** until tapped again. Combined with another key on the bar, they send the chord (e.g. `Shift` armed + `Tab` → `S-Tab` cycles plan mode in Claude)
-- **Arrows** have hold-to-repeat — useful for paging through pickers (initial 250ms, then 80ms per repeat)
-- **`⋯`** reveals the text-editing row (Home / End / Del / ⌃W del-word / ⌃U clear / ⌃K kill-to-eol)
-- **`/`** reveals the macros row (see below); the edit and macros rows are mutually exclusive — opening one closes the other
+- **`Ctrl` / `Shift`** are sticky-key toggles: tap once to **arm** (applies to the next key, then disarms), tap twice to **lock** until tapped again. Combined with another key on the bar, they send the chord (e.g. `Shift` armed + `Tab` → `S-Tab` cycles plan mode in Claude). One that is on stays in sight however far the bar is swiped
+- **Arrows, ⌫ and Del** have hold-to-repeat — useful for paging through pickers (initial 250ms, then 80ms per repeat)
+- **`⋯`** opens the text-editing keys (Home / End / ⌫ / Del / ⌃W del-word / ⌃U clear / ⌃K kill-to-eol) and the macros (see below). They float over the terminal, which keeps its size; its picture moves up so the line you are typing on stays in sight. A tap anywhere else closes them, and so does sending a macro
 - **`📎`** opens the native file picker to upload an image and drop its absolute path on the prompt — see [Image upload](#image-upload-) below
 - **`×`** dismisses the bar back to the FAB. Long-press it to open the settings drawer.
-- Modifier state, palette state, and keyboard position are all reflected in the terminal's height — the iframe shrinks so the TUI prompt stays visible just above the bar
+- The terminal ends just above the bar, and above the keyboard when it is up, so the prompt stays visible
 
 ## Snippet macros
 
@@ -53,7 +52,7 @@ Tap a macro to drop its text on the prompt. **Nothing auto-submits** — you rev
 
 ## Image upload (📎)
 
-Tap **📎** in the keybar (row 2, next to `/`) to open the native file picker — on iOS and Android this includes a "Take photo" entry alongside the gallery. After selecting/capturing, the dashboard uploads the file to the server (`~/.hearthbay/uploads/<timestamp>-<hex>.<ext>` by default), then drops the **absolute path followed by a space** into the active pane via `tmux send-keys -l` (literal mode — no key interpretation, so a malicious filename can't inject `Enter` or `C-c`). Nothing auto-submits; you finish typing surrounding text and press `↵` yourself.
+Tap **📎** in the keybar (at the end of the row) to open the native file picker — on iOS and Android this includes a "Take photo" entry alongside the gallery. After selecting/capturing, the dashboard uploads the file to the server (`~/.hearthbay/uploads/<timestamp>-<hex>.<ext>` by default), then drops the **absolute path followed by a space** into the active pane via `tmux send-keys -l` (literal mode — no key interpretation, so a malicious filename can't inject `Enter` or `C-c`). Nothing auto-submits; you finish typing surrounding text and press `↵` yourself.
 
 A toast at the top of the screen shows the uploaded path; **tap the toast to copy it** to the clipboard. Failures (size, MIME, disk) surface in the same place.
 
