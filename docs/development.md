@@ -13,7 +13,7 @@ The e2e suite (~80 assertions) covers the UI (list view, swipe-to-delete, sessio
 
 Every throwaway tmux window the suite creates runs `scripts/lib/fixture-shell.sh` rather than your login shell: `env -i` + `bash --noprofile --norc`, a two-character `PS1`, and completion disabled via `scripts/lib/fixture.inputrc`. The pane's contents *are* the assertion surface here, so it has to be the same pane on every machine — inheriting the developer's bash left the suite with a 7-failure floor on macOS (a hostname prompt that wrapped upload paths at 80 columns, and readline 5.2 turning an S-Tab into a blocking "Display all 2528 possibilities?"), which made it useless as a local pre-push gate (#125).
 
-When the server is running, any save under `public/` is fanned out to connected browsers as an SSE event — they reload automatically. No bundler.
+When the server is running, a save of `public/index.html`, or of a script or style sheet it names with `?v=auto`, is announced to connected browsers as an SSE event — they reload by themselves, unless you are writing something there. No bundler. The server puts a hash of each file in the place of `auto` (`lib/page.js`), so there is no number to raise when you change one.
 
 In the ttyd fallback backend, `touch-scroll.js` is injected into ttyd's HTML at runtime by the proxy (no build step). Edits apply on server restart. (The native backend renders its own xterm.js client and doesn't use this injection.)
 

@@ -182,10 +182,10 @@ sudo tailscale serve --https=443 off
 
 - iOS treats the installed PWA as a separate browser context from Safari — cookies and localStorage don't sync. (Hearthbay has no login flow today, so this doesn't affect anything yet.)
 - If the top of the installed app looks blurred, or there is an empty strip below it (iOS 26 and later), it was added while Hearthbay still drew under the status bar, and iOS keeps to that. Remove it from the home screen and add it again. That resets what the app remembers on the phone: appearance, drafts, notifications. Terminals are not affected.
-- After an update the installed app reloads when you come back to it, unless you are writing something.
+- After an update the installed app reloads when you come back to it. While you are writing something, a dialog is open or a picture is being sent, it waits until that is done.
 - **Settings** names the version at the top, and at the bottom the machine, folder, branch and port it runs from. An app that shows an older version than you expect, or none, is opened at the address of another copy.
 - iOS keyboard handling in standalone mode is subtly different from a Safari tab. If the keybar position regresses in standalone mode, that's the cause and it's solvable.
-- The service worker uses `skipWaiting` + `clients.claim`, so a server-side change triggers the live-reload event → the installed app picks up the new SW on next launch. No app-store updates.
+- The service worker uses `skipWaiting` + `clients.claim`, so the installed app picks up a changed one on its next launch. It keeps no copy of the app: the page is checked with the server each time it is opened. No app-store updates.
 - Push notifications need iOS 16.4+ *and* require the PWA to be installed; once it is, the rest of the push pipeline is a separate piece of work. Design and architecture in [push.md](../push.md).
 
 The PWA scaffolding lives in `public/manifest.webmanifest`, `public/sw.js`, `public/offline.html`, and `public/icons/`. Regenerate icons via `node scripts/generate-icons.js`. Design rationale and trade-offs in [pwa.md](../pwa.md).

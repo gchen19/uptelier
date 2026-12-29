@@ -2,7 +2,8 @@
 // Browser checks of starting terminals and moving between devices
 // (public/terminals.js): choosing a shell, administrator terminals and their
 // passphrase, continuing a Claude conversation, the "Open somewhere else"
-// sheet, and the list: what each terminal is called and which section it is in.
+// sheet, the list (what each terminal is called and which section it is in),
+// and an update of the server under an open page.
 // Self-contained: its own server, engine and records in a temp folder.
 //
 //   node e2e/terminals-e2e.js [--engine=native|tmux] [--only=name] [--shots=DIR]
@@ -47,6 +48,7 @@ for (const k of ['TMUX', 'TMUX_PANE', 'HEARTH_WINDOW', 'HEARTHD_NS']) delete env
 
 const kids = [];
 const start = (a, extra) => { const p = spawn(process.execPath, a, { cwd: ROOT, env: { ...env, ...extra }, stdio: ['ignore', 'pipe', 'pipe'] }); p.log = ''; for (const s of [p.stdout, p.stderr]) s.on('data', (d) => { p.log += d; }); kids.push(p); return p; };
+const freePort = () => new Promise((r) => { const s = net.createServer().listen(0, '127.0.0.1', () => { const n = s.address().port; s.close(() => r(n)); }); });
 async function until(fn, ms = 10000) { const end = Date.now() + ms; for (;;) { let v; try { v = await fn(); } catch (_) { v = null; } if (v || Date.now() > end) return v; await sleep(80); } }
 
 async function setup() {
@@ -313,10 +315,109 @@ esac; done
   if (page !== old) { await page.context().close(); page = old; }
 }
 
+// An update of the server under a phone that has the page: a copy of the app in
+// a folder of its own, whose page changes while it runs.
+async function updateChecks({ browser, errors }) {
+  const app = path.join(DIR, 'app');
+  fs.mkdirSync(app);
+  for (const f of fs.readdirSync(ROOT)) if (/\.(js|json|html)$/.test(f)) fs.copyFileSync(path.join(ROOT, f), path.join(app, f));
+  for (const d of ['lib', 'node_modules']) fs.symlinkSync(fs.realpathSync(path.join(ROOT, d)), path.join(app, d), 'junction');
+  fs.cpSync(path.join(ROOT, 'public'), path.join(app, 'public'), { recursive: true });
+  const port = await freePort();
+  const srv = start([path.join(app, 'server.js')], { HEARTHBAY_PORT: String(port) });
+  const base = `http://127.0.0.1:${port}`;
+  ok(await until(() => fetch(`${base}/api/hostname`).then((r) => r.ok), 20000), srv.log);
+  const { index } = await fetch(`${base}/api/session/${S}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ tool: 'shell', name: 'kept' }) }).then((r) => r.json());
+  const here = `${base}/?s=${S}&i=${index}`;
+  // Each version marks the page and its style sheet; `shown` is what a page has of the two.
+  const files = ['index.html', 'style.css'].map((f) => [path.join(app, 'public', f), fs.readFileSync(path.join(app, 'public', f), 'utf8')]);
+  const update = (n) => { fs.writeFileSync(files[0][0], files[0][1].replace('<body', `<body data-made="${n}"`)); fs.writeFileSync(files[1][0], `${files[1][1]}\n:root { --made: ${n}; }\n`); };
+  const shown = (p) => p.evaluate(() => [document.body.dataset.made, getComputedStyle(document.documentElement).getPropertyValue('--made').trim()].join());
+  const becomes = (p, want, ms) => until(async () => (await shown(p)) === want, ms);
+  const open = async ({ worker, route } = {}) => {
+    const ctx = await browser.newContext({ ...devices['iPhone 13'], defaultBrowserType: undefined });
+    if (!worker) await ctx.addInitScript(() => { delete Navigator.prototype.serviceWorker; });
+    const p = await ctx.newPage();
+    p.setDefaultTimeout(6000);
+    p.loads = 0;
+    p.on('load', () => { p.loads++; });
+    p.on('pageerror', (e) => errors.push(e.message));
+    if (route) await p.route('**/api/reload-events*', route);
+    await p.goto(here);
+    await p.waitForFunction(() => currentSession !== null);
+    return p;
+  };
+  const done = (p) => p.context().close();
+
+  // The browser goes back to a page as it is in its cache, without a question to
+  // the server: so does iOS when it brings an installed app back.
+  for (const [name, worker] of [['it finds out by itself', false], ['the service worker asks the server', true]]) {
+    await check(`update: a page brought back from the cache is today's (${name})`, async () => {
+      update(1);
+      const p = await open({ worker });
+      if (worker) { await p.waitForFunction(() => navigator.serviceWorker.controller); await p.reload(); }
+      await becomes(p, '1,1');
+      eq(await shown(p), '1,1');
+      await p.goto('about:blank');
+      update(2);
+      await sleep(500); // the server has told everyone who was there
+      p.loads = 0;
+      await p.goBack();
+      ok(await becomes(p, '2,2'), `still ${await shown(p)}`);
+      await sleep(1500);
+      eq([await shown(p), p.loads], ['2,2', worker ? 1 : 2], 'page and styles, loads');
+      eq(await p.evaluate(() => [currentSession, currentIndex]), [S, index]);
+      await done(p);
+    });
+  }
+
+  await check('update: an open page waits for what is being written, asked or sent', async () => {
+    update(1);
+    const p = await open();
+    await p.waitForFunction(() => !document.getElementById('chat-view').hidden).catch(() => {});
+    const stays = async (what) => { await sleep(3500); eq([await shown(p), p.loads], ['1,1', 1], what); };
+    await p.evaluate(() => { const t = document.createElement('textarea'); t.id = 'half'; t.value = 'half a sentence'; t.style.cssText = 'position:fixed;top:0;z-index:9999'; document.body.append(t); });
+    update(2);
+    await stays('text');
+    await p.evaluate(() => { openAppearanceDrawer(); document.getElementById('half').remove(); });
+    await stays('a dialog');
+    let answer;
+    await p.route('**/api/upload/**', (r) => { answer = () => r.fulfill({ json: { path: '/x.png' } }); });
+    await p.setInputFiles('#upload-input', { name: 'x.png', mimeType: 'image/png', buffer: Buffer.alloc(8) });
+    ok(await until(() => answer), 'no upload');
+    await p.evaluate(() => closeAppearanceDrawer());
+    await stays('an upload');
+    await answer();
+    ok(await becomes(p, '2,2'), `still ${await shown(p)}`);
+    await sleep(1500);
+    eq(p.loads, 2, 'loads');
+    await done(p);
+  });
+
+  await check('update: a page that stays the same is not reloaded for ever', async () => {
+    const p = await open({ route: (r) => r.fulfill({ contentType: 'text/event-stream', body: 'retry: 100\nevent: version\ndata: never\n\n' }) });
+    ok(await until(() => p.loads === 2, 5000), `${p.loads} loads`);
+    await sleep(4000);
+    eq(p.loads, 2, 'loads');
+    await done(p);
+  });
+
+  // What tailscale serve answers while the server restarts.
+  await check('update: a 502 during the restart does not end the connection', async () => {
+    update(1);
+    let bad = 2;
+    const p = await open({ route: (r) => (bad-- > 0 ? r.fulfill({ status: 502, body: '' }) : r.continue()) });
+    update(2);
+    ok(await becomes(p, '2,2', 20000), `still ${await shown(p)}`);
+    await done(p);
+  });
+  await fetch(`${base}/api/session/${S}/${index}`, { method: 'DELETE' });
+}
+
 async function main() {
   const p = await setup();
   ok(await until(() => fs.existsSync(p.token)), `the administrator hearthd did not start: ${kids[0].log}`);
-  const port = await new Promise((r) => { const s = net.createServer().listen(0, '127.0.0.1', () => { const n = s.address().port; s.close(() => r(n)); }); });
+  const port = await freePort();
   const srv = start([path.join(ROOT, 'server.js')], { HEARTHBAY_PORT: String(port) });
   const base = `http://127.0.0.1:${port}`;
   ok(await until(() => fetch(`${base}/api/hostname`).then((r) => r.ok), 20000), srv.log);
@@ -718,6 +819,7 @@ async function main() {
   });
 
   await listChecks({ browser, base, errors });
+  await updateChecks({ browser, errors });
 
   await check('no script errors', async () => eq(errors, []));
   await browser.close();

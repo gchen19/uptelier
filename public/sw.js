@@ -14,6 +14,10 @@
 //   3. Pass-through on every other request — no static-asset caching,
 //      no /api caching, no terminal-proxy caching. express.static's
 //      Cache-Control + ETag is plenty for fingerprintless static files.
+//      One exception: the app's own page is always checked with the server. To
+//      bring an installed app back (or go back in history) the browser takes it
+//      from its cache however old it is, and there is a copy for the address of
+//      each terminal: opening one showed the app of days ago.
 //   4. Receives push notifications from the server (Web Push) and shows
 //      them via the OS notification center. Handles taps by focusing an
 //      existing dashboard window (or opening one) and routing the user
@@ -48,9 +52,11 @@ self.addEventListener('fetch', (event) => {
   // /api, /term proxy, WebSockets, manifest) passes through to the network.
   // Not a previewed page: asked for again from here, the request no longer says
   // that it is for a tab, and the server has to know (inFrame() in lib/preview.js).
-  if (req.mode === 'navigate' && !new URL(req.url).pathname.startsWith('/preview/')) {
+  const { pathname } = new URL(req.url);
+  if (req.mode === 'navigate' && !pathname.startsWith('/preview/')) {
+    const app = /^\/(index\.html)?$/.test(pathname);
     event.respondWith(
-      fetch(req).catch(() => caches.match(OFFLINE_URL))
+      (app ? fetch(req, { cache: 'no-cache' }) : fetch(req)).catch(() => caches.match(OFFLINE_URL))
     );
   }
 });

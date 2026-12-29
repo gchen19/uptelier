@@ -2632,9 +2632,9 @@ scenarios.notch = async (page, h, w) => {
     // An app that slept through an update: the connection is made again, and
     // the server names another version.
     const p = await ctx.newPage();
-    let version = 'one', loads = 0;
+    let version = /name="hearthbay-page" content="(\w+)"/.exec(await (await fetch(BASE)).text())[1], loads = 0;
     p.on('load', () => { loads++; });
-    await p.route('**/api/reload-events', (r) => r.fulfill({ contentType: 'text/event-stream', body: `retry: 200\nevent: version\ndata: ${version}\n\n` }));
+    await p.route('**/api/reload-events*', (r) => r.fulfill({ contentType: 'text/event-stream', body: `retry: 200\nevent: version\ndata: ${version}\n\n` }));
     await p.goto(BASE);
     // (It opens the terminal that was open last.)
     await p.waitForFunction(() => currentSession !== null && !document.getElementById('chat-view').hidden, null, { timeout: 15000 });

@@ -758,7 +758,9 @@ app.use(netguard.expressGuard(ALLOWED_HOSTS, REQUIRED_TS_USER, { nullOriginPath:
 // What may run in this origin, and who may frame it: lib/page-csp.js. ttyd's
 // own page (HEARTHBAY_TERM=ttyd) is one big inline script.
 const { pageCsp, FRAMES: FRAMES_CSP } = require('./lib/page-csp');
-const cspFor = pageCsp(path.join(__dirname, 'public'));
+const publicDir = path.join(__dirname, 'public');
+const page = require('./lib/page').createPage(publicDir);
+const cspFor = pageCsp(publicDir, page);
 app.use((req, res, next) => {
   res.setHeader('Content-Security-Policy', TERM_BACKEND === 'ttyd' && /^\/term\//.test(req.path) ? FRAMES_CSP : cspFor(req.path));
   next();
@@ -771,10 +773,11 @@ app.use(express.json({ limit: '256kb' }));
 // Gzip the text assets first (xterm.js is ~0.5MB raw; a phone on a long, lossy
 // tailnet path failed to fetch it). Falls through to express.static otherwise.
 const staticGzip = require('./lib/static-gzip');
-app.use(staticGzip(path.join(__dirname, 'public')));
-app.use(express.static(path.join(__dirname, 'public'), {
+app.use(page.serve);
+app.use(staticGzip(publicDir, { versionOf: page.versionOf }));
+app.use(express.static(publicDir, {
   cacheControl: false, // set below, same policy as the gzip path
-  setHeaders: (res) => res.setHeader('Cache-Control', staticGzip.cacheControlFor(res.req)),
+  setHeaders: (res) => res.setHeader('Cache-Control', staticGzip.cacheControlFor(res.req, page.versionOf)),
 }));
 
 // Administrator terminals stay shut to a browser that has not given the
@@ -1063,48 +1066,40 @@ app.post('/api/push/test', async (req, res) => {
 });
 
 // Dev live-reload: SSE endpoint + fs.watch on public/.
-// Any save to public/* fans out a "reload" event to every connected client.
+// A save that changes the page (or a script or style sheet it names) tells every
+// connected client its new version; the client picks the moment to reload.
 const reloadClients = new Set();
-// What the page is made of, by content: the same after a restart without changes.
-let publicRead = { stamps: '', version: '' };
-function publicVersion() {
-  const stamps = [...publicStamps].join();
-  if (stamps !== publicRead.stamps) {
-    const h = crypto.createHash('sha256');
-    for (const f of [...publicStamps.keys()].sort()) { try { h.update(`${f}\0`).update(fs.readFileSync(path.join(publicDir, f))); } catch (_) { /* a folder, or gone */ } }
-    publicRead = { stamps, version: h.digest('hex').slice(0, 16) };
-  }
-  return publicRead.version;
-}
+const versionEvent = (known = true) => {
+  try {
+    const { version, told } = page.read();
+    // Pages from before they knew their own version take the first one they hear
+    // for it. So they hear two, and load themselves again when nothing is lost.
+    // (Not if they would get such a page again: the folder is on an old version.)
+    return `${known || !told ? '' : 'event: version\ndata: old\n\n'}event: version\ndata: ${version}\n\n`;
+  } catch (_) { return ''; }
+};
 app.get('/api/reload-events', (req, res) => {
   res.setHeader('Content-Type', 'text/event-stream');
   res.setHeader('Cache-Control', 'no-cache');
   res.setHeader('Connection', 'keep-alive');
   res.flushHeaders();
-  res.write(`retry: 1000\nevent: version\ndata: ${publicVersion()}\n\n`);
+  res.write(`retry: 1000\n\n${versionEvent(req.query.v !== undefined)}`);
   reloadClients.add(res);
   req.on('close', () => reloadClients.delete(res));
 });
 
-// Only a real content change reloads clients. On Windows, libuv's directory
-// watcher also reports last-ACCESS updates, so merely serving a file (reading
-// it) fired a reload of every open page mid-session (#146). Compare mtime/size
-// with what we last saw and ignore events that changed neither.
+// By content: on Windows, libuv's directory watcher also reports last-ACCESS
+// updates, so merely serving a file (reading it) fired a reload of every open
+// page mid-session (#146).
 let reloadTimer = null;
-const publicDir = path.join(__dirname, 'public');
-const publicStamps = new Map();
-const stampOf = (f) => {
-  try { const st = fs.statSync(path.join(publicDir, f)); return `${st.mtimeMs}:${st.size}`; } catch (_) { return 'gone'; }
-};
-try { for (const f of fs.readdirSync(publicDir)) publicStamps.set(f, stampOf(f)); } catch (_) {}
-fs.watch(publicDir, (_eventType, filename) => {
-  if (!filename) return;
-  const stamp = stampOf(filename);
-  if (publicStamps.get(filename) === stamp) return;
-  publicStamps.set(filename, stamp);
+let lastVersion = versionEvent();
+fs.watch(publicDir, () => {
   clearTimeout(reloadTimer);
   reloadTimer = setTimeout(() => {
-    for (const c of reloadClients) c.write('data: reload\n\n');
+    const now = versionEvent();
+    if (!now || now === lastVersion) return;
+    lastVersion = now;
+    for (const c of reloadClients) c.write(now);
   }, 100);
 });
 

@@ -55,8 +55,10 @@
       } catch (e) {}
     })();
   </script>
-  <link rel="stylesheet" href="style.css?v=61">
-  <link rel="stylesheet" href="terminals.css?v=1">
+  <!-- The server fills in what "auto" stands for, and the version of this page: lib/page.js. -->
+  <meta name="hearthbay-page" content="">
+  <link rel="stylesheet" href="style.css?v=auto">
+  <link rel="stylesheet" href="terminals.css?v=auto">
   <script>
     // Reading fonts (#144): applied before first paint, so the page doesn't
     // reflow from the system font. FONTS is shared with Appearance below.
@@ -80,7 +82,7 @@
     window.hbLoadFontCss = function () {
       if (document.getElementById('hb-fonts-css')) return;
       var l = document.createElement('link');
-      l.id = 'hb-fonts-css'; l.rel = 'stylesheet'; l.href = '/vendor/fonts/fonts.css?v=2';
+      l.id = 'hb-fonts-css'; l.rel = 'stylesheet'; l.href = '/vendor/fonts/fonts.css?v=auto';
       document.head.appendChild(l);
     };
     window.hbApplyFonts();
@@ -3829,16 +3831,16 @@
         .then(() => Promise.all([
           window.FitAddon ? null : loadScriptRetry('/vendor/xterm/addon-fit.js'),
           window.WebglAddon ? null : loadScriptRetry('/vendor/xterm/addon-webgl.js'),
-          window.HearthChat ? null : loadScriptRetry('/chat-view.js?v=32').catch(() => {}),
-          window.HearthLinks ? null : loadScriptRetry('/file-links.js?v=6').catch(() => {}),
-          window.HearthAgents ? null : loadScriptRetry('/agents.js?v=7').catch(() => {}),
-          window.HearthPredict ? null : loadScriptRetry('/predict-echo.js?v=1').catch(() => {}),
-          window.HearthFling ? null : loadScriptRetry('/fling.js?v=1').catch(() => {}),
-          window.HearthClaude ? null : loadScriptRetry('/claude-chat.js?v=12').catch(() => {}),
-          window.HearthTui ? null : loadScriptRetry('/tui-detect.js?v=4').catch(() => {}),
-          window.HearthStart ? null : loadScriptRetry('/agent-start.js?v=1').catch(() => {}),
-          window.HearthSessions ? null : loadScriptRetry('/session-list.js?v=2').catch(() => {}),
-          window.HearthTermLimits ? null : loadScriptRetry('/term-limits.js?v=1').catch(() => {}),
+          window.HearthChat ? null : loadScriptRetry('/chat-view.js?v=auto').catch(() => {}),
+          window.HearthLinks ? null : loadScriptRetry('/file-links.js?v=auto').catch(() => {}),
+          window.HearthAgents ? null : loadScriptRetry('/agents.js?v=auto').catch(() => {}),
+          window.HearthPredict ? null : loadScriptRetry('/predict-echo.js?v=auto').catch(() => {}),
+          window.HearthFling ? null : loadScriptRetry('/fling.js?v=auto').catch(() => {}),
+          window.HearthClaude ? null : loadScriptRetry('/claude-chat.js?v=auto').catch(() => {}),
+          window.HearthTui ? null : loadScriptRetry('/tui-detect.js?v=auto').catch(() => {}),
+          window.HearthStart ? null : loadScriptRetry('/agent-start.js?v=auto').catch(() => {}),
+          window.HearthSessions ? null : loadScriptRetry('/session-list.js?v=auto').catch(() => {}),
+          window.HearthTermLimits ? null : loadScriptRetry('/term-limits.js?v=auto').catch(() => {}),
         ]));
       xtermLoadPromise = p;
       p.catch(() => { if (xtermLoadPromise === p) xtermLoadPromise = null; });
@@ -9053,6 +9055,7 @@
     // 📎 button → trigger the hidden <input type="file">. On mobile this
     // opens the native picker with a "take photo" entry. The actual upload
     // happens in the input's change handler below.
+    let uploading = 0; // how many are on their way
     function triggerImageUpload() {
       if (currentSession === null) return;
       const input = document.getElementById('upload-input');
@@ -9076,6 +9079,7 @@
         const fd = new FormData();
         fd.append('file', file);
         showToast(`Uploading ${file.name}…`, { ttl: 30000 });
+        uploading++;
         try {
           const res = await fetch(`/api/upload/${session}/${index}`, {
             method: 'POST',
@@ -9100,7 +9104,7 @@
             if (el.textContent.startsWith('Uploading ')) el.remove();
           });
           showToast(`Upload failed: ${err.message || err}`, { type: 'error' });
-        }
+        } finally { uploading--; }
       });
     })();
 
@@ -11710,23 +11714,38 @@
       else setTimeout(() => { launchLate = true; if (launchWant) { syncCurrentWindow(); openDrawer(); } }, 2500);
     })();
 
-    // Dev live-reload: server pushes "reload" on any public/ change.
-    try {
-      const events = new EventSource('/api/reload-events');
-      events.onmessage = () => location.reload();
-      // An installed app is kept for days, asleep: it misses that message, and
-      // the restart of an update. So the server names its version whenever the
-      // connection is made again. Not while something is being written.
-      let version = null, waiting = 0;
-      const renew = () => {
-        const writing = [...document.querySelectorAll('textarea:not(.xterm-helper-textarea), input:not([type="checkbox"]):not([type="radio"])')].some((e) => e.value && e.getClientRects().length);
-        if (!writing && !document.querySelector('.sheet.open')) location.reload();
-      };
-      events.addEventListener('version', (e) => {
-        if (version === null) version = e.data;
-        else if (version !== e.data && !waiting) { waiting = setInterval(renew, 3000); renew(); }
-      });
-    } catch (_) {}
+    // An update (or a save, in development) reloads the page. The server names
+    // its version whenever the connection is made. This page has its own from
+    // when it was made, not from the first answer: an installed app may be
+    // brought back days later from the phone's cache, without a question to the
+    // server, and every terminal's address (?s=…&i=…) has a copy there.
+    (function followUpdates() {
+      // ('' from a server that is still the one before an update: another one, too.)
+      const mine = document.querySelector('meta[name="hearthbay-page"]').content;
+      const TRIED = 'hearthbay:reloaded-for';
+      let waiting = 0;
+      // Not while something is being written, asked or sent.
+      const busy = () => uploading || openDialogs.length || document.querySelector('.sheet.open')
+        || [...document.querySelectorAll('textarea:not(.xterm-helper-textarea), input:not([type="checkbox"]):not([type="radio"])')].some((e) => e.value && e.getClientRects().length);
+      function heard(version) {
+        clearInterval(waiting);
+        try {
+          if (version === mine) { sessionStorage.removeItem(TRIED); return; }
+          // Once for each version: if that brought back the same page, so will the next.
+          if (sessionStorage.getItem(TRIED) === version) return;
+          const renew = () => { if (!busy()) { sessionStorage.setItem(TRIED, version); location.reload(); } };
+          waiting = setInterval(renew, 3000);
+          renew();
+        } catch (_) { /* no storage: nothing would stop it from going round */ }
+      }
+      (function listen() {
+        const events = new EventSource(`/api/reload-events?v=${mine}`);
+        events.addEventListener('version', (e) => heard(e.data));
+        // An answer that is none (a proxy's 502 while the server restarts, which
+        // is just when there is an update) ends an EventSource for good.
+        events.onerror = () => { if (events.readyState === EventSource.CLOSED) setTimeout(listen, 5000); };
+      })();
+    })();
 
     // PWA service worker. See public/sw.js — handles the navigate-while-
     // offline fallback and incoming push notifications. Required for
@@ -11955,7 +11974,7 @@
       } catch (_) { showToast("Can't reach the server", { type: 'error' }); }
     }
   </script>
-  <script src="/file-fetch.js?v=1"></script>
-  <script src="/terminals.js?v=2"></script>
+  <script src="/file-fetch.js?v=auto"></script>
+  <script src="/terminals.js?v=auto"></script>
 </body>
 </html>
