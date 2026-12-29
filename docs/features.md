@@ -10,6 +10,7 @@ The full list. The [README](../README.md) has the short version.
 - **New terminals** — tap +, name it, pick the folder and the shell (PowerShell, PowerShell 7, cmd, Git Bash, a WSL distro; zsh, bash, fish…) and start an agent or a plain shell. It opens right away. In a window under 80 columns, PowerShell lists folders and processes in a narrow layout: its own leaves the names out
 - **Administrator terminals** (Windows, opt-in) — an elevated PowerShell from the phone, behind a passphrase — see [Administrator terminals](windows.md#administrator-terminals-windows)
 - **Phone and desk** — every terminal can be opened at the computer or on another device, and a Claude conversation started at the desk can be continued on the phone — see [Moving between devices](terminals.md#moving-between-devices)
+- **Files between sessions** — `node bin/handoff send` and `receive` pass files to an agent on another machine through the repository's remote, and **Name and details** shows the session ID to tell it — see [Handing files over](handoff.md)
 - **Kill sessions** — swipe left on a session card to reveal a kill button
 - **Touch scrolling** — swipe to scroll through terminal history (enters tmux copy-mode automatically, tap to exit)
 - **Mobile keybar** — floating bar exposes the keys mobile soft keyboards don't have: Esc, Tab, arrows, Ctrl/Shift modifiers, Esc², Home/End/Del, and the readline chords Claude/Gemini/Copilot TUIs rely on

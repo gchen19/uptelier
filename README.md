@@ -112,6 +112,7 @@ A Host/Origin allowlist on every request is on by default. The threat model and 
 | [Files and viewers](docs/files.md) | Every format, live update, Ask, links |
 | [Terminals and devices](docs/terminals.md) | How it works, sharing a terminal, tmux, capacity |
 | [Notifications](docs/notifications.md) | Alerts when an agent needs you |
+| [Handing files over](docs/handoff.md) | Files from one agent session to another, on another machine; session IDs |
 | [Custom agents](docs/agents.md) | Adding another CLI |
 | [Configuration](docs/configuration.md) | Every setting |
 | [Deployment](docs/deployment.md) | Updating your machines from `main` |

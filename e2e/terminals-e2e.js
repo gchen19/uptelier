@@ -163,6 +163,31 @@ esac; done
     await page.click('#window-sheet [data-ws="cancel"]');
   });
 
+  await check('the details sheet: the session\'s ID to copy, and the one for messages with Remote Control on', async () => {
+    const w = wins.main, id = `5e55105e-0000-4000-8000-${String(w.pid).padStart(12, '0')}`;
+    const remote = (bridgeSessionId) => fs.writeFileSync(note(w), JSON.stringify({ ...JSON.parse(fs.readFileSync(note(w), 'utf8')), bridgeSessionId }));
+    const open = async (x) => {
+      await page.evaluate(([s, i]) => openWindowSheet(s, i), [S, x.index]);
+      await page.waitForSelector('#ht-session .ht-cmd');
+      const r = await page.evaluate(() => [[...document.querySelectorAll('#ht-session code')].map((c) => c.textContent), !!document.querySelector('#ht-session .ht-note')]);
+      return r;
+    };
+    eq(await open(w), [[id], true]);
+    await page.click('#window-sheet [data-ws="cancel"]');
+    remote('cse_01RemoteXyz');
+    eq(await open(w), [[id, 'session_01RemoteXyz'], false]);
+    await page.locator('#ht-session').scrollIntoViewIfNeeded();
+    await shot('session-id');
+    await page.click('#ht-session .ht-copy');
+    ok(await until(async () => /Copied/.test(await page.textContent('#ht-session .ht-copy'))), 'not copied');
+    // Two sheets in a row: the second one's answer, whichever comes last.
+    await page.evaluate(([s, a, b]) => { openWindowSheet(s, a); openWindowSheet(s, b); }, [S, w.index, wins.other.index]);
+    await sleep(500);
+    eq(await page.$$eval('#ht-session code', (c) => c.map((x) => x.textContent)), [id.replace(/\d{12}$/, String(wins.other.pid).padStart(12, '0'))]);
+    await page.click('#window-sheet [data-ws="cancel"]');
+    remote(null);
+  });
+
   await check('the list: without a name from Claude, the terminal\'s title', async () => {
     fs.unlinkSync(note(wins.main));
     await called(wins.main, 'From the title');

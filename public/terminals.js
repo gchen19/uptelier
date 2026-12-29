@@ -378,8 +378,25 @@
     if (url) loadQr().then((make) => { qr.append(qrSvg(make, url)); qr.hidden = false; }).catch(() => { /* the link is enough */ });
   }
 
+  // Which session the agent is in, to tell another agent (docs/handoff.md).
+  let sessionAsked = 0;
+  async function showSessionId(w) {
+    let box = $('ht-session');
+    if (!box) { box = el('div', { id: 'ht-session' }); $('ws-facts').after(box); }
+    box.replaceChildren();
+    const asked = ++sessionAsked;
+    if (w.kind !== 'agent' || w.locked) return;
+    let j;
+    try { j = await getJson(`/api/session-id/${encodeURIComponent(w.session)}/${w.index}`); } catch (_) { return; }
+    if (asked !== sessionAsked || !j.id) return; // another terminal's sheet by now
+    box.append(el('div', { class: 'ws-label' }, 'Session ID'), copyRow(j.id, 'the session ID'));
+    if (j.message) box.append(el('div', { class: 'ws-label' }, 'For messages from other Claude sessions'), copyRow(j.message, 'the ID for messages'));
+    else if (j.agent === 'claude') box.append(el('p', { class: 'ht-note' }, 'Claude sessions on other machines can\u2019t message this one until Remote Control is on: type /remote-control in it.'));
+  }
+
   // The details sheet of a terminal: a way out of this device, and the lock.
   function onWindowSheet(w) {
+    showSessionId(w);
     let box = $('ht-window');
     if (!box) { box = el('div', { id: 'ht-window', class: 'ht-window' }); $('ws-facts').before(box); }
     const act = (label, run) => el('button', { type: 'button', class: 'new-session-btn', onclick: () => handOffOverlay('windowsheet', () => { closeWindowSheet(); return run(); }) }, label);

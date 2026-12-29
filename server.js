@@ -1263,6 +1263,18 @@ app.get('/api/handoff/:session/:index', (req, res) => {
   res.json({ hostname: os.hostname(), user: os.userInfo().username, commands, publicUrl });
 });
 
+// The id of the session in a window, to name it to another agent.
+// message: the one that Claude sessions elsewhere can send a message to.
+app.get('/api/session-id/:session/:index', async (req, res) => {
+  const { session, index } = req.params;
+  if (!validateSession(session)) return res.status(400).json({ error: 'Invalid session' });
+  if (!validateIndex(index)) return res.status(400).json({ error: 'Invalid index' });
+  res.set('Cache-Control', 'no-store');
+  const { rec, hint } = await chatRecord(session, index);
+  const id = rec && rec.rec && typeof rec.rec.session_id === 'string' ? rec.rec.session_id : null;
+  res.json({ agent: hint || null, id, message: (id && rec.agent === 'claude' && agents.AGENTS.claude.remoteIdOf(id)) || null });
+});
+
 // Agent conversations on this computer, wherever they were started.
 app.get('/api/agent-sessions', async (req, res) => {
   try {

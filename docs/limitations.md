@@ -65,6 +65,8 @@ The threat model and accepted risks are in [security.md](../security.md).
 - The **+** sheet offers a shell, Claude, Antigravity, Copilot and OpenCode. For others, type the command in a shell, or add a button with `HEARTHBAY_TOOLS` or [agents.json](agents.md).
 - **Continue a Claude conversation** is for Claude only: the 40 newest of the last 30 days. For other agents, type their own resume command.
 - Continuing a conversation that is still open at the computer makes two copies write to one history. The app warns only if it was active in the last two minutes.
+- **Handing files over** (`bin/handoff`): both machines need a clone of the same repository, no file can be over 100 MB, and only Claude Code can tell another session by itself. For other agents you paste the code. Whoever can read the repository can read the files while they wait. A Claude cloud machine can't delete the branch after receiving; it prints the command for another machine.
+- **The ID for messages** of a Claude session is read from a file Claude Code does not document. A new version can move it, and then only the session ID is shown.
 - **Antigravity and OpenCode messages** need Node 22.13 or newer on the server, and OpenCode 2. Otherwise their screen is shown.
 - **Another conversation opened inside OpenCode** (`/new`, `/sessions`, its tabs) isn't followed: the messages stay with the one the window started with. The same goes for `/clear` and `/resume` in Antigravity on macOS and Windows. **Screen** shows the right one.
 - **Two agents of one kind in one folder:** which conversation is whose can be mixed up for Codex, for an OpenCode typed at a prompt, and for Antigravity on macOS and Windows. **Link transcript** corrects it.
@@ -248,6 +250,8 @@ Other limits:
 - Speed, memory and 3D drawing on a real phone are not measured.
 
 ## Open questions
+
+- **`handoff` to a real computer:** not tried yet, nor on Windows or macOS. Sending from a Claude cloud machine through GitHub, and receiving on one, worked on 2026-12-29.
 
 Seen, not explained:
 

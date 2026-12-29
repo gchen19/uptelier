@@ -4,7 +4,8 @@
   "description": "Self-hosted dashboard for tending multiple AI coding sessions in tmux",
   "main": "server.js",
   "bin": {
-    "hearth": "bin/hearth"
+    "hearth": "bin/hearth",
+    "handoff": "bin/handoff"
   },
   "scripts": {
     "start": "node server.js",
