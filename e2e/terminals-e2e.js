@@ -339,8 +339,11 @@ async function updateChecks({ browser, errors }) {
     if (!worker) await ctx.addInitScript(() => { delete Navigator.prototype.serviceWorker; });
     const p = await ctx.newPage();
     p.setDefaultTimeout(6000);
+    // Each time the page starts, not each 'load': one that finds out early that
+    // it is old is gone before that.
     p.loads = 0;
-    p.on('load', () => { p.loads++; });
+    await ctx.exposeBinding('pageStarts', () => { p.loads++; });
+    await ctx.addInitScript(() => { if (window === top && location.protocol === 'http:') window.pageStarts(); });
     p.on('pageerror', (e) => errors.push(e.message));
     if (route) await p.route('**/api/reload-events*', route);
     await p.goto(here);
