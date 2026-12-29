@@ -227,6 +227,38 @@ const shot = async (name) => { if (args.shots) { await sleep(300); await page.sc
       ok(await until(async () => /Download$/.test(await row.textContent())), await row.textContent());
       await page.unroute(/\/api\/speech(\/install|\/cancel)?$/);
     });
+    await check('Settings: the check of this computer, and what it says of each model', async () => {
+      let at = 0; // 0: not checked, 1: downloading, 2: measuring, 3: done
+      const paths = /\/api\/speech(\/check)?$/;
+      await page.route(paths, async (r) => {
+        if (r.request().url().endsWith('/check')) { at = 1; r.fulfill({ json: { ok: true } }); return; }
+        const j = await (await r.fetch()).json();
+        j.check = { size: 5.5e7, done: at === 3, unfit: null };
+        j.job = at === 1 || at === 2 ? { id: 'check', done: 2e7, total: 5.5e7, step: at === 1 ? 'download' : 'try' } : null;
+        // A slow computer: the one with the fewest mistakes would not keep up.
+        if (at === 3) j.models.forEach((m, i) => { m.guess = [1.2, 0.6, 2.6, null][i]; m.speed = i === 3 ? 7 : null; m.best = i === 2; });
+        r.fulfill({ json: j });
+      });
+      const box = page.locator('#speech-check');
+      await page.evaluate(() => HearthSpeech.settings());
+      ok(await until(async () => /downloads 55 MB/.test(await box.textContent())), await box.textContent());
+      await page.locator('#speech-summary').scrollIntoViewIfNeeded(); await shot('7-check');
+      await box.getByRole('button', { name: 'Check this computer' }).tap();
+      ok(await until(async () => /20 MB of 55 MB.*Cancel/.test(await box.textContent())), await box.textContent());
+      ok(await page.locator('.speech-model button', { hasText: 'Download' }).first().isDisabled(), 'two downloads at once');
+      at = 2;
+      ok(await until(async () => /Measuring/.test(await box.textContent())), await box.textContent());
+      at = 3;
+      ok(await until(async () => /Check again/.test(await box.textContent())), await box.textContent());
+      ok((await box.textContent()).startsWith(`For this computer: ${MODELS[2].name}.`), await box.textContent());
+      const said = await page.locator('.speech-model').allTextContents();
+      ok(/Probably too slow on this computer/.test(said[0]) && !/Recommended/.test(said[0]), said[0]);
+      ok(/Recommended/.test(said[2]) && /Here: about 3× as fast/.test(said[2]), said[2]);
+      ok(/Here: 7× as fast/.test(said[3]), said[3]);
+      await shot('8-checked');
+      await page.unroute(paths);
+      await page.evaluate(() => HearthSpeech.settings());
+    });
     await check('Settings: another model, its names, and none at all', async () => {
       putModel(MODELS[0], 'good');
       await page.evaluate(() => HearthSpeech.settings());

@@ -992,6 +992,7 @@ const speechModel = (req) => String((req.body && req.body.model) || '');
 app.get('/api/speech', speechRoute(() => speech.status()));
 app.get('/api/speech/ready', speechRoute(() => speech.ready()));
 app.post('/api/speech/install', speechRoute((req) => speech.install(speechModel(req))));
+app.post('/api/speech/check', speechRoute(() => speech.check()));
 app.post('/api/speech/cancel', speechRoute(() => speech.cancel()));
 app.post('/api/speech/use', speechRoute((req) => speech.use(speechModel(req))));
 app.post('/api/speech/remove', speechRoute((req) => speech.remove(speechModel(req))));

@@ -5,7 +5,7 @@
 // The engine is real as a package (a .tgz with two modules); what it "hears" is
 // how long the sound is and which names it was given.
 //
-//   const s = await standIn({ slow })  -> { engine, models, sample, asked, set, close }
+//   const s = await standIn({ kinds })  -> { engine, models, sample, probe, asked, state, fetch, close }
 
 const crypto = require('crypto');
 const http = require('http');
@@ -68,14 +68,15 @@ async function standIn({ kinds = ['good', 'small'] } = {}) {
     platforms: { [`${process.platform}-${process.arch}`]: pkg('stand-in-lib', [['package/index.js', API]]) },
   };
   const models = kinds.map((kind, i) => ({
-    id: kind, name: `Model ${kind}`, best: i === 0, words: i === 0, about: 'For tests.', languages: 'English', memory: 1e6, wrong: 5,
+    id: kind, name: `Model ${kind}`, best: i === 0, words: i === 0, about: 'For tests.', languages: 'English', memory: 1e6, wrong: 5, cost: 4,
     repo: 'x', rev: '0123456789', files: [plain(`tokens-${kind}`, kind), plain(`weights-${kind}`, `weights of ${kind} `.repeat(20))],
     config: { tokens: `./tokens-${kind}` },
   }));
+  const probe = { id: 'check', name: 'The check', memory: 1e6, repo: 'x', rev: '0123456789', files: [plain('tokens-check', 'good')], config: { tokens: './tokens-check' } };
   const sample = { ...plain('sample.wav', wav), rate: 16000, says: ['country'] };
   // (Models are asked for at huggingface.co.)
   const fetchHere = (url, opt) => fetch(url.replace(/^https:\/\/huggingface\.co\/x\/resolve\/\w+/, at), opt);
-  return { engine, models, sample, asked, state, fetch: fetchHere, close: () => new Promise((r) => { server.closeAllConnections(); server.close(r); }) };
+  return { engine, models, sample, probe, asked, state, fetch: fetchHere, close: () => new Promise((r) => { server.closeAllConnections(); server.close(r); }) };
 }
 
 module.exports = { standIn, tgz, API };

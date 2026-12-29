@@ -1,0 +1,55 @@
+name: Speech
+
+# Speaking (docs/speech.md) with the real engine and a real model, on the three
+# computers Hearthbay runs on. The suites of ci-cd.yml use a stand-in for both.
+# Only when that code changes, or by hand (there with any model). It holds up no
+# deploy, installs nothing, and leaves the live copy and its models alone. The
+# downloads (200 MB with the small model) stay in the runner's
+# ~/.cache/hearthbay-speech-check for the next time.
+on:
+  pull_request:
+    paths:
+      - 'lib/speech*.js'
+      - '!lib/speech.test.js'
+      - 'scripts/speech-check.js'
+      - '.github/workflows/speech.yml'
+  workflow_dispatch:
+    inputs:
+      model:
+        description: 'Models, with commas between: moonshine-base, canary-180m, parakeet-v3, whisper-turbo; or all (2 GB)'
+        default: moonshine-base
+
+permissions:
+  contents: read
+
+concurrency:
+  group: speech-${{ github.ref }}
+  cancel-in-progress: true
+
+env:
+  MODEL: ${{ inputs.model || 'moonshine-base' }}
+
+jobs:
+  speech:
+    runs-on: [self-hosted, hearthbay]
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - run: node scripts/speech-check.js "--model=$MODEL"
+
+  speech-mac:
+    runs-on: [self-hosted, hearthbay-mac]
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - run: PATH="/opt/homebrew/bin:$PATH" node scripts/speech-check.js "--model=$MODEL"
+
+  speech-win:
+    runs-on: [self-hosted, hearthbay-win]
+    timeout-minutes: 20
+    defaults:
+      run:
+        shell: powershell
+    steps:
+      - uses: actions/checkout@v5
+      - run: node scripts/speech-check.js "--model=$env:MODEL"

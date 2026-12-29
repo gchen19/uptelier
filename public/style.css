@@ -1924,6 +1924,7 @@ body.chat-on .keybar { display: none; }
 .settings-section { margin-bottom: var(--space-16); }
 .speech-details > summary { min-height: var(--btn-tap); display: list-item; align-content: center; font-size: var(--fs-sm); cursor: pointer; }
 .speech-model { padding: var(--space-10) var(--space-12); margin-bottom: var(--space-8); border: 1px solid var(--border); border-radius: var(--radius-md); }
+#speech-check:not(:empty) { margin-bottom: var(--space-12); }
 .speech-model.is-used { border-color: var(--accent-hub); }
 .speech-model-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-4) var(--space-8); margin-bottom: var(--space-4); }
 .speech-model .settings-hint { margin-bottom: var(--space-6); }

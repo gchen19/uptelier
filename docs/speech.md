@@ -6,15 +6,18 @@ The recording goes to that computer and nowhere else, and is not kept.
 
 - [Setting it up](#setting-it-up)
 - [Which model](#which-model)
+- [Is the computer fast enough?](#is-the-computer-fast-enough)
 - [Names it should know](#names-it-should-know)
 - [Without a download](#without-a-download)
 - [How the models were tested](#how-the-models-were-tested)
+- [Testing it on a computer](#testing-it-on-a-computer)
 
 ## Setting it up
 
 1. Open **Settings**, then **Speaking**.
-2. Choose a model and tap **Download**. It is tried with a test sentence, and Settings then says how fast it is on your computer.
-3. Open an agent. The microphone is beside **Send**. Tap it, speak, tap **Done**.
+2. Not sure which model? Tap **Check this computer** ([more](#is-the-computer-fast-enough)).
+3. Choose a model and tap **Download**. It is tried with a test sentence, and Settings then says how fast it is on your computer.
+4. Open an agent. The microphone is beside **Send**. Tap it, speak, tap **Done**.
 
 The browser asks once whether Hearthbay may use the microphone. It only does so at the https address (see [Setup](setup.md)). An app on an iPhone's home screen asks again each time it is started.
 
@@ -22,7 +25,7 @@ Nothing is downloaded until you ask for it. The models are kept in `~/.hearthbay
 
 ## Which model
 
-| | Parakeet v3 (recommended) | Canary | Moonshine Base | Whisper Turbo |
+| | Parakeet v3 | Canary | Moonshine Base | Whisper Turbo |
 |---|---|---|---|---|
 | Download | 672 MB | 207 MB | 141 MB | 1.0 GB |
 | Memory while in use | 1.5 GB | 0.8 GB | 0.6 GB | 2.2 GB |
@@ -32,6 +35,12 @@ Nothing is downloaded until you ask for it. The models are kept in `~/.hearthbay
 | License | CC-BY-4.0 (NVIDIA) | CC-BY-4.0 (NVIDIA) | MIT (Moonshine AI) | MIT (OpenAI) |
 
 A model can be chosen on a computer that has the memory it needs and 3 GB more for everything else, and enough free disk space. Settings says what is missing. Several can be downloaded, and you can change between them at any time.
+
+## Is the computer fast enough?
+
+**Check this computer** downloads the engine and a very small model (55 MB), measures for a few seconds how fast it is, and deletes the small model again. From that, Settings estimates how fast each model would be. An estimate can be off by half. Once a model is downloaded its real speed is measured and shown instead.
+
+**Recommended** is the model with the fewest mistakes that fits in the memory and on the disk and is at least one and a half times as fast as you speak. A slower one can still be downloaded.
 
 ## Names it should know
 
@@ -72,3 +81,13 @@ Speed is how much faster than speech, with two threads of a cloud server's proce
 Listening for [names](#names-it-should-know) as well changes nothing for ordinary speech (7.3), and makes Parakeet take about three times as long: still faster than you speak.
 
 What these recordings don't have is people talking about code. Say how it does with yours.
+
+## Testing it on a computer
+
+```bash
+node scripts/speech-check.js
+```
+
+Downloads the engine and the smallest model (200 MB with the check's), and lets it write down recordings whose words are known: a short one, a long one, one of telephone quality, one that has to be cut in pieces, and silence. It ends with an error if more than 5 words of 100 are wrong or if it is too slow. `--model=parakeet-v3` tests another one, `--model=all` every one (2 GB). The downloads stay in `~/.cache/hearthbay-speech-check`; the models you use are not touched.
+
+The *Speech* workflow runs it on Linux, macOS and Windows whenever this code changes.

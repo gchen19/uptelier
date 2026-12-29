@@ -195,6 +195,34 @@
     return b;
   }
 
+  // A download under way, or what went wrong with it.
+  function progress(s, id) {
+    const out = [];
+    const job = s.job && s.job.id === id ? s.job : null;
+    if (job) {
+      const bar = el('progress'); bar.max = job.total; bar.value = job.done;
+      const line = el('div', 'speech-job');
+      line.append(bar, el('span', '', job.step === 'try' ? (id === 'check' ? 'Measuring…' : 'Trying it…') : job.step === 'wait' ? 'Waiting to go on…' : `${size(job.done)} of ${size(job.total)}`));
+      out.push(line);
+      if (job.step !== 'try') out.push(button('Cancel', () => post('/cancel')));
+    }
+    if (s.error && s.error.id === id) out.push(el('p', 'speech-unfit', s.error.message));
+    return out;
+  }
+
+  // Which model would do here? Known before a large download.
+  function checkBox(s) {
+    const c = s.check;
+    if (c.unfit || s.models.every((m) => m.speed)) return [];
+    const now = progress(s, 'check');
+    if (s.job && s.job.id === 'check') return now;
+    const b = button(c.done ? 'Check again' : 'Check this computer', () => post('/check'));
+    if (s.job) b.disabled = true;
+    const best = s.models.find((m) => m.best);
+    return [el('p', 'settings-hint', c.done ? `${best ? `For this computer: ${best.name}.` : 'This computer is probably too slow for any of these.'} A speed with “about” is an estimate; it is measured once the model is downloaded.`
+      : `Not sure which one? This measures how fast the computer is and recommends one. It downloads ${size(c.size)}.`), b, ...now];
+  }
+
   async function settings() {
     const box = $('speech-section');
     clearTimeout(poll);
@@ -205,6 +233,7 @@
     const list = $('speech-models');
     const note = $('speech-note');
     note.hidden = true;
+    $('speech-check').replaceChildren(...(s.unsupported ? [] : checkBox(s)));
     if (s.unsupported) { list.replaceChildren(); note.hidden = false; note.textContent = s.unsupported; $('speech-words-box').hidden = true; return; }
     if (!canRecord()) {
       note.hidden = false;
@@ -218,17 +247,11 @@
       if (m.used) head.append(el('span', 'speech-tag', 'In use')); else if (m.best && !m.unfit) head.append(el('span', 'speech-tag', 'Recommended'));
       row.append(head, el('p', 'settings-hint', m.about));
       const facts = el('ul', 'speech-facts');
-      const speed = m.speed && (m.speed >= 1.5 ? `Here: ${Math.round(m.speed)}× as fast as you speak` : 'Slow on this computer');
+      const times = m.speed || m.guess;
+      const speed = times && (times < s.slow ? `${m.speed ? 'Slow' : 'Probably too slow'} on this computer` : `Here: ${m.speed ? '' : 'about '}${Math.round(times)}× as fast as you speak`);
       for (const f of [`${size(m.size)} to download`, `${size(m.memory)} of memory while in use`, `${m.wrong}% of words wrong in tests`, m.languages, speed]) if (f) facts.append(el('li', '', f));
       row.append(facts);
-      const job = s.job && s.job.id === m.id ? s.job : null;
-      if (job) {
-        const bar = el('progress'); bar.max = job.total; bar.value = job.done;
-        const line = el('div', 'speech-job');
-        line.append(bar, el('span', '', job.step === 'try' ? 'Trying it…' : job.step === 'wait' ? 'Waiting to go on…' : `${size(job.done)} of ${size(job.total)}`));
-        row.append(line);
-        if (job.step !== 'try') row.append(button('Cancel', () => post('/cancel')));
-      } else {
+      if (!s.job || s.job.id !== m.id) {
         const acts = el('div', 'settings-actions');
         if (!m.installed && m.unfit) row.append(el('p', 'speech-unfit', m.unfit));
         else if (!m.installed) { const b = button('Download', () => post('/install', { model: m.id }), m.best); if (s.job) b.disabled = true; acts.append(b); }
@@ -238,7 +261,7 @@
         }
         if (acts.children.length) row.append(acts);
       }
-      if (s.error && s.error.id === m.id) row.append(el('p', 'speech-unfit', s.error.message));
+      row.append(...progress(s, m.id));
       return row;
     }));
     const words = $('speech-words');
