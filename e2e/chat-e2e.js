@@ -3216,6 +3216,26 @@ scenarios.attach = async (page, h, w) => {
   const png = Buffer.from('iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVR42mNk+M9QDwADhgGAWjR9awAAAABJRU5ErkJggg==', 'base64');
   const attach = () => page.setInputFiles('#upload-input', { name: 'shot.png', mimeType: 'image/png', buffer: png });
   await settledShell(page, h);
+  // The button is in the composer, on screen without swiping the key strip,
+  // and it opens the file picker.
+  const where = await page.evaluate(() => {
+    const b = document.getElementById('chat-attach').getBoundingClientRect();
+    const c = document.getElementById('chat-composer').getBoundingClientRect();
+    return { shown: b.width >= 40 && b.height >= 40 && b.left >= 0 && b.right <= innerWidth && b.top >= c.top && b.bottom <= innerHeight,
+      inStrip: !!document.querySelector('#chat-keys [data-ck="upload"]') };
+  });
+  await check(page, `${P} the attach button is in the composer, in view`, where.shown && !where.inStrip, JSON.stringify(where));
+  const chooser = page.waitForEvent('filechooser', { timeout: 4000 }).catch(() => null);
+  await page.tap('#chat-attach');
+  await check(page, `${P} ... and opens the file picker`, await chooser);
+  // Raw terminal view: in the header's More menu (the key bar's own is the
+  // last key of its strip).
+  await page.click('#chat-toggle'); await sleep(500);
+  const chooser2 = page.waitForEvent('filechooser', { timeout: 4000 }).catch(() => null);
+  await page.click('#scroll-menu-btn'); await sleep(300);
+  await page.click('#scroll-menu button:has-text("Attach image")');
+  await check(page, `${P} ... and from the More menu of the terminal view`, await chooser2);
+  await page.click('#chat-toggle'); await sleep(500);
   await page.focus('#chat-input');
   await attach();
   await check(page, `${P} the path shows in the composer`, await waitFor(async () => /\.png/.test(await h.val()), 5000), JSON.stringify(await h.val()));

@@ -242,6 +242,8 @@
              without crowding the header. -->
         <div id="scroll-menu" class="scroll-menu" hidden>
           <button class="scroll-menu-item" onclick="closeScrollMenu(); openGrab()"><span class="scroll-menu-icon">&#10697;</span> Copy or send text</button>
+          <!-- Also the last key of the key bar, a swipe away there. -->
+          <button class="scroll-menu-item" onclick="closeScrollMenu(); triggerImageUpload()"><span class="scroll-menu-icon" data-icon="paperclip"></span> Attach image</button>
           <button class="scroll-menu-item scroll-only" ontouchstart="startHold(-1)" ontouchend="stopHold()" onmousedown="startHold(-1)" onmouseup="stopHold()"><span class="scroll-menu-icon">&#9650;</span> Scroll up</button>
           <button class="scroll-menu-item scroll-only" ontouchstart="startHold(1)" ontouchend="stopHold()" onmousedown="startHold(1)" onmouseup="stopHold()"><span class="scroll-menu-icon">&#9660;</span> Scroll down</button>
           <button class="scroll-menu-item scroll-only" onclick="jumpToLive()"><span class="scroll-menu-icon">&#8595;|</span> Jump to live</button>
@@ -345,7 +347,6 @@
           <button type="button" data-ck="tab">Tab</button>
           <button type="button" data-ck="left" aria-label="Left">←</button>
           <button type="button" data-ck="right" aria-label="Right">→</button>
-          <button type="button" data-ck="upload" data-icon="paperclip" aria-label="Attach image"></button>
         </div>
         <!-- A draft begun for one thing while another is now in front (the
              agent it was written to has exited): it goes nowhere until the
@@ -362,6 +363,9 @@
             <button type="button" id="chat-mode" class="chat-mode" aria-live="polite">Connecting…</button>
             <button type="button" id="chat-queue-btn" class="chat-queue-btn" hidden>Run in the shell after</button>
           </div>
+          <!-- Attach: in the composer, always on screen (it used to be the
+               last key of the strip above, a swipe away). -->
+          <button type="button" id="chat-attach" class="chat-attach" data-icon="paperclip" aria-label="Attach image" title="Attach image"></button>
           <span class="chat-mark" aria-hidden="true"></span>
           <textarea id="chat-input" class="chat-input" rows="1" enterkeyhint="send"
                     placeholder="Connecting…" aria-label="Message or command"></textarea>
@@ -7129,13 +7133,13 @@
       keepFocusTaps(chatEl('cc-card'), 'button[data-pad]', (b) => { pressKey(b.dataset.pad); chat.stick = true; });
       // Key strip. pointerdown is cancelled so a tap doesn't take focus from
       // the composer (which would drop the soft keyboard mid-conversation).
+      keepFocusTaps(chatEl('chat-composer'), '#chat-attach', () => triggerImageUpload());
       keepFocusTaps(chatEl('chat-keys'), 'button[data-ck]', (b) => {
         if (currentSession === null) return;
         const k = b.dataset.ck;
         if (k === 'ctrl-c') clearShellQueue(); // "stop" includes what was to follow
         if (linkedKey(k)) return;
         if (k === 'btab') sendChord('BTab');
-        else if (k === 'upload') triggerImageUpload();
         else pressKey(k);
         chat.stick = true;
       });

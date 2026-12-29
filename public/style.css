@@ -1206,6 +1206,24 @@ body.chat-on .keybar { display: none; }
   overflow: hidden;
   text-overflow: ellipsis;
 }
+.chat-attach {
+  flex: none;
+  width: var(--btn-tap);
+  height: var(--btn-tap);
+  padding: 0;
+  border-radius: var(--radius-lg);
+  border: 1px solid var(--border);
+  background: var(--bg);
+  color: var(--text-dim, var(--text));
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  touch-action: manipulation;
+  cursor: pointer;
+}
+.chat-attach:active { background: var(--border); }
+/* Nothing to attach to a password prompt. */
+.chat-view[data-target="password"] .chat-attach { display: none; }
 .chat-send {
   flex: none;
   min-width: 64px;
