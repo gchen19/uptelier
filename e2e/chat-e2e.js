@@ -1,8 +1,8 @@
 #!/usr/bin/env node
 // End-to-end checks of the phone chat view (#144) in an emulated iPhone, over
-// a link with added latency. Self-contained: its own server (port E2E_PORT,
-// hearthd namespace e2e-<pid>), its own windows, a scripted fake agent
-// (e2e/fake-agent.js) -- no model, nothing of the user's touched.
+// a link with added latency. Self-contained: its own server (on free ports, or
+// from E2E_PORT on; hearthd namespace e2e-<pid>), its own windows, a scripted
+// fake agent (e2e/fake-agent.js) -- no model, nothing of the user's touched.
 //
 //   node e2e/chat-e2e.js [--only=name,name] [--delay=150] [--headed]
 //                        [--browser=chromium|webkit] [--real-claude] [--engine=tmux]
@@ -25,7 +25,16 @@ const proxy = require('./latency-proxy');
 
 const ROOT = path.resolve(__dirname, '..');
 const args = Object.fromEntries(process.argv.slice(2).map((a) => { const [k, v] = a.replace(/^--/, '').split('='); return [k, v === undefined ? true : v]; }));
-const PORT = +(process.env.E2E_PORT || 7702);
+// Three free ports (server, link, model; E2E_PORT names the first). With fixed
+// ones, two runs on one computer typed into each other's terminals.
+function freePorts() {
+  const look = `const net = require('net');
+    const free = (p) => new Promise((r) => { const s = net.createServer(); s.on('error', () => r(false)); s.listen(p, '127.0.0.1', () => s.close(() => r(true))); });
+    (async () => { for (let i = 0; i < 200; i++) { const p = 20000 + Math.floor(Math.random() * 12000);
+      if (await free(p) && await free(p + 10) && await free(p + 20)) { console.log(p); return; } } process.exit(1); })();`;
+  return +execFileSync(process.execPath, ['-e', look], { encoding: 'utf8' });
+}
+const PORT = +process.env.E2E_PORT || freePorts();
 const PROXY_PORT = +(process.env.E2E_PROXY_PORT || PORT + 10);
 const DELAY = +(args.delay || 150);
 const NS = `e2e-${process.pid}`;
@@ -129,8 +138,10 @@ async function startServer() {
   }
   const log = fs.openSync(path.join(OUT, 'server.log'), 'w');
   const srv = spawn(process.execPath, ['server.js'], { cwd: ROOT, env, stdio: ['ignore', log, log] });
-  const up = await waitFor(() => fetch(DIRECT + '/api/hostname').then((r) => r.ok).catch(() => false), 15000, 200);
-  if (!up) throw new Error('server did not start; see ' + path.join(OUT, 'server.log'));
+  // (Something else may answer on a port that was named: ours has ended then.)
+  const up = await waitFor(() => srv.exitCode !== null || fetch(DIRECT + '/api/hostname').then((r) => r.ok).catch(() => false), 15000, 200);
+  if (up) await sleep(300);
+  if (!up || srv.exitCode !== null) throw new Error('server did not start; see ' + path.join(OUT, 'server.log'));
   return srv;
 }
 

@@ -109,15 +109,31 @@ Then open `http://localhost:7682`, or the `tailscale serve` address from a phone
 
 See [`bashrc.example`](../bashrc.example) for a complete set of shell functions that wrap `claude`, `agy`, `opencode`, `gemini`, and `copilot` to run inside tmux hub sessions, with `hearth-start`/`hearth-stop`/`hearth-restart` helpers for both macOS and Linux. Copy what you need into your `~/.bashrc`.
 
-### PowerShell helpers (native Windows)
+On the `native` engine the terminals are not tmux's: set `HEARTHBAY_DIR` to your checkout before the last section of that file, and the same names go through [`hearth run`](#how-the-wrappers-work) instead, whichever engine Hearthbay uses.
 
-[`profile.example.ps1`](../profile.example.ps1) is the Windows-native counterpart: it wraps `claude`, `agy`, `opencode`, `gemini`, and `copilot` so that starting one from your PowerShell prompt runs it inside the same hub the dashboard monitors — so a session you launch locally shows up on your phone. It also provides `hearth-start`/`hearth-stop`/`hearth-restart`. Dot-source it from your `$PROFILE` (sourcing the deploy-managed live checkout keeps it current):
+### PowerShell (native Windows)
+
+[`profile.example.ps1`](../profile.example.ps1) does the same for `claude`, `agy`, `codex`, `copilot`, `opencode`, `gemini`, `qwen` and `crush`: started at your PowerShell prompt, an agent opens in a Hearthbay terminal, attached where you typed it, and is on your phone too. It also has `hearth`, `hearth-start`/`hearth-stop`/`hearth-restart` and `ai-code-ls`. Load it from your profile (`notepad $PROFILE`); the live checkout keeps it current:
 
 ```powershell
 . "$HOME\hearthbay-live\profile.example.ps1"
 ```
 
-The wrappers drive tmux: the shell's `tmux` must be the **same binary and socket** the service uses, so set `HEARTHBAY_TMUX` to the same `tmux.exe` in both your `$PROFILE` and the service's `.env`. On the `native` engine use the [`hearth` CLI](../bin/hearth) instead — `hearth new -s claude-hub -a -- claude` opens a window in the hub and attaches (Ctrl-B d detaches).
+With `HEARTHBAY_ENGINE=tmux` set `HEARTHBAY_TMUX` to the same `tmux.exe` in your `$PROFILE` and the service's `.env`; the wrappers then drive that.
+
+### Command Prompt
+
+[`profile.example.cmd`](../profile.example.cmd) does it for `cmd.exe`, with macros. Run it in an open Command Prompt, or start one with it, for example as the command line of a Windows Terminal profile:
+
+```bat
+cmd /k "%USERPROFILE%\hearthbay-live\profile.example.cmd"
+```
+
+### How the wrappers work
+
+They call `hearth run claude …`. It starts Hearthbay's terminal service (hearthd) if it isn't running, opens a window in the folder you are in, with the shell and the environment you typed it in, starts the agent there, and attaches. Ctrl-B d detaches and the agent keeps running; `hearth attach claude-hub:0` goes back to it. When the agent ends you are in that window's shell: `exit` closes it.
+
+An agent runs right where you typed it, as without a wrapper, when a terminal of its own makes no sense: it prints and ends (`claude -p "…"`, `claude mcp list`), something is piped in or out, you are in VS Code's terminal, in tmux or in a Hearthbay terminal already, or no window can be opened. `HEARTHBAY_RUN=0` turns the wrappers off for a shell.
 
 You don't need this for the dashboard itself — tapping **+** in the web app creates and launches agents server-side regardless. It only matters for surfacing agents you start from your own terminal.
 

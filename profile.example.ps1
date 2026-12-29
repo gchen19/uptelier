@@ -11,9 +11,14 @@
 # Install: dot-source it from your $PROFILE (run `notepad $PROFILE` to edit):
 #     . "$HOME\hearthbay-live\profile.example.ps1"
 #
-# On the native engine (the default) they use the `hearth` command of the
-# checkout this file is in; Ctrl-B d detaches and the agent keeps running. Set
-# HEARTHBAY_TMUX to drive tmux.exe instead (HEARTHBAY_ENGINE=tmux).
+# On the native engine (the default) they use `hearth run` of the checkout this
+# file is in, which starts hearthd if it isn't running; Ctrl-B d detaches and the
+# agent keeps running. What prints and ends (`claude -p "..."`, `claude mcp list`),
+# a pipe, VS Code's terminal and a terminal that is Hearthbay's own run the agent
+# as if this file weren't there. So does everything while $env:HEARTHBAY_RUN is 0.
+# Set HEARTHBAY_TMUX to drive tmux.exe instead (HEARTHBAY_ENGINE=tmux).
+#
+# For Command Prompt: profile.example.cmd.
 
 $script:HearthbayRoot = $PSScriptRoot
 function hearth { & node (Join-Path $script:HearthbayRoot 'bin\hearth') @args }
@@ -36,6 +41,18 @@ Set-Alias hearth-start   Start-Hearthbay
 Set-Alias hearth-stop    Stop-Hearthbay
 Set-Alias hearth-restart Restart-Hearthbay
 
+# The program itself, not the wrapper of the same name (as bash's `command claude`).
+function Invoke-RealAgent([string]$Exe, [object[]]$AgentArgs = @()) {
+  $real = Get-Command $Exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
+  if (-not $real) { Write-Error "$Exe not found on PATH."; return }
+  # Started by hand in a Hearthbay terminal: with the chat view's hooks the phone
+  # shows the conversation as messages.
+  if ($Exe -eq 'claude' -and $env:HEARTH_WINDOW -and $env:HEARTHBAY_CLAUDE_SETTINGS -and $AgentArgs -notcontains '--settings') {
+    $AgentArgs = @('--settings', $env:HEARTHBAY_CLAUDE_SETTINGS) + $AgentArgs
+  }
+  & $real.Source @AgentArgs
+}
+
 # --- Core: run an agent in a new hub window, then attach --------------------
 function Invoke-HearthbayAgent {
   param(
@@ -48,16 +65,21 @@ function Invoke-HearthbayAgent {
   )
   $tmux = if ($env:HEARTHBAY_TMUX) { $script:HearthbayTmux } else { $null }
 
-  # Resolve the real executable so the in-hub branch doesn't recurse into this
-  # wrapper (the PowerShell analogue of bash's `command claude`).
-  $real = Get-Command $Exe -CommandType Application -ErrorAction SilentlyContinue |
-    Select-Object -First 1
-
   # Already inside a hub pane (hearthd or tmux), or in the VS Code integrated
   # terminal (its own tabs and bell handling) -> run the agent directly.
-  if ($env:HEARTH_WINDOW -or $env:TMUX -or $env:TERM_PROGRAM -eq 'vscode') {
-    if (-not $real) { Write-Error "$Exe not found on PATH."; return }
-    & $real.Source @ExeFlags @AgentArgs
+  if ($env:HEARTH_WINDOW -or $env:TMUX -or $env:TERM_PROGRAM -eq 'vscode' -or $env:HEARTHBAY_RUN -eq '0') {
+    Invoke-RealAgent $Exe ($ExeFlags + $AgentArgs)
+    return
+  }
+
+  if (-not $tmux) {
+    # Exit code 97: this one belongs right here. (So does one that can't start.)
+    if ($EnsureUp -and -not $script:HearthbayUp) { $script:HearthbayUp = $true; Start-Hearthbay }
+    $run = @('run', '--shell', (Get-Process -Id $PID).Path)
+    if ($NoAttach) { $run += '-d' }
+    $global:LASTEXITCODE = 97
+    try { hearth @run $Exe @ExeFlags @AgentArgs } catch { Write-Warning "hearth: $_" }
+    if ($LASTEXITCODE -eq 97) { Invoke-RealAgent $Exe ($ExeFlags + $AgentArgs) }
     return
   }
 
@@ -65,21 +87,6 @@ function Invoke-HearthbayAgent {
 
   $cwd     = (Get-Location).Path
   $dirName = Split-Path -Leaf $cwd
-  if (-not $tmux) {
-    # A shell that starts the agent and stays when it exits. Encoded, so no
-    # argument can be read as anything else on the way.
-    $quoted = foreach ($a in @($Exe) + $ExeFlags + $AgentArgs) { "'" + ($a -replace "'", "''") + "'" }
-    $line = '$env:HEARTHBAY_CLAUDE_SETTINGS = Join-Path $HOME ".hearthbay\claude-chat-settings.json"; '
-    if ($Exe -eq 'claude') {
-      $line += '$s = if (Test-Path $env:HEARTHBAY_CLAUDE_SETTINGS) { @("--settings", $env:HEARTHBAY_CLAUDE_SETTINGS) } else { @() }; '
-      $line += "& $($quoted[0]) @s $(@($quoted | Select-Object -Skip 1) -join ' ')"
-    } else { $line += "& $($quoted -join ' ')" }
-    $enc = [Convert]::ToBase64String([Text.Encoding]::Unicode.GetBytes($line))
-    $flags = @('new', '-s', $Session, '-n', $dirName, '-c', $cwd)
-    if (-not $NoAttach) { $flags += '-a' }
-    hearth @flags '--' 'powershell.exe' '-NoLogo' '-NoExit' '-EncodedCommand' $enc
-    return
-  }
   # tmux-windows' own `-c <dir>` spawn is broken, so start the window as
   # `cmd /k cd /d "<cwd>"` (the same trick the server uses) to land at the cwd.
   $startShell = "cmd /k cd /d `"$cwd`""
@@ -108,11 +115,14 @@ function Invoke-HearthbayAgent {
 }
 
 # --- Per-agent wrappers -------------------------------------------------------
-function claude      { Invoke-HearthbayAgent -Session 'claude-hub'      -Exe 'claude'  -AgentArgs $args -EnsureUp }
-function agy         { Invoke-HearthbayAgent -Session 'agy-hub'         -Exe 'agy'     -AgentArgs $args -EnsureUp }
-function gemini      { Invoke-HearthbayAgent -Session 'gemini-hub'      -Exe 'gemini'  -AgentArgs $args -EnsureUp }
-function copilot     { Invoke-HearthbayAgent -Session 'copilot-hub'     -Exe 'copilot' -AgentArgs $args -EnsureUp }
-function opencode    { Invoke-HearthbayAgent -Session 'opencode-hub'    -Exe 'opencode' -AgentArgs $args -EnsureUp }
+# Add your own to the list. (With something piped into it, an agent answers and
+# ends: that goes to the program directly.)
+foreach ($name in 'claude', 'agy', 'codex', 'copilot', 'opencode', 'gemini', 'qwen', 'crush') {
+  Set-Item "function:global:$name" ([scriptblock]::Create(@"
+if (`$MyInvocation.ExpectingInput) { `$real = Get-Command '$name' -CommandType Application | Select-Object -First 1; `$input | & `$real.Source @args }
+else { Invoke-HearthbayAgent -Session '$name-hub' -Exe '$name' -AgentArgs `$args -EnsureUp }
+"@))
+}
 
 # --- Listing / attaching (mirrors the bashrc *-ls / *-attach helpers) ---------
 function ai-code-ls {

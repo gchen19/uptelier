@@ -24,6 +24,7 @@ Copy `.env.example` to `.env` and adjust as needed. All values have sensible def
 | `HEARTHBAY_HOST` | `127.0.0.1` | Bind interface. The default = only this computer, and other devices via `tailscale serve` (recommended); `tailscale` = bind the Tailscale IP; an address = that network; `0.0.0.0` = every network, LAN and Wi-Fi included. See [Security](../README.md#security) |
 | `HEARTHBAY_REQUIRE_TS_USER` | (empty) | Require this tailnet login's `Tailscale-User-Login` header on every request + the terminal WS. See [Security](../README.md#security) |
 | `HEARTHBAY_ALLOWED_HOSTS` | (auto) | Extra Host/Origin allowlist entries (CSV): `name`, `name:port` or a full origin; `*` disables validation. See [Security](../README.md#security) |
+| `HEARTHBAY_RUN` | `1` | In a shell, not `.env`: `0` makes the [agent wrappers](setup.md#how-the-wrappers-work) start agents without a Hearthbay terminal |
 | `HEARTHBAY_AGENTS_FILE` | `~/.hearthbay/agents.json` | Custom AI coding CLIs for the phone chat view — see [Custom agents](agents.md) |
 | `HEARTHBAY_AGENTS` | (empty) | The same, as inline JSON, merged over the file |
 | `UPLOAD_DIR` | `~/.hearthbay/uploads` | Where uploaded images are written |

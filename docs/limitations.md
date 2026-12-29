@@ -170,6 +170,8 @@ Other limits:
 
 ## Install and update
 
+- In Command Prompt the agent wrappers are macros: they work for a line that starts with the agent's name, not after `&&` or in a script. An argument with a quotation mark inside it makes the agent start without a Hearthbay terminal.
+- The agent wrappers do not work with `HEARTHBAY_ENGINE=wsl`.
 - The service starts when you log in, not when the computer boots. On a Linux server, run `loginctl enable-linger`.
 - On Linux, node-pty is compiled during the install (`make`, `g++`, Python). The steps are written for Ubuntu and Debian, and the service needs systemd.
 - There is no uninstall command on macOS and Linux.

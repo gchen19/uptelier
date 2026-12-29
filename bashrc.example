@@ -226,6 +226,35 @@ ai-code-ls() {
   opencode-ls
 }
 
+# --- The same through `hearth run` (needed for HEARTHBAY_ENGINE=native) ---
+# On the native engine the terminals are hearthd's, not tmux's. Name your
+# checkout here and the agents open in whichever of the two Hearthbay uses,
+# instead of through the tmux functions above. hearthd is started when it isn't
+# running; Ctrl-B d detaches. Exit code 97: this one belongs right here
+# (`claude -p "..."`, a pipe, VS Code).
+# HEARTHBAY_DIR="$HOME/hearthbay"
+if [ -n "$HEARTHBAY_DIR" ]; then
+  _hearth_run() {
+    if [ -z "$HEARTH_WINDOW$TMUX" ]; then
+      local rc=0
+      node "$HEARTHBAY_DIR/bin/hearth" run "$@" || rc=$?
+      case $rc in 97|127) ;; *) return $rc ;; esac
+    fi
+    if [ "$1" = claude ] && [ -n "$HEARTH_WINDOW" ] && [ -n "$HEARTHBAY_CLAUDE_SETTINGS" ]; then
+      shift
+      set -- claude --settings "$HEARTHBAY_CLAUDE_SETTINGS" "$@"
+    fi
+    command "$@"
+  }
+  claude() { _hearth_run claude "$@"; }
+  agy() { _hearth_run agy "$@"; }
+  codex() { _hearth_run codex "$@"; }
+  copilot() { _hearth_run copilot "$@"; }
+  opencode() { _hearth_run opencode "$@"; }
+  gemini() { _hearth_run gemini "$@"; }
+  hearth() { node "$HEARTHBAY_DIR/bin/hearth" "$@"; }
+fi
+
 # --- Hearthbay controls ---
 # macOS:
 hearth-start() { launchctl load ~/Library/LaunchAgents/com.hearthbay.plist 2>/dev/null && echo "hearthbay started on port 7682"; }
