@@ -455,7 +455,8 @@ async function statusTick() {
       const { state, entered } = statusTracker.update(key, {
         agent,
         quiet,
-        lines: screen ? screen.lines : [],
+        lines: screen ? screen.lines : null,
+        doing: agent ? agents.sessionStatus(agent, { rootPid: wf.pid, rows, pids: facts && facts.pids }) : '',
         running: w.isRunning,
         viewed,
         hook: agent ? windowStatus.readHook(sessDir, wf.files) : null,
@@ -474,7 +475,7 @@ async function statusTick() {
       // that rings when it ends, or an agent whose prompt no adapter reads.
       const hadBell = lastBellState.get(key) || false;
       if (w.hasBell && !hadBell && canPush && !entered && Date.now() - (lastStatusPush.get(key) || 0) > 15000
-          && (!prev || state.status === 'shell' || state.status === 'idle' || state.status === 'working')) {
+          && (!prev || windowStatus.bellCounts(state))) {
         const where = w.path ? ` · ${path.basename(w.path)}` : '';
         sendStatusPush(w, windowMeta.tidy(name, 60) || 'Hearthbay',
           state.kind === 'shell' ? `Rang the bell${where}` : 'Wants your attention', 'bell');

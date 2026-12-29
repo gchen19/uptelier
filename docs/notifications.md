@@ -1,5 +1,19 @@
 # Notifications
 
+## What they say when a turn ends
+
+| Notification | Meaning |
+|---|---|
+| **Done** | The agent has finished. |
+| **Turn ended · a command is still running** | Claude has stopped, but a command it left in the background has not. It may go on by itself when that ends (a CI watch), or never (a dev server). |
+| *none* | Claude is still busy, or waits for a workflow it started. You hear from it when that is over, when it asks something in a prompt, or when its turn fails. |
+
+For Claude this comes from its own note of what it is doing (`~/.claude/sessions/<pid>.json`), also for a session you started by hand. Other agents, and Claude versions that write no such note, are read off the screen: "Done" when the working line goes away.
+
+A question Claude writes in its reply while a workflow is still running is not announced until the workflow is over.
+
+## The terminal bell
+
 For the red pulsing bell alerts (and push notifications, if you've enabled them) to fire when a Claude session needs attention, Claude Code must emit a terminal bell character at the right moments. The modern path is two hooks in `~/.claude/settings.json` — one for permission prompts, one for turn completion.
 
 ## The /dev/tty gotcha
@@ -59,7 +73,7 @@ Then add the hooks to `~/.claude/settings.json`:
 }
 ```
 
-`Notification` fires when Claude asks for permission; `Stop` fires when a Claude response is complete. Both ring the bell — tmux sets `window_bell_flag` — the dashboard red-pulses — and (if push is on) your phone buzzes within ~5 seconds.
+`Notification` fires when Claude asks for permission; `Stop` fires when a Claude response is complete. Both ring the bell — tmux sets `window_bell_flag` — the dashboard red-pulses — and (if push is on) your phone buzzes within ~5 seconds. While Claude waits for a workflow, a `Stop` bell is ignored.
 
 **Already-running Claude sessions don't pick up the new hooks** — `settings.json` is read at process start. Restart any long-lived `claude` you want to be notified about, or just open new sessions going forward.
 

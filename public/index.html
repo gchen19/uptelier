@@ -2069,7 +2069,12 @@
       if (w.status === 'asking') return w.ask && w.ask.type === 'permission' ? 'Needs permission' : 'Needs a choice';
       if (rang(w)) return w.kind === 'agent' ? 'Wants your attention' : 'Rang the bell';
       if (w.status === 'shell') return w.isRunning ? 'Running' : 'Idle';
+      if (w.status === 'done' && w.commandRunning) return 'Turn ended';
       return STATUS_WORD[w.status] || '';
+    }
+    // What there is to say about it besides that word.
+    function statusDetail(w) {
+      return [w.status === 'done' && w.commandRunning && 'a command is still running', w.detail].filter(Boolean).join(' · ');
     }
     // "3m", "2h": how long a state has held (working, done).
     function ago(ms) {
@@ -2134,8 +2139,9 @@
       return `st-glyph st-${w.status || 'shell'}`;
     }
     // A bell still means "look at me" where the status can't say more: a
-    // shell command that rang, an agent whose prompt no adapter reads.
-    const rang = (w) => !!w.hasBell && (w.status === 'shell' || w.status === 'idle' || w.status === 'working');
+    // shell command that rang, an agent whose prompt no adapter reads. (As
+    // bellCounts() in lib/window-status.js.)
+    const rang = (w) => !!w.hasBell && (w.status === 'shell' || w.status === 'idle' || (w.status === 'working' && !!w.detail));
     const needsYou = (w) => w.status === 'asking' || w.status === 'stopped' || w.status === 'done' || rang(w);
     const needSig = (w) => (needsYou(w) ? `${w.status}|${(w.ask && w.ask.question) || ''}|${rang(w)}` : '');
 
@@ -2306,7 +2312,7 @@
         ? (w.ask.summary ? `${w.ask.tool ? w.ask.tool + ': ' : ''}${w.ask.summary}` : w.ask.question) : '';
       const name = windowTitle(w);
       // A name this long may be cut off in the row.
-      const tip = [name.length > 48 && name, w.description, w.detail].filter(Boolean).join(' — ');
+      const tip = [name.length > 48 && name, w.description, statusDetail(w)].filter(Boolean).join(' — ');
       const about = [statusLine(w), ...where].filter(Boolean);
       const v = [cls, glyphClass(w), name, about, asks, tip,
         muteEnabled, sessionMuted, windowMuted, muted && !needsYou(w)];
@@ -2714,7 +2720,7 @@
         const what = w.ask.summary ? `${w.ask.tool ? w.ask.tool + ': ' : ''}${w.ask.summary}` : w.ask.question;
         return `${statusWord(w)}${what ? ' · ' + what : ''}`;
       }
-      return `${statusWord(w)}${w.detail ? ' · ' + w.detail : ''}`;
+      return [statusWord(w), statusDetail(w)].filter(Boolean).join(' · ');
     }
     function needOthers(here) {
       return needAlso.filter((k) => k !== needKey && k !== here)
@@ -2866,7 +2872,7 @@
       const facts = [
         ...(w.topic ? [['Topic', w.topic + (from ? ` (${from})` : '')]] : []),
         ['Kind', agentLabel(w)],
-        ['Status', statusLine(w) + (w.status === 'asking' && w.ask ? ` · ${w.ask.question}` : (w.detail ? ` · ${w.detail}` : ''))],
+        ['Status', statusLine(w) + (w.status === 'asking' && w.ask ? ` · ${w.ask.question}` : (statusDetail(w) ? ` · ${statusDetail(w)}` : ''))],
         ['Folder', w.path || '—'],
         ['Window', `${w.session}:${w.index} (${w.name})`],
       ];
