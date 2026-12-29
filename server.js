@@ -52,6 +52,7 @@ const { WebSocketServer } = require('ws');
 const PushManager = require('./lib/push-manager');
 const netguard = require('./lib/netguard');
 const tools = require('./lib/tools');
+const { AgentUsage } = require('./lib/agent-usage');
 const transcript = require('./lib/claude-transcript');
 const agents = require('./lib/agents');
 const { ScreenFolders } = require('./lib/screen-folder');
@@ -935,6 +936,14 @@ app.get('/api/hostname', (req, res) => {
     // No launch commands here; those stay in the registry.
     agents: agents.customs().map((c) => c.client),
   });
+});
+
+// How much each agent has left (lib/agent-usage.js): what is known now, and
+// whether more is coming. Agents inside WSL have sign-ins of their own.
+const agentUsage = new AgentUsage({ dir: path.join(transcript.settingsDir(), 'usage') });
+app.get('/api/agent-usage', (req, res) => {
+  const off = process.env.HEARTHBAY_USAGE === '0' || engineName() === 'wsl';
+  res.set('Cache-Control', 'no-store').json(off ? { usage: {}, pending: false } : agentUsage.get([...toolRegistry().values()]));
 });
 
 // Which terminal backend is active, so the client knows whether to allocate a

@@ -206,7 +206,7 @@ Other limits:
 
 - **CI runs part of the chat tests.** Only `sharedsize` and `notch`; the rest (message box, questions, passwords, delivery, two phones) is started by hand. So are the random-tap test (`npm run monkey`) and the load test (`npm run stress`).
 - **macOS:** the CI job is started by hand and has no browser tests. It passed on 2026-12-28 (Apple silicon, Node 25.9, tmux 3.6a). There are no capacity figures.
-- **Windows:** CI runs the session daemon and 12 other test files, no browser tests, and none for the file browser, git review, links, notifications or agents. 16 of the 43 chat scenarios skip themselves there. Not tried: any other Windows version, PowerShell 7 at phone width, prompts such as oh-my-posh, a stopped WSL distribution, an ordinary network share.
+- **Windows:** CI runs the session daemon and 13 other test files, no browser tests, and none for the file browser, git review, links, notifications or agents. 16 of the 43 chat scenarios skip themselves there. Not tried: any other Windows version, PowerShell 7 at phone width, prompts such as oh-my-posh, a stopped WSL distribution, an ordinary network share.
 - **Administrator terminals:** the install test is started by hand, from an elevated prompt, and has never been run in CI. It passed on one PC on 2026-12-28.
 - `hearth install-task` has a test that no CI job turns on.
 - **ttyd:** tested only where it is installed, otherwise skipped without failing. Never with the on-screen keyboard.
@@ -221,6 +221,7 @@ Other limits:
 - **OpenCode 2.6** was tried on Linux with a full conversation, permission and tick-box questions included, against a local stand-in for the model. Not tried on Windows or macOS.
 - **Codex, Copilot, Gemini, Qwen Code and Crush** were tried without an account. What follows after a message is sent, their permission questions included, was not seen. None was tried on Windows. Questions with tick boxes were tried in the real Claude Code, Gemini CLI and Qwen Code on Linux, against a local stand-in for the model.
 - **Codex messages** were written from its public source and never seen with a real conversation. **Gemini** after 0.31 has a new file format, also written from source.
+- **What is left of the plan** was tried with the real Claude Code (2.1.200 to 2.1.358), Codex 0.180 and Copilot CLI 1.0.129 on Linux, against a local stand-in for their makers' servers, not with an account. Antigravity's was written from one real answer, with one group of models and all of it left; what it says when signed out or used up was not seen.
 - **Starting with arguments** was made for the versions below; others may differ.
 
 | Agent | Version | Lists, and starting with arguments |

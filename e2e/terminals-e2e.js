@@ -17,6 +17,7 @@ const { hashPassphrase } = require('../lib/hearthd/guard');
 const { adminPaths } = require('../lib/hearthd/admin');
 const { endTmux } = require('../scripts/lib/end-tmux');
 
+const usageStandIn = require('./stand-ins/usage');
 const ROOT = path.resolve(__dirname, '..');
 const args = Object.fromEntries(process.argv.slice(2).map((a) => { const [k, v] = a.replace(/^--/, '').split('='); return [k, v === undefined ? true : v]; }));
 const ENGINE = args.engine || 'native';
@@ -34,11 +35,13 @@ const env = {
   HEARTHD_STATE_DIR: path.join(DIR, 'state'), TMUX_TMPDIR: DIR, UPLOAD_DIR: path.join(DIR, 'up'), PUSH_ENABLED: '0',
   HEARTHBAY_AGENT_SESSIONS_DIR: path.join(DIR, 'rec'), HEARTHBAY_SESSION_CWD: DIR, HEARTHBAY_ADMIN_DIR: path.join(DIR, 'admin'),
   CLAUDE_CONFIG_DIR: path.join(DIR, 'claude'), HOME: DIR, USERPROFILE: DIR, HEARTHBAY_PUBLIC_URL: 'https://workstation.example.ts.net',
-  // Stands in for the agent: prints how it was started.
+  // Stand in for the agents: they print how they were started, and answer what is left of their plans.
   PATH: `${path.join(DIR, 'bin')}${path.delimiter}${process.env.PATH}`,
   // On Windows the daemon is normally started outside this process's environment.
   HEARTHD_SPAWN: 'detached',
   HEARTHBAY_SHELLS: JSON.stringify({ plain: { label: 'Plain sh', cmd: WIN ? 'cmd.exe' : '/bin/sh' } }), SHELL: '/bin/bash',
+  HEARTHBAY_TOOLS: JSON.stringify({ codex: { label: 'Codex', cmd: 'codex' }, agy: { label: 'Antigravity', cmd: 'agy' } }),
+  STANDIN_USAGE: JSON.stringify({ claude: { session: 37, week: 64 }, codex: { primary: 97, secondary: 81 }, copilot: 'signedout', agy: { gemini: 1 } }), HEARTHBAY_AGY_DIR: path.join(DIR, 'agy'),
 };
 for (const k of ['TMUX', 'TMUX_PANE', 'HEARTH_WINDOW', 'HEARTHD_NS']) delete env[k];
 
@@ -47,9 +50,9 @@ const start = (a, extra) => { const p = spawn(process.execPath, a, { cwd: ROOT, 
 async function until(fn, ms = 10000) { const end = Date.now() + ms; for (;;) { let v; try { v = await fn(); } catch (_) { v = null; } if (v || Date.now() > end) return v; await sleep(80); } }
 
 async function setup() {
-  fs.mkdirSync(path.join(DIR, 'bin')); fs.mkdirSync(project);
-  fs.writeFileSync(path.join(DIR, 'bin', 'claude'), '#!/bin/sh\necho "CLAUDE-ARGS:$*" in "$PWD"\nsleep 600\n', { mode: 0o755 });
-  if (WIN) fs.writeFileSync(path.join(DIR, 'bin', 'claude.cmd'), '@echo CLAUDE-ARGS:%* in "%CD%"\r\n@ping -n 600 127.0.0.1 >nul\r\n');
+  fs.mkdirSync(project);
+  usageStandIn.install(path.join(DIR, 'bin'));
+  fs.mkdirSync(path.join(DIR, 'agy', 'conversations', 'x'), { recursive: true });
   // A login shell (tmux) rebuilds PATH from /etc/profile; this one comes last.
   fs.writeFileSync(path.join(DIR, '.bash_profile'), `PATH="${path.join(DIR, 'bin')}:$PATH"\n`);
   const proj = path.join(DIR, 'claude', 'projects', '-robot');
@@ -346,6 +349,44 @@ async function main() {
       eq(await top(), first, 'the Shell button moved');
       ok(await p2.$('#new-session-modal.open .ht-chip'), 'and the choice of shells is there');
     } finally { await p2.close(); }
+  });
+
+  await check('the agents\u2019 buttons say how much each has left, and none of them moves', async () => {
+    const see = () => page.$$eval('#new-session-tools [data-tool]', (l) => Object.fromEntries(l.map((b) => [b.dataset.tool, { note: (b.querySelector('.tool-left') || {}).textContent || '', fill: b.style.getPropertyValue('--left'), top: Math.round(b.getBoundingClientRect().top), h: Math.round(b.getBoundingClientRect().height), x: Math.round(b.querySelector('.tool-name').getBoundingClientRect().left), said: b.getAttribute('aria-label') || b.textContent }])));
+    // Slow to answer, as the real ones are.
+    let hold = true;
+    await page.route('**/api/agent-usage', async (r) => (hold ? r.fulfill({ json: { usage: {}, pending: true } }) : r.continue()));
+    await home(); await newSheet(); await sleep(600);
+    const before = await see();
+    eq(before.claude.note, '');
+    hold = false;
+    ok(await until(async () => { const s = await see(); return s.claude.note && s.codex.note && s.copilot.note && s.agy.note; }, 15000), JSON.stringify(await see()));
+    const now = await see();
+    eq([now.claude.note, now.claude.fill, now.copilot.note, now.copilot.fill, now.agy.note, now.shell.note], ['36% left', '36', 'Sign in', '', '100% left', '']);
+    ok(/^3% left \u00b7 resets \d/.test(now.codex.note), now.codex.note);
+    ok(/^Claude, 5 hours: 63% left, resets .*; week: 36% left/.test(now.claude.said), now.claude.said);
+    for (const k of Object.keys(before)) eq([now[k].top, now[k].h, now[k].x], [before[k].top, before[k].h, before[k].x], `${k} moved`);
+    await shot('usage');
+    // Every width a phone has, and large text: on one line, inside the button.
+    for (const [w, scale] of [[320, 1], [320, 1.4], [430, 1.4]]) {
+      await page.setViewportSize({ width: w, height: 800 });
+      await page.evaluate((s) => document.documentElement.style.setProperty('--ui-scale', s), scale);
+      const bad = await page.$$eval('#new-session-tools [data-tool]', (l) => l.filter((b) => { const r = b.getBoundingClientRect(), n = b.querySelector('.tool-name').getBoundingClientRect(), u = b.querySelector('.tool-left'); const q = u && u.getBoundingClientRect(); return n.right > r.right || (q && q.width && (q.left < n.right || q.right > r.right)) || (u && u.textContent && q.width < 40); }).map((b) => b.textContent));
+      eq(bad, [], `${w} px, text ${scale}`);
+      // The time is there whole or not at all.
+      const time = await page.$eval('#new-session-tools [data-tool="codex"] .tool-left', (u) => { const q = u.getBoundingClientRect(), t = u.children[1].getBoundingClientRect(); return t.top >= q.bottom - 1 ? 'gone' : t.left >= q.left - 1 && t.right <= q.right + 1 && u.scrollWidth <= u.clientWidth + 1 ? 'whole' : 'cut'; });
+      eq(time, scale === 1 ? 'whole' : w === 320 ? 'gone' : time === 'cut' ? 'whole or gone' : time, `the time at ${w} px, text ${scale}`);
+      if (w === 320) await shot(`usage-320-${scale}`);
+    }
+    await page.evaluate(() => document.documentElement.style.removeProperty('--ui-scale'));
+    await page.setViewportSize({ width: 390, height: 664 });
+    // The one that needs signing in starts like any other.
+    await page.click('#new-session-tools [data-tool="copilot"]');
+    ok(await until(async () => (await at())[0] === S), 'it did not open');
+    const [s, i] = await at();
+    ok(await until(async () => /COPILOT-ARGS/.test(await screen(s, i))), await screen(s, i));
+    await page.unroute('**/api/agent-usage');
+    await home(); // (the next checks wait for a terminal to open)
   });
 
   await check('a sheet with a field in it stands clear of the keyboard', async () => {

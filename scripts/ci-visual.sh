@@ -21,6 +21,7 @@ WORK="$(mktemp -d /tmp/h.XXXXXX)"
 export TMUX_TMPDIR="$WORK/t"
 export TMUX_SESSIONS="claude-hub"
 export PUSH_ENABLED="0"
+export HEARTHBAY_USAGE="0"
 export HEARTHBAY_TERM="native"
 mkdir -p "$TMUX_TMPDIR"
 

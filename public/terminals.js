@@ -155,6 +155,56 @@
     extra.replaceChildren(...parts);
     const resume = $('ht-resume');
     if (resume) resume.hidden = !recent.length;
+    drawUsage();
+  }
+
+  // ---- what each agent has left (lib/agent-usage.js) ---------------------------------
+
+  let usage = {};
+  let usageRound = 0;
+  // Close by: the time. Within the week: the day. Else the date.
+  function startsAgain(ms) {
+    const d = new Date(ms), h = (ms - Date.now()) / 36e5;
+    if (h < 20) return d.toLocaleTimeString([], { hour: 'numeric', minute: '2-digit' });
+    return d.toLocaleDateString([], h < 144 ? { weekday: 'short' } : { day: 'numeric', month: 'short' });
+  }
+  function drawUsage() {
+    // An agent inside WSL has its own sign-in, which was not asked about.
+    const wsl = (shells.find((s) => s.id === shellId) || {}).wsl;
+    for (const b of document.querySelectorAll('#new-session-tools [data-tool]')) {
+      const u = wsl ? null : usage[b.dataset.tool];
+      const name = b.querySelector('.tool-name').textContent;
+      let note = '', again = '', more = '';
+      if (u && u.state === 'ok') {
+        note = `${u.left}% left`;
+        if (u.left <= 25 && u.resets) again = ` \u00b7 resets ${startsAgain(u.resets)}`;
+        more = u.windows.map((w) => `${w.name}: ${w.left}% left${w.resets ? `, resets ${startsAgain(w.resets)}` : ''}`).join('\n');
+      } else if (u) note = { nolimit: 'No limit', signin: 'Sign in', missing: 'Not installed' }[u.state] || '';
+      let out = b.querySelector('.tool-left');
+      if (note && !out) b.append(out = el('span', { class: 'tool-left' }));
+      if (out) out.replaceChildren(el('span', null, note), el('span', null, again));
+      if (u && (u.state === 'ok' || u.state === 'nolimit')) {
+        const left = u.state === 'ok' ? u.left : 100;
+        b.dataset.left = left <= 15 ? 'low' : 'some';
+        b.style.setProperty('--left', left);
+      } else { delete b.dataset.left; b.style.removeProperty('--left'); }
+      b.title = more;
+      if (note) b.setAttribute('aria-label', `${name}, ${more.replace(/\n/g, '; ') || note}`); else b.removeAttribute('aria-label');
+    }
+  }
+  // The agents take a second or two to answer; what was known is there at once.
+  async function askUsage() {
+    const round = ++usageRound;
+    for (let i = 0; i < 30; i++) {
+      let j;
+      try { j = await getJson('/api/agent-usage'); } catch (_) { return; }
+      if (round !== usageRound) return;
+      usage = j.usage || {};
+      drawUsage();
+      if (!j.pending) return;
+      await new Promise((r) => setTimeout(r, 1000));
+      if (round !== usageRound || !$('new-session-modal').classList.contains('open')) return;
+    }
   }
 
   // What this computer offers. Asked for when the page loads, not first when
@@ -185,6 +235,7 @@
     }
     pickShell();
     drawNew();
+    askUsage();
     await learn();
     pickShell();
     drawNew();
@@ -337,5 +388,5 @@
   }
 
   learn();
-  window.HearthTerminals = { onNew, newOptions, openMade, onWindowSheet, unlock, relock, openRecent, openHandoff, defaultSession, shareUrl };
+  window.HearthTerminals = { onNew, drawUsage, newOptions, openMade, onWindowSheet, unlock, relock, openRecent, openHandoff, defaultSession, shareUrl };
 })();

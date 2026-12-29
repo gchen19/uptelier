@@ -101,7 +101,7 @@ async function startServer() {
   for (const k of ['TMUX', 'TMUX_PANE', 'TERM_PROGRAM', 'HEARTHBAY_REQUIRE_TS_USER']) delete env[k];
   Object.assign(env, {
     HEARTHBAY_PORT: String(PORT), HEARTHBAY_HOST: '127.0.0.1', HEARTHBAY_ENGINE: ENGINE,
-    HEARTHBAY_HEARTHD_NS: NS, HEARTHBAY_HEARTHD_SHELL: SHELL, PUSH_ENABLED: '0', HEARTHBAY_TMUX_MIRROR: '0',
+    HEARTHBAY_HEARTHD_NS: NS, HEARTHBAY_HEARTHD_SHELL: SHELL, PUSH_ENABLED: '0', HEARTHBAY_TMUX_MIRROR: '0', HEARTHBAY_USAGE: '0',
     // Never share the real servers' window records (#144). The hook
     // settings file goes next to this directory, also inside OUT.
     HEARTHBAY_AGENT_SESSIONS_DIR: path.join(OUT, 'state', 'agent-sessions'),

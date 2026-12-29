@@ -22,6 +22,31 @@
   shown as before. To have the button back:
   `HEARTHBAY_TOOLS={"gemini":{"label":"Gemini","cmd":"gemini"}}`.
 
+## What is left of the plan
+
+In the New terminal sheet each agent's button is a bar: the strong part is what
+is left, the faded part is used up, and the number says it. With several limits
+it is the one you reach first; from 25% down it also says when that limit
+resets. Holding the mouse over the button lists every limit. "Sign in" and "Not
+installed" are said there too, and the button still opens the agent.
+
+| Agent | What is asked | What counts |
+|---|---|---|
+| Claude Code, 2.1.200 or newer | `claude -p /usage` | 5 hours and week. A week for one model only is in the list, not in the bar |
+| Codex | `codex app-server` | the plan's 5 hours and week, or your spending limit |
+| Copilot CLI | `copilot --headless` | the month's premium requests |
+| Antigravity CLI, 1.5.22 or newer | `agy usage --json` | the week, of the group of models with the most left. Asked only once it has held a conversation on this computer: before that it may open its sign-in page |
+| OpenCode | nothing | only whether it is installed |
+
+- The agent's own program is asked, and it asks its maker with your sign-in.
+  Hearthbay reads no credentials. No prompt is sent, so asking uses nothing up,
+  and your Claude hooks and MCP servers are not started for it.
+- It is asked when the sheet opens, and not again for five minutes.
+- Nothing is shown for an API key (it has no plan), for an agent in a WSL shell,
+  or when `HEARTHBAY_TOOLS` starts it with something in front (`env … claude`):
+  those may use another account.
+- `HEARTHBAY_USAGE=0` turns it off.
+
 ## Custom agents
 
 The phone chat view knows Claude Code, Antigravity CLI, Gemini CLI, Copilot CLI,

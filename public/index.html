@@ -663,8 +663,8 @@
            `tools`) at startup; these two are the graceful fallback if that list
            never lands. -->
       <div class="new-session-actions new-session-tools" id="new-session-tools">
-        <button type="button" class="new-session-btn" data-tool="shell">Shell</button>
-        <button type="button" class="new-session-btn btn-primary new-session-btn-primary" data-tool="claude">Claude</button>
+        <button type="button" class="new-session-btn" data-tool="shell"><span class="tool-name">Shell</span></button>
+        <button type="button" class="new-session-btn btn-primary new-session-btn-primary" data-tool="claude"><span class="tool-name">Claude</span></button>
       </div>
     </div>
   </div>
@@ -3122,9 +3122,13 @@
         btn.type = 'button';
         btn.className = 'new-session-btn' + (i === 0 ? ' btn-primary new-session-btn-primary' : '');
         btn.dataset.tool = t.id;
-        btn.textContent = t.label || t.id;
+        const name = document.createElement('span');
+        name.className = 'tool-name';
+        name.textContent = t.label || t.id;
+        btn.appendChild(name);
         container.appendChild(btn);
       });
+      if (window.HearthTerminals) HearthTerminals.drawUsage();
     }
 
     async function submitNewSession(tool) {
@@ -3181,8 +3185,9 @@
           closeNewSessionModal();
           return;
         }
-        if (e.target.classList.contains('new-session-btn')) {
-          submitNewSession(e.target.dataset.tool);
+        const tool = e.target.closest('.new-session-btn');
+        if (tool) {
+          submitNewSession(tool.dataset.tool);
           return;
         }
         // Tap on the backdrop (the modal element itself) cancels.

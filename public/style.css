@@ -2000,9 +2000,40 @@ body.chat-on .keybar { display: none; }
   gap: var(--space-8);
 }
 .new-session-tools .new-session-btn {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-10);
   width: 100%;
-  text-align: center;
+  text-align: left;
 }
+.tool-name { flex: none; }
+/* What an agent has left: the button is the bar, its used part faded. The name
+   and the number stand still whatever arrives (terminals.js, drawUsage). */
+.tool-left {
+  /* One line: when it doesn't fit goes whole (half a time says another one). */
+  display: flex;
+  flex-wrap: wrap;
+  justify-content: flex-end;
+  height: 1.4em;
+  line-height: 1.4;
+  overflow: hidden;
+  white-space: pre;
+  font-size: var(--fs-sm);
+  font-weight: 400;
+  font-variant-numeric: tabular-nums;
+}
+.new-session-tools .new-session-btn[data-left] {
+  --bar: var(--accent-hub);
+  color: var(--text);
+  border-color: color-mix(in srgb, var(--bar) 45%, var(--border));
+  background: linear-gradient(to right,
+    color-mix(in srgb, var(--bar) 28%, transparent) calc(var(--left) * 1%),
+    color-mix(in srgb, var(--bar) 6%, transparent) 0);
+}
+.new-session-tools .new-session-btn[data-left="low"] { --bar: var(--bell); }
+/* Its text is too light for a tinted ground (3.3:1). */
+:root[data-theme="solarized"] .new-session-tools .new-session-btn[data-left] { color: #2f4248; }
 
 /* Destructive variant (Kill window, Delete macro). Shares the modal shell. */
 .new-session-btn-danger {

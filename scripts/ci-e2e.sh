@@ -63,6 +63,7 @@ export HEARTHBAY_TMUX_MIRROR=0
 free_port() { node -e 'const s=require("net").createServer();s.listen(0,"127.0.0.1",()=>{const p=s.address().port;s.close(()=>console.log(p))})'; }
 export TMUX_SESSIONS="claude-hub"
 export PUSH_ENABLED="0"
+export HEARTHBAY_USAGE="0"
 mkdir -p "$TMUX_TMPDIR" "$UPLOAD_DIR"
 
 # The exact socket the server's bare `tmux` calls resolve to under TMUX_TMPDIR.

@@ -112,7 +112,7 @@ const env = { ...process.env };
 // Nothing of the person running this: not their settings, not their terminals.
 for (const k of Object.keys(env)) if (/^(HEARTHBAY_|HEARTHD_|HEARTH_|TMUX|TTYD_|PUSH_|FILEBROWSER_|NODE_OPTIONS$|NODE_PATH$)/.test(k)) delete env[k];
 Object.assign(env, {
-  HEARTHBAY_ENGINE: ENGINE, HEARTHBAY_HOST: '127.0.0.1', HEARTHBAY_HEARTHD_NS: NS, HEARTHBAY_TMUX_MIRROR: '0', PUSH_ENABLED: '0',
+  HEARTHBAY_ENGINE: ENGINE, HEARTHBAY_HOST: '127.0.0.1', HEARTHBAY_HEARTHD_NS: NS, HEARTHBAY_TMUX_MIRROR: '0', PUSH_ENABLED: '0', HEARTHBAY_USAGE: '0',
   HEARTHD_STATE_DIR: path.join(DIR, 'state'), TMUX_TMPDIR: DIR, UPLOAD_DIR: path.join(DIR, 'up'), HOME: path.join(DIR, 'home'), USERPROFILE: path.join(DIR, 'home'),
   // On Windows the daemon is normally started outside this process's environment.
   HEARTHD_SPAWN: 'detached',

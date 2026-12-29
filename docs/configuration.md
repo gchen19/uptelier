@@ -25,6 +25,7 @@ Copy `.env.example` to `.env` and adjust as needed. All values have sensible def
 | `HEARTHBAY_REQUIRE_TS_USER` | (empty) | Require this tailnet login's `Tailscale-User-Login` header on every request + the terminal WS. See [Security](../README.md#security) |
 | `HEARTHBAY_ALLOWED_HOSTS` | (auto) | Extra Host/Origin allowlist entries (CSV): `name`, `name:port` or a full origin; `*` disables validation. See [Security](../README.md#security) |
 | `HEARTHBAY_RUN` | `1` | In a shell, not `.env`: `0` makes the [agent wrappers](setup.md#how-the-wrappers-work) start agents without a Hearthbay terminal |
+| `HEARTHBAY_USAGE` | `1` | `0`: the New terminal sheet doesn't ask the agents how much of their plan is left — see [What is left of the plan](agents.md#what-is-left-of-the-plan) |
 | `HEARTHBAY_AGENTS_FILE` | `~/.hearthbay/agents.json` | Custom AI coding CLIs for the phone chat view — see [Custom agents](agents.md) |
 | `HEARTHBAY_AGENTS` | (empty) | The same, as inline JSON, merged over the file |
 | `UPLOAD_DIR` | `~/.hearthbay/uploads` | Where uploaded images are written |
