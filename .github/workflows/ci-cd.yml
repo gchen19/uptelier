@@ -54,6 +54,9 @@ jobs:
           node e2e/terminals-e2e.js --engine=native
           node e2e/terminals-e2e.js --engine=tmux
 
+      - name: Speaking a message (a stand-in microphone and speech model)
+        run: node e2e/speech-e2e.js
+
       - name: File viewers (every kind, live reload, Ask the agent)
         run: node e2e/viewers-e2e.js
 
@@ -146,7 +149,7 @@ jobs:
         run: node --test --test-concurrency=1 "lib/hearthd/*.test.js"
 
       - name: Server, engines and shells on Windows
-        run: node --test --test-concurrency=1 lib/admin.test.js lib/settings.test.js lib/version.test.js lib/restart-service.test.js lib/deploy-check.test.js lib/shells.test.js lib/handoff.test.js lib/file-handoff.test.js lib/agent-usage.test.js lib/win-procs.test.js lib/terminal-backend.test.js lib/hearthd-backend.test.js lib/hearthd-backend.integration.test.js lib/shell-cwd.integration.test.js
+        run: node --test --test-concurrency=1 lib/admin.test.js lib/settings.test.js lib/version.test.js lib/restart-service.test.js lib/deploy-check.test.js lib/shells.test.js lib/handoff.test.js lib/file-handoff.test.js lib/agent-usage.test.js lib/speech.test.js lib/win-procs.test.js lib/terminal-backend.test.js lib/hearthd-backend.test.js lib/hearthd-backend.integration.test.js lib/shell-cwd.integration.test.js
 
       - name: deploy-win guard (npm ci succeeds while a staged hearthd runs)
         env:

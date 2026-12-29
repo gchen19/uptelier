@@ -1175,6 +1175,7 @@ body.chat-on .keybar { display: none; }
 .chat-keys > button:active { background: var(--border); }
 .chat-keys > .chat-key-danger { color: var(--accent-yolo-text); }
 .chat-composer {
+  position: relative;
   display: flex;
   flex-wrap: wrap;
   align-items: flex-end;
@@ -1220,6 +1221,75 @@ body.chat-on .keybar { display: none; }
   cursor: pointer;
 }
 .chat-send:active { opacity: .7; }
+/* Speaking a message: public/speech.js. Only an agent is spoken to. */
+.chat-mic {
+  flex: none;
+  width: var(--btn-tap);
+  height: var(--btn-tap);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  border: 1px solid var(--border);
+  border-radius: 22px;
+  background: var(--bg);
+  color: var(--text);
+  cursor: pointer;
+}
+.chat-mic:active { opacity: .7; }
+.chat-mic[hidden], .chat-view:not([data-target="agent"]) .chat-mic { display: none; }
+/* Over the field, which keeps the focus (and the phone's keyboard) below it. */
+.chat-rec {
+  position: absolute;
+  left: var(--space-8);
+  right: var(--space-8);
+  bottom: calc(var(--space-4) + env(safe-area-inset-bottom));
+  min-height: var(--btn-tap);
+  display: flex;
+  align-items: center;
+  gap: var(--space-8);
+  border-radius: 22px;
+  background: var(--surface);
+  box-shadow: inset 0 0 0 1px var(--accent-hub);
+  overflow: hidden;
+}
+.chat-rec[hidden], .chat-rec-btn[hidden] { display: none; }
+.chat-view.chat-kb-open .chat-rec { bottom: var(--space-4); }
+.chat-rec-dot {
+  flex: none;
+  width: 12px;
+  height: 12px;
+  margin: 0 var(--space-4);
+  border-radius: 50%;
+  background: var(--text-dim);
+}
+.chat-rec[data-stage="recording"] .chat-rec-dot {
+  background: var(--accent-yolo-text);
+  box-shadow: 0 0 0 calc(var(--level, 0) * 9px) color-mix(in srgb, var(--accent-yolo-text) 30%, transparent);
+}
+.chat-rec-text {
+  flex: 1;
+  min-width: 0;
+  font-size: var(--fs-sm);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+.chat-rec-time { font-size: var(--fs-sm); font-variant-numeric: tabular-nums; color: var(--text-dim); }
+.chat-rec-btn {
+  flex: none;
+  min-width: 64px;
+  height: var(--btn-tap);
+  padding: 0 var(--space-14);
+  border: none;
+  border-radius: 22px;
+  background: transparent;
+  color: var(--text);
+  font: inherit;
+  font-size: var(--fs-sm);
+  cursor: pointer;
+  touch-action: manipulation;
+}
+.chat-rec-done { background: var(--accent-hub); color: #fff; font-weight: 700; }
 /* Where the text goes: a line of its own over the field, on screen while
  * typing too. Also a button (what is the running program?), as tall as the
  * strip allows; it never takes focus from the composer. */
@@ -1852,6 +1922,18 @@ body.chat-on .keybar { display: none; }
 .settings-actions .new-session-btn[hidden] { display: none; }
 
 .settings-section { margin-bottom: var(--space-16); }
+.speech-details > summary { min-height: var(--btn-tap); display: list-item; align-content: center; font-size: var(--fs-sm); cursor: pointer; }
+.speech-model { padding: var(--space-10) var(--space-12); margin-bottom: var(--space-8); border: 1px solid var(--border); border-radius: var(--radius-md); }
+.speech-model.is-used { border-color: var(--accent-hub); }
+.speech-model-head { display: flex; flex-wrap: wrap; align-items: baseline; gap: var(--space-4) var(--space-8); margin-bottom: var(--space-4); }
+.speech-model .settings-hint { margin-bottom: var(--space-6); }
+.speech-tag { font-size: var(--fs-2xs); padding: 1px var(--space-6); border-radius: 999px; border: 1px solid var(--border); color: var(--text-dim); }
+.speech-facts { margin: 0 0 var(--space-8); padding-left: var(--space-16); font-size: var(--fs-sm); line-height: 1.5; }
+.speech-unfit { font-size: var(--fs-sm); line-height: 1.4; margin: var(--space-6) 0; color: var(--accent-yolo-text); }
+.speech-job { display: flex; align-items: center; gap: var(--space-10); margin-bottom: var(--space-8); font-size: var(--fs-sm); }
+.speech-job progress { flex: 1; min-width: 0; accent-color: var(--accent-hub); }
+#speech-words-box label { display: block; font-size: var(--fs-sm); margin: var(--space-8) 0 var(--space-4); }
+#speech-words { width: 100%; box-sizing: border-box; padding: var(--space-8); font: inherit; font-size: 16px; color: var(--text); background: var(--bg); border: 1px solid var(--border); border-radius: var(--radius-md); resize: vertical; }
 .settings-section h3 {
   font-size: var(--fs-2xs);
   font-weight: 600;

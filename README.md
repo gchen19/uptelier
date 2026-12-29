@@ -109,6 +109,7 @@ A Host/Origin allowlist on every request is on by default. The threat model and 
 | [Setup](docs/setup.md) | Requirements, Tailscale, the service, iPhone install |
 | [Windows](docs/windows.md) | Native and WSL2 installs, shells, administrator terminals |
 | [On the phone](docs/phone.md) | The key bar, snippets, uploads |
+| [Speaking](docs/speech.md) | Messages by voice, written down by your own computer |
 | [Files and viewers](docs/files.md) | Every format, live update, Ask, links |
 | [Terminals and devices](docs/terminals.md) | How it works, sharing a terminal, tmux, capacity |
 | [Notifications](docs/notifications.md) | Alerts when an agent needs you |

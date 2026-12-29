@@ -977,6 +977,31 @@ app.get('/__ttyd_bundle__/:hash', (req, res) => {
 function pushDisabled(res) {
   return res.status(503).json({ error: 'Push notifications disabled' });
 }
+// Speaking messages (lib/speech.js): an add-on, nothing of it is here until it
+// is asked for in Settings.
+const { Speech, MAX_SECONDS: SPEECH_SECONDS } = require('./lib/speech');
+const speech = new Speech({ dir: path.join(transcript.settingsDir(), 'speech'), off: process.env.HEARTHBAY_SPEECH === '0' });
+const speechRoute = (does) => async (req, res) => {
+  res.set('Cache-Control', 'no-store');
+  try { res.json((await does(req)) || { ok: true }); } catch (e) {
+    if (!e.status) console.error('Speech:', e);
+    res.status(e.status || 500).json({ error: e.status ? e.message : 'Something went wrong with the speech model' });
+  }
+};
+const speechModel = (req) => String((req.body && req.body.model) || '');
+app.get('/api/speech', speechRoute(() => speech.status()));
+app.get('/api/speech/ready', speechRoute(() => speech.ready()));
+app.post('/api/speech/install', speechRoute((req) => speech.install(speechModel(req))));
+app.post('/api/speech/cancel', speechRoute(() => speech.cancel()));
+app.post('/api/speech/use', speechRoute((req) => speech.use(speechModel(req))));
+app.post('/api/speech/remove', speechRoute((req) => speech.remove(speechModel(req))));
+app.post('/api/speech/words', speechRoute((req) => speech.setWords(String((req.body && req.body.words) || ''))));
+app.post('/api/speech/warm', speechRoute(() => speech.warm()));
+app.post('/api/speech/transcribe', express.raw({ type: 'application/octet-stream', limit: (SPEECH_SECONDS + 5) * 96000 }), speechRoute(async (req) => {
+  if (!Buffer.isBuffer(req.body)) throw Object.assign(new Error('No recording'), { status: 400 });
+  return { text: await speech.transcribe(req.body, +req.query.rate, String(req.query.hint || '').slice(0, 100)) };
+}));
+
 app.get('/api/push/key', (req, res) => {
   if (!PUSH_ENABLED) return pushDisabled(res);
   const key = pushManager.getPublicKey();
@@ -2616,6 +2641,7 @@ if (uploadsEnabled) {
 function shutdown() {
   console.log('Shutting down, cleaning up ttyd processes...');
   bellWatcher.stop();
+  speech.stop();
   manager.killAll();
   nativeTerm.killAll();
   server.close();

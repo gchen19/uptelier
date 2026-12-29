@@ -26,6 +26,7 @@ Copy `.env.example` to `.env` and adjust as needed. All values have sensible def
 | `HEARTHBAY_ALLOWED_HOSTS` | (auto) | Extra Host/Origin allowlist entries (CSV): `name`, `name:port` or a full origin; `*` disables validation. See [Security](../README.md#security) |
 | `HEARTHBAY_RUN` | `1` | In a shell, not `.env`: `0` makes the [agent wrappers](setup.md#how-the-wrappers-work) start agents without a Hearthbay terminal |
 | `HEARTHBAY_USAGE` | `1` | `0`: the New terminal sheet doesn't ask the agents how much of their plan is left — see [What is left of the plan](agents.md#what-is-left-of-the-plan) |
+| `HEARTHBAY_SPEECH` | `1` | `0`: no [speaking of messages](speech.md): nothing about it in Settings, no microphone |
 | `HEARTHBAY_AGENTS_FILE` | `~/.hearthbay/agents.json` | Custom AI coding CLIs for the phone chat view — see [Custom agents](agents.md) |
 | `HEARTHBAY_AGENTS` | (empty) | The same, as inline JSON, merged over the file |
 | `UPLOAD_DIR` | `~/.hearthbay/uploads` | Where uploaded images are written |
