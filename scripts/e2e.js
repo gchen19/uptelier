@@ -254,6 +254,30 @@ async function main() {
   // still visible — the next /api/windows poll picks up the kill-window.
   await page.waitForTimeout(300);
 
+  // --- The icon's color: chosen in Settings, on the page and in the manifest ---
+  console.log('\nicon color');
+  const iconColorWas = await page.evaluate(async () => (await (await fetch('/api/icon-color')).json()).color);
+  try {
+    await page.evaluate(() => openAppearanceDrawer());
+    await page.click('[data-icon-color="teal"]');
+    await page.waitForSelector('[data-icon-color="teal"][aria-pressed="true"]');
+    const shown = await page.evaluate(async () => ({
+      links: [...document.querySelectorAll('link[rel="icon"], link[rel="apple-touch-icon"]')].map((l) => l.getAttribute('href')),
+      mark: getComputedStyle(document.querySelector('.mark-u')).fill,
+      served: await (await fetch('/')).text(),
+      manifest: await (await fetch('/manifest.webmanifest')).json(),
+    }));
+    assert(shown.links.length === 4 && shown.links.every((h) => h.startsWith('/icons/teal/')), `the tab's icons are teal (got ${shown.links.join(', ')})`);
+    assert(['rgb(12, 106, 112)', 'rgb(37, 154, 161)'].includes(shown.mark), `the mark above the list is teal (got ${shown.mark})`);
+    assert(shown.served.includes('href="/icons/teal/icon-180.png"'), 'the page is served with it');
+    assert(shown.manifest.icons.every((i) => i.src.startsWith('/icons/teal/')), 'the manifest names it');
+  } catch (err) {
+    console.error(`  ✗ icon color errored: ${err.message}`);
+    failures += 1;
+  } finally {
+    await page.evaluate(async (id) => { await setIconColor(id); closeAppearanceDrawer(); }, iconColorWas).catch(() => {});
+  }
+
   // --- PWA install criteria ---
   // Manifest reachable + parseable + has the keys the install prompt
   // checks (name, start_url, display, icons[192], icons[512]); service

@@ -206,3 +206,11 @@ sudo tailscale serve --https=443 off
 - Push notifications need iOS 16.4+ *and* require the PWA to be installed; once it is, the rest of the push pipeline is a separate piece of work. Design and architecture in [push.md](../push.md).
 
 The PWA scaffolding lives in `public/manifest.webmanifest`, `public/sw.js`, `public/offline.html`, and `public/icons/`. The icons are drawn from [`brand/`](../brand/README.md) by `node scripts/generate-icons.js`. Design rationale and trade-offs in [pwa.md](../pwa.md).
+
+### A color for each computer
+
+With Uptelier on several computers, their apps look the same on the phone. Give each its own icon color: open that computer's Uptelier, then **Settings → Icon color**. There are ten. The color shows on the app's icon, the browser tab, notifications, and the mark above the list, on every device that opens that computer.
+
+Choose the color before you add the app to an iPhone or iPad. They keep the icon from that moment, so a later change needs the app added again. The newly added app starts fresh: turn on notifications in it again and set the theme, then remove the old one. Android and computers take the new icon by themselves; Chrome looks about once a day and may ask first.
+
+The choice is in `icon-color.json` in `~/.uptelier`.

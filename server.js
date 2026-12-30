@@ -370,6 +370,7 @@ function sendStatusPush(w, title, body, kind) {
     body,
     // One notification per terminal: a newer one replaces the older.
     tag: `win-${w.session}-${w.index}`,
+    icon: iconColor.path('icon-192.png'),
     data: { session: w.session, index: w.index, kind },
   }, { session: w.session, index: w.index })
     .catch((err) => console.warn(`Status: fanout failed: ${err.message}`));
@@ -771,7 +772,9 @@ app.use(netguard.expressGuard(ALLOWED_HOSTS, REQUIRED_TS_USER, { nullOriginPath:
 // own page (UPTELIER_TERM=ttyd) is one big inline script.
 const { pageCsp, FRAMES: FRAMES_CSP } = require('./lib/page-csp');
 const publicDir = path.join(__dirname, 'public');
-const page = require('./lib/page').createPage(publicDir);
+// The icon's color, which tells this computer from the user's others.
+const iconColor = require('./lib/icon-color').createIconColor(transcript.settingsDir());
+const page = require('./lib/page').createPage(publicDir, { iconColor });
 const cspFor = pageCsp(publicDir, page);
 app.use((req, res, next) => {
   res.setHeader('Content-Security-Policy', TERM_BACKEND === 'ttyd' && /^\/term\//.test(req.path) ? FRAMES_CSP : cspFor(req.path));
@@ -786,6 +789,9 @@ app.use(express.json({ limit: '256kb' }));
 // tailnet path failed to fetch it). Falls through to express.static otherwise.
 const staticGzip = require('./lib/static-gzip');
 app.use(page.serve);
+app.get('/manifest.webmanifest', (req, res) => {
+  res.set('Cache-Control', 'public, max-age=0').type('application/manifest+json').send(iconColor.manifest(path.join(publicDir, 'manifest.webmanifest')));
+});
 app.use(staticGzip(publicDir, { versionOf: page.versionOf }));
 app.use(express.static(publicDir, {
   cacheControl: false, // set below, same policy as the gzip path
@@ -920,6 +926,18 @@ function withJail(req, res, fn) {
 // Settings shows this: it tells one copy of Uptelier from another.
 app.get('/api/version', (req, res) => {
   res.set('Cache-Control', 'no-store').json({ ...VERSION, machine: os.hostname(), port: PORT });
+});
+
+// The color of the app's icon on this computer (lib/icon-color.js).
+app.get('/api/icon-color', (req, res) => { res.set('Cache-Control', 'no-store').json(iconColor.list()); });
+app.post('/api/icon-color', (req, res) => {
+  try {
+    iconColor.set(req.body && req.body.color);
+    res.json(iconColor.list());
+  } catch (e) {
+    if (!e.status) console.error('Icon color:', e);
+    res.status(e.status || 500).json({ error: e.status ? e.message : 'The color could not be saved on this computer' });
+  }
 });
 
 app.get('/api/hostname', (req, res) => {
@@ -1098,6 +1116,7 @@ app.post('/api/push/test', async (req, res) => {
     title: (req.body && req.body.title) || 'Uptelier test',
     body: (req.body && req.body.body) || 'If you see this, push notifications are working.',
     tag: 'uptelier-test',
+    icon: iconColor.path('icon-192.png'),
     data: { test: true },
   });
   res.json(result);

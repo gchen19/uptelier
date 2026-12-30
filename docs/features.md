@@ -30,4 +30,5 @@ The full list. The [README](../README.md) has the short version.
 - **Mobile-optimized** — large touch targets, dark theme, pinch/zoom disabled
 - **Scroll buttons** — hold-to-repeat up/down buttons in the header as a fallback
 - **Install as a PWA** — Safari's *Add to Home Screen* turns Uptelier into a standalone app (no URL bar, themed status bar, own icon) — see [Install on iPhone as a PWA](setup.md#install-on-iphone-as-a-pwa-optional)
+- **A color for each computer** — with Uptelier on several, each gets its own icon color, in the app icon, the browser tab, notifications and the mark above the list — see [A color for each computer](setup.md#a-color-for-each-computer)
 - **Cross-platform** — macOS (launchctl), Linux (systemd), and Windows (logon Scheduled Task) either natively on Uptelier's own `native` engine or via WSL2 — see [Windows](windows.md)

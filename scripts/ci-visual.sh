@@ -23,6 +23,9 @@ export TMUX_SESSIONS="claude-hub"
 export PUSH_ENABLED="0"
 export UPTELIER_USAGE="0"
 export UPTELIER_TERM="native"
+# The icon's color and other choices are kept in a folder. By default that is the
+# one of the live server on this machine, and the pictures would change with it.
+export UPTELIER_AGENT_SESSIONS_DIR="$WORK/s"
 mkdir -p "$TMUX_TMPDIR"
 
 free_port() { node -e 'const s=require("net").createServer();s.listen(0,"127.0.0.1",()=>{const p=s.address().port;s.close(()=>console.log(p))})'; }

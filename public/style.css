@@ -564,8 +564,12 @@ button, input, select, textarea { font-family: inherit; }
 /* The U is the theme's text color, softened; the T in its bowl is the accent,
    and the dots around it are the theme's agent colors. */
 .header-mark { flex: none; }
-.mark-u { fill: color-mix(in srgb, var(--text) 74%, var(--bg)); }
-[data-theme="daylight"] .mark-u { fill: #7a6e5f; } /* as on the app icon */
+/* --mark: the color chosen for this computer, --mark-dark: the same for dark
+   themes (lib/icon-color.js). Without one, a color of the theme. */
+.mark-u { --plain: color-mix(in srgb, var(--text) 74%, var(--bg)); fill: var(--mark-dark, var(--plain)); }
+[data-theme="paper"] .mark-u,
+[data-theme="solarized"] .mark-u { fill: var(--mark, var(--plain)); }
+[data-theme="daylight"] .mark-u { fill: var(--mark, #7a6e5f); } /* as on the app icon */
 .mark-bowl { fill: var(--bg); }
 .mark-t { fill: var(--accent-hub); }
 .mark-1 { fill: var(--accent-yolo); }
@@ -3053,6 +3057,29 @@ body.chat-on .keybar { display: none; }
   grid-template-columns: repeat(2, 1fr);
   gap: var(--space-10);
 }
+.icon-colors {
+  display: grid;
+  grid-template-columns: repeat(5, 1fr);
+  gap: var(--space-8);
+}
+.icon-color {
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: var(--space-6);
+  padding: var(--space-10) 0 var(--space-8);
+  border: 2px solid transparent;
+  border-radius: var(--radius-xl);
+  background: none;
+  color: var(--text-dim);
+  font: inherit;
+  font-size: var(--fs-xs);
+  cursor: pointer;
+}
+.icon-color img { display: block; }
+#icon-color-host { text-transform: none; }
+.icon-color:active { opacity: 0.85; }
+.icon-color[aria-pressed="true"] { border-color: var(--accent-hub); background: var(--surface); color: var(--text); font-weight: 600; }
 .theme-swatch {
   display: flex;
   flex-direction: column;

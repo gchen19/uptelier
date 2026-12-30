@@ -149,7 +149,8 @@
     <div class="header">
       <!-- The name becomes this computer's once the server has said it. -->
       <div class="header-name">
-        <!-- brand/tab.svg, in the colors of the theme (.header-mark). -->
+        <!-- brand/tab.svg, in the colors of the theme (.header-mark). The server adds
+             the color chosen for this computer: lib/icon-color.js. -->
         <svg class="header-mark" viewBox="0 0 16 16" width="28" height="28" aria-hidden="true">
           <rect class="mark-u" width="16" height="16" rx="3.5"/>
           <path class="mark-bowl" d="M3 0H13V8.5A4.5 4.5 0 0 1 8.5 13H7.5A4.5 4.5 0 0 1 3 8.5Z"/>
@@ -219,6 +220,12 @@
             <textarea id="speech-words" rows="3" spellcheck="false" autocapitalize="off" placeholder="One on each line: project names, parts, people"></textarea>
           </div>
         </details>
+      </div>
+      <div class="settings-section" id="icon-color-section" hidden>
+        <h3>Icon color of <span id="icon-color-host">this computer</span></h3>
+        <div class="icon-colors" id="icon-colors" role="group" aria-label="Icon color"><!-- renderIconColors() --></div>
+        <p class="settings-hint">With Uptelier on more than one computer, give each its own color. The app's icon, the browser tab, notifications and the mark above the list show it, on all your devices.</p>
+        <p class="settings-hint" id="icon-color-installed" role="status"></p>
       </div>
       <div class="settings-section">
         <h3>Theme</h3>
@@ -1971,11 +1978,51 @@
       }));
     }
 
+    // The icon's color belongs to the computer, not to this browser: the server
+    // keeps it (lib/icon-color.js) and serves the page with it. Here only what
+    // is on screen changes at once.
+    const drawIconColors = ({ color, colors }) => {
+      document.getElementById('icon-colors').innerHTML = colors.map((c) => `
+        <button type="button" class="icon-color" data-icon-color="${escapeHtml(c.id)}" aria-pressed="${c.id === color}">
+          <img src="${escapeHtml(c.icons)}icon-192.png" width="48" height="48" alt=""><span>${escapeHtml(c.name)}</span>
+        </button>`).join('');
+    };
+    async function renderIconColors() {
+      const sec = document.getElementById('icon-color-section');
+      document.getElementById('icon-color-installed').textContent = '';
+      try {
+        const r = await fetch('/api/icon-color');
+        sec.hidden = !r.ok;
+        if (r.ok) drawIconColors(await r.json());
+      } catch (_) { sec.hidden = true; }
+    }
+    async function setIconColor(id) {
+      let got;
+      try {
+        const r = await fetch('/api/icon-color', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ color: id }) });
+        got = await r.json();
+        if (!r.ok) throw new Error(got.error);
+      } catch (e) { showToast(e.message || 'The color could not be saved', { type: 'error' }); return; }
+      const now = got.colors.find((c) => c.id === got.color);
+      const at = document.activeElement && document.activeElement.dataset.iconColor;
+      drawIconColors(got);
+      if (at) document.querySelector(`[data-icon-color="${at}"]`).focus();
+      document.querySelector('.header-mark').style.cssText = now.mark;
+      for (const link of document.querySelectorAll('link[rel="icon"], link[rel="apple-touch-icon"]')) {
+        // A new element: not every browser looks at a tab's icon again when only its address changes.
+        const fresh = link.cloneNode();
+        fresh.href = now.icons + link.getAttribute('href').split('/').pop();
+        link.replaceWith(fresh);
+      }
+      document.getElementById('icon-color-installed').textContent = 'Already installed? An iPhone or iPad keeps the icon it was given: add Uptelier to the home screen again, then remove the old one. Android and computers follow by themselves, which can take a day.';
+    }
+
     function openAppearanceDrawer() {
       const d = document.getElementById('appearance-drawer');
       if (!d) return;
       renderAppearance();
       renderVersion();
+      renderIconColors();
       renderPushSettings();
       d.classList.add('open');
       if (window.UptelSpeech) UptelSpeech.settings();
@@ -2001,6 +2048,8 @@
         if (md) { setThemeMode(md.getAttribute('data-theme-mode')); buzz(); return; }
         const sw = e.target.closest('[data-theme-pref]');
         if (sw) { setTheme(sw.getAttribute('data-theme-pref')); buzz(); return; }
+        const ic = e.target.closest('[data-icon-color]');
+        if (ic) { setIconColor(ic.getAttribute('data-icon-color')); buzz(); return; }
         const ts = e.target.closest('[data-scale]');
         if (ts) { setTextScale(ts.getAttribute('data-scale')); buzz(); return; }
         const sz = e.target.closest('[data-size-kind]');
@@ -8755,6 +8804,7 @@
           document.title = data.hostname + ' — Uptelier';
           const h1 = document.querySelector('#list-view .header h1');
           h1.textContent = data.hostname;
+          document.getElementById('icon-color-host').textContent = data.hostname;
           h1.classList.toggle('long', data.hostname.length > 16);
         }
         serverPush = data.push !== false;
