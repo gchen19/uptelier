@@ -48,6 +48,7 @@ The threat model and accepted risks are in [security.md](../security.md).
 
 - Help pages, settings lists and other agent screens are not turned into buttons. They are shown as they are, with large keys.
 - A long conversation starts with about its last 1.5 MB, and each tool call or result is cut at 4,000 characters. The terminal has the rest.
+- A table is laid out for the phone in messages and Markdown files. On the terminal's own screen (**Screen**, a shell) it stays as the program drew it: rows wider than the terminal break onto the next line, and an agent fits its table to the few columns there are.
 - In a Claude conversation, pictures show as "[image]" and the messages of sub-agents are left out.
 - The attach button takes one picture at a time (PNG, JPEG, WebP, GIF, HEIC), not from the clipboard, and no other kind of file.
 - Uploaded photos keep their hidden data, including where they were taken.

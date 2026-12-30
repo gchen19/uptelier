@@ -5,7 +5,7 @@ import { parseNotebook } from './notebook-parse.js';
 import { parseAnsi } from './ansi.js';
 import { highlight, loadStyles } from './highlight.js';
 import { el, findBar, panel, selectionIn } from './doc-ui.js';
-import { domFind, domSnapshot } from './dom-tools.js';
+import { domFind, domSnapshot, scrollTables, tableScroll } from './dom-tools.js';
 
 const LINES = 60; // of terminal output before it is folded
 
@@ -145,10 +145,11 @@ export async function mount(body, ctx) {
     const put = () => { scroll.scrollTop = top(cells[i]) + (st.off || 0); };
     put(); requestAnimationFrame(() => { put(); requestAnimationFrame(put); });
   }
+  scrollTables(page, st.tables);
   scroll.focus({ preventScroll: true });
   return {
     dispose() { finder.clear(); prose.dispose(); root.remove(); },
-    state() { if (!cells.length) return {}; const i = current(); return { top: scroll.scrollTop, cell: i, off: scroll.scrollTop - top(cells[i]), toc: !!root._toc && !root._toc.hidden }; },
+    state() { if (!cells.length) return {}; const i = current(); return { tables: tableScroll(page), top: scroll.scrollTop, cell: i, off: scroll.scrollTop - top(cells[i]), toc: !!root._toc && !root._toc.hidden }; },
     snapshot: () => domSnapshot(scroll),
     context() {
       if (!cells.length) return 'an empty notebook';

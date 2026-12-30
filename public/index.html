@@ -3865,6 +3865,7 @@
           window.HearthAgents ? null : loadScriptRetry('/agents.js?v=auto').catch(() => {}),
           window.HearthPredict ? null : loadScriptRetry('/predict-echo.js?v=auto').catch(() => {}),
           window.HearthFling ? null : loadScriptRetry('/fling.js?v=auto').catch(() => {}),
+          window.HearthTables ? null : loadScriptRetry('/table-fit.js?v=auto').catch(() => {}),
           window.HearthClaude ? null : loadScriptRetry('/claude-chat.js?v=auto').catch(() => {}),
           window.HearthTui ? null : loadScriptRetry('/tui-detect.js?v=auto').catch(() => {}),
           window.HearthStart ? null : loadScriptRetry('/agent-start.js?v=auto').catch(() => {}),
@@ -4114,6 +4115,7 @@
       const v = chatEl('chat-view');
       if (!v) return;
       v.style.background = (pal && pal.background) || '';
+      v.style.setProperty('--tf-bg', (pal && pal.background) || '#000'); // under the held column of a table
       v.style.color = (pal && pal.foreground) || '';
       if (chat.renderer && pal) { chat.renderer.setTheme(pal, true); chat.resetDue = true; scheduleChatRender(); }
     }

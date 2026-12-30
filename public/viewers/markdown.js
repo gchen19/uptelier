@@ -2,7 +2,7 @@
 import { createProse } from './prose.js';
 import { highlight, loadStyles } from './highlight.js';
 import { el, findBar, panel, selectionIn } from './doc-ui.js';
-import { domFind, domSnapshot } from './dom-tools.js';
+import { domFind, domSnapshot, scrollTables, tableScroll } from './dom-tools.js';
 
 const MAX = 4 * 1024 * 1024;
 
@@ -61,10 +61,11 @@ export async function mount(body, ctx) {
     const put = () => { scroll.scrollTop = h ? h.offsetTop + st.off : st.top; };
     put(); requestAnimationFrame(put);
   }
+  scrollTables(page, st.tables);
   scroll.focus({ preventScroll: true });
   return {
     dispose() { finder.clear(); prose.dispose(); root.remove(); },
-    state() { const h = at(); return { top: scroll.scrollTop, head: h ? h.id : null, off: h ? scroll.scrollTop - h.el.offsetTop : 0, toc: root.classList.contains('md-with-toc') }; },
+    state() { const h = at(); return { tables: tableScroll(page), top: scroll.scrollTop, head: h ? h.id : null, off: h ? scroll.scrollTop - h.el.offsetTop : 0, toc: root.classList.contains('md-with-toc') }; },
     snapshot: () => domSnapshot(scroll),
     context() { const h = at(); return `${h ? `section "${h.text.slice(0, 80)}"` : 'the start of the document'}${selectionIn(page)}`; },
   };

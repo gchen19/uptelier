@@ -3375,9 +3375,44 @@ iframe:focus-visible,
   white-space: pre;
 }
 .cc-code code { background: none; padding: 0; font-size: inherit; }
-.cc-table-wrap { overflow-x: auto; margin: .5em 0; }
-.cc-text table { border-collapse: collapse; font-size: .9em; }
-.cc-text th, .cc-text td { border: 1px solid var(--border); padding: .25em .5em; text-align: left; vertical-align: top; }
+.cc-table-wrap { margin: .5em 0; }
+.cc-text table { font-size: .9em; }
+.cc-text th, .cc-text td { padding: .25em .5em; text-align: left; vertical-align: top; }
+.cc-text th { background: color-mix(in srgb, currentColor 9%, var(--tf-bg, var(--bg))); }
+/* Tables in messages and in formatted files (.pr-table, viewers/prose.css).
+   What is too wide scrolls sideways; words stay whole. table-fit.js says which
+   columns need more than their longest word. Borders are not collapsed: those
+   would stay behind when a held column moves. No "border: ..." with a width
+   after it: with a var() that is lost in cssText, which domSnapshot reads. */
+.cc-table-wrap, .pr-table { overflow-x: auto; overscroll-behavior-x: contain; }
+:is(.cc-table-wrap, .pr-table) table { border-collapse: separate; border-spacing: 0; border-style: solid; border-color: var(--border); border-width: 1px 0 0 1px; }
+:is(.cc-table-wrap, .pr-table) table:dir(rtl) { border-width: 1px 1px 0 0; }
+:is(.cc-table-wrap, .pr-table) :is(th, td) { border-style: solid; border-color: var(--border); border-width: 0 1px 1px 0; overflow-wrap: break-word; }
+:is(.cc-table-wrap, .pr-table) table:dir(rtl) :is(th, td) { border-width: 0 0 1px 1px; }
+:is(.cc-table-wrap, .pr-table) :is(th, td) :is(.web-link, .file-link) { overflow-wrap: inherit; }
+:is(.cc-table-wrap, .pr-table) .tf-any { overflow-wrap: anywhere; }
+.tf-mid { min-width: 7em; }
+.tf-long { min-width: 9em; }
+.tf-wide { min-width: 13em; }
+.tf-pin :is(th, td):first-child { position: sticky; inset-inline-start: 0; z-index: 1; }
+.tf-pin td:first-child { background: var(--tf-bg, var(--bg)); }
+/* More to the right: the edge fades until the end is reached. Browsers without
+   scroll timelines show the cut-off column only. */
+@property --tf-more { syntax: '<length>'; inherits: false; initial-value: 0px; }
+@keyframes tf-more { from { --tf-more: 28px; } to { --tf-more: 0px; } }
+@supports (animation-timeline: scroll()) {
+  .cc-table-wrap, .pr-table {
+    -webkit-mask-image: linear-gradient(to left, transparent, #000 var(--tf-more));
+    mask-image: linear-gradient(to left, transparent, #000 var(--tf-more));
+    animation: tf-more linear both;
+    animation-timeline: scroll(self inline);
+    animation-range: calc(100% - 40px) 100%;
+  }
+  :is(.cc-table-wrap, .pr-table):dir(rtl) {
+    -webkit-mask-image: linear-gradient(to right, transparent, #000 var(--tf-more));
+    mask-image: linear-gradient(to right, transparent, #000 var(--tf-more));
+  }
+}
 /* Tool calls: one quiet line each, tap to see the input and result. */
 .cc-tool { margin: .2em 0; font-size: .86em; color: var(--text-dim); }
 .cc-tool > summary {

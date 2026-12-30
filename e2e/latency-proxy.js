@@ -4,12 +4,11 @@
 const net = require('net');
 
 function delayed(dst, ms) {
-  let last = 0;
-  return (chunk) => {
-    const at = Math.max(Date.now() + ms, last);
-    last = at;
-    setTimeout(() => { if (!dst.destroyed) dst.write(chunk); }, at - Date.now());
-  };
+  // The next one in line, whichever timer fires: a later chunk whose timer was
+  // a millisecond shorter used to overtake (a page's body before its headers).
+  const line = [];
+  const send = () => { const chunk = line.shift(); if (!dst.destroyed) dst.write(chunk); };
+  return (chunk) => { line.push(chunk); setTimeout(send, ms); };
 }
 
 function start(listen, target, ms) {

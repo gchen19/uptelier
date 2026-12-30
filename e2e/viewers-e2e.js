@@ -990,6 +990,88 @@ async function main() {
       await closeAll();
     }, { expect: /status of 40[034]/ });
 
+    await check('a table of many columns keeps its words whole and scrolls under its first column', async () => {
+      write('wide.md', `# Wide\n\n| Board | ${Array.from({ length: 7 }, (_, i) => `Heading ${i}`).join(' | ')} |\n${'|---'.repeat(8)}|\n| \`router_1054\` | ${'`stopped` | '.repeat(6)}a note of several words that has to wrap onto more lines |\n`);
+      await tapFile('wide.md');
+      await drawn();
+      const r = await pg.evaluate(async () => {
+        const box = document.querySelector('.md-page .pr-table'), first = box.querySelector('td');
+        const cut = [...box.querySelectorAll('code')].filter((c) => c.getClientRects().length > 1).length;
+        box.scrollLeft = 120;
+        await new Promise((f) => requestAnimationFrame(() => requestAnimationFrame(f)));
+        const page = document.querySelector('.md-scroll');
+        return { cut, more: box.scrollWidth - box.clientWidth, left: box.scrollLeft, held: Math.round(first.getBoundingClientRect().left - box.getBoundingClientRect().left), page: page.scrollWidth - page.clientWidth };
+      });
+      ok(r.cut === 0 && r.more > 100 && r.left === 120 && Math.abs(r.held) <= 1 && r.page <= 0, JSON.stringify(r));
+      await closeAll();
+    });
+
+    await check('a wide table: Find, the picture for Ask and a new version of the file go with its scrolling', async () => {
+      const wide = (end) => `# Wide\n\n| Name | ${Array.from({ length: 7 }, (_, i) => `Heading ${i}`).join(' | ')} |\n${'|---'.repeat(8)}|\n${Array.from({ length: 5 }, (_, i) => `| \`router_105${i}_final\` | ${Array.from({ length: 7 }, (_, k) => `cell${k}`).join(' | ')} |\n`).join('')}\n${end}\n`;
+      write('wide.md', wide('First'));
+      await tapFile('wide.md');
+      await drawn();
+      const r = await pg.evaluate(async () => {
+        const { domFind, domSnapshot } = await import('/viewers/dom-tools.js');
+        const scroll = document.querySelector('.md-scroll'), page = document.querySelector('.md-page'), box = page.querySelector('.pr-table');
+        const frame = () => new Promise((f) => requestAnimationFrame(() => requestAnimationFrame(f)));
+        // Every match, forwards and back, is in sight and not under the held column.
+        const find = domFind(page, scroll), n = find.run('cell'), hidden = [];
+        const words = [...box.querySelectorAll('td')].filter((c) => /^cell/.test(c.textContent));
+        for (const i of [...Array(n).keys(), ...[...Array(n).keys()].reverse()]) {
+          find.show(i);
+          const q = document.createRange(); q.setStart(words[i].firstChild, 0); q.setEnd(words[i].firstChild, 4);
+          const b = q.getBoundingClientRect();
+          if (document.elementFromPoint(b.left + b.width / 2, b.top + b.height / 2) !== words[i]) hidden.push(i);
+        }
+        find.clear();
+        // The picture has the lines of the table, and the held column where it is on screen.
+        box.scrollLeft = 200;
+        await frame();
+        const cell = box.querySelectorAll('td')[8], a = cell.getBoundingClientRect(), s = scroll.getBoundingClientRect();
+        const im = await createImageBitmap(await domSnapshot(scroll, { scale: 2 }));
+        const g = new OffscreenCanvas(im.width, im.height).getContext('2d');
+        g.drawImage(im, 0, 0);
+        const at = (x, y) => [...g.getImageData(Math.floor((x - s.left) * 2), Math.floor((y - s.top) * 2), 1, 1).data].join();
+        const inside = at(a.left + 3, a.top + 4);
+        // One colour along the edge, not the cell's own. Text is a little higher
+        // or lower in the picture with some fonts, so the line may be a pixel off.
+        const line = (points) => [0, -0.5, 0.5, -1, 1, -1.5, 1.5].some((d) => { const c = new Set(points(d).map(([x, y]) => at(x, y))); return c.size === 1 && !c.has(inside); });
+        const beside = line((d) => [5, a.height / 2, a.height - 5].map((y) => [a.right - 0.5 + d, a.top + y]));
+        const under = line((d) => [3, a.width / 2, a.width - 5].map((x) => [a.left + x, a.bottom - 0.5 + d]));
+        return { n, hidden, beside, under, left: box.scrollLeft };
+      });
+      ok(r.n === 35 && !r.hidden.length && r.beside && r.under && r.left === 200, JSON.stringify(r));
+      write('wide.md', `| Another | table |\n|---|---|\n| above | it |\n\n${wide('Second')}`);
+      ok(await until(async () => /Second/.test(await text('.md-page')), 12000), 'the file did not follow');
+      eq(await pg.evaluate(() => [...document.querySelectorAll('.md-page .pr-table')].map((t) => t.scrollLeft)), [0, 200], 'sideways place');
+      await closeAll();
+    });
+
+    await check('a table with keys, line breaks, pictures and uneven rows', async () => {
+      const said = 'a sentence that is long enough to want several lines in here', img = `<img alt="" src="data:image/png;base64,${png(300, 200, [200, 60, 60]).toString('base64')}">`;
+      write('mixed.md', `| Keys | Action | Where |\n|---|---|---|\n| <kbd>Backspace</kbd> | ${said} | ${said} |\n\n| Team | b | c |\n|---|---|---|\n| Engineering<br>Telecommunications | ${said} | ${said} |\n\n| Look | Name | Kind | Notes |\n|---|---|---|---|\n| ${img} | one | two | ${said} |\n\n<table><tr><th>a</th><th>b</th></tr><tr><td>1</td><td>${said}</td><td>/Users/me/project/build/output/logs/server.log</td></tr></table>\n\n| Look | Name | Kind | Notes |\n|---|---|---|---|\n| ${img.replace('<img', '<img width="50%"')} | one | two | ${said} |\n\n<table dir="rtl"><tr>${'<th>Heading</th>'.repeat(8)}</tr><tr>${'<td>value</td>'.repeat(8)}</tr></table>\n\n<table><tr>${'<td>something</td>'.repeat(6)}<td><table><tr>${'<th>Heading</th>'.repeat(7)}</tr><tr><td>router_x</td>${'<td>inner</td>'.repeat(6)}</tr></table></td></tr></table>\n`);
+      await tapFile('mixed.md');
+      await drawn();
+      ok(await until(() => pg.evaluate(() => { const i = document.querySelector('.md-page img'); return i && i.naturalWidth > 0; })), 'no picture');
+      const r = await pg.evaluate(async () => {
+        const { domFind } = await import('/viewers/dom-tools.js');
+        const t = [...document.querySelectorAll('.md-page table')], q = document.createRange();
+        const lines = (n) => { q.selectNodeContents(n); return new Set([...q.getClientRects()].map((b) => Math.round(b.top))).size; };
+        return { key: lines(t[0].querySelector('kbd')), word: lines(t[1].querySelector('td').lastChild), picture: t[2].querySelector('img').offsetWidth, extra: t[3].rows[1].cells[2].offsetWidth,
+          percent: t[4].querySelector('img').offsetWidth, rtl: getComputedStyle(t[5].parentElement).direction, away: nested() };
+        // A table in a table: Find scrolls both.
+        function nested() {
+          const find = domFind(document.querySelector('.md-page'), document.querySelector('.md-scroll')), n = find.run('inner');
+          const all = [...t[7].querySelectorAll('td')].slice(1).filter((c, i) => { find.show(i); const b = c.getBoundingClientRect(); return !c.contains(document.elementFromPoint(b.left + 25, b.top + b.height / 2)); });
+          find.clear();
+          return `${all.length} of ${n}`;
+        }
+      });
+      ok(r.key === 1 && r.word === 1 && r.picture > 80 && r.extra > 110 && r.percent > 40 && r.rtl === 'rtl' && r.away === '0 of 6', JSON.stringify(r));
+      await closeAll();
+    });
+
     await check('keys go to the viewer, not to the terminal; Escape closes it', async () => {
       await tapFile('tail.md');
       await drawn();

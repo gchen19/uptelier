@@ -1,6 +1,34 @@
 // For viewers that show a document as page elements: finding text in it, and
 // taking a picture of what is on screen.
 
+// Left and right edge of what a sideways scroller shows of the row that `node`
+// is in: the held first column of a wide table (table-fit.js) covers the rest.
+function uncovered(box, node) {
+  const { left, right } = box.getBoundingClientRect();
+  const cell = node.closest('.tf-pin :is(th, td)');
+  if (!cell || !cell.previousElementSibling || cell.closest('.pr-table') !== box) return [left, right];
+  const held = cell.parentElement.cells[0].getBoundingClientRect();
+  return getComputedStyle(cell).direction === 'rtl' ? [left, Math.min(right, held.left)] : [Math.max(left, held.right), right];
+}
+
+// How far the tables of a document are scrolled sideways, to keep it when the
+// document is drawn again: [which table, how far]. A table goes by its heading
+// row, as there may be more or fewer tables before it then.
+function named(root) {
+  const seen = new Map();
+  return [...root.querySelectorAll('.pr-table')].map((t) => {
+    const row = t.querySelector('tr'), head = row ? row.textContent : '', n = (seen.get(head) || 0) + 1;
+    seen.set(head, n);
+    return [`${n} ${head}`, t];
+  });
+}
+export const tableScroll = (root) => named(root).filter(([, t]) => t.scrollLeft).map(([name, t]) => [name, t.scrollLeft]);
+export function scrollTables(root, list) {
+  if (!list || !list.length) return;
+  const was = new Map(list);
+  for (const [name, t] of named(root)) if (was.has(name)) t.scrollLeft = was.get(name);
+}
+
 // Text search over an element, with matches drawn by the CSS highlight API (or
 // a box around the current one where that is missing: Safari before 17.2).
 export function domFind(root, scroller) {
@@ -38,7 +66,7 @@ export function domFind(root, scroller) {
       if (b.top < s.top + 20 || b.bottom > s.bottom - 60) scroller.scrollTop += b.top - s.top - s.height * 0.35;
       // Sideways scrollers inside the document (wide tables, code).
       for (let p = r.startContainer.parentElement; p && p !== scroller.parentElement; p = p.parentElement || p.getRootNode().host) { // out of a shadow root too
-        if (p.scrollWidth > p.clientWidth + 1 && getComputedStyle(p).overflowX !== 'visible') { const c = p.getBoundingClientRect(), n = r.getBoundingClientRect(); if (n.left < c.left || n.right > c.right) p.scrollLeft += n.left - c.left - c.width * 0.3; }
+        if (p.scrollWidth > p.clientWidth + 1 && getComputedStyle(p).overflowX !== 'visible') { const [left, right] = uncovered(p, r.startContainer.parentElement), n = r.getBoundingClientRect(); if (n.left < left || n.right > right) p.scrollLeft += n.left - left - (right - left) * 0.3; }
       }
       if (css) CSS.highlights.set('doc-find-now', new Highlight(r));
       else {
@@ -74,6 +102,12 @@ export async function domSnapshot(node, { scale, css: extra = '' } = {}) {
       // Lazy pictures have no size in the copy. (Layout size: a zoom is applied again.)
       if (n.offsetWidth) { c.style.width = `${n.offsetWidth}px`; c.style.height = `${n.offsetHeight}px`; }
       return c;
+    }
+    // A held column: nothing scrolls in the copy, so it is moved by as much.
+    if (/^T[HD]$/.test(n.nodeName) && n.matches('.tf-pin :first-child')) {
+      const a = n.getBoundingClientRect(), b = n.parentElement.getBoundingClientRect();
+      c.style.position = 'relative'; c.style.inset = 'auto';
+      c.style.left = `${getComputedStyle(n).direction === 'rtl' ? a.right - b.right : a.left - b.left}px`;
     }
     if (n.nodeName === 'OPTION' && n.selected) c.setAttribute('selected', '');
     if (n.nodeName === 'INPUT') { if (n.checked) c.setAttribute('checked', ''); if (n.type !== 'checkbox') c.setAttribute('value', n.value); }

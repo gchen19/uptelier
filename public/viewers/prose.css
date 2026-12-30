@@ -39,9 +39,9 @@
 .pr-diagram pre { text-align: left; }
 .pr-noimg { display: inline-flex; align-items: center; min-height: 36px; padding: var(--space-6) var(--space-12); font: inherit; font-size: var(--fs-sm); color: var(--text-dim); background: color-mix(in srgb, var(--text) 5%, transparent); border: 1px dashed var(--border); border-radius: var(--radius-md); overflow-wrap: anywhere; text-align: left; }
 button.pr-noimg { cursor: pointer; color: var(--text); }
-.pr-table { overflow-x: auto; overscroll-behavior-x: contain; }
-.pr table { border-collapse: collapse; font-size: var(--fs-md); font-variant-numeric: tabular-nums; }
-.pr :is(th, td) { padding: 0.45em 0.8em; text-align: left; vertical-align: top; border: 1px solid var(--border); }
+.pr table { font-size: var(--fs-md); font-variant-numeric: tabular-nums; }
+.pr :is(th, td) { padding: 0.45em 0.8em; text-align: left; vertical-align: top; }
+.pr :is(th, td) :is(code, kbd, samp, tt) { overflow-wrap: inherit; }
 .pr :is(th, td)[align="right"] { text-align: right; } .pr :is(th, td)[align="center"] { text-align: center; }
 .pr :is(p, div, h1, h2, h3)[align="center"] { text-align: center; }
 .pr th { font-weight: 600; background: var(--surface); }
@@ -51,7 +51,7 @@ button.pr-noimg { cursor: pointer; color: var(--text); }
 .pr [data-math="block"] { overflow: auto hidden; text-align: center; }
 .pr .katex-display { margin: 0; }
 .pr .md-notes { margin-top: 2em; padding-top: 1em; font-size: var(--fs-md); color: var(--text-dim); border-top: 1px solid var(--border); }
-.pr .md-alert { --al: var(--st-work); padding: var(--space-10) var(--space-14); background: color-mix(in srgb, var(--al) 9%, transparent); border: 1px solid color-mix(in srgb, var(--al) 40%, transparent); border-radius: var(--radius-lg); }
+.pr .md-alert { --al: var(--st-work); --tf-bg: color-mix(in srgb, var(--al) 9%, var(--bg)); padding: var(--space-10) var(--space-14); background: color-mix(in srgb, var(--al) 9%, transparent); border: 1px solid color-mix(in srgb, var(--al) 40%, transparent); border-radius: var(--radius-lg); }
 .pr .md-alert-title { margin-bottom: 0.25em; font-weight: 650; color: color-mix(in srgb, var(--al) 75%, var(--text)); }
 .pr .md-tip { --al: var(--st-done); } .pr .md-important { --al: var(--accent-gemini); } .pr .md-warning { --al: var(--accent-yolo); } .pr .md-caution { --al: var(--danger); }
 ::highlight(doc-find) { background: rgba(255, 205, 0, 0.45); }

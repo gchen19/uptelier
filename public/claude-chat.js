@@ -32,6 +32,14 @@
     else { try { finders = require('./chat-view.js'); } catch (_) { /* text without links */ } }
     return finders;
   }
+  // Column widths (table-fit.js); without it tables still scroll.
+  let fitter = null;
+  function tables() {
+    if (fitter) return fitter;
+    if (typeof self !== 'undefined' && self.HearthTables) fitter = self.HearthTables;
+    else if (typeof require === 'function') { try { fitter = require('./table-fit.js'); } catch (_) { /* as wide as the words */ } }
+    return fitter;
+  }
   const strong = (s) => s.replace(/\*\*([^*\n]+)\*\*/g, '<strong>$1</strong>')
     .replace(/(^|[^\w*])\*([^*\n]+)\*(?!\w)/g, '$1<em>$2</em>')
     .replace(/(^|[^\w])_([^_\n]+)_(?!\w)/g, '$1<em>$2</em>');
@@ -93,8 +101,12 @@
     };
     const head = cells(lines[0]);
     const body = lines.slice(2).map(cells);
-    return '<div class="cc-table-wrap"><table><thead><tr>' + head.map((c) => `<th>${inline(c)}</th>`).join('')
-      + '</tr></thead><tbody>' + body.map((r) => '<tr>' + r.map((c) => `<td>${inline(c)}</td>`).join('') + '</tr>').join('')
+    // How wide the columns must be goes by the text without its marks.
+    const plain = (c) => c.replace(/\]\([^()\s]*\)|[`*[\]]/g, '');
+    const f = tables() ? tables().fit([head, ...body].map((r) => r.map(plain))) : { cols: [], pin: false, cell: () => '' };
+    const cls = (...names) => { const s = names.filter(Boolean).join(' '); return s && ` class="${s}"`; };
+    return `<div class="cc-table-wrap"><table${cls(f.pin && 'tf-pin')}><thead><tr>` + head.map((c, i) => `<th${cls(f.cols[i], f.cell(plain(c)))}>${inline(c)}</th>`).join('')
+      + '</tr></thead><tbody>' + body.map((r) => '<tr>' + r.map((c, i) => `<td${cls(i >= head.length && f.cols[i], f.cell(plain(c)))}>${inline(c)}</td>`).join('') + '</tr>').join('')
       + '</tbody></table></div>';
   }
 

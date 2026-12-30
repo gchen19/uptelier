@@ -252,6 +252,45 @@ scenarios.shell = async (page, h, w) => {
   await check(page, 'shell: output selectable for copy', sel !== 'none', sel);
 };
 
+// A table in a message: words stay whole however many columns it has, and what
+// is too wide scrolls in its own box, under the held first column.
+scenarios.tables = async (page, h) => {
+  await h.openWindow('e2e-shell');
+  const r = await page.evaluate(async () => {
+    const view = document.getElementById('chat-view'), list = document.getElementById('cc-transcript');
+    const was = [view.className, list.hidden];
+    view.classList.add('cc-mode'); view.classList.remove('cc-screen'); list.hidden = false;
+    const text = document.createElement('div');
+    text.className = 'cc-text';
+    const row = (n, f) => `|${Array.from({ length: n }, (_, i) => f(i)).join('|')}|`;
+    const wide = [row(8, (i) => (i ? `Heading ${i}` : 'Board')), row(8, () => '---'), row(8, (i) => (i === 0 ? '`router_1054`' : i === 7 ? 'a note of several words that has to wrap onto more lines than one' : `stopped${i}`))];
+    const two = ['| arm | what it has |', '|---|---|', '| `plain` | each signal net with a rank of how hard it will be, and the fullest cuts |'];
+    text.innerHTML = HearthClaude.renderMarkdown(`${two.join('\n')}\n\n${wide.join('\n')}`);
+    list.append(text);
+    const cut = [];
+    for (const c of text.querySelectorAll('th, td')) {
+      const walk = document.createTreeWalker(c, NodeFilter.SHOW_TEXT);
+      for (let n; (n = walk.nextNode());) for (const m of n.data.matchAll(/\S+/g)) {
+        const q = document.createRange(); q.setStart(n, m.index); q.setEnd(n, m.index + m[0].length);
+        if (new Set([...q.getClientRects()].map((b) => Math.round(b.top))).size > 1) cut.push(m[0]);
+      }
+    }
+    const [a, b] = text.querySelectorAll('.cc-table-wrap');
+    const first = b.querySelector('td'), at = () => Math.round(first.getBoundingClientRect().left - b.getBoundingClientRect().left);
+    b.scrollLeft = 120;
+    await new Promise((f) => requestAnimationFrame(() => requestAnimationFrame(f)));
+    const out = { cut, two: a.scrollWidth - a.clientWidth, wide: b.scrollWidth - b.clientWidth, left: b.scrollLeft, held: at(), box: document.getElementById('chat-scroll').scrollWidth - document.getElementById('chat-scroll').clientWidth,
+      under: getComputedStyle(first).backgroundColor === getComputedStyle(view).backgroundColor };
+    text.remove(); [view.className, list.hidden] = was;
+    return out;
+  });
+  const said = JSON.stringify(r);
+  await check(page, 'tables: words are not cut', !r.cut.length, said);
+  await check(page, 'tables: two columns fit without scrolling', r.two === 0, said);
+  await check(page, 'tables: many columns scroll in their own box', r.wide > 100 && r.left === 120 && r.box <= 0, said);
+  await check(page, 'tables: the first column stays, on the colour of the chat', Math.abs(r.held) <= 1 && r.under, said);
+};
+
 // A draft typed into a window stays in its app when you switch away; coming
 // back must show it again, or the next command is typed after it, unseen.
 scenarios.drafts = async (page, h, w) => {
