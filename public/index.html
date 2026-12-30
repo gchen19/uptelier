@@ -286,6 +286,37 @@
         <div id="chat-conn" class="chat-conn" hidden role="status"></div>
         <!-- Another terminal owns this window's size: tap to take it. -->
         <button type="button" id="size-away" class="size-away" hidden onclick="ntClaimSize()"></button>
+        <!-- A sign-in a program here waits for (signin.js, #197). Kept over the
+             message box; over the raw terminal it moves to the wrapper
+             (placeSignin). Everything in it is put in as text. -->
+        <section id="signin-card" class="signin-card" aria-label="Sign in" hidden>
+          <div class="signin-head">
+            <p class="signin-title" role="status"><span data-si="kept" hidden>Typed, not sent yet. </span>Sign in at <span class="signin-host"><bdi data-si="host" dir="ltr"></bdi></span></p>
+            <button type="button" class="signin-btn signin-show" data-si="show" aria-controls="signin-card" hidden>Show</button>
+            <button type="button" class="btn-close" data-si="close" aria-label="Dismiss the sign-in">&times;</button>
+          </div>
+          <p class="signin-code" data-si="code" hidden></p>
+          <!-- One block: the button is never in view without the warning. -->
+          <div class="signin-go">
+            <p class="signin-warn" data-si="warn" hidden></p>
+            <div class="signin-row">
+              <a class="signin-btn signin-main" data-si="open" target="_blank" rel="noopener noreferrer">Open page</a>
+              <button type="button" class="signin-btn" data-si="copy">Copy link</button>
+            </div>
+          </div>
+          <p class="signin-note" data-si="note" hidden></p>
+          <form class="signin-row signin-form" data-si="form" autocomplete="off" hidden>
+            <input type="text" class="signin-field" data-si="field" inputmode="url" enterkeyhint="send" autocomplete="off"
+                   autocapitalize="none" autocorrect="off" spellcheck="false" data-1p-ignore data-lpignore="true">
+            <button type="button" class="signin-btn" data-si="send">Send</button>
+          </form>
+          <p class="signin-say" data-si="say" role="status" hidden></p>
+          <div class="signin-row" data-si="confirm" hidden>
+            <button type="button" class="signin-btn signin-main" data-si="yes"></button>
+            <button type="button" class="signin-btn" data-si="no">Cancel</button>
+          </div>
+          <button type="button" class="signin-command" data-si="command" hidden>Use <code data-si="name"></code> instead</button>
+        </section>
         <!-- Agent card (#144): a question or picker the agent is showing (as
              buttons), and its status -- working (with elapsed time and Stop)
              or just finished. Read off the live screen, so it works for any
@@ -3719,6 +3750,7 @@
       );
       ws.binaryType = 'arraybuffer';
       nativeTerm.ws = ws;
+      nativeTerm.paneWs = null; // nor has it said who is in front (paneSure)
       nativeTerm.win = null; // the server reports it once attached
       nativeTerm.sentDims = { cols: dims.cols, rows: dims.rows };
       let opened = false;
@@ -3755,6 +3787,8 @@
           if (m && m.type === 'size') ntWindowSize(m.cols, m.rows);
           if (m && m.type === 'pane') {
             nativeTerm.pane = m;
+            nativeTerm.paneWs = ws;
+            if (!ws.released) paneOld = false; // (else sent before that)
             ntReleaseQueue();
             chatPane();
           }
@@ -3765,6 +3799,7 @@
       });
       ws.addEventListener('close', (e) => {
         if (nativeTerm.ws !== ws) return; // replaced or closed on purpose
+        paneNewsStops();
         if (e.code === 4404) { // the window is gone: nothing to reconnect to
           nativeTerm.ended = true;
           nativeTerm.queue = []; nativeTerm.queueBytes = 0;
@@ -3872,6 +3907,8 @@
           window.FitAddon ? null : loadScriptRetry('/vendor/xterm/addon-fit.js'),
           window.WebglAddon ? null : loadScriptRetry('/vendor/xterm/addon-webgl.js'),
           window.HearthChat ? null : loadScriptRetry('/chat-view.js?v=auto').catch(() => {}),
+          window.HearthSignin ? null : loadScriptRetry('/signin-detect.js?v=auto').catch(() => {}),
+          window.HearthSigninCard ? null : loadScriptRetry('/signin.js?v=auto').catch(() => {}),
           window.HearthLinks ? null : loadScriptRetry('/file-links.js?v=auto').catch(() => {}),
           window.HearthAgents ? null : loadScriptRetry('/agents.js?v=auto').catch(() => {}),
           window.HearthPredict ? null : loadScriptRetry('/predict-echo.js?v=auto').catch(() => {}),
@@ -3996,10 +4033,23 @@
     // other client) and when it is looked at or touched again ('active').
     function sendNativeControl(type) {
       const ws = nativeTerm.ws;
+      if (type === 'release') { paneOld = true; paneNewsStops(); }
       if (ws && ws.readyState === WebSocket.OPEN) {
         try { ws.send(JSON.stringify({ type })); } catch (_) {}
+        if (type === 'active') ws.released = false; else if (type === 'release') ws.released = true;
       }
     }
+    // Is the server's last word of who is in front (nativeTerm.pane) still good?
+    // It sends none while this page is in the background, and one right after it
+    // and on a new connection, changed or not. However long that takes over a
+    // phone's link: until then nobody knows.
+    let paneOld = false;
+    function paneSure() {
+      return document.visibilityState === 'visible' && !paneOld && (!nativeTerm.pane || nativeTerm.paneWs === nativeTerm.ws);
+    }
+    // ... and could what is drawn now be of a program it has not told of yet?
+    function paneAway() { return !paneSure() || nativeTerm.paneWs !== nativeTerm.ws; }
+    function paneNewsStops() { if (signinCard) signinCard.newsStops(); }
     document.addEventListener('visibilitychange', () => {
       if (document.visibilityState === 'hidden') { chatFocusOut(); sendNativeControl('release'); return; }
       if (overTerminal()) { sizeLent = true; return; } // the terminal itself is not in view yet (syncCover)
@@ -4183,12 +4233,13 @@
         term.onWriteParsed(() => {
           chat.lastWrite = performance.now();
           scheduleChatRender();
+          if (chat.lastWrite - signinAt > 1000) signinLook(); // (never quiet: a spinner)
           // Look again once it has gone quiet: some things only show then.
           clearTimeout(chat.quietTimer);
-          chat.quietTimer = setTimeout(scheduleChatRender, 500);
+          chat.quietTimer = setTimeout(() => { scheduleChatRender(); signinLook(); }, 500);
         }),
         // A resize reflows every row, so frozen history is stale.
-        term.onResize(() => { chat.resetDue = true; chat.sizedAt = Date.now(); chat.keyedAt = 0; scheduleChatRender(); }),
+        term.onResize(() => { chat.resetDue = true; chat.sizedAt = Date.now(); chat.keyedAt = 0; scheduleChatRender(); signinResized(); }),
       ];
       chat.stick = true; chat.touching = false;
       chat.attachedAt = performance.now();
@@ -4204,6 +4255,7 @@
       if (chat.tasksTyped && chat.tasksTyped === chat.windowKey) ntSend('\x7f'.repeat('/tasks'.length));
       chat.tasksTyped = null;
       ccStop();
+      if (signinCard) signinCard.reset(); // what was typed there was for this window
       chatLetGo(); chat.resetDue = false;
       recSave(); // the draft and the queue stay with their window
       if (window.HearthSpeech) HearthSpeech.leave();
@@ -4338,6 +4390,7 @@
       const p = nativeTerm.pane;
       if (!p || !chat.renderer) return;
       if (p.uid && chat.windowKey && chat.windowUid !== p.uid) recUid(p.uid);
+      signinLook();
       // The program the terminal was opened for has ended. (A pager can stay
       // on the normal screen: then it is the program that tells.)
       const ft = chat.forceTerm;
@@ -4646,6 +4699,7 @@
       }
       if (!sessionList) return;
       if (p) sessionList.show(p); else { sessionList.hide(); setPeek(false); }
+      if (view.classList.contains('agent-picking') !== !!p) requestAnimationFrame(placeSignin);
       view.classList.toggle('agent-picking', !!p);
     }
     // ---- What Claude runs in the background -----------------------------------
@@ -4857,6 +4911,7 @@
       chat.asking = !!menu || !!picking;
       // (A page of a first start: not "ready" yet, and there is no conversation to link.)
       const setup = !!menu && !!menu.page;
+      if (view.classList.contains('agent-asking') !== !!menu || setup !== !!chat.setup) requestAnimationFrame(placeSignin); // (it may have taken the question's place)
       if (setup !== !!chat.setup) { chat.setup = setup; if (ccMode()) setCcMode(true); updateModeChip(); }
       view.classList.toggle('agent-asking', !!menu);
       // Working: remember when it started, tick the elapsed time.
@@ -4906,11 +4961,13 @@
       // A first screen without a hint or a list we can read ("Yep!  Nope"). Not for
       // an agent whose box we may never recognise.
       const known = agent && ['claude', 'gemini', 'copilot', 'codex', 'agy', 'opencode', 'qwen', 'crush'].includes(a.id);
-      const pad = !menu && !picking && !tasks && !chat.boxTaken && (chat.agentAway ? chat.boxSeen || keysWanted || chat.wantsText || (goneFor > 3000 && known && lines.filter((l) => l.trim()).length > 3) : keysWanted && (kind === 'fullscreen' || kind === 'program'));
+      const open = !menu && !picking && !tasks && !chat.boxTaken && (chat.agentAway ? chat.boxSeen || keysWanted || chat.wantsText || (goneFor > 3000 && known && lines.filter((l) => l.trim()).length > 3) : keysWanted && (kind === 'fullscreen' || kind === 'program'));
+      // (A sign-in has a card of its own, with a field for the code it asks for.)
+      const pad = open && !(signinCard && (agent ? chat.wantsText === 'code' && signinCard.asksCode() : signinCard.now));
       chatEl('agent-elsewhere').hidden = !pad;
       card.hidden = !menu && !picking && !tasks && st.hidden && !pad;
       ccCheckStuck();
-      if (pad || menu || picking || tasks) commandOpened();
+      if (open || menu || picking || tasks) commandOpened();
       if (pad) {
         // (An open question: there is nothing to move through.)
         for (const b of chatEl('agent-elsewhere').querySelectorAll('[data-pad]')) {
@@ -4920,6 +4977,8 @@
         chatEl('agent-elsewhere').firstElementChild.textContent = question ? `${a.label} has a question. Send an answer, or skip it.`
           : chat.wantsText ? `${a.label} asks for something: type or paste it below`
           : `${agent ? a.label : 'The program'} has something open. Use these keys:`;
+      }
+      if (open) {
         if (ccMode() && !view.classList.contains('cc-screen') && !chat.screenLeft && !chatHandsOn()) { chat.autoScreen = true; setTimeout(() => { if (chat.autoScreen) setScreenView(true); }, 0); }
       }
       if (boxUp || tasks) {
@@ -6769,6 +6828,7 @@
     function openWebRef(url) {
       if (LOCAL_URL.test(url)) { showToast(`${url.replace(/^https?:\/\//, '')} runs on the machine, not this phone — long-press to copy`, { ttl: 3500 }); return; }
       window.open(url, '_blank', 'noopener,noreferrer');
+      if (signinCard) signinCard.tapped(url);
     }
     // A link of the raw terminal.
     function openTermLink(link) {
@@ -6847,7 +6907,7 @@
         openPathActions('', local ? 'Link on the machine' : 'Link', {
           text: d.url,
           extra: [
-            ...(local ? [] : [{ label: 'Open in a new tab', primary: true, run: () => window.open(d.url, '_blank', 'noopener') }]),
+            ...(local ? [] : [{ label: 'Open in a new tab', primary: true, run: () => openWebRef(d.url) }]),
             { label: 'Copy link', run: () => copyText(d.url, () => showToast('Link copied', { ttl: 1500 })) },
           ],
         });
@@ -6969,6 +7029,175 @@
         fitNativeTerminal();
         if (nativeTerm.links) nativeTerm.links.soon();
       }
+      placeSignin();
+    }
+
+    // ---- A sign-in a program waits for (#197, #198) --------------------------
+    // signin-detect.js finds it on the screen, signin.js shows it. It is looked
+    // for when something was drawn (chatAttach): once that has settled, and once
+    // a second while it doesn't.
+    const SIGNIN_ROWS = 160; // from the end; an address on a phone takes ten and more
+    let signinCard = null, signinAt = 0;
+    function signinLook() {
+      signinAt = performance.now();
+      if (!signinCard) {
+        if (!window.HearthSignin || !window.HearthSigninCard || !window.HearthChat) return;
+        const el = chatEl('signin-card');
+        signinCard = new HearthSigninCard.SigninCard(el, {
+          window: () => {
+            const uid = chat.windowUid || sessionUid;
+            return nativeTerm.term && nativeTerm.session !== null && uid ? { session: nativeTerm.session, index: nativeTerm.index, uid } : null;
+          },
+          screen: () => {
+            const t = nativeTerm.term;
+            if (!t || paneScrolled()) return null;
+            const b = t.buffer.active, end = b.baseY + t.rows;
+            return {
+              lines: HearthChat.bufferText(b, Math.max(0, end - SIGNIN_ROWS), end), cols: t.cols, rows: t.rows,
+              atPrompt: paneFg() === 'shell' && shellAtPrompt(),
+              full: () => (readTarget() || {}).kind === 'fullscreen',
+            };
+          },
+          front: () => ({ shell: paneFg() === 'shell', program: paneFg() === 'program' && !nativeTerm.pane.alt, agent: (nativeTerm.pane && nativeTerm.pane.agent) || null, sure: paneSure(), away: paneAway(), id: paneJob() }),
+          // hearthd gives the page the same rows that it has itself, further back
+          // than they are looked at here. (tmux: only what is on the screen.)
+          text: localScrollback ? null : async (win) => {
+            const r = await fetch(`/api/capture/${encodeURIComponent(win.session)}/${encodeURIComponent(win.index)}?scrollback=300`);
+            return r.ok ? r.text() : null;
+          },
+          opened: () => { const p = nativeTerm.pane; return p && p.opened && p.uid && p.uid === (chat.windowUid || sessionUid) ? p.opened : null; },
+          online: ntOnline,
+          post: async (url, body) => {
+            // (The server gives up on a program after 10 s.)
+            const signal = AbortSignal.timeout ? AbortSignal.timeout(20000) : undefined;
+            const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body), signal });
+            return { ok: r.ok, json: await r.json().catch(() => null) };
+          },
+          copy: copyText, toast: (t) => showToast(t), command: signinCommand, place: placeSignin,
+          at: {
+            phone: /iPhone|Android.*Mobile/.test(navigator.userAgent), android: /Android/.test(navigator.userAgent),
+            local: /^(?:localhost|127(?:\.\d+){3}|\[::1\])$/.test(location.hostname),
+          },
+        });
+        keepFocusTaps(el, 'button[data-si]', (b) => signinCard.press(b));
+        // A link has to be clicked to open; only the keyboard stays where it is.
+        el.addEventListener('mousedown', (e) => { if (e.target.closest('a, button')) e.preventDefault(); });
+        if (window.ResizeObserver) {
+          new ResizeObserver(() => requestAnimationFrame(() => signinCard.keepField())).observe(el);
+          // The keyboard came or went, a question came up: there is another room.
+          // (A program that waits draws nothing then, so nothing else looks.)
+          const room = new ResizeObserver(() => { if (signinCard.now) requestAnimationFrame(placeSignin); });
+          for (const id of ['terminal-wrapper', 'chat-scroll', 'cc-card']) room.observe(chatEl(id));
+        }
+        window.addEventListener('pagehide', () => signinCard.drop());
+      }
+      signinCard.look();
+    }
+    // Which job is in front, where the server can tell: another one each time
+    // (lib/pane-state.js).
+    function paneJob() { const p = nativeTerm.pane; return (p && p.uid && p.uid === (chat.windowUid || sessionUid) && p.front) || null; }
+    // The terminal has another size: the cursor's line is elsewhere at once, and
+    // the text is what it is going to be a moment later.
+    let signinSized = 0;
+    function signinResized() {
+      if (signinCard && signinCard.now) requestAnimationFrame(placeSignin);
+      if (signinCard && signinCard.now) signinCard.lookAgain(); // (in tmux that asks the server for the rows above)
+      clearTimeout(signinSized);
+      signinSized = setTimeout(signinLook, 400);
+    }
+    // The command that works from another device, to be run by hand: the one
+    // that waits now has to be stopped first, and nothing here types into it.
+    function signinCommand(cmd) {
+      const tg = chatActive() ? syncTarget() : null;
+      if (!tg || tg.kind === 'password' || tg.kind === 'fullscreen' || chatEl('chat-input').value) {
+        copyText(cmd, () => showToast(chatActive() ? 'Your message box isn\'t empty, so the command was copied.' : 'Copied. Stop the program that waits (Ctrl+C), then paste it.'), () => showToast(`Could not copy. The command is: ${cmd}`));
+        return;
+      }
+      setComposerText(cmd);
+      // For the shell: what waits now doesn't get it without being asked about.
+      chat.draftFor = tg.kind === 'agent' ? draftTarget(tg) : { kind: 'shell', name: '', by: '', ahead: false };
+      updateComposerMode();
+      showToast(tg.kind === 'agent' ? 'It is in the message box.' : 'It is in the input line. Stop the program that waits (^C), then run it.');
+    }
+    // In the messages view a row over the keys, in the terminal view on top of it
+    // (a row would change the terminal's size), away from the cursor's line. With
+    // little room it is one line there, until it is opened by hand.
+    function placeSignin() {
+      const el = chatEl('signin-card'), top = el.scrollTop, high = el.clientHeight;
+      placeSigninAt(el);
+      placeKeysButton(el);
+      if (el.hidden || !signinCard) return;
+      // Being measured it had all of its height, and nothing to scroll.
+      if (el.scrollTop !== top) el.scrollTop = top;
+      if (el.clientHeight !== high) signinCard.keepField();
+    }
+    // The round button for the keys is in the same corner of the terminal: it
+    // goes over the card, not on its field; or away, where there is no room.
+    function placeKeysButton(el) {
+      const b = document.querySelector('.keybar-fab'), wrap = chatEl('terminal-wrapper');
+      b.style.transform = b.style.visibility = '';
+      if (el.hidden || el.parentNode !== wrap || el.style.visibility) return;
+      const r = b.getBoundingClientRect(), c = el.getBoundingClientRect();
+      if (!r.height || r.left >= c.right || r.right <= c.left || r.top >= c.bottom || r.bottom <= c.top) return;
+      const up = Math.ceil(r.bottom - c.top) + 8;
+      if (r.top - up >= wrap.getBoundingClientRect().top) b.style.transform = `translateY(-${up}px)`; else b.style.visibility = 'hidden';
+    }
+    function placeSigninAt(el) {
+      const view = chatEl('chat-view'), wrap = chatEl('terminal-wrapper');
+      const over = view.hidden;
+      if ((el.parentNode === wrap) !== over) { if (over) wrap.appendChild(el); else view.insertBefore(el, chatEl('cc-card')); }
+      el.classList.toggle('signin-over', over);
+      el.style.maxHeight = el.style.visibility = el.style.bottom = '';
+      // (An agent's own page of a first start has the link and the field itself.)
+      el.classList.toggle('signin-aside', !over && !!chat.setup);
+      if (el.hidden || !signinCard || (!over && chat.setup)) { view.classList.remove('signin-opened', 'signin-tight'); return; }
+      if (!over) { placeSigninRow(el, view); return; }
+      const t = nativeTerm.term, scr = t && document.querySelector('#terminal-native .xterm-screen');
+      if (!scr) return;
+      const w = wrap.getBoundingClientRect(), r = scr.getBoundingClientRect(), row = r.height / t.rows, y = r.top - w.top + t.buffer.active.cursorY * row;
+      // (⋯ has its keys over the last lines, and the terminal's picture moved up.)
+      const keys = chatEl('keybar-panel').hidden ? 0 : chatEl('keybar-panel').offsetHeight;
+      const beside = (o) => HearthSigninCard.besideCursor({ height: w.height - keys, cursorTop: y, cursorBottom: y + row, ...o });
+      // (An agent may ask at any time, and here it isn't known when.)
+      const { room } = beside({ card: Infinity }), short = signinCard.fold(room, !!(nativeTerm.pane && nativeTerm.pane.agent));
+      // Opened where there is little, or typed in: then it may cover the line.
+      const typing = !short && (room < HearthSigninCard.ROOM || (el.contains(document.activeElement) && document.activeElement.matches('input')));
+      const at = beside({ card: el.offsetHeight, typing, ...(short ? { gap: 2 } : {}) }); // (.signin-short)
+      el.classList.toggle('signin-top', at.top);
+      if (keys && !at.top) el.style.bottom = `${keys + (short ? 2 : 8)}px`;
+      if (!short) { el.style.maxHeight = Math.floor(at.room) + 'px'; return; }
+      // A phone on its side with the keyboard up: a few rows in all. Then beside
+      // what is typed in that line, or not at all.
+      const x = r.left + (t.buffer.active.cursorX + 2) * r.width / t.cols;
+      if (at.room < el.offsetHeight && el.getBoundingClientRect().left < x) el.style.visibility = 'hidden';
+    }
+    // Under the messages: an agent's question or list has to stay in reach.
+    function placeSigninRow(el, view) {
+      const sc = chatEl('chat-scroll'), cc = chatEl('cc-card'), h = 56, was = sc.scrollTop;
+      const asks = view.classList.contains('agent-asking'), lists = view.matches('.agent-picking, .agent-tasks');
+      // The messages give way to the card and nothing else does, so the two are
+      // the room. But a question gives way first: then it is measured as if the
+      // card were the line. (Not by hiding the rest of it: its field would lose
+      // the keyboard.)
+      let room = el.offsetHeight + sc.offsetHeight - 12;
+      let tight = false;
+      if (asks || lists || view.matches('.signin-opened, .signin-tight')) {
+        view.classList.remove('signin-opened', 'signin-tight');
+        Object.assign(el.style, { flex: `0 0 ${h}px`, maxHeight: `${h}px` });
+        room = h + sc.offsetHeight - 12;
+        if (lists) room = h + Math.max(0, cc.offsetHeight - 260);
+        else if (asks) for (const e of [cc, chatEl('cc-menu-q'), chatEl('cc-menu-opts')]) room -= Math.max(0, e.scrollHeight - e.clientHeight - 1);
+        tight = (asks || lists) && cc.offsetHeight < 90; // not one answer can be read: then without the keys
+        el.style.flex = el.style.maxHeight = '';
+      }
+      // (With the keyboard up, some of the messages stay in view, too.)
+      const short = signinCard.fold(asks || lists ? room : room - 90, asks || lists);
+      // (Nor may the message box be pushed out of view.)
+      view.classList.toggle('signin-tight', short && (tight || view.scrollHeight > view.clientHeight + 1));
+      view.classList.toggle('signin-opened', !short && room < HearthSigninCard.ROOM);
+      if (!short && room >= HearthSigninCard.ROOM && (asks || lists)) el.style.maxHeight = Math.floor(room) + 'px';
+      if (sc.scrollTop !== was) sc.scrollTop = was;
+      chatPin();
     }
     // A full-screen program needs the terminal: show it, and come back when
     // the program ends (chatPane). The chosen view stays as it is.
@@ -7368,6 +7597,7 @@
       chatEl('chat-scroll').addEventListener('click', (e) => {
         const w = e.target.closest('.web-link');
         if (w && (linkLongFired || LOCAL_URL.test(w.href))) { e.preventDefault(); linkLongFired = false; return; }
+        if (w && signinCard) signinCard.tapped(w.href); // the browser opens it
         const a = e.target.closest('.file-link');
         if (a) {
           e.preventDefault(); // opened on pointerup
@@ -8911,6 +9141,7 @@
       btn.setAttribute('aria-expanded', String(open));
       document.getElementById('terminal-wrapper').classList.toggle('terminal-slid', open);
       slideTerminal();
+      placeSignin();
       moreKeysRender = open && nativeTerm.term ? nativeTerm.term.onRender(slideTerminal) : (moreKeysRender && moreKeysRender.dispose(), null);
     }
     let moreKeysRender = null;
@@ -8929,6 +9160,7 @@
       }
       if (wrap.style.getPropertyValue('--slide') === by + 'px') return;
       wrap.style.setProperty('--slide', by + 'px');
+      if (signinCard && signinCard.now) requestAnimationFrame(placeSignin);
       if (nativeTerm.links) nativeTerm.links.soon();
     }
     if (typeof ResizeObserver === 'function') {
@@ -8938,8 +9170,10 @@
     }
     // A tap anywhere else in the session closes it.
     document.getElementById('session-view').addEventListener('pointerdown', (e) => {
-      if (!e.target.closest('#keybar')) toggleMoreKeys(false);
+      if (!e.target.closest('#keybar, #signin-card')) toggleMoreKeys(false); // (the card would move away under the finger)
     }, { capture: true, passive: true });
+    // Its field brings the keyboard: there is no room for both, once the tap is over.
+    document.getElementById('signin-card').addEventListener('focusin', (e) => { if (e.target.matches('input')) setTimeout(() => toggleMoreKeys(false), 100); });
 
     // Macros: literal text snippets sent via /api/macro using
     // tmux send-keys -l. Tap a macro to drop its text on the prompt.
@@ -9355,7 +9589,10 @@
       return dismiss;
     }
 
-    function fallbackCopy(text, onSuccess) {
+    // onSuccess only if it was copied: who reads "Copied" pastes whatever the
+    // clipboard held before.
+    function fallbackCopy(text, onSuccess, onFail) {
+      let ok = false;
       try {
         const had = document.activeElement;
         const ta = document.createElement('textarea');
@@ -9364,23 +9601,25 @@
         ta.style.opacity = '0';
         document.body.appendChild(ta);
         ta.select();
-        document.execCommand('copy');
+        try { ok = document.execCommand('copy') === true; } catch (_) {}
         document.body.removeChild(ta);
         if (had && had !== document.body) had.focus({ preventScroll: true }); // typing goes on where it was
-        if (onSuccess) onSuccess();
       } catch (_) {}
+      if (!ok) (onFail || (() => showToast('Could not copy.', { type: 'error' })))();
+      else if (onSuccess) onSuccess();
     }
 
     // Clipboard write with the http://-over-Tailscale fallback. navigator.clipboard
     // needs a secure context; when it's missing or rejects we drop to a hidden
     // textarea + execCommand. Shared by the copy toast and the path-actions sheet.
-    function copyText(text, onSuccess) {
+    // onFail: neither way worked; left out, a toast says so.
+    function copyText(text, onSuccess, onFail) {
       if (navigator.clipboard && navigator.clipboard.writeText) {
         navigator.clipboard.writeText(text).then(onSuccess || (() => {}), () => {
-          fallbackCopy(text, onSuccess);
+          fallbackCopy(text, onSuccess, onFail);
         });
       } else {
-        fallbackCopy(text, onSuccess);
+        fallbackCopy(text, onSuccess, onFail);
       }
     }
 

@@ -1,6 +1,6 @@
 # On the phone
 
-The key bar, snippets, uploads and what gestures do. Files have [a page of their own](files.md).
+The key bar, snippets, uploads, what gestures do, and [signing in to other services](#signing-in-to-other-services). Files have [a page of their own](files.md).
 
 ## List view
 - **Tap** a session card — opens the terminal
@@ -25,6 +25,70 @@ The key bar, snippets, uploads and what gestures do. Files have [a page of their
 - **A dashed tick box** is one that Claude's screen hasn't shown since you opened the terminal: **Show more options** looks
 - Tried with Claude Code, Gemini CLI, Qwen Code and OpenCode. In OpenCode an answer of your own to a question with tick boxes is typed in the terminal
 - **Setting up an agent on the phone:** the first pages of Claude Code and Antigravity (signing in, colors, terms) are buttons too; a sign-in code is pasted into the message field
+
+## Signing in to other services
+
+A program in a terminal wants you to sign in: `aws login`, `gh auth login`, an agent. With nobody at the computer, whether that works from the phone depends on what happens after you approve.
+
+| Style | After you approve | From a phone |
+|---|---|---|
+| **A code to paste** | The page shows a code, and the terminal asks for it | Made for it: any device will do |
+| **A code to type** (device code) | You typed the terminal's code on the page, and the program notices by itself | Made for it: any device will do |
+| **Back to the computer** | The page goes on to `http://127.0.0.1:<port>/…`, where the program listens | Not without the last step below |
+
+`127.0.0.1` always means "this device". The program listens on your computer, but the page is open on the phone, so the phone looks for it on the phone and finds nothing. The approval has worked; only its answer is stuck.
+
+### The sign-in card
+
+While a program waits for a sign-in, a card shows the site's real address with **Open page** and **Copy link**, in the messages and over the terminal. Nothing opens by itself. Then, by style:
+
+- **A code to paste:** paste it into the card, **Send**. It is typed into the terminal only if it looks like a code and the program still asks for one. It isn't sent when a shell is in front, and into an agent only for that agent's own sign-in page. If the card won't send it and the program still asks, paste it in the terminal itself.
+- **A code to type:** the code in large type, and **Copy code and open page**. Only go on if you started this sign-in yourself: whoever gave you the code gets in with your account.
+- **Back to the computer:** a field for the address the page ended on, and where one is known, a command that needs no such step.
+
+**Where there is no room for all of it**, with the keyboard up or while an agent asks something, the card is one line: the site's address and **Show**. Tap that for the rest, and **Less** for the line again.
+
+**×** puts the card away. The card goes by what is on the screen: it can miss a sign-in, a program can print a false one, and sometimes it shows one from [a text that was there before](limitations.md#signing-in-from-the-phone). Read the address before you open it, and compare a code with the one your program shows.
+
+### Finishing one that goes back to the computer
+
+1. **Open page**, sign in and approve.
+2. The browser says that the page can't be reached. That is expected.
+3. Copy the **whole** address of that page. In Chrome on Android, tap the address bar, then the two squares next to the address. (The bar goes empty when you tap it; the address is not lost.) If the page opened in a window with an × at the top left, hold the address instead. Use the browser's own copy button: holding the text selects only a piece of it. On an iPhone this step has not been tried yet.
+4. Switch back to Hearthbay, paste it into the card, **Pass on**.
+
+Hearthbay requests that address once, on the computer. "Passed on" means the program has it; whether you are signed in, the terminal says. These codes don't last long, so do it in one go. If the card says that the address is from an earlier attempt, open the page again from the card.
+
+Sometimes it asks before it sends anything. For a sign-in page Hearthbay doesn't know, or one that leads back to an unusual path, it names the program that would get the answer: "node listens on port 3987 in this terminal. Pass the answer on to /callback there?" (The name is often that of the language a tool is written in, such as `node` or `python3`.) Say yes only if you started this sign-in and that is the program you started: a text on the screen can also name another server of yours. The yes is for that program: if another one listens there by the time you tap it, nothing is sent and you are asked about that one. After about a minute the question is withdrawn. On macOS and Windows it always asks, and only names the port and the path, because it can't see there which program listens. What else it checks: [security.md](../security.md#passing-on-a-sign-in).
+
+### Commands that work from another device
+
+Shorter, where there is one. The card offers those marked ●: a tap puts the command into the message box, or copies it, and never runs it. Stop the waiting program (`^C`) first.
+
+| Service | Command | Style | Tried |
+|---|---|---|---|
+| Claude Code | `claude` | paste a code | first screen (2.1.358) |
+| AWS | `aws login --remote` ● | paste a code | up to its question for the code (2.36.33) |
+| AWS | `aws login` | back to the computer | up to passing on a made-up code, which AWS refused (2.36.33) |
+| AWS SSO | `aws sso login --use-device-code` ● | type a code | no; the option is in the help of 2.36.33 |
+| GitHub | `gh auth login`, with a web browser | type a code, then Enter in the terminal | up to showing the code (2.45.0) |
+| Copilot CLI | `copilot login` | type a code | up to showing the code (1.0.24) |
+| Google Cloud | `gcloud auth login --no-launch-browser` ●, also `gcloud auth application-default login --no-launch-browser` ● | paste a code | no |
+| Azure | `az login --use-device-code` ● | type a code | no |
+| Cloudflare | `wrangler login --device` ●, from 4.119.0 | type a code | no |
+| Codex | `codex login --device-auth` ●, if your workspace allows it | type a code | no; the option is in the help of 0.180.0. `codex login` up to its page |
+
+**None of these has been completed with a real account from a phone yet**, and "no" means the command comes from the maker's documentation. See [what has not been tried](limitations.md#sign-ins).
+
+### Without the card
+
+For a program the card doesn't recognize, or to do it by hand on macOS, Linux or WSL. Leave the program waiting, copy the address as above, and open a **second terminal on the same computer**. Run this, paste the address when it waits, press Enter:
+
+```bash
+read -r address; printf 'url = "%s"\n' "$address" | curl --noproxy '*' -gK -
+```
+
+**The address holds a one-time code**, and this line keeps it to itself. `read` keeps it out of the shell's history, and `curl` reads it from the pipe (`-K -`), because every user of the computer can see the arguments of a command that runs. `--noproxy '*'` is there because `curl` would otherwise send the whole address to your proxy, if `http_proxy` or `all_proxy` is set, and the program would hear nothing. `-g` leaves brackets in the address alone. Tried in `bash` on Linux. Only request an address from the attempt that waits now: a wrong one can end the sign-in (`aws login` 2.36.33 does that).
 
 ## What Claude runs in the background
 

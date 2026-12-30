@@ -1052,6 +1052,7 @@ button, input, select, textarea { font-family: inherit; }
   background: #000;
   overflow: hidden;
   overscroll-behavior: contain;
+  isolation: isolate; /* xterm's scroll bar has a z-index of 11: not over what lies on top of this */
 }
 .terminal-native .xterm {
   width: 100%;
@@ -3668,6 +3669,8 @@ button.size-away.size-away-term {
 .agent-asking .cc-menu-q { flex: 0 1 auto; min-height: 1.5em; overflow-y: auto; }
 .agent-asking .cc-menu-ends .cc-menu-opts { min-height: 50px; }
 .agent-asking .cc-menu-opts { flex: 0 100 auto; min-height: 88px; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+/* (Beside a sign-in there is less: more than the room can't be scrolled to.) */
+.agent-asking .signin-card:not([hidden]) ~ .cc-card .cc-menu-opts { min-height: 50px; }
 .agent-asking .cc-opt,
 .agent-asking .cc-menu-end { flex: none; }
 .cc-opt-sending { opacity: .6; }
@@ -3814,6 +3817,91 @@ code.file-link { text-decoration-color: var(--accent-hub); }
 .fb-html-body { flex: 1; min-height: 0; width: 100%; overflow: hidden; background: #fff; position: relative; }
 .fb-html-frame { display: block; width: 100%; height: 100%; border: 0; background: #fff; transform-origin: 0 0; }
 .fb-codeview-preview[hidden] { display: none; }
+
+/* A sign-in a program waits for (signin.js, #197). The host is what counts: in
+   the code face, whole, on as many lines as it takes. Nothing here moves by
+   itself. */
+.signin-card {
+  flex: 0 1 auto;
+  min-height: 0;
+  overflow-y: auto;
+  overscroll-behavior: contain;
+  display: flex;
+  flex-direction: column;
+  gap: var(--space-8);
+  padding: var(--space-4) var(--space-8) var(--space-8) var(--space-12);
+  border-top: 2px solid var(--st-ask);
+  background: var(--surface);
+  color: var(--text);
+  font-family: var(--font-sans);
+  font-size: var(--fs-sm);
+  line-height: 1.4;
+}
+.signin-card > * { flex: none; }
+.signin-head { display: flex; align-items: flex-start; gap: var(--space-4); }
+.signin-title { flex: 1; min-width: 0; padding-top: var(--space-6); font-size: var(--fs-xs); color: var(--text-dim); }
+.signin-host { display: block; font-family: var(--font-mono); font-size: var(--fs-base); font-weight: 600; color: var(--text); word-break: break-all; }
+.signin-code {
+  padding: var(--space-4) 0; font-family: var(--font-mono); font-size: 1.75rem; font-weight: 700; letter-spacing: .08em; line-height: 1.2;
+  text-align: center; overflow-wrap: anywhere; -webkit-user-select: all; user-select: all;
+}
+.signin-warn { font-weight: 600; color: var(--st-ask); }
+/* The warning stays while its button is in view: scrolled to the end, it lies
+   over the button rather than leave it alone there. */
+.signin-go > .signin-warn { position: sticky; top: 0; z-index: 1; padding-bottom: var(--space-8); background: var(--surface); box-shadow: 0 calc(-1 * var(--space-4)) 0 var(--surface); }
+.signin-note, .signin-say { padding-right: var(--space-4); }
+.signin-note { color: var(--text-dim); }
+.signin-row { display: flex; flex-wrap: wrap; gap: var(--space-8); }
+.signin-btn {
+  flex: 1 1 auto; display: flex; align-items: center; justify-content: center;
+  min-height: var(--btn-tap); padding: 0 var(--space-14);
+  border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--bg); color: var(--text);
+  font: inherit; font-weight: 600; text-decoration: none; cursor: pointer; touch-action: manipulation;
+}
+.signin-btn:active { background: var(--border); }
+.signin-btn:disabled { opacity: .6; cursor: default; }
+.signin-main { flex-grow: 2; border-color: var(--accent-hub); background: var(--accent-hub); color: var(--on-accent); }
+.signin-main:active { background: var(--accent-hub); opacity: .8; }
+.signin-form { flex-wrap: nowrap; }
+.signin-form .signin-btn { flex: none; }
+.signin-field {
+  flex: 1; min-width: 0; min-height: var(--btn-tap); padding: 0 var(--space-10);
+  border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--bg); color: var(--text);
+  font-size: 16px; /* iOS zooms the page on focus below 16px */
+}
+.signin-field::placeholder { color: var(--text-dim); opacity: 1; }
+.signin-command {
+  align-self: flex-start; min-height: var(--btn-tap); padding: 0; border: 0; background: none; color: var(--accent-hub-text);
+  font: inherit; font-weight: 600; text-align: left; cursor: pointer; touch-action: manipulation;
+}
+.signin-command code { font-family: var(--font-mono); font-weight: 400; overflow-wrap: anywhere; }
+.signin-card :is(a, button, input):focus-visible { outline: 2px solid var(--accent-hub-text); outline-offset: -2px; }
+.signin-card .signin-main:focus-visible { outline-color: var(--text); outline-offset: 2px; }
+/* Little room (SigninCard.fold): where it is, a button for the rest, and x. Of a
+   long host its end is seen, which says whose it is. */
+.signin-aside { display: none; }
+.signin-show { flex: none; padding: 0 var(--space-10); }
+.signin-show[hidden] { display: none; }
+.signin-short { flex: none; padding-top: var(--space-2, 2px); padding-bottom: var(--space-2, 2px); }
+.signin-short > :not(.signin-head) { display: none; }
+.signin-short .signin-head { align-items: center; }
+/* (The keys would give way with it, and the room be another one each time.) */
+.signin-card:not([hidden]) ~ .chat-keys { flex: none; }
+.signin-short .signin-title { padding: 0; line-height: 1.25; }
+.signin-short .signin-host { overflow: hidden; white-space: nowrap; text-overflow: ellipsis; direction: rtl; text-align: left; font-size: var(--fs-sm); }
+/* Opened there by hand: it gets what the keys and a question have, never the
+   message box. */
+.chat-view.signin-opened > :is(.chat-keys, .cc-card, .chat-suggest, .chat-jump, .attn-banner, .size-away), .chat-view.signin-tight > .chat-keys { display: none; }
+/* Over the raw terminal, away from its cursor (placeSignin). */
+.signin-card.signin-over {
+  position: absolute; z-index: var(--z-chat); right: var(--space-8); bottom: var(--space-8);
+  width: min(460px, calc(100% - 2 * var(--space-8)));
+  border: 1px solid var(--border); border-top: 2px solid var(--st-ask); border-radius: var(--radius-lg);
+  box-shadow: var(--shadow-pop);
+}
+.signin-card.signin-over.signin-top { top: var(--space-8); bottom: auto; }
+.signin-card.signin-over.signin-short { bottom: 2px; width: min(340px, calc(100% - 2 * var(--space-8))); }
+.signin-card.signin-over.signin-short.signin-top { top: 2px; bottom: auto; }
 
 /* The agent's box is covered by something the chat can't render (#144). */
 .agent-elsewhere[hidden] { display: none; }

@@ -9,6 +9,7 @@ Copy `.env.example` to `.env` and adjust as needed. All values have sensible def
 | `HEARTHBAY_ENGINE` | `native` on Windows, else `tmux` | Terminal engine: `tmux`, `native` (alias `hearthd`; Hearthbay's own pass-through session daemon, on any OS — see [Native Windows engines](windows.md#native-windows-engines)), or `wsl` (native Windows server driving a real Linux tmux inside WSL2). `zellij` was removed: the server refuses to start with it |
 | `HEARTHBAY_SHELLS` | — | JSON merged over the shells found on the machine: `{"id": {"label", "cmd", "args"}}` adds or changes one, `{"cmd": {"cmd": null}}` hides one. See [Shells](windows.md#shells) |
 | `HEARTHBAY_ADMIN` | on when installed | `0` hides administrator terminals from the app. See [Administrator terminals](windows.md#administrator-terminals-windows) |
+| `HEARTHBAY_BROWSER_HOOK` | (off) | `1` = in terminals opened from then on, a program that starts a browser also hands its sign-in page to the sign-in card. Not on Windows. See [Sign-in pages through `$BROWSER`](#sign-in-pages-through-browser) |
 | `HEARTHBAY_PUBLIC_URL` | — | The address other devices use, for links and QR codes when the page itself is open as `localhost` |
 | `HEARTHBAY_HEARTHD_SHELL` | `powershell.exe`, or `$SHELL` | Default program a new window runs under `HEARTHBAY_ENGINE=native`, e.g. `powershell`, `pwsh`, `cmd.exe` or a full path. PowerShell gets `-NoLogo` |
 | `HEARTHBAY_HEARTHD_NS` | `HEARTHD_NS`, else `default` | hearthd namespace (one daemon and pipe per namespace). Give a staging server its own so it never shares windows with production; set `HEARTHD_NS` to the same value for the `hearth` CLI |
@@ -45,3 +46,33 @@ Copy `.env.example` to `.env` and adjust as needed. All values have sensible def
 | `FILEBROWSER_GIT` | `1` | Set `0` to disable the git review surface (`/api/git/*` → `503`) |
 | `FILEBROWSER_DIFF_MAX` | `1048576` (1 MiB) | Per-file diff cap; larger diffs come back clipped on a line boundary and flagged `truncated` |
 | `FILEBROWSER_WORKTREES` | `1` | Offer the repo's git worktrees as extra browse roots; `0` confines to the terminal cwd |
+
+## Sign-in pages through `$BROWSER`
+
+The [sign-in card](phone.md#the-sign-in-card) reads the screen, and that can go wrong. Many programs also hand their page to the browser named in `$BROWSER`. With `HEARTHBAY_BROWSER_HOOK=1`, terminals opened from then on have a small script of Hearthbay there, and the card gets the exact address, also when nothing is printed. An address on the screen still goes first.
+
+- **The browser at the desk opens as before:** the `$BROWSER` you had, else the system's opener if there is a display. That is so when you start the sign-in from the phone, too. One that fails is followed by the next, and in the end by the system's; a program that starts `$BROWSER` itself may so open a page twice, if your browser reports an error although it opened. If you press `^C` while your browser starts, the page may have opened already; it isn't opened a second time. What a browser prints is shown in the terminal, and nowhere if the program reads it. Text browsers (`w3m`, `lynx`) get the terminal; a script of your own around one gets no keys.
+- **Without a browser the program is told so**, as it would be without this, and shows its address or another way. The card has the page all the same. Only a program that merely asks whether there is a browser (Python's `webbrowser.get()`) now finds one.
+- **It also works while Hearthbay is stopped.** If the `node` that Hearthbay ran with is gone, after an update, your browser still opens, but there is no card until Hearthbay has been started again. An entry of `$BROWSER` that has options with quotes or backslashes is skipped then.
+- **Only sign-in pages are kept**, one per terminal, in a file only you can read (`~/.hearthbay/agent-sessions/browser/`). It is not used after 10 minutes, and removed within a minute after that or when the terminal is closed, as long as Hearthbay runs; else at its next start. Nothing opens on the phone by itself.
+- **On a computer you share** the address (not the code) is on a command line for a moment, which other users can read, as with any browser started that way. Leave the option off there; see [security.md](../security.md#passing-on-a-sign-in).
+- **New terminals only.** Not terminals that are already open, windows you make in tmux yourself, agents started at the computer with `hearth run`, or administrator terminals. The same when you switch it off: terminals opened before keep the script, which goes on writing its file, but Hearthbay no longer shows it, only removes it. Your browser opens as ever.
+- **Programs inside a tmux or `script` of their own:** one on another terminal inside the window counts as the window's. Where Hearthbay's terminals are tmux windows, a second tmux inside a window doesn't; its programs get no card this way.
+- **A shell profile that sets `BROWSER` wins**; then this does nothing.
+- **tmux** needs 3.0, and 3.2 for the first terminal of a session. With an older one the terminal opens without it.
+- **Not on Windows.** The server's log says "Browser hook: off" and why; the same if the path of the command has a space or a colon in it.
+
+Which programs call `$BROWSER`, tried on Linux without a display, with a script in place of the browser and without finishing a sign-in:
+
+| Program | Calls it | What it gives |
+|---|---|---|
+| AWS CLI 2.36.33, `aws login` | yes | the address it prints |
+| Claude Code 2.1.358, `claude auth login` | yes | another address than it prints: this one goes back to the computer |
+| Codex 0.180.0, `codex login` | yes | the address it prints |
+| GitHub CLI 2.45.0, `gh auth login` | after Enter | the page, without the code |
+| Copilot CLI 1.0.24, `copilot login` | yes | the page, without the code |
+| npm 11.19.1, `npm login` | yes | a page that is not recognized as a sign-in, so there is no card. The link on the screen is there |
+| Gemini CLI 0.37.1 | no | |
+| `gcloud`, `az`, `wrangler` | not tried | |
+
+A page without its code gets a card only if the code can be read on the screen.

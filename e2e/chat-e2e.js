@@ -1672,6 +1672,8 @@ scenarios.setup = async (page, h, w) => {
   await tapOption(page, 'Continue with Google');
   c = await asks(/^Sign in with Google/);
   await check(page, `${P} the sign-in page opens by one tap, its address whole`, c && c.links.length === 1 && /^https:\/\/accounts\.google\.com\/.*&state=stand-in$/.test(c.links[0]) && c.ph === 'Paste the code here', await seen());
+  await sleep(1500); // (the sign-in card would be there by now)
+  await check(page, `${P} ... and only there: no second card for the same page`, await page.evaluate(() => !document.getElementById('signin-card').offsetParent), JSON.stringify(await page.evaluate(() => document.getElementById('signin-card').innerText)));
   await setText(page, 'wrong'); await sendIt(page);
   c = await asks(/^Signing in did not work/);
   await check(page, `${P} a wrong code: what is wrong, and a way back`, c && /invalid_grant/.test(c.note), await seen());
@@ -3544,6 +3546,720 @@ scenarios.bad_moment = async (page, h, w, ctx) => {
   await check(page, `${P} ... and this one its masked one again`, await waitFor(async () => (await h.target()) === 'password', 5000), await h.label());
   await page.focus('#chat-secret').catch(() => {});
   await page.keyboard.press('Enter');
+};
+
+// ---- a program that waits for a sign-in in a browser (#197, #198) ----------------
+// e2e/fake-signin.js stands in for the CLI; the page it names does not exist and
+// is answered here, so that nothing leaves the machine.
+// E2E_SHOTS=dir: pictures of the card.
+const shot = async (page, name) => {
+  if (!process.env.E2E_SHOTS) return;
+  const size = page.viewportSize(), phone = size.width < 500 && size.height > 600; // (else the keyboard is up)
+  if (phone) { await page.setViewportSize({ width: 390, height: 844 }); await sleep(1500); }
+  for (const mode of ['dark', 'light']) {
+    await page.evaluate((m) => { setThemeMode(m); document.getElementById('toast-container').textContent = ''; }, mode);
+    await sleep(400);
+    await page.screenshot({ path: path.join(process.env.E2E_SHOTS, `${name}-${mode}.png`) });
+  }
+  if (phone) { await page.setViewportSize(size); await sleep(600); }
+};
+const card = (page) => page.evaluate(() => {
+  const el = document.getElementById('signin-card'), q = (n) => el.querySelector(`[data-si="${n}"]`), shown = (n) => (q(n).offsetParent ? q(n).textContent.trim() : null);
+  if (!el.offsetParent) return null;
+  const r = el.getBoundingClientRect(), box = (e) => (e && e.offsetParent ? e.getBoundingClientRect() : null), input = box(document.getElementById('chat-composer'));
+  return {
+    host: shown('host'), href: q('open').href, open: shown('open'), code: shown('code'), warn: shown('warn'), note: shown('note'), say: shown('say'), command: shown('command'),
+    field: q('field').offsetParent ? q('field').value : null, ph: q('field').placeholder, yes: shown('yes'), over: el.classList.contains('signin-over'),
+    small: [...el.querySelectorAll('a, button, input')].filter((b) => b.offsetParent).map((b) => [b.dataset.si, Math.round(b.getBoundingClientRect().height)]).filter((b) => b[1] < 44),
+    clear: !input || r.bottom <= input.top + 1, top: Math.round(r.top), bottom: Math.round(r.bottom), wide: el.scrollWidth <= el.clientWidth + 1,
+  };
+});
+const cardIs = (page, fn, ms = 6000) => waitFor(async () => { const c = await card(page); return fn(c) && (c || true); }, ms, 60);
+// The page itself is opened from this machine here, which a phone's is not.
+const asPhone = async (page) => { await page.evaluate(() => { Object.assign(signinCard.deps.at, { local: false, phone: true }); signinCard.sig = ''; signinLook(); }); return card(page); };
+const signinRun = (more, log) => `node ${path.join(ROOT, 'e2e', 'fake-signin.js')} ${more}${log ? ` --log=${log}` : ''}`;
+const logOf = (f) => { try { return fs.readFileSync(f, 'utf8').trim().split('\n').map((l) => JSON.parse(l)); } catch (_) { return []; } };
+const secretHash = (c) => require('crypto').createHash('sha256').update(c).digest('hex').slice(0, 12);
+const backTo = (f, code, state) => { const [a] = logOf(f); return `http://127.0.0.1:${a.port}/oauth/callback?code=${code}&state=${encodeURIComponent(state || a.state)}`; };
+const pasteIn = async (page, text) => { await page.fill('#signin-card [data-si="field"]', text); await page.tap('#signin-card [data-si="send"]'); };
+const kept = (page, s) => page.evaluate((s) => JSON.stringify([{ ...localStorage }, { ...sessionStorage }]).includes(s) || document.documentElement.outerHTML.includes(s), s);
+async function signinPages(ctx) {
+  const opened = [];
+  await ctx.route(/^https:\/\/(?!127)/, (r) => { opened.push(r.request().url()); return r.fulfill({ contentType: 'text/html', body: '<title>page</title><p id="o"></p><script>document.getElementById("o").textContent = String(window.opener)</script>' }); });
+  return opened;
+}
+
+scenarios.signin = async (page, h, w) => {
+  if (WIN || AGENTS.length) return;
+  const P = 'signin:', ctx = page.context(), chromium = (args.browser || 'chromium') === 'chromium';
+  const opened = await signinPages(ctx);
+  if (chromium) await ctx.grantPermissions(['clipboard-read', 'clipboard-write'], { origin: BASE }).catch(() => {});
+  const x = await freshWindow(page, h, w);
+  const log = (n) => path.join(OUT, `signin-${n}.jsonl`);
+  for (let n = 1; n < 9; n++) fs.rmSync(log(n), { force: true });
+  const run = async (more, f) => { await setText(page, signinRun(more, f)); await sendIt(page); };
+  const SECRET = 'e2eSECRETcode4711';
+  let c;
+
+  // Style C: comes back to the computer.
+  await page.focus('#chat-input');
+  await run('--tool=aws --state=e2e-one', log(1));
+  c = await cardIs(page, (v) => v);
+  await check(page, `${P} aws login gets a card, the host first`, c && c.host === 'us-east-1.signin.aws.amazon.com' && !c.over, JSON.stringify(c));
+  if (!c) return;
+  c = await asPhone(page);
+  const [first] = logOf(log(1));
+  await check(page, `${P} its link is the whole address`, new URL(c.href).searchParams.get('state') === 'e2e-one' && new URL(c.href).searchParams.get('redirect_uri') === `http://127.0.0.1:${first.port}/oauth/callback` && new URL(c.href).searchParams.get('code_challenge').length === 43, c.href);
+  await check(page, `${P} it says what will happen, and offers the other command`, /tries to reach the computer, which your phone can't/.test(c.note) && c.command === 'Use aws login --remote instead' && c.ph === `http://127.0.0.1:${first.port}/…`, JSON.stringify(c));
+  await check(page, `${P} it took no focus and lies over no input`, (await h.focused()) === 'chat-input' && c.clear && c.wide, JSON.stringify([await h.focused(), c]));
+  await check(page, `${P} every target is big enough for a thumb`, !c.small.length, JSON.stringify(c.small));
+  await check(page, `${P} a screen reader gets its name`, await page.evaluate(() => document.getElementById('signin-card').getAttribute('aria-label')) === 'Sign in at us-east-1.signin.aws.amazon.com');
+  await sleep(800);
+  await check(page, `${P} nothing opened by itself`, !opened.length && ctx.pages().length === 1, JSON.stringify(opened));
+  await shot(page, 'phone-loopback');
+
+  // Opened, and back.
+  const [tab] = await Promise.all([ctx.waitForEvent('page', { timeout: 6000 }).catch(() => null), page.tap('#signin-card [data-si="open"]')]);
+  if (tab) await tab.waitForLoadState().catch(() => {});
+  await check(page, `${P} the page opens in a tab of its own that can't reach this one`, tab && tab.url() === c.href && (await tab.textContent('#o')) === 'null', tab && tab.url());
+  if (tab) await tab.close();
+  await check(page, `${P} ... and the card is there on return`, !!(await card(page)));
+
+  // What was pasted: checked by the server, gone from here whatever it says.
+  await pasteIn(page, 'm%2Fo');
+  c = await cardIs(page, (v) => v && /Paste the whole address/.test(v.say || ''));
+  await check(page, `${P} a piece of an address: it says what is wanted`, c && c.say.includes(`http://127.0.0.1:${first.port}`) && c.field === '', JSON.stringify(await card(page)));
+  await pasteIn(page, backTo(log(1), SECRET, 'another'));
+  c = await cardIs(page, (v) => v && /earlier attempt/.test(v.say || ''));
+  await check(page, `${P} another state is refused, and nothing reached the program`, c && c.field === '' && logOf(log(1)).length === 1, JSON.stringify([await card(page), logOf(log(1))]));
+
+  // Half typed, then another window: it does not come along, nor does it stay.
+  await page.fill('#signin-card [data-si="field"]', backTo(log(1), SECRET));
+  await page.evaluate(() => { document.activeElement.blur(); recSave(); });
+  await check(page, `${P} what is in its field is in no draft`, !(await page.evaluate((s) => JSON.stringify([{ ...localStorage }, { ...sessionStorage }, [...chat.recs]]).includes(s), SECRET)));
+  await h.openWindow('e2e-shell');
+  await check(page, `${P} another terminal has no card`, !(await card(page)) && !(await kept(page, SECRET)) && (await page.inputValue('#signin-card [data-si="field"]')) === '');
+  await h.openWindow(x.name);
+  c = await cardIs(page, (v) => v);
+  await check(page, `${P} back in its own it is there, the field empty`, c && c.field === '', JSON.stringify(c));
+
+  // An iPhone throws the page away while the other tab is open.
+  await page.reload();
+  c = await cardIs(page, (v) => v && v.field !== null, 15000);
+  await check(page, `${P} after a reload it is back, from the screen alone`, c && new URL(c.href).searchParams.get('state') === 'e2e-one', JSON.stringify(c));
+  if (!c) return;
+  await asPhone(page);
+
+  // The other command: in the input line, for the person to run.
+  await page.tap('#signin-card [data-si="command"]');
+  await sleep(500);
+  await check(page, `${P} the other command is put in the input line`, (await h.val()) === 'aws login --remote', await h.val());
+  await check(page, `${P} ... and typed into nothing`, !/--remote/.test((await x.cap()).split('Waiting for the browser')[1] || '') && logOf(log(1)).length === 1, await x.cap());
+  await shot(page, 'phone-command');
+  await sleep(700);
+  await check(page, `${P} ... where Send asks first`, await page.evaluate(() => !document.getElementById('chat-confirm').hidden));
+  await clearComposer(page);
+
+  // The keyboard is up: its field and the message box are both in view.
+  const full = page.viewportSize();
+  await page.focus('#signin-card [data-si="field"]');
+  await page.setViewportSize({ width: full.width, height: 420 });
+  await sleep(1800);
+  c = await card(page);
+  await check(page, `${P} with the keyboard up it stays, over no input`, c && c.field === '' && c.clear, JSON.stringify(c));
+  await check(page, `${P} ... and its field can be seen`, await page.evaluate(() => { const f = document.querySelector('#signin-card [data-si="field"]'), a = f.getBoundingClientRect(), b = document.getElementById('signin-card').getBoundingClientRect(); return document.activeElement === f && a.top >= b.top && a.bottom <= b.bottom; }));
+  await shot(page, 'phone-keyboard');
+  await page.setViewportSize(full);
+  await page.evaluate(() => document.activeElement.blur());
+  await sleep(600);
+
+  await pasteIn(page, ` ${backTo(log(1), SECRET)} `);
+  const done = await waitFor(() => logOf(log(1)).length > 1, 8000);
+  const hit = logOf(log(1))[1];
+  await check(page, `${P} the address is passed on, once`, done && hit.state === 'ok' && hit.code === secretHash(SECRET) && logOf(log(1)).length === 2, JSON.stringify(logOf(log(1))));
+  await check(page, `${P} it says "passed on", not "signed in"`, await waitFor(() => page.evaluate(() => /^Passed on\./.test([...document.querySelectorAll('.toast, #signin-card [data-si="say"]')].map((e) => e.textContent).find((t) => /Passed/.test(t)) || '')), 4000));
+  await check(page, `${P} the card goes with the sign-in`, await waitFor(async () => !(await card(page)), 5000), JSON.stringify(await card(page)));
+  await check(page, `${P} the code is nowhere: page, storage, terminal, server log`, !(await kept(page, SECRET)) && !(await x.cap()).includes(SECRET) && !fs.readFileSync(path.join(OUT, 'server.log'), 'utf8').includes(SECRET));
+
+  // Where the server can't tell whose port it is.
+  await settledShell(page, h);
+  await run('--tool=wrangler --port=0', log(2));
+  await cardIs(page, (v) => v);
+  const { port } = logOf(log(2))[0], bodies = [];
+  let again = 0; // so many a yes is answered with another question
+  await page.route('**/api/signin/callback/**', (r) => {
+    const b = r.request().postDataJSON();
+    bodies.push(b);
+    return b.confirmPort && !(again && again--) ? r.fulfill({ json: { ok: true, status: 200 } }) : r.fulfill({ status: 409, json: { code: 'CONFIRM', port, error: `Hearthbay can't tell here which program listens on port ${port}. Pass it on if you started this sign-in in this terminal.` } });
+  });
+  await pasteIn(page, backTo(log(2), SECRET));
+  c = await cardIs(page, (v) => v && v.yes);
+  await check(page, `${P} it names the port and asks`, c && c.yes === `Pass on to port ${port}` && c.say.includes(String(port)) && c.field === null && !c.small.length, JSON.stringify(await card(page)));
+  await shot(page, 'phone-confirm');
+  await page.tap('#signin-card [data-si="yes"]');
+  await waitFor(() => bodies.length > 1, 4000);
+  const uid = await page.evaluate(() => chat.windowUid);
+  await check(page, `${P} ... then sends the port with it, and the window it was found in`, bodies.length === 2 && bodies[1].confirmPort === port && bodies.every((b) => b.uid === uid && uid), JSON.stringify(bodies.map((b) => ({ ...b, url: 0 }))));
+  // Another program has the port by then: it asks again, with what was pasted.
+  bodies.length = 0;
+  again = 1;
+  await pasteIn(page, backTo(log(2), SECRET));
+  await cardIs(page, (v) => v && v.yes);
+  await page.tap('#signin-card [data-si="yes"]');
+  await waitFor(() => bodies.length > 1, 4000);
+  c = await cardIs(page, (v) => v && v.yes && v.say.includes(String(port)));
+  await check(page, `${P} ... a yes answered with another question: asked again`, c && c.yes === `Pass on to port ${port}` && c.field === null && bodies.length === 2, JSON.stringify([await card(page), bodies.length]));
+  again = 0;
+  await page.tap('#signin-card [data-si="yes"]');
+  await waitFor(() => bodies.length > 2, 4000);
+  await check(page, `${P} ... and nothing has to be pasted again`, bodies.length === 3 && bodies[2].confirmPort === port && bodies[2].url === bodies[0].url && !!(await cardIs(page, (v) => v && /^Passed on/.test(v.say || ''), 3000)) && !(await kept(page, SECRET)), JSON.stringify([bodies.length, await card(page)]));
+  await page.unroute('**/api/signin/callback/**');
+
+  // Dismissed: it stays away. The next one is news.
+  await page.tap('#signin-card [data-si="close"]');
+  await sleep(300);
+  await page.evaluate(() => signinLook());
+  await check(page, `${P} dismissed, it stays away`, !(await card(page)));
+  // Its link tapped after all: then what comes after is wanted again.
+  const [tab2] = await Promise.all([ctx.waitForEvent('page', { timeout: 6000 }).catch(() => null), page.locator('#chat-live .web-link').last().tap()]);
+  await check(page, `${P} its link opened from the terminal brings it back`, tab2 && !!(await cardIs(page, (v) => v, 3000)));
+  if (tab2) await tab2.close();
+  await h.key('ctrl-c');
+  await check(page, `${P} stopped with Ctrl-C it goes`, await waitFor(async () => !(await card(page)), 5000));
+
+  // A page that is in no table: the server itself asks, and names who gets it.
+  await settledShell(page, h);
+  await run('--state=e2e-ask', log(6));
+  c = await cardIs(page, (v) => v);
+  const asked = (logOf(log(6))[0] || {}).port;
+  for (const [yes, what] of [[false, 'a no sends nothing'], [true, 'a yes passes it on, once']]) {
+    await pasteIn(page, backTo(log(6), SECRET));
+    c = await cardIs(page, (v) => v && v.yes);
+    await check(page, `${P} an unknown page: the program, the port and the path are named`, c && c.yes === `Pass on to port ${asked}` && /\bnode\b/.test(c.say) && c.say.includes(String(asked)) && c.say.includes('/oauth/callback') && c.wide && c.clear && !c.small.length && logOf(log(6)).length === 1, JSON.stringify([await card(page), logOf(log(6))]));
+    if (yes) await shot(page, 'phone-confirm-real');
+    await page.tap(`#signin-card [data-si="${yes ? 'yes' : 'no'}"]`);
+    if (yes) await waitFor(() => logOf(log(6)).length > 1, 8000); else await sleep(600);
+    const got = logOf(log(6)).slice(1);
+    await check(page, `${P} ... ${what}`, yes ? got.length === 1 && got[0].code === secretHash(SECRET) && got[0].state === 'ok' : !got.length && /Nothing was sent/.test((await card(page) || {}).say || ''), JSON.stringify([got, await card(page)]));
+  }
+  await check(page, `${P} ... and the code is not kept`, await waitFor(async () => !(await card(page)), 5000) && !(await kept(page, SECRET)));
+
+  // Style A: a code from the page goes into the terminal.
+  await settledShell(page, h);
+  await run('code', log(3));
+  c = await cardIs(page, (v) => v);
+  await check(page, `${P} a program that wants the page's code: a field for it`, c && c.field === '' && c.ph === 'Paste the code' && !c.command && !c.small.length, JSON.stringify(c));
+  await shot(page, 'phone-code');
+  await pasteIn(page, `${SECRET}\n`);
+  await check(page, `${P} ... it gets there`, await waitFor(() => logOf(log(3)).some((l) => l.code === secretHash(SECRET)), 6000), await x.cap());
+  // (The terminal echoes what a program reads; nothing else has it.)
+  await check(page, `${P} ... and is not kept`, !(await page.evaluate((s) => JSON.stringify([{ ...localStorage }, { ...sessionStorage }, [...chat.recs], document.getElementById('signin-card').outerHTML]).includes(s), SECRET)));
+  await waitFor(async () => !(await card(page)), 5000);
+
+  // Left on the screen by a file, under a prompt nobody can recognise: not the
+  // next program's.
+  await settledShell(page, h);
+  const left = path.join(OUT, 'left.txt');
+  fs.writeFileSync(left, '! First copy your one-time code: EVIL-C0DE\nPress Enter to open github.com in your browser...\n');
+  await setText(page, `OLD=$PS1; PS1='λ '; clear; cat ${left}`); await sendIt(page);
+  await sleep(2600);
+  await check(page, `${P} no card while the shell is in front`, !(await card(page)) && /EVIL-C0DE/.test((await x.cap()).replace(/\s/g, '')), JSON.stringify([await card(page), await x.cap()]));
+  await setText(page, 'sleep 4'); await sendIt(page);
+  let early = null;
+  for (let i = 0; i < 25; i++) { early = early || await card(page); await sleep(100); }
+  await check(page, `${P} ... nor for a program started after it`, !early && await page.evaluate(() => paneFg() === 'program'), JSON.stringify([early, await page.evaluate(() => nativeTerm.pane)]));
+  await waitFor(() => page.evaluate(() => paneFg() === 'shell'), 6000);
+  await setText(page, 'PS1=$OLD; clear'); await sendIt(page);
+  await sleep(600);
+
+  // Style B: a code from the terminal goes onto the page.
+  await settledShell(page, h);
+  await run('device', log(4));
+  c = await cardIs(page, (v) => v);
+  await check(page, `${P} a device code: large, with its page and a warning`, c && c.code === 'FAKE-1234' && c.host === 'github.com' && c.href === 'https://github.com/login/device' && /^Only if you started this sign-in yourself\./.test(c.warn) && c.field === null && !c.small.length, JSON.stringify(c));
+  await shot(page, 'phone-device');
+  const [tab3] = await Promise.all([ctx.waitForEvent('page', { timeout: 6000 }).catch(() => null), page.tap('#signin-card [data-si="open"]')]);
+  await check(page, `${P} one tap opens the page`, tab3 && /github\.com\/login\/device$/.test(tab3.url()), tab3 && tab3.url());
+  if (tab3) await tab3.close();
+  if (chromium) { await page.bringToFront(); await check(page, `${P} ... with the code copied`, (await page.evaluate(() => navigator.clipboard.readText().catch((e) => e.message))) === 'FAKE-1234', await page.evaluate(() => navigator.clipboard.readText().catch((e) => e.message))); }
+  await setText(page, ''); await sendIt(page); // Enter, as the card says
+  await check(page, `${P} it goes when the program has it`, await waitFor(async () => !(await card(page)), 6000));
+
+  // What is no sign-in, or an old one.
+  const u = 'https://signin.fakecli.test/authorize?response_type=code&client_id=cli-1&state=abc123&redirect_uri=http%3A%2F%2F127.0.0.1%3A3000%2Fcb';
+  const put = (n, t) => { const f = path.join(OUT, n); fs.writeFileSync(f, t); return f; };
+  await settledShell(page, h);
+  const seen = async () => { let on = false; for (let i = 0; i < 20; i++) { on = on || !!(await card(page)); await sleep(100); } return on; };
+  await setText(page, `cat ${put('oauth.md', `# OAuth\n\nSend the user to\n\n    ${u}\n\nand wait.\n`)}`); await sendIt(page);
+  await check(page, `${P} no card for a README with one`, !(await seen()), JSON.stringify(await card(page)));
+  await setText(page, `timeout 4 tail -f ${put('app.log', `2026-01-02 10:11:12 INFO opening ${u}\n2026-01-02 10:11:13 INFO waiting\n`)}`); await sendIt(page);
+  await check(page, `${P} ... nor for a log`, !(await seen()), JSON.stringify(await card(page)));
+  await settledShell(page, h);
+  await setText(page, `less ${path.join(OUT, 'oauth.md')}`); await sendIt(page);
+  await check(page, `${P} ... nor for one open in a pager`, !(await seen()), JSON.stringify(await card(page)));
+  await page.evaluate(() => ntSend('q'));
+
+  // Hostile: a host that only looks like one, markup, a command of its own.
+  await settledShell(page, h);
+  const evil = `https://signin.\u0430ws.amazon.com.${'very-long-'.repeat(5)}name.evil.test/v1/authorize?response_type=code&client_id=x1&state=%3Cimg%20src%3Dx%20onerror%3Dalert(1)%3E&redirect_uri=http%3A%2F%2F127.0.0.1%3A5999%2F%3Cb%3E`;
+  const js = put('evil.js', `console.log('$ aws login; rm -rf x');console.log(${JSON.stringify(evil)});console.log('Waiting <img src=x onerror=alert(1)>');setInterval(()=>{},1e6)`);
+  await setText(page, `node ${js}`); await sendIt(page);
+  c = await cardIs(page, (v) => v);
+  await check(page, `${P} a look-alike host is shown as what it is, whole`, c && /^signin\.xn--/.test(c.host) && /\.evil\.test$/.test(c.host) && c.wide && c.clear && !/rm -rf/.test(c.command || ''), JSON.stringify(c));
+  await check(page, `${P} ... and nothing in it is markup`, await page.evaluate(() => !document.querySelector('#signin-card img, #signin-card b')));
+  await shot(page, 'phone-hostile');
+  await h.key('ctrl-c');
+  await waitFor(async () => !(await card(page)), 5000);
+
+  // In the messages view: an agent that ran the command itself.
+  await settledShell(page, h);
+  const ag = put('signin-agent.js', `const o=process.stdout,{spawn}=require('child_process');let out='',inp='';
+const draw=()=>{const c=o.columns,r='─'.repeat(c),body=['❯ ! aws login','  ⎿ '];for(const l of out.split('\\n'))for(let i=0;i===0||i<l.length;i+=c-5)body.push('     '+l.slice(i,i+c-5));
+const L=[...body,'',r,'❯ '+inp,r,'  ⏵⏵ auto mode on (shift+tab to cycle)'];while(L.length<o.rows)L.unshift('');const s=L.slice(-o.rows);o.write('\\x1b[H'+s.map((l,i)=>'\\x1b['+(i+1)+';1H\\x1b[2K'+l).join('')+'\\x1b['+(o.rows-2)+';'+(3+inp.length)+'H')};
+o.write('\\x1b[?1049h');process.stdin.setRawMode(true);
+const k=spawn(process.execPath,[${JSON.stringify(path.join(ROOT, 'e2e', 'fake-signin.js'))},'--tool=aws','--log=${log(5)}'],{stdio:['ignore','pipe','inherit']});
+k.stdout.on('data',(d)=>{out+=d;draw()});o.on('resize',draw);draw();
+process.stdin.on('data',(d)=>{d=String(d);if(d==='\\x03'){k.kill();o.write('\\x1b[?1049l');process.exit(0)}inp=(inp+d).replace(/[^ -~]/g,'');draw()});`);
+  await page.route(/\/api\/chat\//, (r) => r.fulfill({ json: { available: true, agent: 'claude', sid: 'e2e', offset: 100, cwd: ROOT, more: false,
+    events: +new URL(r.request().url()).searchParams.get('offset') === 100 ? [] : [{ k: 'user', id: 'a', text: 'Sign in to AWS' }, { k: 'text', id: 'b', text: 'Running it now. Open the page it prints and approve.' }] } }));
+  await setText(page, `node ${ag}`); await sendIt(page);
+  c = await cardIs(page, (v) => v, 10000);
+  await waitFor(() => page.evaluate(() => ccMode()), 6000);
+  await check(page, `${P} in the messages view: the sign-in an agent started`, c && c.host === 'us-east-1.signin.aws.amazon.com' && !c.over && c.clear && await page.evaluate(() => ccMode()), JSON.stringify([await card(page), await page.evaluate(() => [ccMode(), chat.target])]));
+  await shot(page, 'phone-agent');
+  await pasteIn(page, backTo(log(5), 'e2eAGENTcode'));
+  await check(page, `${P} ... and it is finished from there`, await waitFor(() => logOf(log(5)).length > 1, 8000) && !(await kept(page, 'e2eAGENTcode')), JSON.stringify([logOf(log(5)), await card(page)]));
+  await page.unroute(/\/api\/chat\//);
+  await h.key('ctrl-c');
+  await waitFor(async () => !(await card(page)), 5000);
+  await settledShell(page, h);
+  await ctx.unroute(/^https:\/\/(?!127)/);
+};
+
+// The same over the raw terminal: on a phone, and with a mouse on a computer.
+scenarios.signin_term = async (page, h, w) => {
+  if (WIN || AGENTS.length) return;
+  const P = 'signin in the terminal:', browser = page.context().browser();
+  const x = await freshWindow(page, h, w);
+  const log = (n) => path.join(OUT, `signin-term-${n}.jsonl`);
+  for (let n = 1; n < 4; n++) fs.rmSync(log(n), { force: true });
+  const free = (p) => p.evaluate(() => {
+    const t = nativeTerm.term, r = document.querySelector('#terminal-native .xterm-screen').getBoundingClientRect(), row = r.height / t.rows;
+    const y = r.top + t.buffer.active.cursorY * row, c = document.getElementById('signin-card').getBoundingClientRect();
+    return { free: c.bottom <= y + 1 || c.top >= y + row - 1, card: [Math.round(c.top), Math.round(c.bottom)], cursor: [Math.round(y), Math.round(y + row)] };
+  });
+  await signinPages(page.context());
+  await page.evaluate(() => { if (chatActive()) toggleChatView(); });
+  await sleep(300);
+  await paste(x.i, signinRun('--tool=aws', log(1)));
+  let c = await cardIs(page, (v) => v);
+  if (c) c = await asPhone(page);
+  await check(page, `${P} on a phone the card lies over it`, c && c.over && c.host === 'us-east-1.signin.aws.amazon.com' && !c.small.length && c.wide, JSON.stringify(c));
+  if (!c) return;
+  await check(page, `${P} ... not over the line with the cursor`, (await free(page)).free, JSON.stringify(await free(page)));
+  await check(page, `${P} ... and the terminal keeps its size`, await page.evaluate(() => { const d = termDims(); return d.rows === nativeTerm.term.rows; }));
+  await shot(page, 'phone-term');
+  await page.tap('#signin-card [data-si="copy"]');
+  await check(page, `${P} a tap on it is not one on the terminal`, await page.evaluate(() => !(document.activeElement && document.activeElement.closest('#terminal-native'))) || (await h.focused()) !== 'signin-card');
+  // The other view has it too, with nothing lost.
+  await page.fill('#signin-card [data-si="field"]', 'half');
+  await page.evaluate(() => toggleChatView());
+  await sleep(700);
+  c = await card(page);
+  await check(page, `${P} it moves along to the other view and back`, c && !c.over && c.field === 'half' && c.clear, JSON.stringify(c));
+  await page.evaluate(() => toggleChatView());
+  await sleep(400);
+  await check(page, `${P} ... back`, (await card(page) || {}).over, JSON.stringify(await card(page)));
+  await pasteIn(page, backTo(log(1), 'e2eTERMcode'));
+  await check(page, `${P} the address is passed on`, await waitFor(() => logOf(log(1)).length > 1, 8000), JSON.stringify([logOf(log(1)), await card(page)]));
+  await check(page, `${P} ... and the card goes`, await waitFor(async () => !(await card(page)), 5000));
+  // ⋯ puts its keys over the last lines and moves the picture up: with the card
+  // under the cursor's line, and above it.
+  const keys = (on) => page.evaluate((v) => { toggleKeybar(true); toggleMoreKeys(v); }, on).then(() => sleep(500));
+  const seen = () => page.evaluate(() => { const k = document.getElementById('keybar-panel').getBoundingClientRect(), e = document.getElementById('signin-card'), b = e.getBoundingClientRect(); return { keys: k.height > 0, under: b.bottom > k.top + 1, top: e.classList.contains('signin-top'), shown: !!e.offsetParent && getComputedStyle(e).visibility !== 'hidden' }; });
+  for (const [where, before, code] of [['at the bottom', 'clear', 'KEYS-0001'], ['at the top', 'clear; seq 60', 'KEYS-0002']]) {
+    await paste(x.i, before);
+    await sleep(500);
+    await paste(x.i, signinRun(`device --code=${code}`));
+    c = await cardIs(page, (v) => v && v.code === code);
+    await sleep(500);
+    const was = await seen();
+    await keys(true);
+    const o = await seen(), f = await free(page);
+    await check(page, `${P} ⋯ doesn't cover a card ${where}, nor the card the cursor's line`, c && was.top === (where === 'at the top') && o.keys && o.shown && !o.under && f.free, JSON.stringify([was, o, f]));
+    await shot(page, `phone-term-keys-${where.slice(7)}`);
+    // A tap with a finger: nothing moves away under it.
+    await page.evaluate(() => { window.__tapped = []; document.addEventListener('click', (e) => { const b = e.target.closest('#signin-card [data-si]'); window.__tapped.push(b ? b.dataset.si : e.target.id || e.target.className); if (b && b.dataset.si === 'open') e.preventDefault(); }, { capture: true, once: true }); });
+    const open = await page.locator('#signin-card [data-si="open"]').boundingBox();
+    await page.touchscreen.tap(open.x + open.width / 2, open.y + open.height / 2);
+    await sleep(400);
+    await check(page, `${P} ... and a tap on "Open page" there is one`, (await page.evaluate(() => window.__tapped.join())) === 'open', JSON.stringify(await page.evaluate(() => window.__tapped)));
+    await keys(false);
+    await check(page, `${P} ... and it is back where it was`, JSON.stringify(await seen()) === JSON.stringify(was) && (await free(page)).free, JSON.stringify([was, await seen()]));
+    await page.locator('#keybar-strip [data-key="ctrl-c"]').tap();
+    await waitFor(async () => !(await card(page)), 6000);
+  }
+  // Its field brings the keyboard, and there is no room for both.
+  await paste(x.i, 'clear');
+  await sleep(500);
+  await paste(x.i, signinRun('code'));
+  await cardIs(page, (v) => v && v.field !== null);
+  await keys(true);
+  await page.locator('#signin-card [data-si="field"]').tap();
+  await sleep(400);
+  await check(page, `${P} a tap on its field goes there, and closes ⋯`, await page.evaluate(() => document.activeElement === document.querySelector('#signin-card [data-si="field"]') && document.getElementById('keybar-panel').hidden), JSON.stringify([await seen(), await h.focused()]));
+  await page.evaluate(() => document.activeElement.blur());
+  await page.locator('#keybar-strip [data-key="ctrl-c"]').tap();
+  await waitFor(async () => !(await card(page)), 6000);
+  await page.evaluate(() => { if (!chatActive()) toggleChatView(); });
+
+  // On a computer, further down the screen.
+  const ctx = await browser.newContext({ viewport: { width: 1200, height: 800 } });
+  try {
+    await signinPages(ctx);
+    const d = await ctx.newPage();
+    await d.addInitScript(() => { try { localStorage.setItem('hb.chatView', '0'); } catch (_) {} });
+    await d.goto(`${BASE}/?s=${S}&i=${x.i}`);
+    await waitFor(() => d.evaluate(() => !!(nativeTerm.term && nativeTerm.ws && nativeTerm.ws.readyState === 1 && document.activeElement.closest('#terminal-native'))), 15000, 200);
+    await d.locator('#terminal-native').click({ position: { x: 300, y: 300 } });
+    await paste(x.i, 'clear');
+    await sleep(400);
+    await paste(x.i, signinRun('--tool=aws --state=desk', log(2)));
+    c = await cardIs(d, (v) => v);
+    await check(d, `${P} on a computer it is a small one beside the output`, c && c.over && c.wide, JSON.stringify(c));
+    await check(d, `${P} ... away from the cursor`, c && (await free(d)).free, JSON.stringify(c && await free(d)));
+    await shot(d, 'desk-loopback');
+    const inTerm = () => d.evaluate(() => !!document.activeElement.closest('#terminal-native'));
+    await check(d, `${P} ... the keyboard is still the terminal's`, await inTerm());
+    await d.click('#signin-card [data-si="copy"]');
+    await check(d, `${P} ... also after a click on a button`, await inTerm());
+    await paste(x.i, Array.from({ length: 3 }, () => 'x').join(''));
+    await d.fill('#signin-card [data-si="field"]', backTo(log(2), 'e2eDESKcode'));
+    await d.press('#signin-card [data-si="field"]', 'Enter');
+    await check(d, `${P} Enter in its field passes it on`, await waitFor(() => logOf(log(2)).length > 1, 8000), JSON.stringify([logOf(log(2)), await card(d)]));
+    await waitFor(async () => !(await card(d)), 5000);
+    // A device code with the screen full: the cursor is at the bottom.
+    await sleep(600);
+    await paste(x.i, 'seq 60');
+    await sleep(500);
+    await paste(x.i, signinRun('device', log(3)));
+    c = await cardIs(d, (v) => v);
+    await check(d, `${P} a device code, with the cursor at the bottom`, c && c.code === 'FAKE-1234' && (await free(d)).free, JSON.stringify(c && [c, await free(d)]));
+    await shot(d, 'desk-device');
+    await d.locator('#terminal-native').click({ position: { x: 100, y: 500 } });
+    await d.keyboard.press('Enter');
+    await check(d, `${P} typing in the terminal goes on beside it`, await waitFor(async () => !(await card(d)), 6000), JSON.stringify(await card(d)));
+  } finally { await ctx.close(); }
+  await page.context().unroute(/^https:\/\/(?!127)/);
+};
+
+// With little room it is one line, which offers nothing but the rest of it. What
+// is typed in, and an agent's question, stay in reach; and the button of a device
+// code is never there without its warning.
+const roomOf = (page) => page.evaluate(() => {
+  const el = document.getElementById('signin-card'), q = (n) => el.querySelector(`[data-si="${n}"]`), on = (n) => !!q(n).offsetParent;
+  if (!el.offsetParent) return null;
+  const c = el.getBoundingClientRect(), over = el.classList.contains('signin-over'), at = el.scrollTop, part = (e) => { const r = e.getBoundingClientRect(); return Math.max(0, Math.min(r.bottom, c.bottom) - Math.max(r.top, c.top)) / r.height; };
+  const alone = []; // where it can be scrolled to and the button is there without the warning
+  if (on('open') && on('warn')) for (let y = 0; y <= el.scrollHeight - el.clientHeight; y += 2) { el.scrollTop = y; if (part(q('open')) > 0.98 && part(q('warn')) < 0.98) alone.push(y); }
+  el.scrollTop = at;
+  let clear;
+  if (over) {
+    const t = nativeTerm.term, b = t.buffer.active, r = document.querySelector('#terminal-native .xterm-screen').getBoundingClientRect(), row = r.height / t.rows, y = r.top + b.cursorY * row, x = r.left + b.cursorX * r.width / t.cols;
+    clear = getComputedStyle(el).visibility === 'hidden' || c.bottom <= y + 1 || c.top >= y + row - 1 || c.left > x;
+  } else { const i = document.getElementById('chat-composer').getBoundingClientRect(); clear = c.bottom <= i.top + 1 && i.bottom <= innerHeight + 1; }
+  return { short: el.classList.contains('signin-short'), show: on('show') ? q('show').textContent : null, offers: ['open', 'copy', 'field', 'code', 'command'].filter(on), host: q('host').textContent, height: Math.round(c.height), alone, clear, over, scroll: at };
+});
+scenarios.signin_room = async (page, h, w) => {
+  if (WIN || AGENTS.length) return;
+  const P = 'signin with little room:', full = page.viewportSize();
+  await signinPages(page.context());
+  const x = await freshWindow(page, h, w);
+  const press = (n) => page.evaluate((n) => document.querySelector(`#signin-card [data-si="${n}"]`).click(), n); // (on its side a phone shows a page to turn it)
+  const at = async (width, height, fn) => { await page.setViewportSize({ width, height }); await sleep(700); let r = null; await waitFor(async () => { r = await roomOf(page); return r && fn(r); }, 4000, 100); return r; };
+  for (const kind of ['device --hold', 'code', '--tool=aws']) {
+    const K = kind.split(' ')[0].replace('--tool=', '');
+    await paste(x.i, `clear; ${signinRun(kind)}`);
+    if (!await cardIs(page, (v) => v)) { await check(page, `${P} ${K}: a card`, false, await x.cap()); continue; }
+    for (const view of ['messages', 'terminal']) {
+      await page.evaluate((v) => { if (chatActive() !== (v === 'messages')) toggleChatView(); }, view);
+      let r = await at(full.width, full.height, (v) => !v.short && v.clear);
+      await check(page, `${P} ${K}, ${view}: all of it where there is room`, r && !r.short && !r.show && r.offers.includes('open') && r.clear, JSON.stringify(r));
+      for (const [width, height] of [[390, 420], [320, 300], [844, 250]]) {
+        const N = `${P} ${K}, ${view} ${width}x${height}:`;
+        r = await at(width, height, (v) => v.clear && (height === 420 || v.short));
+        await check(page, `${N} by itself off the line that is typed in`, r && r.clear && !r.alone.length && (height === 420 || r.short), JSON.stringify(r));
+        if (view === 'messages' && height === 420) await check(page, `${N} some of the messages stay in view`, await page.evaluate(() => document.getElementById('chat-scroll').clientHeight >= 80), JSON.stringify(r));
+        if (!r || !r.short) continue;
+        await check(page, `${N} one line: where, and a button for the rest`, r.show === 'Show' && !r.offers.length && r.height <= 56 && r.host, JSON.stringify(r));
+        await press('show');
+        r = await roomOf(page);
+        await check(page, `${N} ... that opens it, the warning with its button`, r && !r.short && r.show === 'Less' && r.offers.includes('open') && r.scroll === 0 && !r.alone.length && (r.over || r.clear), JSON.stringify(r));
+        await page.evaluate(() => signinLook());
+        await check(page, `${N} ... and it stays open`, !(await roomOf(page)).short);
+        await press('show');
+        await check(page, `${N} ... until it is folded`, (await roomOf(page)).short);
+      }
+    }
+    // Over the terminal, higher than it can be there: it stays where it was
+    // scrolled to while the program draws, and its field in sight while in use.
+    await page.evaluate(() => { if (chatActive()) toggleChatView(); });
+    r = await at(390, 280, (v) => v.short && v.clear);
+    if (r && r.short) await press('show');
+    const placed = () => page.evaluate(async () => {
+      const el = document.getElementById('signin-card'), f = el.querySelector('[data-si="field"]'), out = [];
+      for (let i = 0; i < 5; i++) { signinLook(); placeSignin(); const a = f.getBoundingClientRect(), b = el.getBoundingClientRect(); out.push([Math.round(el.scrollTop), document.activeElement === f && a.top >= b.top - 1 && a.bottom <= b.bottom + 1]); await new Promise((r) => setTimeout(r, 60)); }
+      return out;
+    });
+    const by = await page.evaluate(() => { const el = document.getElementById('signin-card'); el.scrollTop = 37; return [el.scrollTop, el.scrollHeight - el.clientHeight]; });
+    let p = await placed();
+    await check(page, `${P} ${K}: scrolled by hand it stays there`, (by[1] > 10 || K === 'code') && by[0] === Math.min(37, by[1]) && p.every(([y]) => y === by[0]), JSON.stringify([by, p]));
+    if (K !== 'device') {
+      await page.evaluate(() => { document.getElementById('signin-card').scrollTop = 0; document.querySelector('#signin-card [data-si="field"]').focus(); });
+      await sleep(400);
+      p = await placed();
+      await check(page, `${P} ${K}: the field that is typed in stays in sight`, p.every(([, seen]) => seen), JSON.stringify(p));
+      for (const [width, height] of [[390, 280], [320, 300], [390, 664]]) {
+        await page.setViewportSize({ width, height });
+        await sleep(700);
+        const under = await page.evaluate(() => { const el = document.getElementById('signin-card'), c = el.getBoundingClientRect(), out = []; for (const n of ['field', 'send']) { const r = el.querySelector(`[data-si="${n}"]`).getBoundingClientRect(); for (let x = r.left + 3; x < r.right - 2; x += 6) for (let y = Math.max(r.top, c.top) + 3; y < Math.min(r.bottom, c.bottom) - 2; y += 6) { const e = document.elementFromPoint(x, y); if (!el.contains(e)) out.push(n, e && (e.id || e.className)); } } return [...new Set(out)]; });
+        await check(page, `${P} ${K}, ${width}x${height}: no button lies over it`, !under.length, JSON.stringify(under));
+      }
+      await page.evaluate(() => document.activeElement.blur());
+    }
+    await page.setViewportSize(full);
+    await page.evaluate(() => { if (!chatActive()) toggleChatView(); });
+    await sleep(300);
+    await check(page, `${P} ${K}: the button for the keys is where it was`, await page.evaluate(() => { const b = document.querySelector('.keybar-fab'); return !b.style.transform && !b.style.visibility; }));
+    await h.key('ctrl-c');
+    await waitFor(async () => !(await card(page)), 5000);
+    await settledShell(page, h);
+  }
+
+  // Scrolled to its field, and then the program goes on to another one.
+  const js = (n, t) => { const f = path.join(OUT, n); fs.writeFileSync(f, t); return f; };
+  const two = js('signin-two.js', `console.log('Open:\\n\\nhttps://signin.fakecli.test/authorize?response_type=code&client_id=c1&state=s1&redirect_uri=http%3A%2F%2F127.0.0.1%3A3999%2Fcb\\n\\nWaiting...');
+process.stdin.once('data',()=>console.log('\\n! First copy your one-time code: FAKE-5678\\nPress Enter to open github.com in your browser...'));setInterval(()=>{},1e6)`);
+  await paste(x.i, `clear; node ${two}`);
+  await cardIs(page, (v) => v);
+  await page.setViewportSize({ width: 390, height: 580 });
+  await sleep(600);
+  await page.evaluate(() => { const el = document.getElementById('signin-card'); el.style.maxHeight = '120px'; el.scrollTop = 80; });
+  const was = (await roomOf(page)).scroll;
+  await setText(page, ''); await sendIt(page);
+  const c2 = await cardIs(page, (v) => v && v.code);
+  await check(page, `${P} another sign-in is read from its top`, was > 0 && c2 && (await roomOf(page)).scroll === 0, JSON.stringify([was, await roomOf(page)]));
+  await page.setViewportSize(full);
+  await sleep(300);
+
+  // Neither way to copy works: then it doesn't say so.
+  await page.evaluate(() => { window.__copy = [navigator.clipboard && navigator.clipboard.writeText, document.execCommand]; if (navigator.clipboard) navigator.clipboard.writeText = () => Promise.reject(new Error('no')); document.execCommand = () => false; });
+  const [tab] = await Promise.all([page.context().waitForEvent('page', { timeout: 6000 }).catch(() => null), page.tap('#signin-card [data-si="open"]')]);
+  const said = await cardIs(page, (v) => v && v.say, 3000);
+  await check(page, `${P} not copied: it says to type the code, and the page opens`, said && said.say === 'Could not copy. Type the code.' && !!tab, JSON.stringify([said, !!tab]));
+  if (tab) await tab.close();
+  await page.bringToFront();
+  await page.tap('#signin-card [data-si="copy"]');
+  await check(page, `${P} ... nor for the link, or anything else`, await waitFor(() => page.evaluate(() => { const t = [...document.querySelectorAll('.toast')].map((e) => e.textContent); return t.includes('Could not copy the link.') && !t.includes('Link copied'); }), 3000));
+  await page.evaluate(() => { document.getElementById('toast-container').textContent = ''; copyText('x', () => showToast('Copied')); });
+  await check(page, `${P} ... for which a message says it`, await waitFor(() => page.evaluate(() => { const t = [...document.querySelectorAll('.toast')].map((e) => e.textContent).join(); return /Could not copy/.test(t) && !/Copied/.test(t); }), 3000));
+  await page.evaluate(() => { if (navigator.clipboard) navigator.clipboard.writeText = window.__copy[0]; document.execCommand = window.__copy[1]; document.getElementById('toast-container').textContent = ''; });
+  await h.key('ctrl-c');
+  await settledShell(page, h);
+
+  // An agent asks while its sign-in waits: the answers are what is needed first.
+  // (By its name it is known as one.)
+  fs.mkdirSync(path.join(OUT, 'asks'), { recursive: true });
+  const ag = js('asks/claude', `#!${process.execPath}
+const o=process.stdout;process.stdin.setRawMode(true);let mode='q';
+const L=()=>{const c=o.columns,r='─'.repeat(c),u=mode==='c'?'https://claude.ai/oauth/authorize?response_type=code&client_id=c1&state=abc9&redirect_uri=https%3A%2F%2Fplatform.claude.com%2Foauth%2Fcode%2Fcallback':'https://us-east-1.signin.aws.amazon.com/v1/authorize?response_type=code&client_id=c1&state=abc9&redirect_uri=http%3A%2F%2F127.0.0.1%3A3999%2Fcb',b=['● Open this page:',''];for(let i=0;i<u.length;i+=c-4)b.push('  '+u.slice(i,i+c-4));
+if(mode!=='q')return[...b,'',mode==='c'?'Then paste the code here:':'Waiting for the browser...','',r,'❯ ',r,'  ? for shortcuts'];
+return[...b,'',r,' Bash command','','   touch x','','Do you want to proceed?',' ❯ 1. Yes','   2. Yes, and don\\'t ask again','   3. No, and tell Claude what to do (esc)','','Esc to cancel · Tab to amend'];};
+const draw=()=>{const l=L();while(l.length<o.rows)l.unshift('');o.write('\\x1b[H'+l.slice(-o.rows).map((t,i)=>'\\x1b['+(i+1)+';1H\\x1b[2K'+t).join('')+(mode==='q'?'\\x1b['+(o.rows-6)+';2H':'\\x1b['+(o.rows-2)+';3H'))};
+o.write('\\x1b[?1049h');o.on('resize',draw);draw();process.stdin.on('data',(d)=>{d=String(d);if(d==='\\x03'){o.write('\\x1b[?1049l');process.exit(0)}if('qnc'.includes(d)){mode=d;draw()}});`);
+  fs.chmodSync(ag, 0o755);
+  await paste(x.i, `clear; ${ag}`);
+  const asked = await waitFor(async () => (await card(page)) && await page.evaluate(() => document.getElementById('chat-view').classList.contains('agent-asking')), 10000, 200);
+  await check(page, `${P} an agent's question and a sign-in at once`, asked, JSON.stringify([await card(page), await tail(h, 8)]));
+  const reach = () => page.evaluate(() => { let n = 0; const all = [...document.querySelectorAll('#cc-menu-opts button')]; for (const b of all) { b.scrollIntoView({ block: 'nearest' }); const r = b.getBoundingClientRect(), e = document.elementFromPoint(r.left + r.width / 2, r.top + r.height / 2); if (e && b.contains(e)) n++; } return [n, all.length]; });
+  if (asked) for (const [width, height] of [[390, 664], [390, 420], [320, 300]]) {
+    let r = null;
+    await page.setViewportSize({ width, height });
+    await waitFor(async () => { r = await reach(); return r[0] === 3; }, 5000, 200);
+    const c = await roomOf(page);
+    await check(page, `${P} ${width}x${height}: every answer can be tapped, and the card is there`, r && r[0] === 3 && r[1] === 3 && c && c.clear && (height > 420 || c.short), JSON.stringify([r, c]));
+    await shot(page, `phone-asks-${height}`);
+  }
+  // Something is typed in the card, or it was opened by hand, and then it asks.
+  const F = '#signin-card [data-si="field"]', says = (m) => page.evaluate((m) => ntSend(m), m);
+  const asking = (on) => waitFor(async () => (await page.evaluate(() => document.getElementById('chat-view').classList.contains('agent-asking'))) === on, 5000);
+  const answers = async () => { let r = null; await waitFor(async () => { r = await reach(); return r[0] === 3 && r[1] === 3; }, 5000, 200); return r && r[0] === 3 && r[1] === 3; };
+  if (asked) for (const [width, height] of [[390, 520], [390, 420], [390, 330]]) {
+    const N = `${P} ${width}x${height}:`;
+    await page.setViewportSize({ width, height });
+    await says('n');
+    await asking(false);
+    await sleep(600);
+    if ((await roomOf(page)).short) await press('show');
+    await says('q');
+    await asking(true);
+    await check(page, `${N} it asks while the card is open: every answer can be tapped`, await answers(), JSON.stringify([await reach(), await roomOf(page)]));
+    await says('n');
+    await asking(false);
+    await sleep(600);
+    if ((await roomOf(page)).short) await press('show');
+    await page.focus(F);
+    await page.keyboard.type('half typed');
+    await says('q');
+    await asking(true);
+    await sleep(400);
+    let r = await roomOf(page);
+    await check(page, `${N} ... while it is typed in, the field stays, with a way to fold it`, r && !r.short && (r.show === 'Less' || await answers()) && await page.evaluate((f) => document.activeElement === document.querySelector(f), F), JSON.stringify(r));
+    if (r && r.show === 'Less') await press('show'); else await page.evaluate(() => document.activeElement.blur());
+    const all = await answers();
+    r = await roomOf(page);
+    const line = await page.evaluate(() => { const e = document.querySelector('#signin-card [data-si="kept"]'); return e.offsetParent ? e.textContent : ''; });
+    await check(page, `${N} ... then every answer can be tapped, and it says that something is typed`, all && r && r.clear && (!r.short || /not sent/.test(line)), JSON.stringify([all, r, line]));
+    if (height === 420) await shot(page, 'phone-asks-typed');
+    await says('n');
+    await asking(false);
+    await sleep(600);
+    await check(page, `${N} ... answered, it is there as it was typed`, await page.inputValue(F) === 'half typed' && (await card(page) || {}).field === 'half typed', JSON.stringify([await card(page), await roomOf(page)]));
+    await page.fill(F, '');
+    await page.evaluate(() => document.activeElement.blur());
+  }
+  await page.setViewportSize(full);
+  // A code would go into its message box: no field for one here.
+  if (asked) {
+    await says('c');
+    const c = await cardIs(page, (v) => v && v.host === 'claude.ai');
+    await check(page, `${P} above an agent's message box there is no field for a code`, c && c.field === null && /as a message/.test(c.note), JSON.stringify([await card(page), await tail(h, 8)]));
+  }
+  await page.setViewportSize(full);
+  await h.key('ctrl-c');
+  await settledShell(page, h);
+  await page.context().unroute(/^https:\/\/(?!127)/);
+};
+
+// Begun while the page was not looking: in the background, or on a computer.
+scenarios.signin_later = async (page, h, w) => {
+  if (WIN || AGENTS.length) return;
+  const P = 'signin begun elsewhere:', browser = page.context().browser();
+  await signinPages(page.context());
+  const x = await freshWindow(page, h, w);
+  const vis = (v) => page.evaluate((v) => { for (const [k, g] of [['visibilityState', () => v], ['hidden', () => v === 'hidden']]) Object.defineProperty(document, k, { configurable: true, get: g }); document.dispatchEvent(new Event('visibilitychange')); }, v);
+  for (const [kind, away] of [['--tool=aws', 4000], ['code', 2500], ['device --hold', 2500]]) {
+    const K = kind.split(' ')[0].replace('--tool=', '');
+    await settledShell(page, h);
+    await sleep(400);
+    await vis('hidden');
+    await sleep(300);
+    await paste(x.i, signinRun(kind));
+    await sleep(away); // longer than its text can be ahead of the news of it
+    await check(page, `${P} ${K}: nothing is learned in the background`, await page.evaluate(() => !!nativeTerm.pane && nativeTerm.pane.fg === 'shell'), JSON.stringify(await page.evaluate(() => nativeTerm.pane)));
+    await vis('visible');
+    await check(page, `${P} ${K}: back at the page, its card is there`, !!(await cardIs(page, (v) => v)), JSON.stringify([await page.evaluate(() => [nativeTerm.pane, signinCard && [...signinCard.watch.ended.values()].map((m) => [...m])]), await tail(h)]));
+    await h.key('ctrl-c');
+    await check(page, `${P} ${K}: and goes with it`, await waitFor(async () => !(await card(page)), 5000));
+  }
+  // One that waits ends in the background, and another program is started, under
+  // a prompt that can't be told from an agent's box. What was shown is not its.
+  if (process.platform === 'linux') {
+    const js = path.join(OUT, 'signin-dev.js');
+    fs.writeFileSync(js, `const c=process.argv[2];console.log(c?'! First copy your one-time code: '+c+'\\nPress Enter to open github.com in your browser...':'? Where do you use GitHub?\\n> GitHub.com\\n  Other');setInterval(()=>{},1e6)`);
+    const none = async (ms) => { let on = null; for (const t0 = Date.now(); Date.now() - t0 < ms; await sleep(100)) on = on || await card(page); return !on; };
+    const seen = async () => JSON.stringify([await card(page), await page.evaluate(() => [nativeTerm.pane, [...signinCard.watch.jobs.values()].map((j) => [j.front, [...j.had], [...j.over]])]), await tail(h)]);
+    await settledShell(page, h);
+    await setText(page, "OLD=$PS1; PS1='❯ '; clear"); await sendIt(page);
+    await sleep(600);
+    await paste(x.i, `node ${js} FAKE-0001`);
+    await check(page, `${P} a code that waits`, (await cardIs(page, (v) => v && v.code) || {}).code === 'FAKE-0001', await seen());
+    await sleep(500);
+    await vis('hidden');
+    await sleep(300);
+    await api(`/api/key/${S}/${x.i}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ seq: 'C-c' }) });
+    await sleep(600);
+    await paste(x.i, `node ${js}`);
+    await sleep(1200);
+    await vis('visible');
+    await check(page, `${P} ... it ended in the background: no card for the next program`, await waitFor(async () => !(await card(page)), 2500) && await none(4500), await seen());
+    await h.key('ctrl-c');
+    await waitFor(() => page.evaluate(() => paneFg() === 'shell'), 5000);
+    // Back at the page, a file shown at once, then a program.
+    fs.writeFileSync(path.join(OUT, 'dev.md'), 'open https://github.com/login/device and enter the code FAKE-0002\n');
+    await vis('hidden'); await sleep(600); await vis('visible'); await sleep(700);
+    await paste(x.i, `cat ${path.join(OUT, 'dev.md')}`);
+    await sleep(2500);
+    await paste(x.i, `node ${js}`);
+    await waitFor(() => page.evaluate(() => paneFg() === 'program'), 5000);
+    await check(page, `${P} ... nor one from a file shown right after the return`, await none(3000) && /FAKE-0002/.test((await x.cap()).replace(/\s/g, '')), await seen());
+    await h.key('ctrl-c');
+    await waitFor(() => page.evaluate(() => paneFg() === 'shell'), 5000);
+    // And with nothing between them but the end of the first one.
+    await paste(x.i, `cat ${path.join(OUT, 'dev.md')}; node ${js} FAKE-0003`);
+    await check(page, `${P} ... its own is there at once`, (await cardIs(page, (v) => v && v.code) || {}).code === 'FAKE-0003', await seen());
+    await sleep(2500);
+    await check(page, `${P} ... and stays`, (await card(page) || {}).code === 'FAKE-0003', await seen());
+    await h.key('ctrl-c');
+    await waitFor(() => page.evaluate(() => paneFg() === 'shell'), 5000);
+    await setText(page, 'PS1=$OLD; clear'); await sendIt(page);
+    await sleep(600);
+  }
+  await page.evaluate(() => { delete document.visibilityState; delete document.hidden; });
+
+  // In a wide terminal, then opened here. tmux gives a page only what is on the
+  // screen, so the address or the code is above it. On hearthd the page has all of
+  // it, but the cursor's line is cut where the narrower screen ends: a question
+  // there can't be read any more (docs/limitations.md), an address can.
+  const asked = [], log = (k) => path.join(OUT, `signin-wide-${k}.jsonl`);
+  for (const k of ['aws', 'code', 'device']) fs.rmSync(log(k), { force: true });
+  page.on('request', (r) => { if (/\/api\/capture\/.*scrollback=300$/.test(r.url())) asked.push(r.url()); });
+  for (const kind of ENGINE === 'tmux' ? ['--tool=aws', 'code', 'device --hold'] : ['--tool=aws']) {
+    const K = kind.split(' ')[0].replace('--tool=', ''), name = `e2e-wide-${K}`, i = await newWindow(name);
+    const ctx = await browser.newContext({ viewport: { width: 1200, height: 800 } });
+    let there = false;
+    try {
+      await signinPages(ctx);
+      const d = await ctx.newPage();
+      await d.addInitScript(() => { try { localStorage.setItem('hb.chatView', '0'); } catch (_) {} });
+      await d.goto(`${BASE}/?s=${S}&i=${i}`);
+      await waitFor(() => d.evaluate(() => !!(nativeTerm.term && nativeTerm.ws && nativeTerm.ws.readyState === 1 && nativeTerm.pane)), 15000, 200);
+      await sleep(400);
+      await paste(i, `clear; ${signinRun(kind, log(K))}`);
+      there = await cardIs(d, (v) => v);
+      await check(d, `${P} ${K}: on the computer there is a card`, there, JSON.stringify(await capture(i)));
+    } finally { await ctx.close(); }
+    await page.evaluate(() => { if (currentSession !== null) goBack(); });
+    await page.waitForFunction((n) => [...document.querySelectorAll('.window-title')].some((e) => e.textContent === n), name, { timeout: 10000 });
+    asked.length = 0;
+    await h.openWindow(name);
+    const c = await cardIs(page, (v) => v, 8000);
+    await check(page, `${P} ${K}: opened on the phone it has the same`, c && there && c.host === there.host && c.code === there.code && c.href === there.href, JSON.stringify([c, there, await tail(h, 20)]));
+    await sleep(2500);
+    await check(page, `${P} ${K}: it stays, and the server was asked at most once`, !!(await card(page)) && asked.length <= 1 && (ENGINE === 'tmux' || !asked.length), JSON.stringify([asked, await card(page)]));
+    await page.setViewportSize({ width: 390, height: 420 });
+    await sleep(1800);
+    await check(page, `${P} ${K}: also with the keyboard up`, !!(await roomOf(page)), JSON.stringify(await tail(h, 20)));
+    await page.setViewportSize({ width: 390, height: 664 });
+    await sleep(600);
+    if (K === 'device') await h.key('ctrl-c'); // the others are finished from here
+    else await pasteIn(page, K === 'code' ? 'e2eWIDEcode4711' : backTo(log(K), 'e2eWIDEcode4711'));
+    if (K !== 'device') await check(page, `${P} ${K}: it is finished from here`, await waitFor(() => logOf(log(K)).some((l) => l.code === secretHash('e2eWIDEcode4711')), 6000), JSON.stringify([await card(page), await tail(h, 20)]));
+    await check(page, `${P} ${K}: and goes with the program`, await waitFor(async () => !(await card(page)), 5000), JSON.stringify(await card(page)));
+  }
+  // A program that waits for nothing: asked for once, and there is no card.
+  if (ENGINE === 'tmux') {
+    const i = await newWindow('e2e-wide-none');
+    await paste(i, 'sleep 30');
+    await page.evaluate(() => { if (currentSession !== null) goBack(); });
+    await page.waitForFunction((n) => [...document.querySelectorAll('.window-title')].some((e) => e.textContent === n), 'e2e-wide-none', { timeout: 10000 });
+    asked.length = 0;
+    await h.openWindow('e2e-wide-none');
+    await sleep(4000);
+    await check(page, `${P} nothing to sign in to: one question to the server, no card`, asked.length === 1 && !(await card(page)), JSON.stringify(asked));
+    await h.key('ctrl-c');
+  }
+  await page.context().unroute(/^https:\/\/(?!127)/);
 };
 
 let curScenario = '';

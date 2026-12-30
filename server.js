@@ -62,6 +62,9 @@ const { topicOf, displayName } = require('./lib/window-topic');
 const { Projects } = require('./lib/window-project');
 const { WindowRecords } = require('./lib/window-records');
 const { TmuxMirror } = require('./lib/tmux-mirror');
+const { SigninRelay, listeners, windowCols, BACK_ROWS } = require('./lib/signin-relay');
+const signinCode = require('./lib/signin-code');
+const signinRecords = require('./lib/signin-records');
 const HearthTui = require('./public/tui-detect.js');
 
 // The multiplexer engine, behind the TerminalBackend seam (#87). Every tmux
@@ -152,6 +155,13 @@ if (LAUNCH_SETTINGS.claude) PANE_ENV.HEARTHBAY_CLAUDE_SETTINGS = LAUNCH_SETTINGS
 // reliably hand its own environment to its windows (seen on Windows: the
 // variable was empty in the pane, so records went to the default folder).
 if (process.env.HEARTHBAY_AGENT_SESSIONS_DIR) PANE_ENV.HEARTHBAY_AGENT_SESSIONS_DIR = transcript.sessionsDir();
+// HEARTHBAY_BROWSER_HOOK=1: $BROWSER in new terminals, on every engine
+// (lib/signin-records.js). null: off, and what is written there is only removed.
+const browserHook = signinRecords.setUp();
+// Also when it is off: terminals opened while it was on still write.
+const sweepSignins = () => signinRecords.sweep(transcript.sessionsDir());
+sweepSignins();
+setInterval(sweepSignins, signinRecords.SWEEP_MS).unref();
 
 // Image upload config. Defaults match image-upload.md spec.
 const UPLOAD_DIR = process.env.UPLOAD_DIR
@@ -262,7 +272,7 @@ const justMade = new Map();
 const records = new WindowRecords({
   backend,
   sessions: SESSIONS,
-  dirs: () => { const d = transcript.sessionsDir(); return [d, windowMeta.metaDir(d), windowStatus.statusDir(d)]; },
+  dirs: () => { const d = transcript.sessionsDir(); return [d, windowMeta.metaDir(d), windowStatus.statusDir(d), ...(browserHook ? [signinRecords.browserDir(d)] : [])]; },
 });
 const RECORDS_PRUNE_MS = 24 * 3600 * 1000;
 let recordsPruned = 0;
@@ -659,7 +669,7 @@ const manager = new TtydManager({
 // the native WebSocket path to it. noServer:true — we do the protocol upgrade
 // ourselves in server.on('upgrade') so netguard runs first, same as the ttyd
 // proxy path.
-const nativeTerm = new NativeTermManager({ backend, sessionCwd: SESSION_CWD });
+const nativeTerm = new NativeTermManager({ backend, sessionCwd: SESSION_CWD, ...(browserHook ? { opened: openedNow } : {}) });
 const nativeWss = new WebSocketServer({ noServer: true });
 
 const bellWatcher = backend.bellSource(SESSIONS);
@@ -1374,6 +1384,7 @@ app.post('/api/session/:session', async (req, res) => {
   if (shell && shell.cmd) opts.shell = shell;
   if (!elevated && backend.localScrollback && Object.keys(PANE_ENV).length) opts.env = PANE_ENV;
   try {
+    if (!elevated && browserHook) opts.env = { ...opts.env, ...signinRecords.envFor(browserHook, await signinRecords.oldBrowser((name) => backend.inheritedEnv(session, name))) };
     const fresh = !(await backend.hasSession(session));
     const made = await (fresh ? backend.newSession(session, opts) : backend.newWindow(session, opts));
     const keys = newWindowKeyFiles(session, made);
@@ -1381,6 +1392,7 @@ app.post('/api/session/:session', async (req, res) => {
     // A reused index must not inherit the last window's name or status.
     windowMeta.forget(transcript.sessionsDir(), keys);
     windowStatus.forgetHook(transcript.sessionsDir(), keys);
+    signinRecords.forget(transcript.sessionsDir(), keys);
     const given = {};
     if (typeof body.title === 'string') given.title = body.title.slice(0, 2000);
     if (typeof body.description === 'string') given.description = body.description.slice(0, 2000);
@@ -1414,6 +1426,7 @@ app.delete('/api/session/:session/:index', async (req, res) => {
     () => {
       windowMeta.forget(transcript.sessionsDir(), gone.files);
       windowStatus.forgetHook(transcript.sessionsDir(), gone.files);
+      signinRecords.forget(transcript.sessionsDir(), gone.files);
       forgetWindow(`${session}:${Number(index)}`);
       // hearthd reuses window indices: don't let a later window inherit this
       // one's transcript (#144). tmux pane ids are never reused.
@@ -1805,6 +1818,12 @@ async function notReadyFor(want, session, index, uid) {
   return ready.ok ? null : ready.why;
 }
 
+const signinCodes = new signinCode.SigninCode({
+  facts: (session, index) => backend.paneFacts(session, index),
+  capture: (session, index) => backend.capturePane(session, index, { scrollback: signinCode.BACK_ROWS }),
+  cols: (session, index) => windowCols(backend, session, index),
+  paste: (target, text, opts) => backend.paste(target, text, opts),
+});
 app.post('/api/paste/:session/:index', (req, res) => {
   const { session, index } = req.params;
   if (!validateSession(session)) {
@@ -1818,6 +1837,13 @@ app.post('/api/paste/:session/:index', (req, res) => {
     return res.status(400).json({ error: `text required (1..${MAX_PASTE_LEN} chars)` });
   }
   const submit = req.body && req.body.submit === true;
+  // signinCode: from the sign-in card, the code its page (host) showed. Only for
+  // a program that asks for one: lib/signin-code.js.
+  if (req.body.signinCode) {
+    signinCodes.send({ session, index, uid: req.body.uid, text, host: req.body.host, submit })
+      .then(({ status, body }) => res.status(status).json(body), (err) => engineFailed(res, session, index, err.message));
+    return;
+  }
   // requireAgent: a message for that agent and nothing else. Typed into a shell
   // it would run as commands, so what is in the window is looked up now, not
   // taken from the last status pass.
@@ -1832,6 +1858,52 @@ app.post('/api/paste/:session/:index', (req, res) => {
   }).catch(
     (err) => engineFailed(res, session, index, err.message),
   );
+});
+
+// The sign-in that a program in this window gave to $BROWSER, or null. facts: the
+// window's, from the engine. They name its pane, so nothing is asked again, and it
+// is the pane they are about, also when tmux has given its number to another.
+async function openedIn(session, index, facts) {
+  if (!browserHook || session === ADMIN_SESSION) return null;
+  const files = backend.localScrollback ? transcript.windowKeyFiles(session, index, null, backend.ns)
+    : transcript.windowKeyFiles('', '', facts.paneId);
+  return signinRecords.read(transcript.sessionsDir(), files, { server: facts.server, tty: facts.tty });
+}
+// ... for the page that has it open: its address, while it is waited for. Where
+// that can be told (Linux): as long as the window's own program listens for it.
+const openedSeen = new Map(); // window's uid -> { at, url, waits }
+async function openedNow(session, index, facts) {
+  const s = await openedIn(session, index, facts);
+  if (!s) return null;
+  if (!s.callback) return s.url;
+  const seen = openedSeen.get(facts.uid);
+  if (seen && seen.url === s.url && Date.now() - seen.at < 1000) return seen.waits ? s.url : null;
+  const { host, port } = s.callback;
+  const { who } = await listeners(facts.pid, host === 'localhost' ? ['127.0.0.1', '::1'] : [host], port);
+  const waits = who === 'ours' || who === 'unknown';
+  if (openedSeen.size > 200) openedSeen.clear();
+  openedSeen.set(facts.uid, { at: Date.now(), url: s.url, waits });
+  return waits ? s.url : null;
+}
+
+// The last step of a sign-in in this terminal: { url, uid, confirmPort? }, url
+// being the 127.0.0.1 address a phone could not open. It holds a one-time code:
+// neither it nor an error about it may be logged or sent back. What is allowed
+// at all: lib/signin-relay.js.
+const signinRelay = new SigninRelay({
+  facts: (session, index) => backend.paneFacts(session, index),
+  capture: (session, index) => backend.capturePane(session, index, { scrollback: BACK_ROWS }),
+  cols: (session, index) => windowCols(backend, session, index),
+  opened: openedIn,
+  ownPort: (port) => port === PORT || (port >= TTYD_PORT_START && port <= TTYD_PORT_START + 30) || manager.taken.has(port), // 31 ports: ttyd-manager.js
+});
+app.post('/api/signin/callback/:session/:index', async (req, res) => {
+  const { session, index } = req.params;
+  if (!validateSession(session)) return res.status(400).json({ error: 'Invalid session' });
+  if (!validateIndex(index)) return res.status(400).json({ error: 'Invalid index' });
+  const { url, uid, confirmPort } = req.body || {};
+  const { status, body } = await signinRelay.pass({ session, index, uid, text: url, confirmPort });
+  res.status(status).json(body);
 });
 
 // Phase 2: chord/sequence endpoint for modifier combos + multi-key sequences
@@ -2524,6 +2596,8 @@ app.use((err, req, res, next) => {
   const status = err.status >= 400 && err.status < 600 ? err.status : 500;
   if (status >= 500) console.error(`${req.method} ${req.path}: ${err.stack || err}`);
   if (res.headersSent) return next(err);
+  // The parser quotes what it could not read, which may be a code or a password.
+  if (err.type === 'entity.parse.failed') return res.status(400).json({ error: 'This is not valid JSON' });
   res.status(status).json({ error: status < 500 ? String(err.message || 'Bad request').slice(0, 200) : 'Something went wrong on the server' });
 });
 

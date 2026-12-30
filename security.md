@@ -20,6 +20,8 @@ can:
 - read any file under a pane's working directory subtree via the file browser
   (read-only, jailed, secrets deny-listed — see [file-browser.md](file-browser.md))
 - upload images and inject their paths into a pane (see [image-upload.md](image-upload.md))
+- have one `GET` sent to a program that listens in a window, at an address the
+  window's text names as the end of a sign-in ([limits](#passing-on-a-sign-in))
 
 The individual endpoints are carefully hardened *against malformed input* —
 allowlisted actions, token-validated key chords, length-capped literal macros,
@@ -122,6 +124,126 @@ at them must not run them:
   `Connection-Allowlist` header (Chrome 156 does; checked with Chromium 151, which
   doesn't). Don't preview a page you distrust from a project with files that must
   not leave.
+
+### Passing on a sign-in
+
+`aws login` and others wait on `http://127.0.0.1:<port>` for the browser to come
+back with a code. A phone's browser can't get there, so the person pastes the
+address it ended on, and `POST /api/signin/callback/:session/:index` requests it on
+the computer ([how it looks](docs/phone.md#signing-in-to-other-services)). A server
+that requests addresses it is handed could be turned on anything that listens
+locally, and the address holds a secret. So this route sends one `GET` to a program
+of that very window, and only under these conditions (`lib/signin-relay.js`):
+
+- **The paste doesn't decide where the request goes.** The server reads the
+  window's own text (or what its program gave to `$BROWSER`, below) and finds the
+  sign-in there. Host, port and path come from that one's `redirect_uri`, and the
+  pasted address must name the same three.
+- **It must belong to this sign-in.** Its `state` has to equal the printed one,
+  compared before anything is sent. Without a `state`, without a `code` or
+  `error`, or with one of them twice, nothing is sent. Nor if another sign-in for
+  the same port in that text has no `state`: its program would take any answer, so
+  the `state` of a text next to it proves nothing.
+- **The listener must be the window's.** On Linux every socket that could get the
+  connection (that address, `0.0.0.0`, `::`) has to belong to a process under this
+  window's, looked up in `/proc` and once more after connecting. Otherwise it is
+  refused, and no answer of the person changes that. Where this can't be told
+  (macOS, Windows), the port is named and the person has to say yes to that port.
+- **A sign-in page Hearthbay doesn't know is asked about.** That a program listens
+  in the window doesn't mean that it waits for a sign-in: a README can print one
+  that leads to a server of yours in there. So unless the page belongs to a service
+  in the table in the code (AWS, Google, ...) and leads back to the path that
+  service's own tool uses, the program's name, the port and the path are shown
+  first: "node listens on port 3987 in this terminal. Pass the answer on to /api/x
+  there?" Before the yes, nothing is connected to and nothing counts as used. The
+  yes counts for a minute and a half, for that sign-in and for the very socket that
+  was asked about: if another program listens there by then, it is asked again, with
+  the other name. (Where it can't be told who listens, the yes is for the port.)
+- **Loopback only**, by number: `localhost` means `127.0.0.1`, then `::1`. No name
+  is looked up, no proxy used. Hearthbay's own port and those of its ttyd terminals
+  are never asked.
+- **One plain `GET`, once.** A sign-in counts as used before the request goes out,
+  also when two arrive at the same moment; it is free again only if nothing was
+  sent. No cookie or header of the caller goes along and no redirect is followed.
+  After 10 seconds, or once more than 64 KB have come in, whatever they consist of,
+  the connection is dropped. The phone gets the status, never the page.
+- **The code is a secret.** It is in no log, file, error message or answer, and the
+  page doesn't keep it as a draft or in the message history. The server remembers
+  a keyed hash of port and `state`, in memory, for a day, and one of what it last
+  asked about for each window. An unreadable request on any route is answered
+  without quoting it, as the parser would.
+- **No second request can be hidden in it.** Spaces, control characters,
+  backslashes, a user name, a `#` and anything not ASCII are refused.
+- **The same door as typing.** Host, Origin and Tailscale identity, the
+  administrator passphrase, and the window's identity: a paste meant for a terminal
+  that has closed doesn't reach the next one with its number. One at a time per
+  window, eight in all. Lengths are limited before anything is searched, and
+  hostile text of 200 KB is read in under 0.2 seconds.
+
+**The card** shows what a terminal printed, and anybody can print. It opens nothing by
+itself, only offers `https` pages, shows the host the browser will really connect to
+(`xn--…` spelled out, no hidden characters) and never calls a page safe. At a device
+code it says "Only if you started this sign-in yourself". Everything goes in as text.
+The command it suggests comes from a table in the code, not from the screen, and is
+never run. It takes no focus, doesn't cover the line you type on (unless you open it
+or write in it where there is little room), and belongs to one window: what you typed
+there for one terminal goes to no other. Where there is no room for all of it, it is
+one line with the real host and **Show**: the code, the warning and the button that
+opens the page come only together, after a tap.
+
+**`$BROWSER`** (`HEARTHBAY_BROWSER_HOOK=1`, off by default) adds no route. The
+script writes a file that only you can read, one per window, and only for an
+`https` address that is a sign-in; others may hold tokens. The server reads it as if
+anybody had written it: no links, your own file, small, at most 10 minutes old, and
+from this window's tmux, not another one that has a pane with the same number. The
+checks above apply to it unchanged. The address is never put into a shell command.
+
+What this does **not** protect against:
+
+- **Another program running as you.** It can read the terminal, type into it, and
+  write that file. It needs none of this.
+- **A program in the same window.** It can print a sign-in of its own and listen for
+  the answer, and what you approve goes to it. That is no different at the desk.
+- **A yes without reading it.** Any text a window shows, a README or what an agent
+  repeats, can name a server of yours that runs in the same window. With your yes
+  to its name, port and path that server gets one `GET`, once, with a path from the
+  text and a query from the address you paste. The question doesn't come if the
+  text names the page of a known service and the path that service's own tool
+  listens on (`/`, `/oauth/callback` or `/auth/callback`): then your server can get
+  a `GET` for that path without it. A server that changes something at a
+  `GET` is open to any web page in the browser at the desk as well.
+- **A program whose sign-in has no `state`, unseen.** It is noticed only if its address
+  is in the text that is read (the screen and 300 rows above, and there the last 40
+  addresses) or was given to `$BROWSER`. Otherwise a text that names its port could
+  have it take somebody else's answer, that is sign it in to another account.
+- **A text you believe.** A prompt can be faked, and a device code can come from
+  somebody else's computer: then *they* are signed in with your account, on the
+  provider's real page, with the right host on the card. Hearthbay can't tell. If
+  you didn't start it, don't approve it.
+- **An old text in front of a real sign-in.** A file you displayed can hold a page
+  and a code of somebody else's. The card leaves out what stood there before the
+  program was started, but it doesn't always know: not if that text was displayed
+  while the page was in the background or not open and your prompt is one it doesn't
+  recognize (a bare `❯` is enough), nor with a shell it can't recognize
+  ([when](docs/limitations.md#signing-in-from-the-phone)). Compare the code with the
+  one your program shows.
+- **A wrong yes** on macOS and Windows, where the person's look at the port is the
+  only check of who listens.
+- **The phone.** The address stays in its clipboard and perhaps in the browser's
+  history. The code in it works once and not for long.
+- **A code you paste for the program to read** (the other style). It goes in as
+  typed text, and what the program shows of it stays in the terminal's history.
+  From the card it is only typed if it looks like a code, no shell is in front, and
+  the window still asks for one (an agent gets one only for its own sign-in page).
+  The server looks right before; what may still slip through is in
+  `lib/signin-code.js`.
+- **Other users of the computer, with `$BROWSER`.** A program hands the address to
+  its browser on a command line, and those can be read by every local user as long
+  as they run: some tens of milliseconds, longer with a browser that stays. That is
+  so with any browser started that way, but with this option also where there is
+  none. The address has the port and the `state`, not the code. On a computer you
+  share, leave the option off, or mount `/proc` with `hidepid=2` (some system
+  services don't like that).
 
 ## Is Tailscale enough?
 

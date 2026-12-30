@@ -79,3 +79,12 @@ It is strictly **read-only**. Because hearthbay has no auth (it relies on Tailsc
 - **Cards.** Under an agent's message that names something to look at (models, boards, drawings, waveforms, slides, documents, images; not source code) there is a row of them, with thumbnails for images.
 
 On Windows the terminal's folder is known when the shell reports it in its prompt; Hearthbay adds that to PowerShell, cmd and Git Bash without touching your profile. In a WSL window there it stays the folder the window was opened in.
+
+## Web links
+
+Web addresses in the messages and in the terminal are links too, and open in a new tab.
+
+- **Broken over several rows.** A long address, such as the page of a sign-in, is often cut into rows by the program or by a narrow screen. Every row of it opens the whole address. If one of the rows is a web address by itself (`…?next=` / `https://example.com/x`), that row and those under it open that one.
+- **Not joined when in doubt.** An address whose site name itself is cut (`https://login.exam` / `ple.com/x`) is no link on any of its rows: a wrong guess would lead to another site. The [other cases](limitations.md#terminals) are rare.
+- **On the computer itself** (`localhost`, `127.0.0.1`): a phone can't open these, so a tap says so instead. Hold one in the messages to copy it.
+- **Sign-in pages** get [a card of their own](phone.md#signing-in-to-other-services).

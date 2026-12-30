@@ -355,20 +355,34 @@
   }
   // Web links: http(s) URLs, trailing punctuation left out ("see
   // https://x.dev/a." links https://x.dev/a). A markdown link's target is
-  // handled by the markdown renderer, not here.
-  const URL_RE = /(?<!\]\()\bhttps?:\/\/[^\s<>"'`]*[^\s<>"'`.,;:!?\]}*_]/g;
+  // handled by the markdown renderer, not here; its label ends before "](".
+  const URL_RE = /(?<!\]\()\bhttps?:\/\/(?:[^\s<>"'`\]]|\](?!\())+/g;
+  const MAX_URL = 2048;
+  // How much of `raw`, which starts as a web address, is the address. `before`:
+  // the text in front of it. A ")" that closes "(see https://x/a_(b))" belongs
+  // to the text, a "_" or "*" may be emphasis. But a "_" at the end of a query
+  // is the end of a random value (one sign-in in 64 has a state like that)
+  // unless a "_" was opened in front.
+  function urlEnd(raw, before) {
+    let open = 0, close = 0, to = raw.length;
+    for (const ch of raw) if (ch === '(') open++; else if (ch === ')') close++;
+    const query = raw.indexOf('?') >= 0 && !/(?:^|[\s(*])_(?=\S|$)/.test(before.slice(-200));
+    for (; to > 0; to--) {
+      const z = raw[to - 1];
+      if (z === ')' && close > open) close--;
+      else if (!/[.,;:!?\]}*_]/.test(z) || (z === '_' && query)) break;
+    }
+    return to;
+  }
   function findUrls(text) {
     const out = [];
     const re = new RegExp(URL_RE.source, 'g');
     text = String(text).slice(0, MAX_TEXT);
     let m;
     while (out.length < MAX_HITS && (m = re.exec(text))) {
-      let u = m[0];
-      if (u.length > 4096) continue;
-      // A ")" that closes "(see https://x/a_(b))" belongs to the text.
-      while (u.endsWith(')') && (u.match(/\(/g) || []).length < (u.match(/\)/g) || []).length) u = u.slice(0, -1);
-      if (u.length > 2048) continue;
-      out.push({ from: m.index, to: m.index + u.length, url: u });
+      const n = urlEnd(m[0], text.slice(Math.max(0, m.index - 200), m.index));
+      if (n > MAX_URL || /^https?:\/*$/.test(m[0].slice(0, n))) continue;
+      out.push({ from: m.index, to: m.index + n, url: m[0].slice(0, n) });
     }
     return out;
   }
@@ -395,6 +409,183 @@
   // last row is what counts.
   const atEdge = (line, cols) => { const c = cellsOf(line) % cols; return !!line && (c === 0 || c >= cols - 2); };
 
+  // ---- A web address over several rows (#195) ------------------------------
+  // A sign-in address takes 8 to 13 rows of a phone. As the terminal prints it,
+  // its rows are one logical line; after scrolling back in tmux, or where the
+  // program broke it by itself, each row is a line of its own. Only their shape
+  // tells then that they belong together: the row is full, the next begins at
+  // the same indent (or the margin, or under the text behind a bullet) with
+  // characters of an address, and every row but the last is equally wide.
+  //
+  // What stays open, and which way it goes:
+  // - The last piece, alone in its row: part of the address ("S256"), unless it
+  //   is an ordinary word ("Then", "done", "Password:"), a prompt, a bullet, a
+  //   path or another address. So a lone "details" under an address that ends
+  //   exactly at the edge is taken for its end; an address whose last piece
+  //   happens to be "Then" is cut.
+  // - A piece with more text behind it: part of the address after two full rows,
+  //   again unless it looks like the start of a sentence. After a single full
+  //   row it has to look like an address itself ("g/path.html now").
+  // - "/x/y" or "src/a.ts" under an address is a path, unless a query or a full
+  //   row says otherwise; "g/a.step" may be either and goes to the address, but
+  //   to the file once the address has a "?".
+  // - "https://" goes on only from a parameter that has no value yet ("?next=").
+  //   Its own row is still the link that it reads as: somebody who taps
+  //   "https://github.com/login" must not end up on the site of the row above.
+  // - The host is never made of two rows. "https://login.mic" over
+  //   "soft.com/x" looks the same as "https://good.example" over what somebody
+  //   else printed. Where the host ends with the row and the next one could go
+  //   on with it, there is no link: neither half of a host nor a new one.
+  // - Without an end within MAX_URL or MAX_URL_ROWS there is no link either.
+  const MAX_URL_ROWS = 72;
+  // Scheme and host. More slashes than two change nothing for a browser:
+  // "https:///github.com" is github.com, not a path on nothing.
+  const TO_HOST = /^https?:\/\/[/\\]*[^/\\?#]*/i;
+  const BULLET = /^\s*(?:[-*+\u2022\u25cf\u25e6\u25aa\u23fa\u23bf\u2514]|\d{1,3}[.)])\s+/;
+  const URL_PIECE = /[A-Za-z0-9._~:/?#[\]@!$&()*+,;=%-]+/y; // what RFC 3986 allows, less the '
+  const QUERY = /[?&][\w.~%[\]-]*=|%[0-9A-Fa-f]{2}/;
+  // Words that start a line of their own. Three random letters are a word like
+  // "Jiw" too often to go by the capital alone; that takes four, and a vowel.
+  const COMMON_WORD = /^(?:then|next|now|done|ok(?:ay)?|yes|no|and|or|to|in|on|at|of|for|with|the|an|this|that|it|is|if|when|you|your|we|open|paste|press|enter|type|copy|click|tap|key|new|run|try|visit|go|see|use|wait|waiting|please|after|once|which|where|from|will|exit|quit|ps)$/i;
+  const CAPITAL = /^[A-Z][a-z]{2,}$/;
+  const SYSTEM_DIR = /^\/(?:home|Users|usr|tmp|etc|var|opt|root|mnt|media|dev|srv|proc|private|Volumes|workspaces?)\//;
+  const PROJECT_DIR = /^(?:src|lib|docs?|public|tests?|e2e|scripts|bin|dist|build|out|apps?|packages|node_modules|include|assets|exports|hw|cad|pcb|fw|\.github)\//;
+  const STAMP = /^\[?(?:\d{4}-\d\d-\d\d(?:T[\d:.]{5,15}(?:Z|[+-][\d:]{4,5})?)?|\d\d?:\d\d(?::\d\d)?(?:[.,]\d{1,9})?|\d\d?\/\d\d?\/\d\d(?:\d\d)?)\]?$/;
+
+  // Is this first word of a row the start of something else? t: the word,
+  // rest: what stands behind it, full: it fills a row as wide as the first.
+  // so: the address up to here
+  function startsOther(t, rest, full, so) {
+    const value = /[?&][^=&?]*=$/.test(so.slice(-200)); // a parameter wants its value
+    if (/^[^\w%=&]{0,3}(?:https?|file|ftps?|wss?|ssh|git):\/\//i.test(t)) return !(value && /^\w/.test(t));
+    if (/^(?:~|\.{1,2})\//.test(t) && !value) return true;
+    if (/^\//.test(t) && !QUERY.test(t) && !value && !/#$|https?:\/?$/.test(so.slice(-8))) return !full || SYSTEM_DIR.test(t);
+    if (/\.[A-Za-z]\w{0,11}:\d{1,9}(?::\d{1,9})?:?$/.test(t.slice(-40))) return true; // "src/a.ts:12"
+    if (!QUERY.test(t)) {
+      if (PROJECT_DIR.test(t) && !/\/(?:blob|tree|raw|edit|blame|src|main|master)\//.test(so)) return true;
+      if (so.indexOf('?') >= 0 && /\//.test(t) && LINK_EXT.has(extOf(t.slice(-200)))) return true;
+    }
+    if (full) return false;
+    if (/[$#%>]$/.test(t)) return true; // "sh-5.2$", "me@pi:/#"
+    if (/^[A-Za-z]{2,40}(?:[:!]|\.{2,3})$/.test(t)) return true; // "Password:", "Waiting..."
+    if (!rest) return false;
+    return /^\s\s/.test(rest) // a table
+      || (t.length < 100 && /^\[?[\w.-]+@[\w.-]+/.test(t)) // "me@pi ~ % ls"
+      || /^[([][\w.-]{1,20}[)\]]$/.test(t) || /^\(?[A-Za-z0-9]{1,3}[.)]$/.test(t) // "(venv)", "[x]", "2)"
+      || STAMP.test(t.slice(0, 40)) || /^[A-Z][A-Z0-9_]{1,40}=/.test(t);
+  }
+  // Does the address `so` go on with t? rows: how many it has already.
+  function goesOn(so, t, rest, full, rows, before) {
+    const end = so.slice(-200);
+    if (/%[0-9A-Fa-f]?$/.test(end)) return /^%[0-9A-Fa-f]{2}/.test(/%[0-9A-Fa-f]?$/.exec(end)[0] + t.slice(0, 2));
+    if (!/[A-Za-z0-9]/.test(t)) return !rest && (/^={1,2}$/.test(t) || (rows > 1 && /^[-_/&]$/.test(t))); // "=====" is a line
+    if (startsOther(t, rest, full, so)) return false;
+    if (full) return true;
+    const word = t.replace(/[.,;:!?)\]]{1,3}$/, '');
+    const plain = COMMON_WORD.test(word) || (CAPITAL.test(word) && (!!rest || rows === 1 || (word.length > 3 && /[aeiouy]/.test(word))));
+    const wants = /[?&][^=&?]*=$|&$/.test(end);
+    if (!rest) {
+      if (plain) return wants || /[+_-]$/.test(end);
+      // "see https://x.dev/a." over "first"; but "index." over "html"
+      if (rows === 1 && /[.,;:!?]$/.test(end) && /^[A-Za-z]+$/.test(word)) return end.endsWith('.') && LINK_EXT.has(word.toLowerCase());
+      return true;
+    }
+    if ({ '"': '"', "'": "'", '`': '`', '<': '>', '[': ']' }[before.slice(-1)] === rest[0]) return true;
+    if (plain) return false;
+    if (wants || rows > 1) return !/^(?:a|i|e\.g|i\.e|and\/or)$/i.test(word);
+    return /[?&%=]\w|\w\/\w/.test(t) && !/^(?:[\d/.:,-]+|and\/or|n\/a|yes\/no|i\/o|w\/o?)$/i.test(word);
+  }
+  // Was the address closed by what opened in front of it: "(https://x/a)", "**https://x/a**"?
+  function isClosed(so, before) {
+    const mark = /([)\]*_])[.,;:!?]{0,3}$/.exec(so.slice(-8));
+    if (!mark) return false;
+    if (mark[1] !== ')') return before.endsWith({ ']': '[', '*': '*', _: '_' }[mark[1]]);
+    const n = (t, ch) => t.split(ch).length - 1;
+    return n(so, ')') > n(so, '(') && n(before, '(') > n(before, ')');
+  }
+  // While one scrolls back, tmux writes where it is over the end of the first
+  // row: "12:50:00 [22/340]". The end of an address under it is not to be seen.
+  const TMUX_AT = /(?:\([^()]{1,30}\) ?)?(?:(?:\d\d:\d\d(?::\d\d)?|[A-Z][a-z]{2}\d\d|\d\d[A-Z][a-z]{2}) ?)?\[\d{1,9}\/\d{1,9}\]$/;
+  // The web address at the end of line i, which runs to the edge, with all of
+  // its rows. -> null: no address there; { url: '' }: one that must be no link;
+  // { url }; each with parts: [{ line, from, to, url }], where url is what that
+  // row leads to (null: to what is found in it alone).
+  function urlRows(texts, ends, i, cols) {
+    const a = ends[i];
+    let at = a.length;
+    while (at > 0 && a.length - at <= MAX_URL && !/[\s<>"'`]/.test(a[at - 1])) at--;
+    if (a.length - at > MAX_URL) return null;
+    const re = new RegExp(URL_RE.source, 'g');
+    const word = a.slice(at);
+    let m, raw = null;
+    while ((m = re.exec(word))) if (m.index + m[0].length === word.length) { raw = m[0]; break; }
+    if (raw === null || TMUX_AT.test(a.slice(-60))) return null;
+    at += m.index;
+    const before = a.slice(Math.max(0, at - 200), at);
+    const parts = [{ line: i, from: at, to: a.length }];
+    const none = { url: '', parts };
+    if (isClosed(raw, before)) return null;
+    const width = (t) => { const c = cellsOf(t); return c > cols ? c % cols || cols : c; };
+    const w = width(a);
+    const left = /^\s*/.exec(a)[0].length;
+    const bullet = BULLET.exec(a.slice(0, 40));
+    let indent = [0, left, bullet ? bullet[0].length : 0];
+    // The host, and whether anything can still be added to it.
+    const host = TO_HOST.exec(raw)[0];
+    const open = host.length === raw.length;
+    const own = urlEnd(raw, before);
+    let so = raw;
+    for (let j = i + 1; j < texts.length; j++) {
+      const b = ends[j];
+      const from = /^ {0,200}/.exec(b)[0].length;
+      if (!indent.includes(from)) break;
+      URL_PIECE.lastIndex = from;
+      let t = (URL_PIECE.exec(b.length > from + MAX_URL ? b.slice(0, from + MAX_URL + 1) : b) || [''])[0];
+      const md = t.indexOf('](');
+      if (md >= 0) t = t.slice(0, md);
+      if (!t) break;
+      const to = from + t.length;
+      const rest = b.slice(to, to + 200);
+      if (rest && !/^[\s"'`<>\]\u3001\u3002\uff09\uff0c]/.test(rest) && t.length <= MAX_URL) break; // "abcを開く", or a mark that is not seen
+      const full = !rest && width(b) === w && (w === cols || b.length === w);
+      if (w < cols && to > w) break;
+      if (j === i + 1 && open && !/^[/?#]/.test(t)) {
+        const word = t.replace(/[.,;:!?)\]]{1,3}$/, '');
+        return !/[A-Za-z0-9]/.test(t) || CAPITAL.test(word) || COMMON_WORD.test(word) || (!/@/.test(t) && startsOther(t, rest, full, so)) ? null : none;
+      }
+      if (own < host.length || (open && own < raw.length)) break; // "https://x.dev." is the end of a sentence
+      if (!goesOn(so, t, rest, full, parts.length, before)) break;
+      so += t;
+      parts.push({ line: j, from, to });
+      if (so.length > MAX_URL || parts.length > MAX_URL_ROWS) return none;
+      if (!full || isClosed(so, before)) break;
+      indent = [from];
+    }
+    if (parts.length === 1) return null;
+    // Punctuation is left out at the end of the whole, not of each row.
+    for (let extra = so.length - urlEnd(so, before); extra > 0;) {
+      const last = parts[parts.length - 1];
+      const n = Math.min(extra, last.to - last.from);
+      last.to -= n; extra -= n; so = so.slice(0, -n);
+      if (last.to === last.from) parts.pop();
+    }
+    // A row that is an address by itself, and those under it, lead to that one:
+    // to what is read there, not to the host of a row further up.
+    let leads = so;
+    for (let k = 0, off = 0; k < parts.length; k++) {
+      const p = parts[k];
+      const t = so.slice(off, off + p.to - p.from);
+      const h = k > 0 && TO_HOST.exec(t);
+      if (h) {
+        if (h[0] === t && k + 1 < parts.length && !/^[/?#]/.test(so.slice(off + t.length))) return none; // half a host, as above
+        leads = so.slice(off);
+      }
+      p.url = h && k === parts.length - 1 ? null : leads;
+      off += t.length;
+    }
+    return { url: so, parts };
+  }
+
   // Spans per logical line, joining a path the app hard-wrapped at the edge
   // of the screen onto the next line's indented continuation, over as many
   // lines as it takes. A piece of a joined path has the whole of it as `path`,
@@ -403,23 +594,28 @@
   function linkSpans(texts, cols) {
     const spans = texts.map((t) => findLinks(t));
     const ends = texts.map((t) => t.trimEnd());
+    ends.forEach((a, i) => {
+      const at = a.endsWith(']') && atEdge(a, cols) && TMUX_AT.exec(a.slice(-60));
+      if (at) spans[i] = spans[i].filter((x) => !x.url || x.to < a.length - at[0].length);
+    });
     for (let i = 0; i + 1 < texts.length; i++) {
-      const a = ends[i], b = texts[i + 1];
+      const a = ends[i];
       if (!atEdge(a, cols)) continue;
-      // A URL running into the edge goes on at the start of the next line.
-      const lastU = spans[i].find((x) => x.url && x.to >= a.length);
-      const hu = lastU && /^[^\s<>"'`]+/.exec(b);
-      if (hu) {
-        const more = hu[0].replace(/[.,;:!?)\]}*_]+$/, '');
-        if (more) {
-          lastU.url += more;
-          spans[i + 1] = spans[i + 1].filter((x) => x.from >= more.length).concat({ from: 0, to: more.length, url: lastU.url });
-          continue;
+      // A URL running into the edge: the whole of it for each of its rows.
+      const web = urlRows(texts, ends, i, cols);
+      if (web) {
+        for (const { line, from, to, url } of web.parts) {
+          if (url === null) continue;
+          spans[line] = spans[line].filter((x) => x.to <= from || x.from >= to);
+          if (web.url) spans[line].push({ from, to, url });
         }
+        // What is behind it in its last row may run into the edge as well.
+        i = Math.max(i, web.parts[web.parts.length - 1].line - 1);
+        continue;
       }
       let at = a.length;
       while (at > 0 && a.length - at < MAX_PATH && IN_NAME.test(a[at - 1])) at--;
-      if (at === a.length) continue;
+      if (at === a.length || spans[i].some((x) => x.url && x.to > at)) continue;
       // The tail takes ":" for a drive ("C:\..."), which also glues on a label
       // ("file:/Users/..."): then the path starts after the last colon that
       // isn't a drive's.
@@ -575,12 +771,16 @@
     } catch (_) { /* another xterm: as it was */ }
   }
 
+  // xterm keeps its rows in a ring: once that is full (always so for the screen
+  // of tmux), asking for the row below the last one gives the first.
+  const rowAt = (buf, y) => (y >= buf.length ? undefined : buf.getLine(y));
+
   // The text rowsToHtml renders for rows [start, end), cell for cell.
   function rowsText(buf, start, end) {
     const cell = buf.getNullCell();
     let t = '';
     for (let y = start; y < end; y++) {
-      const line = buf.getLine(y);
+      const line = rowAt(buf, y);
       if (!line) continue;
       let last = line.length - 1;
       if (y === end - 1) while (last >= 0 && line.getCell(last, cell) && isBlankCell(cell)) last--;
@@ -599,7 +799,7 @@
     let text = '';
     const at = [];
     for (let y = start; y < end; y++) {
-      const line = buf.getLine(y);
+      const line = rowAt(buf, y);
       if (!line) continue;
       let last = line.length - 1;
       if (y === end - 1) while (last >= 0 && line.getCell(last, cell) && isBlankCell(cell)) last--;
@@ -625,7 +825,7 @@
       const cell = buf.getNullCell();
       let pos = 0, id = 0, open = null;
       for (let y = start; y < end; y++) {
-        const line = buf.getLine(y);
+        const line = rowAt(buf, y);
         if (!line) continue;
         for (let x = 0; x < line.length; x++) {
           if (!line.getCell(x, cell) || cell.getWidth() === 0) continue;
@@ -647,6 +847,44 @@
     } catch (_) { return []; }
     return out;
   }
+  // A web address can begin above these lines or end below them: history is
+  // drawn in portions, and the terminal asks for one row and a few around it.
+  // So the rows that may belong to one are read as well.
+  // -> { lines, skip: how many were put in front, cut: the last one is full and
+  // the screen ends with it }
+  const PIECE_ROW = new RegExp(`^ *${URL_PIECE.source}$`);
+  function wholeUrls(buf, lines, cols) {
+    const text = (l) => (l[1] - l[0] > 100 ? '' : rowsText(buf, l[0], l[1]).trimEnd());
+    // 2: ends in an address that may go on, 1: nothing but a piece of one, 0: neither
+    const kind = (t) => {
+      if (!atEdge(t, cols)) return 0;
+      if (PIECE_ROW.test(t)) return 1;
+      return /https?:\/\//.test(t.slice(-MAX_URL).split(/[\s<>"'`]/).pop()) ? 2 : 0;
+    };
+    const out = lines.slice();
+    let skip = 0;
+    if (/^ *[^\s\u2500-\u259f]/.test(text(out[0]).slice(0, cols))) {
+      for (; skip < MAX_URL_ROWS && out[0][0] > 0; skip++) {
+        let y = out[0][0] - 1;
+        while (y > 0 && out[0][0] - y <= 100 && continues(buf, y)) y--;
+        const k = kind(text([y, out[0][0]]));
+        if (!k) break;
+        out.unshift([y, out[0][0]]);
+        if (k === 2) { skip++; break; }
+      }
+    }
+    let k = kind(text(out[out.length - 1]));
+    let cut = false;
+    for (let n = 0; k && n < MAX_URL_ROWS; n++) {
+      const y = out[out.length - 1][1];
+      if (!rowAt(buf, y)) { cut = true; break; }
+      let e = y + 1;
+      while (e - y <= 100 && continues(buf, e)) e++;
+      out.push([y, e]);
+      k = kind(text(out[out.length - 1])) === 1;
+    }
+    return { lines: out, skip, cut };
+  }
   // The whole link on the screen that matches: as the program marked it, else
   // put together from the rows it was broken over, if its end is there. -> '' if none.
   function screenLink(term, re) {
@@ -666,8 +904,20 @@
   // The links of these logical lines of a screen: what programs marked wins
   // over what is found in the text.
   function screenSpans(term, buf, lines) {
-    const all = linkSpans(lines.map(([a, b]) => rowsText(buf, a, b)), term.cols);
-    return all.map((found, i) => {
+    const there = lines.filter(([a]) => rowAt(buf, a)); // the terminal asks for rows below its last one, too
+    if (!there.length) return lines.map(() => []);
+    const near = wholeUrls(buf, there, term.cols);
+    const texts = near.lines.map(([a, b]) => rowsText(buf, a, b));
+    const all = linkSpans(texts, term.cols);
+    if (near.cut) { // the rest of it is below the screen: half an address is no link
+      let y = all.length - 1;
+      const t = texts[y].trimEnd();
+      const half = all[y].find((x) => x.url && !/\s/.test(t.slice(x.to)));
+      // (The rows above it may lead to one that this is the last value of.)
+      const same = (x) => !!x.url && x.url.includes(half.url);
+      for (; half && y >= 0 && all[y].some(same); y--) all[y] = all[y].filter((x) => !same(x));
+    }
+    return all.slice(near.skip, near.skip + there.length).concat(lines.slice(there.length).map(() => [])).map((found, i) => {
       const osc = oscSpans(term, buf, lines[i][0], lines[i][1]);
       return osc.length ? osc.concat(found.filter((f) => !osc.some((o) => o.from < f.to && f.from < o.to))).sort((a, b) => a.from - b.from) : found;
     });
@@ -749,7 +999,7 @@
   // not for a row that starts with a gap, below one that ends in a gap, or next
   // to a line or border of an app.
   function continues(buf, y) {
-    const l = buf.getLine(y), up = y > 0 ? buf.getLine(y - 1) : null;
+    const l = rowAt(buf, y), up = y > 0 ? buf.getLine(y - 1) : null;
     if (!l || !l.isWrapped || !up) return false;
     const cell = buf.getNullCell();
     // '' = the second half of a wide character

@@ -1,0 +1,5 @@
+bash-5.2$ gh auth login --hostname github.com --web --git-protocol https
+? Authenticate Git with your GitHub credentials? Yes
+
+! First copy your one-time code: AB12-CD34
+Press Enter to open github.com in your browser... 

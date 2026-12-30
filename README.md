@@ -84,6 +84,7 @@ Open `http://localhost:7682` on the computer, or the `https://….ts.net` addres
 
 - **Agents at a glance.** Each terminal shows whether its agent is working, done, stopped or waiting for you, and what it is asking.
 - **Messages or raw terminal.** Read a conversation as chat, with questions as buttons, or switch to the terminal itself, with the keys a phone keyboard lacks.
+- **Sign in from the phone.** When `aws login`, `gh` or an agent waits for a browser, a card has the page, the code and [what to do next](docs/phone.md#signing-in-to-other-services).
 - **Files that open with a tap.** Any file an agent names is a link. An open view follows the file as it changes.
 - **Ask about what you see.** Draw on a view, say what should change, and the agent gets the picture, the path and your words.
 - **Read-only git review.** Changed files and colored diffs, across the worktrees your agents use.

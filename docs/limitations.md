@@ -4,8 +4,8 @@ What Hearthbay does not do, does only in part, or has not been tried with.
 Checked against the code on December 27, 2026.
 
 - [The ones to know first](#the-ones-to-know-first)
-- **Limitations:** [access](#access-and-security) · [terminals](#terminals) · [phone and messages](#phone-and-messages) · [agents](#agents) · [files and git](#files-and-git) · [viewers](#viewers) · [size limits](#size-limits) · [Windows and WSL](#windows-and-wsl) · [notifications and the installed app](#notifications-and-the-installed-app) · [install and update](#install-and-update)
-- **Not tested yet:** [overview](#not-tested-yet) · [devices and browsers](#devices-and-browsers) · [systems](#systems) · [agents](#agents-1) · [viewers](#viewers-1) · [open questions](#open-questions)
+- **Limitations:** [access](#access-and-security) · [terminals](#terminals) · [phone and messages](#phone-and-messages) · [signing in](#signing-in-from-the-phone) · [agents](#agents) · [files and git](#files-and-git) · [viewers](#viewers) · [size limits](#size-limits) · [Windows and WSL](#windows-and-wsl) · [notifications and the installed app](#notifications-and-the-installed-app) · [install and update](#install-and-update)
+- **Not tested yet:** [overview](#not-tested-yet) · [devices and browsers](#devices-and-browsers) · [systems](#systems) · [agents](#agents-1) · [viewers](#viewers-1) · [sign-ins](#sign-ins) · [open questions](#open-questions)
 - [Keeping this page right](#keeping-this-page-right)
 
 ## The ones to know first
@@ -40,6 +40,8 @@ The threat model and accepted risks are in [security.md](../security.md).
 - History ends where the engine stops keeping it: 5,000 lines on the native engine, tmux's own `history-limit` on tmux.
 - **tmux:** when a terminal gets wider and its prompt was long enough to wrap, bash redraws the prompt over the last lines of output. A short prompt avoids it, and so does the native engine.
 - **tmux older than 3.2:** a shared terminal has the size of the smallest device, and colors are rounded to 256. Clickable links that programs print need 3.4.
+- **Web addresses broken over rows** are put together, but not when the site's name itself is cut, or in a drawn box. If one ends exactly at the edge, a single word right under it can be taken for its end, or its last piece be left out.
+- **tmux, scrolled back:** an address that starts on the top row of the screen is no link, because tmux writes its position over that row. Scroll one row further.
 - **tmux mirror:** needs tmux and does not exist on Windows. A window you create in tmux does not become a Hearthbay terminal.
 - **ttyd** (`HEARTHBAY_TERM=ttyd`): no chat view, one shared view for all devices, and not with the native engine.
 - Memory for the agents runs out first: about 300 MB per Claude Code. The figures are under [How many terminals](terminals.md).
@@ -63,6 +65,42 @@ The threat model and accepted risks are in [security.md](../security.md).
 - On tmux, a dialog opened at the desk within about 2 seconds of a size change can appear on the phone late: 3 seconds, or up to 30 if it is animated.
 - Holding on scrolled-back text to copy it opens the copy screen at the newest output. When a computer has the terminal's size, the first hold on the phone can reflow the text.
 - Key taps vibrate on Android only.
+
+## Signing in from the phone
+
+How it works is in [Signing in to other services](phone.md#signing-in-to-other-services).
+
+- The card is found by reading the screen. A program that words its question in an unusual way, or a page that doesn't look like a sign-in (`npm login`), gets none. The address is still a link.
+- **A card can show a sign-in that isn't your program's**, from a text that was on the screen before it: you displayed a file with a page and a code, and then started `gh auth login`. What the page itself saw there before the program started, it leaves out. It can't do that for a text that was displayed while the page was in the background or not open on that terminal, or before it was last loaded, for one that had scrolled off a short screen on tmux (with the keyboard up) and is back when there is room again, nor if the program starts within about a second and a half of the text or in one line with the command that showed it (`cat notes.md; gh auth login`). Then only the shell's prompt between the two tells, and these are not recognized:
+  - a bare `❯`, `➜` or `>` with nothing in front of it on its line, also as the second line of a longer prompt
+  - one that ends in another sign than `$`, `%`, `#`, `>`, `❯` or `➜`, such as `λ` or `»`
+  - one with words that change from command to command and are not a user, folder, time or branch, such as how long the last command took
+
+  On macOS and Windows, with such a prompt, it can also be the last program's own, if you start the next one within about a second and a half after that one ended.
+
+  When you come back to the page, the last card stays until the server has said what runs now: a moment, or longer on a slow connection.
+
+  Compare the code with the one your program shows.
+- **No card although a program still waits:** after you stopped it with `^Z` or started it with `&` and brought it back with `fg`, and for shell code in the terminal itself (a function, a sourced script, a loop typed at the prompt) that waits with one command after another, such as `sleep 2` in a loop: each counts as another program, and the card goes after a few seconds. The code and the link are in the terminal.
+- **Shells it can't recognize:** one on another computer (`ssh`), in a container, in a tmux inside the terminal or started inside another shell (`bash`), and those outside the usual ones (bash, zsh, fish, PowerShell, cmd and some more). There Hearthbay sees a program, not a shell at its prompt, so what `cat` shows can get a card. A code from the card is then held back only by the text: something must ask for it on the last line.
+- **Short of room** the card is one line, with the site's address and **Show**. Opened there it can cover the line you type on. With only a few rows left, over the terminal, not even the line is shown.
+- No card: with ttyd, while you are scrolled back, in a full-screen program, once more than 15 lines have been printed under the address, and for an address over 2,048 characters, which is no link either. A card you put away is back when the page is loaded again.
+- **Native engine, started in a wider terminal:** if you then open it on the phone, the line with the cursor is cut at the phone's width and the rest of it is lost. If that line is the question (for a code to paste, or `gh`'s "Press Enter to open github.com"), there is no card. The address is still a link, and the code is still in the terminal. A sign-in that goes back to `127.0.0.1` gets its card, and on tmux all of them do.
+- If a program breaks the address over rows itself and the terminal then changes its width, the address is no longer put together. Start the sign-in again.
+
+Going back to the computer (`127.0.0.1`) can't be finished from the phone when
+
+- the sign-in has no `state`, a random value that ties the answer to it. The card says so.
+- another sign-in for the same port has no `state` and is still in the terminal's text (the screen and 300 rows above), even if it is over. Clear the terminal and start again, or use [curl](phone.md#without-the-card).
+- the answer comes as a form (`POST`) or after a `#`. The phone's address then doesn't hold it, or not in a form that can be passed on.
+- the address to go back to is `https://`, or has no port.
+- on Linux, **the program that listens is not one of the terminal's own**: in a container, started with `sudo`, or detached from the terminal. It is refused, and there is no "do it anyway". Use the tool's [other command](phone.md#commands-that-work-from-another-device) or [curl](phone.md#without-the-card).
+
+On macOS and Windows Hearthbay can't tell whose port it is. It names the port and the path and leaves it to you. On Linux it asks as well, with the program's name, when the sign-in page is of a service it doesn't know, or leads back to another path than that service's own tool uses. The name is that of the file that runs, so for many tools just `node` or `python3`. If another program has taken the port when you say yes, nothing is sent, and the card asks again, with that one's name.
+
+- A code you paste for the program goes to it as typed text. If the program shows it, it stays in the terminal's history.
+- The card doesn't send a code if there is a space in it or a character that such codes don't have, if a shell is in front, or if the question is no longer the last thing in the terminal. An agent gets one only for its own sign-in page. An installer that came through a pipe (`curl … | bash`) and asks for the code itself looks like a shell, so it is refused too. If the program does still ask for it, paste it in the terminal.
+- The `$BROWSER` way (`HEARTHBAY_BROWSER_HOOK`) is off by default and has [limits of its own](configuration.md#sign-in-pages-through-browser). With it, a card can stay for up to 10 minutes after the sign-in, if nothing on the screen says that it is over. It sends no notification.
 
 ## Agents
 
@@ -212,7 +250,7 @@ Other limits:
 
 - **CI runs part of the chat tests.** Only `sharedsize` and `notch`; the rest (message box, questions, passwords, delivery, two phones) is started by hand. So are the random-tap test (`npm run monkey`) and the load test (`npm run stress`).
 - **macOS:** the CI job is started by hand and has no browser tests. It passed on 2026-12-28 (Apple silicon, Node 25.9, tmux 3.6a). There are no capacity figures.
-- **Windows:** CI runs the session daemon and 13 other test files, no browser tests, and none for the file browser, git review, links, notifications or agents. 16 of the 46 chat scenarios skip themselves there. Not tried: any other Windows version, PowerShell 7 at phone width, prompts such as oh-my-posh, a stopped WSL distribution, an ordinary network share.
+- **Windows:** CI runs the session daemon and 13 other test files, no browser tests, and none for the file browser, git review, links, notifications or agents. The sign-in scenarios of the chat tests and 16 others skip themselves there. Not tried: any other Windows version, PowerShell 7 at phone width, prompts such as oh-my-posh, a stopped WSL distribution, an ordinary network share.
 - **Administrator terminals:** the install test is started by hand, from an elevated prompt, and has never been run in CI. It passed on one PC on 2026-12-28.
 - `hearth install-task` has a test that no CI job turns on.
 - **ttyd:** tested only where it is installed, otherwise skipped without failing. Never with the on-screen keyboard.
@@ -253,6 +291,16 @@ Other limits:
 - **Questa, UVM and Xilinx ISE logs:** single messages, no logs of real runs.
 - **Rule-check view:** no report of a full-size chip.
 - Speed, memory and 3D drawing on a real phone are not measured.
+
+## Sign-ins
+
+- **No sign-in was completed with a real account from a phone**, neither with a real phone nor to the end of any real tool. How far each command was tried is in [the table](phone.md#commands-that-work-from-another-device). `gcloud`, `az` and `wrangler` were not run at all, so whether the card recognizes them is an assumption.
+- **Not tried on an iPhone or iPad**, neither Safari nor the installed app. It is not known whether the address of a page that can't be reached can be copied whole there. If it can't, use a command that needs no such step.
+- **Android:** in Chrome 113 on an Android 14 emulator that address could be copied whole, also from the kind of window an installed app is expected to open, and the first page was still as it was left. The first page was a small test page, not Hearthbay. Not tried: a real phone, a newer Chrome, Firefox, Samsung Internet, and Android closing Hearthbay in the meantime.
+- The card is tested in Chromium on Linux, at the size of a phone and of a computer, against a stand-in for the tool. Its question before passing on to a program behind an unknown page is tested against the real server on Linux. The form it has on macOS and Windows, with the port alone, was only tried with a made-up answer of the server. The card's tests are skipped on Windows.
+- Passing on is tested on tmux and on the native engine, on Linux. With the real `aws login` 2.36.33, a wrong `state` was held back and the right one reached the program.
+- `HEARTHBAY_BROWSER_HOOK` was not run on macOS, nor with a real tmux older than 3.2.
+- The [`curl` line](phone.md#without-the-card) was run in `bash` on Linux with a stand-in for the tool, not in `zsh` and not on macOS.
 
 ## Open questions
 
