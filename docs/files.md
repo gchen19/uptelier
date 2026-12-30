@@ -47,6 +47,8 @@ All of it is read and drawn **on the device**, by code that ships with Uptelier.
 
 **Ask.** The Ask button takes a picture of the view. Mark something on it if you like, write what should change, and send. The agent gets your words, the path of the file, the picture and what was on screen ("sheet Power", "layers metal1, via1", "lines 40–72 of 310"). It goes to an agent only: right before typing, the server checks that this agent is in front in that window and not waiting for an answer, and refuses otherwise. It is never typed into a shell.
 
+It need not be a change: "why does it drop at 3 A?" on a slide gets you an answer in the messages.
+
 **Limits.** Sizes: meshes 50 MiB, KiCad 20 MiB, pictures 25 MiB, text 1 MiB, everything else 100 MiB (see [Configuration](configuration.md)); above that there is Download. A `.gltf` that keeps its data in separate files, or uses Draco, meshopt or KTX2 compression, is refused with the reason: export a plain `.glb`. The colours of an `.obj` (`.mtl`) are not loaded. Files of KiCad 5 and older open as text. Sub-sheets of a schematic are found when they are in the same folder. A FreeCAD file shows the shapes saved in it; nothing is recomputed.
 
 **Looked at and left out**, and what to ask the agent for instead:
@@ -67,6 +69,12 @@ All of it is read and drawn **on the device**, by code that ships with Uptelier.
 **Git review.** If the selected root is a git repository, a **branch button** appears in the header with the number of changed files. Tap it for the changed-file list — status letter, path, `+`/`−` counts, renames showing their origin — and tap a file for its **colored diff**: added/removed lines tinted in the active theme, line numbers, sticky hunk headers, long lines wrapped until you switch **Wrap** off. Deleted, untracked and renamed files all diff correctly; a binary file says so; a diff over `FILEBROWSER_DIFF_MAX` comes back clipped on a line boundary rather than failing. Combined with the worktree switcher, this is the "review what the agent did on its branch, from the couch" path. There is no staging, committing, discarding or checkout — no endpoint exists that could mutate a repo, and every `git` call carries `--no-optional-locks` so even the index stat-cache isn't rewritten. Disable it with `FILEBROWSER_GIT=0`.
 
 It is strictly **read-only**. Because uptelier has no auth (it relies on Tailscale), the browser is hardened against path traversal: every request is resolved with `realpath` and confined to the selected root's subtree (`..` and escaping symlinks are rejected; the one exception is a single file outside that you said "Open" to), and a deny-list hard-blocks secrets (`.env`, `.ssh`, `*.pem`/`*.key`, `~/.uptelier`, …) regardless of how they're reached. See [file-browser.md](../file-browser.md) for the full design and security model. Tunable via the `FILEBROWSER_*` env vars in the [Configuration](configuration.md) table.
+
+### Before you order a board
+
+Open the fabrication zip the way the factory will see it, both sides. Then read what changed since the last commit, line by line.
+
+[![A Gerber zip shown as a finished board, top and bottom, followed by the colored diff of a firmware file](demos/before-you-order.gif)](demos/before-you-order.mp4)
 
 ## Files an agent mentions
 

@@ -22,8 +22,44 @@ The full design history â€” the four phases the keybar shipped in (essentials â†
 ## Recording the demos
 
 ```bash
-FFMPEG=/path/to/ffmpeg node scripts/demos/record.js              # all four, into docs/demos/
+FFMPEG=/path/to/ffmpeg node scripts/demos/record.js              # all of them, into docs/demos/
 FFMPEG=/path/to/ffmpeg node scripts/demos/record.js part-review  # one
 ```
 
 Each run starts a server of its own, with its own home folder, project and session daemon in a temp folder, and drives the page in an emulated phone. Your terminals and settings are not touched. The agent is `scripts/demos/agent.js`, which follows a script and needs no account; everything else on screen is the app. The computer's name is replaced by "workshop". To change what a demo shows, edit `scripts/demos/stories.js`. It needs Playwright's Chromium and an ffmpeg with libx264, and doubles as a check: a step that no longer works stops the recording.
+
+### Tools behind the demos
+
+**To record**, you need Node.js, the Playwright Chromium (`npx playwright install chromium`) and an ffmpeg with libx264. None of the design tools: what the agent "makes" is kept in `scripts/demos/files/`. The recordings here were made on Linux with Node 24.22, Playwright 1.62 and ffmpeg 6.1. The fonts are those of the machine that records.
+
+**To make the design files again**, from `scripts/demos/sources/`:
+
+| Demo | Files | Tools |
+|---|---|---|
+| CAD part | `jaw.step`, `jaw-longer.step` | FreeCAD 1.1.0, running `jaw.py` |
+| Schematic and board | `sensor.kicad_sch`, `sensor.kicad_pcb`, `sensor-moved.kicad_pcb` | Python 3 and KiCad 10.0.9 (its libraries and `kicad-cli`) |
+| FPGA | `fir*.json.gz`, `fir*-timing.json`, `fir*.rpt` | Yosys 0.33 and nextpnr-ice40 0.6 |
+| Silicon | `pwm_chip.gds.gz`, `pwm_chip-small.gds.gz` | LibreLane 3.0.4 (its Docker image, which brings OpenROAD, Magic, KLayout and Netgen) and the open sky130A PDK, version `8afc8346a57fe1ab7934ba5a6056ea8b43078e71` |
+| Slides | `review.pptx`, `review-loss.pptx` | Python 3 and python-pptx 1.0.2 |
+| Fabrication zip ([files.md](files.md#before-you-order-a-board)) | `e2e/fixtures/viewers/blinky-fab.zip` | `pcb-fixtures.py` next to it |
+
+```bash
+# CAD part, without a window. For jaw-longer.step, set REACH to 36 in a copy of jaw.py.
+QT_QPA_PLATFORM=offscreen OUT=../files/jaw.step freecad jaw.py
+
+# Schematic and board. Stops if KiCad's rule checks (ERC, DRC) find an error.
+KICAD_SHARE=/usr/share/kicad python3 board.py ../files
+
+# FPGA: the same for fir-piped.v. Run it in this folder: the path ends up in the names of signals.
+yosys -p "read_verilog fir.v; synth_ice40 -top fir -json synth.json"
+nextpnr-ice40 --hx8k --package ct256 --freq 100 --seed 3 --timing-allow-fail \
+  --json synth.json --write routed.json --report timing.json --log fir.rpt
+
+# Silicon: the same for pwm_chip-small.json. The kept file is runs/<tag>/final/klayout_gds, packed with gzip.
+librelane --pdk sky130A pwm_chip.json
+
+# Slides
+python3 deck.py ../files
+```
+
+The parts, the board, the FPGA builds and the slides come out the same each time (a STEP file can list its colours in another order). `sky130.lyp` has the layer colours of the chip demo. Another version of Yosys, nextpnr or LibreLane places things differently: the numbers in the agent's messages (`stories.js`) and in the captions must then be changed to match.

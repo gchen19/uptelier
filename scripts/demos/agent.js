@@ -10,7 +10,8 @@
 //   turn: { user, steps: [step...] }     `user` only matters in `seed`; a prompt
 //                                        typed by hand takes the next of `turns`
 //   step: { say }                        text (markdown)
-//         { tool, input, ms, out, copy } a tool call; copy: [from, to] a file
+//         { tool, input, ms, out, copy } a tool call; copy: [[from, to]...] files it
+//                                        writes; `from` is in the folder DEMO_NEXT
 //         { ask, command, why }          a permission question; No ends the turn
 
 const fs = require('fs');
@@ -93,7 +94,7 @@ async function play(turn, prompt, live) {
       log.push(`● ${st.tool}(${what})`);
       record('assistant', [{ type: 'tool_use', id, name: st.tool, input: st.input }]);
       if (live) { render(); await sleep(st.ms || 800); }
-      if (st.copy) { const tmp = `${st.copy[1]}.tmp`; fs.copyFileSync(st.copy[0], tmp); fs.renameSync(tmp, st.copy[1]); }
+      for (const [from, to] of st.copy || []) { fs.copyFileSync(path.join(process.env.DEMO_NEXT, from), `${to}.tmp`); fs.renameSync(`${to}.tmp`, to); }
       log.push(`  ⎿  ${st.out || 'Done'}`, '');
       record('user', [{ type: 'tool_result', tool_use_id: id, content: st.out || 'Done' }]);
       if (live) render();

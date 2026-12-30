@@ -17,7 +17,7 @@ const { chromium, devices } = require('playwright');
 const stories = require('./stories');
 
 const ROOT = path.resolve(__dirname, '..', '..');
-const OUT = path.join(ROOT, 'docs', 'demos');
+const OUT = process.env.DEMO_OUT || path.join(ROOT, 'docs', 'demos');
 const FFMPEG = process.env.FFMPEG || 'ffmpeg';
 const S = 'claude-hub';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -44,11 +44,13 @@ async function startApp(story) {
   const home = path.join(dir, 'home');
   const proj = path.join(home, 'projects', story.project);
   const cue = path.join(dir, 'cue');
+  const next = path.join(dir, 'next'); // what the agent will write
   const ns = `demo-${process.pid}`;
   fs.mkdirSync(proj, { recursive: true });
   fs.mkdirSync(path.join(dir, 'bin'));
+  fs.mkdirSync(next);
   fs.symlinkSync(path.join(__dirname, 'agent.js'), path.join(dir, 'bin', 'claude')); // the name it is known by
-  story.files(proj, path.join(__dirname, 'files'), run);
+  story.files({ proj, next, run });
   const port = await new Promise((r) => { const s = net.createServer().listen(0, '127.0.0.1', () => { const n = s.address().port; s.close(() => r(n)); }); });
   const env = {
     PATH: process.env.PATH, LANG: 'en_US.UTF-8', TERM: 'xterm-256color', HOME: home, SHELL: '/bin/bash', BASH_SILENCE_DEPRECATION_WARNING: '1',
@@ -78,7 +80,7 @@ async function startApp(story) {
       if (w.script) {
         const f = path.join(dir, `script-${n}.json`);
         fs.writeFileSync(f, JSON.stringify(w.script));
-        text = `clear; DEMO_CUE=${cue} DEMO_SCRIPT=${f} ${process.execPath} ${path.join(dir, 'bin', 'claude')}`;
+        text = `clear; DEMO_CUE=${cue} DEMO_NEXT=${next} DEMO_SCRIPT=${f} ${process.execPath} ${path.join(dir, 'bin', 'claude')}`;
       }
       await post(`/api/paste/${S}/${made.index}`, { text, submit: true });
       if (w.script) await until(async () => (await windows()).some((x) => x.index === made.index && x.agent === 'claude'), `the agent in ${w.title}`);
@@ -96,10 +98,11 @@ async function openDevice(browser, app, kind, dir) {
   await ctx.route('**/api/hostname', async (r) => { const x = await r.fetch(); await r.fulfill({ json: { ...(await x.json()), hostname: 'workshop' } }); });
   // Where the finger is.
   await ctx.addInitScript(() => {
-    let dot = null;
-    window.__finger = (x, y, down) => {
-      if (!dot) { dot = document.createElement('div'); dot.style.cssText = 'position:fixed;z-index:2147483647;width:44px;height:44px;margin:-22px 0 0 -22px;border-radius:50%;background:rgba(30,90,200,.28);border:2px solid rgba(30,90,200,.75);pointer-events:none;box-sizing:border-box;transition:opacity .2s,transform .12s'; document.documentElement.append(dot); }
-      dot.style.left = `${x}px`; dot.style.top = `${y}px`;
+    const dots = [];
+    window.__finger = (x, y, down, n = 0) => {
+      let dot = dots[n];
+      if (!dot) { dot = dots[n] = document.createElement('div'); dot.style.cssText = 'position:fixed;z-index:2147483647;width:44px;height:44px;margin:-22px 0 0 -22px;border-radius:50%;background:rgba(30,90,200,.28);border:2px solid rgba(30,90,200,.75);pointer-events:none;box-sizing:border-box;transition:opacity .2s,transform .12s'; document.documentElement.append(dot); }
+      if (down !== null) { dot.style.left = `${x}px`; dot.style.top = `${y}px`; }
       dot.style.opacity = down === null ? 0 : 1; dot.style.transform = down ? 'scale(.78)' : 'scale(1)';
     };
   });
@@ -144,6 +147,31 @@ async function openDevice(browser, app, kind, dir) {
         at = to;
       }
       await page.mouse.up(); await finger(...at, null);
+    },
+    // Two fingers around a point: zooms in `by` times, or out below 1.
+    async pinch([x, y], by, ms = 1200) {
+      const cdp = await ctx.newCDPSession(page);
+      const touch = (type, r) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: r ? [{ x: x - r, y: y - r, id: 0 }, { x: x + r, y: y + r, id: 1 }] : [] });
+      const both = (r) => page.evaluate(([a, b, c]) => { window.__finger(a - c, b - c, true, 0); window.__finger(a + c, b + c, true, 1); }, [x, y, r]);
+      // The screen is not wide enough for much more than 3 times: again, then.
+      const times = Math.max(1, Math.ceil(Math.log(by) / Math.log(3))), each = by ** (1 / times), from = 45, n = Math.round(ms / times / 40);
+      for (let t = 0; t < times; t++) {
+        await both(from); await touch('touchStart', from);
+        for (let i = 1; i <= n; i++) { const r = from * each ** (i / n); await touch('touchMove', r); await both(r); await sleep(28); }
+        await touch('touchEnd');
+        await page.evaluate(() => { window.__finger(0, 0, null, 0); window.__finger(0, 0, null, 1); });
+        await sleep(200);
+      }
+      await cdp.detach();
+    },
+    // One finger, as touch: for views where a mouse drag means something else.
+    async swipe([x0, y0], [x1, y1], ms = 700) {
+      const cdp = await ctx.newCDPSession(page), n = Math.round(ms / 40);
+      const touch = (type, x, y) => cdp.send('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y, id: 0 }] });
+      await finger(x0, y0, true); await touch('touchStart', x0, y0);
+      for (let i = 1; i <= n; i++) { const x = x0 + (x1 - x0) * i / n, y = y0 + (y1 - y0) * i / n; await touch('touchMove', x, y); await finger(x, y, true); await sleep(28); }
+      await touch('touchEnd'); await finger(x1, y1, null);
+      await cdp.detach();
     },
     async type(sel, text, delay = 38) { await page.locator(sel).focus(); await page.keyboard.type(text, { delay }); },
     async film() {
@@ -229,9 +257,10 @@ async function edit(browser, story, devs, marks, t0, t1, dir) {
   }
   f.push(`[${last}]format=yuv420p[out]`);
   fs.mkdirSync(OUT, { recursive: true });
+  const { fps = 12, colors = 160 } = story.gif || {};
   const mp4 = path.join(OUT, `${story.name}.mp4`), gif = path.join(OUT, `${story.name}.gif`);
   run(FFMPEG, ['-y', '-loglevel', 'error', ...args, '-filter_complex', f.join(';'), '-map', '[out]', '-t', secs.toFixed(3), '-c:v', 'libx264', '-crf', '23', '-preset', 'medium', '-movflags', '+faststart', mp4]);
-  run(FFMPEG, ['-y', '-loglevel', 'error', '-i', mp4, '-vf', `fps=12,scale=${L.w}:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=160:stats_mode=diff[p];[b][p]paletteuse=dither=none:diff_mode=rectangle`, gif]);
+  run(FFMPEG, ['-y', '-loglevel', 'error', '-i', mp4, '-vf', `fps=${fps},scale=${L.w}:-1:flags=lanczos,split[a][b];[a]palettegen=max_colors=${colors}:stats_mode=diff[p];[b][p]paletteuse=dither=none:diff_mode=rectangle`, gif]);
   const mb = (p) => `${(fs.statSync(p).size / 1e6).toFixed(1)} MB`;
   console.log(`${story.name}: ${secs.toFixed(1)} s, gif ${mb(gif)}, mp4 ${mb(mp4)}`);
 }

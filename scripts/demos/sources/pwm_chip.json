@@ -1,0 +1,9 @@
+{
+  "DESIGN_NAME": "pwm_chip",
+  "VERILOG_FILES": "dir::pwm_chip.v",
+  "CLOCK_PORT": "clk",
+  "CLOCK_PERIOD": 20,
+  "FP_SIZING": "relative",
+  "FP_CORE_UTIL": 22,
+  "PL_TARGET_DENSITY_PCT": 27
+}

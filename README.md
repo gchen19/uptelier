@@ -17,27 +17,49 @@ Uptelier runs on your own computer and puts every agent working there on one pag
 
 ## Who it is for
 
-One person with several agents running, who is often away from the desk. It fits best if your agents make **physical things**: a mechanical part, a circuit board, a toolpath, a chip layout. A chat window can't show you those. Uptelier opens them on the phone, lets you draw on what you see, and sends that back to the agent.
+One person with several agents running, who is often away from the desk. It fits best if your agents make things you have to **look at**: a mechanical part, a schematic and its board, an FPGA design, a chip layout, a slide deck. A chat window can't show you those. Uptelier opens them on the phone, lets you draw on what you see, and sends that back to the agent.
 
 Three ideas shape it:
 
 - **The real terminal is the source of truth.** Your agents run in ordinary terminals on your machine. Uptelier attaches to them; it doesn't wrap the agent or replace it. Close the page and nothing stops.
-- **Look at the work, not just the words.** STEP, KiCad, Gerber, G-code, DXF, GDS, waveforms and [many more](docs/files.md#what-opens) are drawn on your device. Nothing is uploaded to a viewing service.
+- **Look at the work, not just the words.** STEP, KiCad, Gerber, G-code, FPGA floorplans, GDS, waveforms, PowerPoint and [many more](docs/files.md#what-opens) are drawn on your device. Nothing is uploaded to a viewing service.
 - **You decide.** Uptelier shows and relays. It doesn't re-prompt, schedule or approve anything for you.
 
-## What people use it for
+## Look, ask, see it change
 
-### Unblock an agent from anywhere
+The demo above is the whole idea. The agent names a file and you open it. You mark what is wrong and say what you want. The agent changes the file, and the view you have open follows. It works the same for every kind of file:
+
+### Schematics and board layouts
+
+Review the KiCad files themselves, not only what goes to the factory. Here the schematic says that C3 belongs to U2, the layout has it at the other end of the board, and one arrow gets it moved. When you are ready to order, the [Gerber zip opens as the finished board](docs/files.md#before-you-order-a-board).
+
+[![A KiCad schematic, then the board layout; an arrow asks for capacitor C3 to go next to U2, and the open layout updates](docs/demos/board-review.gif)](docs/demos/board-review.mp4)
+
+### FPGA designs
+
+The timing report says the design is too slow, and the floorplan shows where: the slowest path, drawn on the chip. Ask for a pipeline, and the same view shows the new build with time to spare. Waveforms, netlists and the reports of Vivado, Quartus and Yosys [open too](docs/files.md#what-opens).
+
+[![A timing report at 57 of 100 MHz, the slowest path drawn on the FPGA floorplan, and the same view at 107.9 MHz after the agent adds a pipeline](docs/demos/fpga-timing.gif)](docs/demos/fpga-timing.mp4)
+
+### Silicon
+
+Open the GDS of a chip and zoom from the whole die down to single wires. This one is mostly filler, so the agent is asked for a smaller die. The results of a rule check (DRC) can be shown on the layout, and a LibreLane run has a page of its own.
+
+[![A chip layout, zoomed in to the wires; after a request for a smaller die the same view shows it in 41% of the area](docs/demos/chip-layout.gif)](docs/demos/chip-layout.mp4)
+
+### Slides
+
+A question is as good as a change. Ask what is behind a number on a PowerPoint slide, read the answer, then have it put on the slide.
+
+[![A PowerPoint slide shows efficiency dropping at 3 A; the agent explains the loss, then adds the breakdown to the slide](docs/demos/question-a-slide.gif)](docs/demos/question-a-slide.mp4)
+
+## Keep up with your agents
+
+### Unblock one from anywhere
 
 You are reading one agent when another stops to ask permission. A banner says which one and what it wants to run. Answer it there and it carries on. With [notifications](docs/notifications.md) set up, your phone tells you even when the app is closed.
 
 [![A banner shows that the firmware agent needs permission; the answer sheet shows the command, and Yes lets it finish](docs/demos/unblock-agent.gif)](docs/demos/unblock-agent.mp4)
-
-### Check the board before you order it
-
-Open the fabrication zip the way the factory will see it, both sides. Then read what changed since the last commit, line by line.
-
-[![A Gerber zip shown as a finished board, top and bottom, followed by the colored diff of a firmware file](docs/demos/before-you-order.gif)](docs/demos/before-you-order.mp4)
 
 ### Start at the desk, carry on from the sofa
 
@@ -45,7 +67,9 @@ One terminal can be open on several devices at once. Ask at the computer, reply 
 
 [![The same conversation on a computer and a phone, each showing what the other sent](docs/demos/desk-to-phone.gif)](docs/demos/desk-to-phone.mp4)
 
-<sub>Click a demo for the sharper video. They film the real app; the agent in them follows a script, so that anyone can record them again ([how](docs/development.md#recording-the-demos)).</sub>
+<sub>Click a demo for the sharper video. They film the real app with [Playwright](https://playwright.dev/) and [ffmpeg](https://ffmpeg.org/); the agent in them follows a script, with its files made beforehand.</sub>
+
+<sub>**Made with:** CAD part, [FreeCAD](https://www.freecad.org/) · schematic and board, [KiCad](https://www.kicad.org/) 10 · FPGA, [Yosys](https://github.com/YosysHQ/yosys) and [nextpnr](https://github.com/YosysHQ/nextpnr) for a Lattice iCE40 · silicon, [LibreLane](https://github.com/librelane/librelane) on the open sky130 process · slides, [python-pptx](https://github.com/scanny/python-pptx). Versions, sources and commands to reproduce them: [Tools behind the demos](docs/development.md#tools-behind-the-demos).</sub>
 
 ## How it compares
 
@@ -55,7 +79,7 @@ One terminal can be open on several devices at once. Ask at the computer, reply 
 |---|---|---|---|
 | Built for | Watching and steering, by hand | Keeping agents busy unattended | A web IDE and chat, self-hosted or as a paid cloud |
 | Claude runs in | A real terminal, shared live | A real terminal, shared live | The Agent SDK for chat, or a shell beside it |
-| CAD, PCB, G-code and chip viewers | Yes | No | No |
+| CAD, schematic, PCB, FPGA and chip viewers | Yes | No | No |
 | Windows without WSL | Yes | No | Yes |
 | Automation | None, on purpose | Schedules, auto-resume, agents driving agents | Scheduled messages, more through plugins |
 | Editing files and committing in the browser | No, viewing only | Some editing | Yes |
@@ -93,7 +117,7 @@ Open `http://localhost:7682` on the computer, or the `https://….ts.net` addres
 - **Messages or raw terminal.** Read a conversation as chat, with questions as buttons, or switch to the terminal itself, with the keys a phone keyboard lacks.
 - **Sign in from the phone.** When `aws login`, `gh` or an agent waits for a browser, a card has the page, the code and [what to do next](docs/phone.md#signing-in-to-other-services).
 - **Files that open with a tap.** Any file an agent names is a link. An open view follows the file as it changes.
-- **Ask about what you see.** Draw on a view, say what should change, and the agent gets the picture, the path and your words.
+- **Ask about what you see.** Draw on a view, ask a question or say what should change, and the agent gets the picture, the path and your words.
 - **Read-only git review.** Changed files and colored diffs, across the worktrees your agents use.
 - **Your agents, too.** Add any terminal coding CLI with [a few lines of JSON](docs/agents.md).
 
