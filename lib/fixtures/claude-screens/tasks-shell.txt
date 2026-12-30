@@ -1,0 +1,30 @@
+✻ Cooked for 0s · done 6:18 PM · 1 shell
+  still running
+
+─────────────────────────────────────────
+  Train the relay gate
+  shell
+
+  Status:   running
+  Runtime:  7s
+  Command:  for i in $(seq 1 600); do
+            echo "epoch $i loss 0.$i
+            and some more words to make
+            the line long"; sleep 1;
+            done
+
+  Output
+  ╭───────────────────────────────────╮
+  │ epoch 1 loss 0.1 and some more w… │
+  │ epoch 2 loss 0.2 and some more w… │
+  │ epoch 3 loss 0.3 and some more w… │
+  │ epoch 4 loss 0.4 and some more w… │
+  │ epoch 5 loss 0.5 and some more w… │
+  │ epoch 6 loss 0.6 and some more w… │
+  │ epoch 7 loss 0.7 and some more w… │
+  │ epoch 8 loss 0.8 and some more w… │
+  ╰───────────────────────────────────╯
+  Showing 8 lines
+
+  ← to go back · x to stop ·
+  enter/space to close · esc to close

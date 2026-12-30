@@ -1,0 +1,14 @@
+  │ Should I keep the exception as it
+  │ is and close #417 once the pull
+  │ request is merged?
+    ↑ 1 more
+  ❯ 2. Keep the exception, but leave
+       #417 open for a later review
+       The pull request goes in now.
+       The issue stays open so that you
+       can look at the sampled sheets
+       yourself and decide then.
+    ↓ 3 more
+
+ ↑ 11 more lines
+  enter to select · esc to cancel

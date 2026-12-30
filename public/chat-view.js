@@ -794,12 +794,15 @@
   const RULE_RE = /^\s*[─━]{12,}\s*$/;
   // Claude writes labels into its box's upper rule: "───── ultracode ─", the
   // session's name. Only the upper one, and only with a prompt right under it.
-  const LABEL_RULE_RE = /^(?=.{12})\s*─+ \S(?:.*\S)? ─+\s*$/;
+  // A long name on a phone takes all of it but the last dash: " (Night) AmpBoard
+  // capacitor-rule check… ─".
+  const LABEL_RULE_RE = /^(?=.{12})(?:\s*─+)? \S(?:.*\S)? ─+\s*$/;
   const isTopRule = (s) => RULE_RE.test(s) || LABEL_RULE_RE.test(s);
   // A draft with more rows than the box may have: "─── ↑ 6 more ─────", also
   // "─── History 3/3 · ↑ 6 more lines ───", over its first row in view (which
-  // has no prompt), "─── ↓ 5 more ─────" under the last one.
-  const CUT_RULE_RE = /^(?=.{12})\s*─+ (?:\S.* · )?↑ (\d+) more(?: lines?)? ─/;
+  // has no prompt), "─── ↓ 5 more ─────" under the last one. With a name in it:
+  // "─── ↑ 6 more  (Night) AmpBoard capacit… ─".
+  const CUT_RULE_RE = /^(?=.{12})\s*─+ (?:\S.* · )?↑ (\d+) more(?: lines?)?(?: ─|  ?\S.* ─+\s*$)/;
   const CUT_END_RE = /^(?=.{12})\s*─+ ↓ (\d+) more(?: lines?)? ─/;
   const BOX_TOP_RE = /^\s*╭─{10,}╮\s*$/;
   const BOX_BOT_RE = /^\s*╰─{10,}╯\s*$/;

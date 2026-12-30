@@ -1,0 +1,22 @@
+
+─────────────────────────────────────────
+  Ask · Exception
+
+  │ Which of these should go into the
+  │ next revision of the dual-supply
+  │ board? Pick everything that is
+  │ worth the respin, the rest is left
+  │ for later.
+    ↑ 1 more
+  ❯ 2. [✔] Keep the exception, but
+           leave #417 open for a later
+           review
+           The pull request goes in
+           now. The issue stays open so
+           that you can look at the
+           sampled sheets yourself and
+           decide then.
+    ↓ 3 more
+       Submit
+
+  space to toggle · esc to cancel

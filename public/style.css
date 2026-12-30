@@ -3482,6 +3482,7 @@ a.cc-opt .cc-opt-label::after { content: " ↗"; }
   border-radius: 4px;
 }
 .cc-opt[data-tick][aria-checked="true"]::before { background: var(--accent-hub); border-color: var(--accent-hub); }
+.cc-opt[data-tick][aria-checked="mixed"]::before { border-style: dashed; }
 .cc-opt[data-tick][aria-checked="true"]::after {
   content: "";
   position: absolute;
@@ -3665,7 +3666,8 @@ button.size-away.size-away-term {
 .agent-asking .cc-card > * { flex: none; }
 .agent-asking .cc-menu:not([hidden]) { flex: 0 1 auto; min-height: 0; display: flex; flex-direction: column; }
 .agent-asking .cc-menu-q { flex: 0 1 auto; min-height: 1.5em; overflow-y: auto; }
-.agent-asking .cc-menu-opts { flex: 0 100 auto; min-height: 50px; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+.agent-asking .cc-menu-ends .cc-menu-opts { min-height: 50px; }
+.agent-asking .cc-menu-opts { flex: 0 100 auto; min-height: 88px; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
 .agent-asking .cc-opt,
 .agent-asking .cc-menu-end { flex: none; }
 .cc-opt-sending { opacity: .6; }
@@ -3705,6 +3707,38 @@ button.size-away.size-away-term {
 .ss-more { display: block; width: 100%; min-height: 44px; border: 0; background: none; color: var(--accent-hub-text); font: inherit; }
 .ss-more[hidden] { display: none; }
 .ss-none { margin: var(--space-12) var(--space-8); color: var(--text-dim); }
+
+/* What Claude runs in the background, over the message box: the conversation
+   stays in view. */
+.cc-tasks[hidden] { display: none; }
+/* (With the keyboard up the messages give way first.) */
+.agent-tasks .cc-card:not([hidden]) { flex: 0 1000 auto; min-height: 146px; display: flex; flex-direction: column; }
+.agent-tasks .cc-card > * { flex: none; }
+.agent-tasks .cc-tasks { flex: 0 1 auto; min-height: 0; max-height: min(45vh, 420px); display: flex; flex-direction: column; }
+.agent-tasks .chat-scroll { flex-basis: 60px; min-height: 0; }
+.tk-head { flex: none; display: flex; align-items: center; gap: var(--space-8); min-height: 44px; }
+.tk-title { flex: 1; min-width: 0; font-weight: 600; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; overflow-wrap: anywhere; }
+.tk-back, .tk-close { flex: none; min-height: 44px; padding: 0 var(--space-4); border: 0; background: none; color: var(--accent-hub-text); font: inherit; }
+.tk-back[hidden] { display: none; }
+.tk-body { flex: 0 1 auto; min-height: 0; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+.tk-busy .tk-body { opacity: .6; }
+.tk-row { display: flex; align-items: center; gap: var(--space-8); border-bottom: 1px solid var(--border); }
+.tk-open { flex: 1; min-width: 0; min-height: 52px; padding: var(--space-4) 0; border: 0; background: none; color: var(--text); font: inherit; text-align: left; }
+.tk-open:active { background: var(--btn-tap); }
+.tk-open > * { display: block; pointer-events: none; }
+.tk-label { font-family: var(--font-mono); overflow-wrap: anywhere; }
+.tk-sub, .tk-none { font-size: var(--fs-xs); color: var(--text-dim); }
+.tk-group { margin: var(--space-8) 0 var(--space-4); font-size: var(--fs-xs); font-weight: 600; color: var(--text-dim); }
+.tk-stop { flex: none; min-height: 44px; min-width: 64px; padding: 0 var(--space-12); border: 1px solid var(--border); border-radius: var(--radius-md); background: transparent; color: var(--text); font: inherit; }
+.tk-stop.tk-sure { border-color: var(--danger); background: var(--danger); color: #fff; font-weight: 600; }
+.tk-end { flex: none; }
+.tk-end > .tk-stop { width: 100%; margin: var(--space-4) 0 0; }
+.tk-more { display: block; width: 100%; min-height: 44px; border: 0; background: none; color: var(--accent-hub-text); font: inherit; }
+.tk-fact { display: flex; gap: var(--space-8); margin-top: var(--space-4); }
+.tk-name { flex: 0 0 5.5em; color: var(--text-dim); }
+.tk-fact > :last-child { min-width: 0; overflow-wrap: anywhere; }
+.tk-code, .tk-out { font-family: var(--font-mono); font-size: var(--fs-xs); }
+.tk-out { margin: 0; padding: var(--space-8); border: 1px solid var(--border); border-radius: var(--radius-md); background: var(--bg); white-space: pre-wrap; overflow-wrap: anywhere; }
 
 /* File references. */
 /* Links in the chat (#144). A path is checked against the machine first:

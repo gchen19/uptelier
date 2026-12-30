@@ -1,0 +1,14 @@
+  │ here:
+  │ 1. Keep the old table
+  │ 2. Copy it into a new one
+  │ 3. Drop it
+  │ Which of them should I take for the
+  │ next release?
+  ↑ 3. Drop it
+       The rows are gone
+    4. Ask me later
+       Not now
+  ❯ 5. Type something else
+ ↑ 4 more lines · +2 more options
+  enter to submit · ctrl+g to edit in
+  Vim · esc to cancel

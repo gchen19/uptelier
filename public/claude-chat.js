@@ -194,12 +194,15 @@
   //     [ ] 2. Lid           and Enter submits from anywhere
   // -> also { multi: true, space, done: { label, selected } or null }, and
   // options have checked, and custom for the row that takes a text of one's own.
+  // A question that is longer than the screen shows as little as one option, with
+  // "↑ 1 more" over it and "↓ 3 more" under it (or "+4 more options"). held: it waits for what is typed
+  // in Claude's box to be sent or cleared, and takes no keys till then.
   const BOXED = '\\[[ xX✓✔]\\]|[☐☑☒]';
   const optRe = (markers) => new RegExp(`^\\s*[│┃|]?\\s*([${markers.replace(/[\]\\^-]/g, '\\$&')}])?\\s*(?:([↑↓])\\s+)?(?:(${BOXED})\\s+)?(\\d{1,2})[.)](?:\\s+|(?=>\\s))(.*?)\\s*[│┃|]?\\s*$`);
   const OPT_RE = optRe('❯›>');
   const BOX_RE = new RegExp(`^(${BOXED})(?:\\s+|$)`);
   const TICKED = /[xX✓✔☑☒]/;
-  const CUSTOM_RE = /^(?:type something|something else|other\b|enter a custom value|type your own)/i;
+  const CUSTOM_RE = /^(?:type something|(?:type here to )?tell claude what to change\b|something else|other\b|enter a custom value|type your own)/i;
   const DONE_RE = /^([❯›>●]\s+)?(submit|next|done|confirm|finish)$/i;
   // Qwen Code's text row on a narrow screen: "❯ [✓]  > glue", "  5." under it.
   function joinOwnRow(lines) {
@@ -212,8 +215,48 @@
     out.splice(y, 1);
     return out;
   }
+  // "Send or clear your message to answer · ctrl+s to stash", over the box.
+  // On a narrow phone: "Send or clear your message to answe…".
+  const HELD = ['send or clear your message to answer', 'you can answer in a moment'];
+  function heldHint(line) {
+    const t = line.trim().toLowerCase();
+    if (HELD.some((h) => t.startsWith(h) && !/^\w/.test(t.slice(h.length)))) return true;
+    const cut = /^(.{20,}?)\s*…$/.exec(t);
+    return !!cut && HELD.some((h) => h.startsWith(cut[1]));
+  }
+  const MORE_RE = /^([↑↓]) (\d+) more$/;
+  // The name of the session, all that is left of the box under a dialog.
+  const NAME_RE = /^(?=.{12})(?:\s*─+)? \S.* ─+\s*$/;
+  function noName(lines) {
+    let y = lines.length - 1;
+    while (y > 0 && !lines[y].trim()) y--;
+    return y > 0 && NAME_RE.test(lines[y]) ? lines.slice(0, y) : lines;
+  }
+  // The row that says so, or -1: Claude's box is right under it, at most its
+  // "◐ medium · /effort" between them. (A reply can say the same words.)
+  function heldRow(lines) {
+    for (let y = lines.length - 1; y >= Math.max(0, lines.length - 30); y--) {
+      if (!heldHint(lines[y])) continue;
+      let k = y + 1;
+      while (k < lines.length && k < y + 6 && (!lines[k].trim() || /^\s{8,}\S/.test(lines[k]))) k++;
+      const edge = lines[k] || '';
+      // (Under "↑ 6 more" the draft's first row is out of sight, and its ❯.)
+      if (/^\s*─.*↑ \d+ more/.test(edge)) return y;
+      return (/^\s*[─━]{12,}\s*$/.test(edge) || NAME_RE.test(edge)) && /^\s*[❯!]/.test(lines[k + 1] || '') ? y : -1; // ("! ls": a command for the shell)
+    }
+    return -1;
+  }
+  const isHeld = (lines) => heldRow(lines) >= 0;
+  // Such a question that can't be read as it is.
+  const GATE = { question: 'Claude has a question. It waits for the text in its input box.', held: true, gate: true, options: [{ n: 1, label: 'Show the question', desc: 'Your text is kept', selected: false }], above: false, below: false };
+  // "│ a row of the question", with nothing at its other end.
+  const beside = (l) => /^\s{0,3}[│┃]/.test(l) && !/\S.*[│┃]\s*$/.test(l);
+  const alike = (a, b) => !!a && !!b && (a.startsWith(b) || b.startsWith(a));
   function parseMenu(all, cfg) {
-    const lines = joinOwnRow(all.map((l) => l.replace(/\s+[█▓▒░▐]\s*$/, ''))); // (a scroll bar at the edge)
+    const at = heldRow(all);
+    const held = at >= 0;
+    if (held) all = all.slice(0, at);
+    const lines = joinOwnRow(noName(all).map((l) => l.replace(/\s+[█▓▒░▐]\s*$/, ''))); // (a scroll bar at the edge)
     const OPT = cfg && cfg.markers ? optRe(cfg.markers) : OPT_RE;
     const unbox = (l) => l.replace(/[│┃|]/g, ' ');
     const indent = (l) => unbox(l).search(/\S/);
@@ -225,8 +268,12 @@
     let done = null;  // the row that sends the ticked ones
     let more = 0;     // "+2 more options"
     let arrow = false; // "▼" under the list
+    let clip = false;  // "↑ 7 more lines · +3 more options": its top is out of sight
+    const out = { '↑': 0, '↓': 0 }; // options out of sight that way
     for (let y = lines.length - 1; y >= low; y--) {
       const line = lines[y];
+      // The line Claude draws beside its question: a list in there is no option.
+      if (found.length && beside(line) && !/^\s*[│┃|]/.test(lines[found[0].y])) break;
       const m = OPT.exec(line);
       if (m && m[5]) {
         const c = unbox(line).search(/\d{1,2}[.)]/);
@@ -243,39 +290,55 @@
         col = c;
         deep = [];
         gap = 0;
-        if (+m[4] === 1) break;
+        if (+m[4] === 1 || m[2] === '↑') break;
         continue;
       }
       const t = line.replace(BOX, '').trim();
       const i = indent(line);
+      const far = MORE_RE.exec(t);
+      if (far && (far[1] === '↑') === !!found.length) {
+        out[far[1]] = +far[2];
+        if (far[1] === '↑') break;
+        deep = [];
+        continue;
+      }
       if (!found.length && t) {
         const d = DONE_RE.exec(t);
         if (d) { done = { label: d[2], selected: !!d[1], under: deep }; deep = []; continue; }
-        const plus = /^\+(\d+) more options?\b/.exec(t);
+        const plus = /(?:^|· )\+(\d+) more options?\b/.exec(t);
         if (plus) more = +plus[1];
+        if (/^↑ \d+ more lines?\b/.test(t)) clip = true;
         if (/^[▼▽]$/.test(t)) { arrow = true; continue; }
       }
-      if (t && i > (col >= 0 ? col + 1 : 5)) { if (deep.length < 12) deep.push({ i, t }); continue; }
+      if (t && i > (col >= 0 ? col + 1 : 5)) { deep.push({ i, t }); continue; }
       if (!found.length) { if (t) deep = []; continue; }
       // Anything else between options: a blank line or two, at most.
       if (++gap > 2) break;
     }
-    if (found.length < 2) return parseNavMenu(lines);
+    const nav = () => (held ? { ...GATE, options: [{ ...GATE.options[0] }] } : parseNavMenu(lines));
+    const cut = out['↑'] > 0 || out['↓'] > 0 || more > 0 || clip;
+    if (!found.length || (found.length < 2 && !cut)) return nav();
     const opts = found.reverse();
     const from = opts[0].n;
     const over = opts[0].y > 0 ? lines[opts[0].y - 1].replace(BOX, '').trim() : '';
-    const above = from > 1 && (opts[0].more === '↑' || more > 0 || /^[▲△]$/.test(over));
+    const known = opts[0].more === '↑' || out['↑'] === from - 1;
+    const above = from > 1 && (opts[0].more === '↑' || more > 0 || clip || out['↑'] === from - 1 || /^[▲△]$/.test(over));
     const multi = opts.every((o) => o.box);
     // (A numbered text over an arrow-key menu, or over "Press Enter to continue".)
     if ((from > 1 && !above) || opts.some((o, k) => o.n !== from + k)
-      || !(opts.some((o) => o.selected) || (multi && done && done.selected))) return parseNavMenu(lines);
+      || !(held || opts.some((o) => o.selected) || (multi && done && done.selected))) return nav();
     const last = opts[opts.length - 1];
     const menu = {
-      question: /^submit answers$/i.test(opts[0].label) ? menuReview(lines, opts[0].y) : menuQuestion(lines, opts[0].y),
+      question: /^submit answers$/i.test(opts[0].label) ? menuReview(lines, opts[0].y) : from > 1 && clip && !known ? '…' : menuQuestion(lines, opts[0].y),
       options: opts.map(({ n, label, desc, selected }) => ({ n, label, desc, selected })),
       ...(/^submit answers$/i.test(opts[0].label) ? { enter: true } : {}), // (its numbers do nothing in Qwen Code)
-      above, below: last.more === '↓' || more > from - 1 || (arrow && !(multi && done)),
+      above, below: last.more === '↓' || more > from - 1 || out['↓'] > 0 || (arrow && !(multi && done)),
+      ...(held ? { held: true } : {}),
+      ...(/\btab to amend\b/i.test(lines.slice(last.y + 1).join(' ').replace(/\s+/g, ' ')) ? { amend: true } : {}), // Claude: "Yes" and "No" take words with them
     };
+    // Claude, at the row for an answer of one's own, whatever is typed there by now.
+    const typed = lines.slice(last.y + 1).some((l) => /\benter to (?:submit|confirm) · ctrl\+g\b/i.test(l));
+    if (typed) for (const o of menu.options) if (o.selected) o.custom = true;
     menu.options.forEach((o, k) => { if (opts[k].own || (multi && CUSTOM_RE.test(o.label))) o.custom = true; });
     if (!multi) { // "Next", "Done": the last one's description after all
       if (done) menu.options[opts.length - 1].desc = [last.desc, done.label, ...done.under.map((d) => d.t).reverse()].filter(Boolean).join(' ');
@@ -285,12 +348,89 @@
     return Object.assign(menu, { multi: true, space: opts[0].first, done: done && { label: done.label, selected: done.selected } });
   }
 
+  // An answer so long that no option is left on the screen, only its end and the
+  // keys under it. seen: mergeMenu's list from before. -> as parseMenu, with the
+  // row that is typed on; null if it is something else.
+  function typedRest(all, seen) {
+    if (!seen || seen.nav || seen.page || !seen.options.length) return null;
+    const lines = noName(all).filter((l) => l.trim());
+    const y = lines.findIndex((l) => /^\s*↑ \d+ more lines?\b/.test(l));
+    const keys = lines.slice(y + 1).join(' ').replace(/\s+/g, ' ');
+    if (y < 1 || lines.length - y > 6 || !/\besc to cancel\b/i.test(keys)) return null;
+    const last = seen.options[seen.options.length - 1];
+    const own = /\benter to (?:submit|confirm)\b/i.test(keys) ? seen.options.find((o) => o.custom) : /^no\b/i.test(last.label) ? last : null;
+    if (!own) return null;
+    const rest = lines.slice(0, y);
+    const d = seen.multi && DONE_RE.exec(rest[y - 1].trim());
+    if (d) rest.pop();
+    return {
+      question: '…', options: [{ ...own, label: `${own.custom ? '' : 'No, '}…${rest.map((l) => l.trim()).join(' ')}`, selected: !(d && d[1]), ...(seen.multi ? { checked: true } : {}) }],
+      above: true, below: false,
+      ...(seen.multi ? { multi: true, space: !!seen.space, done: { label: d ? d[2] : seen.label, selected: !!d && !!d[1] } } : {}),
+    };
+  }
+
+  // (Without what the screen can't show, or what is cut off as an edge there.)
+  // eslint-disable-next-line no-control-regex
+  const bare = (s) => String(s || '').replace(/^…/, '').replace(/[\s│┃|\u0000-\u001f\u007f\ufffd]+/g, '');
+  // As the highlight moves, more or less of a long question is in view: its
+  // end, with "…" for the rest. "…" alone: none of it.
+  function sameQuestion(a, b) {
+    const x = bare(a), y = bare(b);
+    if (x === y || a === '…' || b === '…') return true;
+    const part = (s, p, all) => p.length >= 12 && /^…/.test(s) && all.endsWith(p);
+    return part(a, x, y) || part(b, y, x);
+  }
+  // Is it one question still? a, b: parseMenu's or mergeMenu's.
+  function sameMenu(a, b) {
+    if (!a || !b || !!a.multi !== !!b.multi || !sameQuestion(a.question, b.question)) return false;
+    const own = (o) => o.custom || CUSTOM_RE.test(o.label);
+    const text = (o) => bare(`${o.label}${o.desc || ''}`).replace(/[✔✓]/g, ''); // (a wrapped label, the answer it had)
+    return b.options.every((o) => {
+      const was = a.options.find((x) => x.n === o.n);
+      if (!was || own(was) || own(o) || was.label === o.label) return true;
+      const x = text(was), y = text(o);
+      return x.startsWith(y) || y.startsWith(x);
+    });
+  }
+  // The question in full, with the options that are out of sight. asks: what
+  // Claude asked, by its transcript, [{ question, multi, options: [{ label, desc
+  // }] }]; list: mergeMenu's. -> such a list, or the same one if it isn't one of
+  // those questions.
+  function fullMenu(list, asks) {
+    if (!list || list.nav || list.page) return list;
+    const own = (o) => o.custom || CUSTOM_RE.test(o.label);
+    const seen = (o) => bare(`${o.label}${o.desc || ''}`).replace(/[✔✓]/g, '');
+    const part = bare(list.question);
+    const fits = (asks || []).filter((k) => {
+      const all = bare(k.question);
+      if (!k.options.length || !!k.multi !== !!list.multi || !(part ? all.endsWith(part) || (part.length >= 12 && all.includes(part)) : list.above)) return false;
+      return list.options.every((o) => {
+        const is = k.options[o.n - 1];
+        return is ? !own(o) && alike(seen(o), bare(is.label).replace(/[✔✓]/g, '')) : o.n > k.options.length;
+      });
+    });
+    const q = fits.find((k) => bare(k.question) === part) || fits[0];
+    if (!q) return list;
+    // A tick that was never in view is not known, but for a list that was there
+    // from its start (fresh).
+    const tick = (at) => (list.multi ? { checked: at && at.checked !== undefined ? at.checked : list.fresh ? false : undefined } : {});
+    const options = q.options.map((o, i) => {
+      const at = list.options.find((x) => x.n === i + 1);
+      return { n: i + 1, label: o.label, desc: o.desc || '', selected: !!at && at.selected, ...tick(at) };
+    });
+    const rest = list.options.filter((o) => o.n > options.length).map((o) => (o.n === options.length + 1 ? { ...o, custom: true } : o));
+    if (!rest.some((o) => o.custom)) rest.unshift({ n: options.length + 1, label: 'Type something else', desc: '', selected: false, custom: true, ...tick(null) });
+    const whole = [...options, ...rest];
+    return { ...list, question: q.question.trim(), options: whole, more: whole.some((o) => 'checked' in o && o.checked === undefined) };
+  }
+
   // A list longer than its window on the screen: what was seen of it so far.
   // seen: the last result for this list, or null. -> { question, multi, space,
   // options, more: is there more to see? , label: of the button that sends }
-  function mergeMenu(seen, menu) {
-    const same = !!seen && seen.question === menu.question && seen.multi === !!menu.multi
-      && menu.options.every((o) => { const b = seen.options.find((x) => x.n === o.n); return !b || b.custom || b.label === o.label; });
+  // fresh: it was seen to come up, so nothing is ticked yet.
+  function mergeMenu(seen, menu, fresh) {
+    const same = sameMenu(seen, menu);
     const all = new Map(same ? seen.options.map((o) => [o.n, { ...o, selected: false }]) : []);
     for (const o of menu.options) {
       const b = all.get(o.n);
@@ -302,7 +442,9 @@
     const end = (same && seen.end) || !menu.below;
     const holes = options[0].n > 1 || options.some((o, k) => k && o.n !== options[k - 1].n + 1);
     return {
-      question: menu.question, multi: !!menu.multi, space: !!menu.space, options, end, more: holes || !end,
+      question: same && bare(seen.question).length > bare(menu.question).length ? seen.question : menu.question, multi: !!menu.multi, space: !!menu.space, options, end, more: holes || !end,
+      fresh: same ? !!seen.fresh : !!(fresh || menu.held) && !options.some((o) => o.checked),
+      ...(menu.held ? { held: true } : {}), ...(menu.gate ? { gate: true } : {}),
       label: (menu.done && menu.done.label) || (same && seen.label) || 'Submit',
     };
   }
@@ -324,12 +466,23 @@
   // this / folder?", wrapped at phone width: rejoined) wins; else the top
   // line of the nearest one ("Select model" over its explanation).
   function menuQuestion(lines, top) {
+    // Claude draws a line beside a question of several rows: all of that is it.
+    const said = [];
+    for (let y = top - 1; y >= Math.max(0, top - 40); y--) {
+      if (beside(lines[y])) { said.unshift(lines[y].replace(/^\s*[│┃]/, '').trim()); if (!y) said.unshift('…'); } // (it may have begun above the screen)
+      else if (said.length || !(MORE_RE.test(lines[y].trim()) || !lines[y].trim())) break;
+    }
+    if (said.length) {
+      const all = said.join('\n').trim().replace(/([^\n])\n(?=[^\n])/g, '$1 ').replace(/\n{2,}/g, '\n').replace(/[^\S\n]+/g, ' ').replace(/^… /, '…');
+      return all.length > 1500 ? `…${all.slice(-1500).trim()}` : all;
+    }
     const paras = [];
     let cur = null;
     for (let y = top - 1; y >= Math.max(0, top - 16); y--) {
       let t = lines[y].replace(BOX, '').trim();
-      if (/^[▲▼△▽]/.test(t) || /^\(select all that apply\)$/i.test(t)) continue; // more of the list that way
+      if (/^[▲▼△▽]/.test(t) || MORE_RE.test(t) || /^\(select all that apply\)$/i.test(t)) continue; // more of the list that way
       if (RULE.test(t) && t) break;           // the dialog's top edge
+      if (/^[╌┄┈]{8,}$/.test(t)) { cur = null; continue; } // Claude's, round a command
       t = t.replace(/^[>?]\s+(?=[A-Z])/, '').replace(/\s{4,}\S.*$/, ''); // "> Select Theme      Preview"
       if (/^[❯›>]\s/.test(t)) break;          // the echoed prompt above the picker
       if (!t) { cur = null; continue; }
@@ -341,7 +494,7 @@
       const pick = pickLine(lines, top, 18);
       if (pick) return pick.slice(0, 160);
     }
-    return asks ? asks.join(' ').replace(/\s+/g, ' ').slice(0, 160) : (paras[0] ? paras[0][0] : '');
+    return asks ? asks.join(' ').replace(/\s+/g, ' ').slice(0, 600) : (paras[0] ? paras[0][0] : '');
   }
 
   // A menu without numbers, answered with the arrow keys and Enter -- Claude
@@ -358,7 +511,8 @@
   // picking one takes |n - selected| arrow presses.
   const FOOT = /^\(?(?:(?:press|use) )?enter to (?:confirm|select|continue)\b/i;
   const CHOOSE = /^(?:choose|select|pick|which|how|what|do you|would you|are you)\b|\?$/i;
-  function parseNavMenu(all) {
+  function parseNavMenu(screen) {
+    const all = noName(screen);
     let end = all.length;
     while (end && !all[end - 1].replace(BOX, '').trim()) end--; // a short prompt leaves the rest of the screen empty
     const lines = all.slice(0, end);
@@ -463,12 +617,12 @@
   // it gives itself? For what can't be turned into buttons.
   const KEYS_RE = /[↑↓]\s*\/?\s*[↑↓]|\b(?:use )?arrow keys\b|\b(?:enter|return|space|tab)\b (?:to )?(?:select|confirm|choose|save|submit|continue|toggle|switch|open)\b|\besc\b (?:to )?(?:cancel|exit|close|back|go back|dismiss)\b/i;
   function wantsKeys(lines) {
-    return lines.filter((l) => l.trim()).slice(-6).some((l) => KEYS_RE.test(l) && !/\besc\b (?:to )?(?:interrupt|cancel)\b.*\d+s|\(\d+s/.test(l));
+    return noName(lines).filter((l) => l.trim()).slice(-6).some((l) => KEYS_RE.test(l) && !/\besc\b (?:to )?(?:interrupt|cancel)\b.*\d+s|\(\d+s/.test(l));
   }
   // Does it ask for a line of text that is not a message? 'code': a sign-in
   // code, a key; 'answer': an open question; '': no.
   function wantsText(lines) {
-    const t = lines.map((l) => l.replace(BOX, '').trim()).filter(Boolean).slice(-22);
+    const t = noName(lines).map((l) => l.replace(BOX, '').trim()).filter(Boolean).slice(-22);
     // ("What made you switch back?" -- an open question with a line to type on.)
     if (t.some((l) => /^[>❯]/.test(l)) && t.slice(-2).some((l) => /^(?:enter|⏎|↵) to (?:send|submit)\b/i.test(l))) return 'answer';
     return t.some((l) => /^paste\b.*\b(?:code|token|key)\b.*[>:]|\benter (?:your |the )?.{0,20}\b(?:api key|code|token)\b/i.test(l))
@@ -536,6 +690,7 @@
       this.el.textContent = '';
       this.turn = null;   // current assistant turn element
       this.tools = new Map(); // tool_use id -> details element
+      this.asks = new Map();  // tool_use id -> the questions Claude has open (fullMenu)
       this.seen = new Set();
       this.sid = '';
       this.offset = -1;
@@ -593,6 +748,7 @@
     _event(ev) {
       switch (ev.k) {
         case 'user': {
+          this.asks.clear();
           this.turn = null;
           this.near = null;
           const b = this._div('cc-user');
@@ -615,6 +771,7 @@
           return true;
         }
         case 'tool': {
+          if (ev.asks) this.asks.set(ev.id, ev.asks);
           const d = this.doc.createElement('details');
           d.className = 'cc-tool cc-tool-pending';
           const s = this.doc.createElement('summary');
@@ -638,6 +795,7 @@
           return true;
         }
         case 'result': {
+          this.asks.delete(ev.for);
           const d = this.tools.get(ev.for);
           if (!d) return false; // its call was before the loaded tail
           d.classList.remove('cc-tool-pending');
@@ -659,5 +817,5 @@
     }
   }
 
-  return { renderMarkdown, parseMenu, mergeMenu, ownRow: (label) => CUSTOM_RE.test(label || ''), wantsKeys, wantsText, findWorking, findMode, TranscriptView, esc };
+  return { renderMarkdown, parseMenu, mergeMenu, sameMenu, sameQuestion, fullMenu, typedRest, isHeld, ownRow: (label) => CUSTOM_RE.test(label || ''), wantsKeys, wantsText, findWorking, findMode, TranscriptView, esc };
 });

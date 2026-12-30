@@ -107,7 +107,7 @@
   const PROMPT_CMD = /^(?:PS [A-Za-z]:[^>]*>|[^\s│┃|][^\n]{0,80}?[%$#❯»])\s+(\S.*)$/;
 
   const BOX_EDGE = /^\s*(?:[─━]{12,}|╭─{10,}╮|╰─{10,}╯|┌─{10,}┐|└─{10,}┘|▀{12,}|▄{12,})\s*$/;
-  const BOX_LABELLED = /^(?=.{12})\s*─+ \S(?:.*\S)? ─+\s*$/; // an upper edge with a label in it ("──── ultracode ─")
+  const BOX_LABELLED = /^(?=.{12})(?:\s*─+)? \S(?:.*\S)? ─+\s*$/; // an upper edge with a label in it ("──── ultracode ─", " a long name on a pho… ─")
   const BOX_SIDE = /^\s*[│┃]/;
   // Inside an input box: an optional side border, then a prompt glyph.
   const BOX_PROMPT = /^\s*[│┃]?\s*[>❯›»!*]\s/;

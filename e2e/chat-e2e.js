@@ -744,6 +744,110 @@ scenarios.ask = async (page, h, w) => {
   await waitFor(async () => /once more[\s\S]*\(approved\)[\s\S]*Done\./.test(await h.screen()), 8000);
 };
 
+// Claude writes the session's name into its box's upper rule; on a phone a long
+// one takes all of that. It is still its box: no "something is open".
+scenarios.named = async (page, h) => {
+  const P = 'named:';
+  await h.openWindow('e2e-agent2');
+  await setText(page, '/effort (Night) AmpBoard capacitor-rule check of all sheets'); await sleep(300); await sendIt(page);
+  await check(page, `${P} the name fills the rule`, await waitFor(async () => /^ \(Night\) AmpBoard .*… ─\s*$/m.test(await h.screen()), 5000), await tail(h, 4));
+  await sleep(1200); // (as long as it takes to say that something is open)
+  const st = await page.evaluate(() => ({ pad: !document.getElementById('agent-elsewhere').hidden, box: !!agentRead(), ph: document.getElementById('chat-input').placeholder }));
+  await check(page, `${P} the box is seen, no keys are offered`, !st.pad && st.box && /^Message/.test(st.ph), JSON.stringify(st));
+  await setText(page, 'hello under a name'); await sleep(300); await sendIt(page);
+  await check(page, `${P} a message is sent`, await waitFor(async () => /❯ hello under a name[\s\S]*Done\./.test(await h.screen()), 9000), await tail(h, 8));
+};
+
+// A question longer than the screen shows one option at a time, and one that
+// comes while a message is being written waits for that text to be gone.
+scenarios.question = async (page, h) => {
+  const P = 'question:';
+  const card = () => page.evaluate(() => ({
+    on: !document.getElementById('cc-menu').hidden, q: document.getElementById('cc-menu-q').textContent,
+    opts: [...document.querySelectorAll('#cc-menu-opts [data-n]')].map((b) => +b.dataset.n), more: !document.getElementById('cc-menu-more').hidden,
+    pad: !document.getElementById('agent-elsewhere').hidden, ph: document.getElementById('chat-input').placeholder,
+  }));
+  const said = (re) => waitFor(async () => re.test((await h.screen()).replace(/\s+/g, '')), 9000); // (a word may be cut by the edge)
+  const free = () => waitFor(async () => (await h.agentBox()) === '', 9000);
+  const open = async (what) => { await free(); await setText(page, what); await sleep(250); await sendIt(page); return waitFor(async () => { const c = await card(); return c.on && c; }, 9000); };
+  await h.openWindow('e2e-agent2');
+  let c = await open('long');
+  await check(page, `${P} one option in view is a card`, c && c.opts.join() === '1' && c.more && !c.pad, JSON.stringify(c || await card()));
+  await check(page, `${P} with all of the question`, c && c.q === 'The parts list names two suppliers for the clamp, and only one of them has it in stock this week. Which one should I order from?', c && c.q);
+  await page.tap('#cc-menu-more');
+  c = await waitFor(async () => { const x = await card(); return !x.more && x; }, 12000) || await card();
+  await check(page, `${P} the rest is fetched`, c.opts.join() === '1,2,3,4,5', JSON.stringify(c));
+  await page.tap('#cc-menu-opts [data-n="2"]');
+  await check(page, `${P} the second option`, await said(/Supplier:Orderfromthesecondsupplier,atthehigherprice/), await tail(h, 6));
+  await open('long');
+  await setText(page, 'the one in Rotterdam'); await sendIt(page);
+  // (The row for it is out of sight, and Claude's transcript is not there to tell of it.)
+  await check(page, `${P} an answer without a row for it is kept`, await waitFor(async () => /option/i.test((await card()).ph) && (await h.val()) === 'the one in Rotterdam', 3000), JSON.stringify([await card(), await h.val()]));
+  if ((await card()).more) { await page.tap('#cc-menu-more'); await waitFor(async () => !(await card()).more, 12000); }
+  await waitFor(async () => (await card()).opts.length === 5, 3000);
+  await sleep(1100); await sendIt(page); await sleep(150); await sendIt(page); // (twice: it goes once)
+  await check(page, `${P} an answer in one's own words, without picking its row`, await said(/Supplier:"theoneinRotterdam"/), await tail(h, 6));
+  await waitFor(async () => (await h.val()) === '', 5000); await sleep(1500);
+  await check(page, `${P} ... once`, !/❯ the one/.test(await h.screen()), await tail(h, 6));
+  // Off the row for one's own, a number picks again.
+  await open('long'); await page.tap('#cc-menu-more'); await waitFor(async () => !(await card()).more, 12000);
+  await page.tap('#cc-menu-opts [data-n="5"]'); await sleep(600); await page.tap('#cc-menu-opts [data-n="3"]');
+  await check(page, `${P} another option after that row was picked`, await said(/Supplier:Ordernothingfornow/), await tail(h, 6));
+  // It comes while something is being written.
+  await free(); await setText(page, 'long later'); await sleep(250); await sendIt(page); await sleep(700);
+  await setText(page, 'a note for later');
+  c = await waitFor(async () => { const x = await card(); return x.on && x; }, 9000);
+  await check(page, `${P} it is shown though Claude holds it back`, c && !c.pad && (await said(/Sendorclearyourmessage/)), JSON.stringify(c || await card()));
+  await page.tap('#cc-menu-opts [data-n="1"]');
+  await check(page, `${P} ... and can be answered`, await said(/Supplier:Orderfromthefirstsupplierandwait/), await tail(h, 6));
+  await free();
+  await check(page, `${P} ... the text stays`, (await h.val()) === 'a note for later' && !/❯ a note/.test(await h.screen()), await h.val());
+  await setText(page, ''); await sleep(400);
+};
+
+// What Claude runs in the background: a button by the message box, and its own
+// dialog as rows.
+scenarios.tasks = async (page, h) => {
+  const P = 'tasks:';
+  const st = () => page.evaluate(() => {
+    const e = document.getElementById('cc-tasks'), b = document.getElementById('chat-tasks-btn'), s = document.getElementById('chat-scroll');
+    return { on: !e.hidden && e.offsetHeight > 0, title: e.querySelector('.tk-title').textContent, rows: [...e.querySelectorAll('.tk-label')].map((x) => x.textContent), text: e.innerText.replace(/\s+/g, ' '),
+      chip: b.hidden ? '' : b.textContent, pad: !document.getElementById('agent-elsewhere').hidden, messages: s.offsetHeight, input: document.getElementById('chat-input').getBoundingClientRect().bottom <= innerHeight };
+  });
+  const until = (ok, ms = 9000) => waitFor(async () => { const s = await st(); return ok(s) && s; }, ms);
+  const say = async (t) => { await waitFor(async () => (await h.agentBox()) === '', 9000); await setText(page, t); await sleep(250); await sendIt(page); };
+  await h.openWindow('e2e-agent2');
+  await say('jobs');
+  let s = await until((x) => x.chip);
+  await check(page, `${P} a button says how many`, s && s.chip === '3 in background', JSON.stringify(s || await st()));
+  await setText(page, 'half a message'); await sleep(500);
+  await page.tap('#chat-tasks-btn');
+  s = await until((x) => x.on && x.rows.length);
+  await check(page, `${P} the list, with the messages and the message box in view`, s && s.rows.join() === 'npm run watch,sleep 900,tail -f a.log' && !s.pad && s.messages > 60 && s.input, JSON.stringify(s || await st()));
+  await check(page, `${P} what was being written stays`, (await h.val()) === 'half a message', await h.val());
+  await page.locator('.tk-open', { hasText: 'tail -f' }).tap();
+  s = await until((x) => /Follow the log/.test(x.title));
+  await check(page, `${P} one of them`, s && /Runtime 7s/.test(s.text) && /line one/.test(s.text), JSON.stringify(s || await st()));
+  await page.tap('.tk-back');
+  await until((x) => x.rows.length === 3);
+  const stop = page.locator('.tk-row', { hasText: 'sleep 900' }).locator('.tk-stop');
+  await stop.tap(); await sleep(700);
+  await check(page, `${P} Stop asks first`, (await st()).rows.length === 3 && /Stop it\?/.test((await st()).text), JSON.stringify(await st()));
+  await stop.tap();
+  s = await until((x) => x.rows.length === 2);
+  await check(page, `${P} ... and stops that one`, s && s.rows.join() === 'npm run watch,tail -f a.log', JSON.stringify(s || await st()));
+  await sleep(300); await sendIt(page);
+  await check(page, `${P} a message closes the list and is sent`, await waitFor(async () => /❯ half a message/.test(await h.screen()), 9000) && !(await st()).on, await tail(h, 6));
+  await waitFor(async () => /❯ half a message[\s\S]*Done\./.test(await h.screen()), 9000);
+  // Opened by keys, at the desk.
+  await page.evaluate(() => ntSend('/tasks')); await sleep(400); await page.evaluate(() => ntSend('\r'));
+  s = await until((x) => x.on && x.rows.length === 2);
+  await check(page, `${P} opened by keys it looks the same`, !!s && !s.pad, JSON.stringify(s || await st()));
+  await page.tap('.tk-close');
+  s = await until((x) => !x.on && x.chip);
+  await check(page, `${P} Close closes it`, s && s.chip === '2 in background' && (await h.agentBox()) === '', JSON.stringify(s || await st()));
+};
+
 scenarios.attention = async (page, h, w) => {
   // The first agent's own turn (the scenario before) ends first: of two that
   // finish within one refresh of the list, the banner names only one.

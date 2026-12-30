@@ -1,0 +1,26 @@
+● Let me check.
+
+─────────────────────────────────────────
+  Ask · Exception
+
+  │ Are you happy with that exception,
+  │ so that I can close #417 once the
+  │ pull request is merged?
+    1. Yes, close it (Recommended)
+       Keep the exception and close 
+       #417 after the merge
+    2. Keep #417 open
+       Leave the issue open so the 
+       exception can be reviewed later
+    3. Drop the exception
+       List every capacitor, with the 
+       extra warnings
+    4. Type something else
+
+
+  Send or clear your message to answer ·…
+                     ◐ medium · /effort
+───────────────────────────────── Short ─
+❯ desk text 
+─────────────────────────────────────────
+  ⏸ manual mode on

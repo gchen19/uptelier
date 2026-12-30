@@ -1,0 +1,19 @@
+       supply sheets only, list
+       everything else, and put a line
+       in the notes that says which
+       capacitors were left out and
+       why, so that somebody who reads
+       the sheet later can check each
+       of them against the drawing
+       before the boards are ordered.
+       Then do the same for the sensor
+       board, but leave the op-amp
+       sheets alone, because Maria is
+       still working on them and will
+       send her own list on Monday. If
+       anything is unclear, stop and
+       ask me first. 
+ ↑ 7 more lines · +3 more options 
+  enter to submit · ctrl+g to edit in 
+  Vim · esc to cancel
+ (Night) AmpBoard capacitor-rule check… ─

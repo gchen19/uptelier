@@ -19,9 +19,19 @@ The key bar, snippets, uploads and what gestures do. Files have [a page of their
 ## An agent's question
 - A question with choices shows as buttons under the messages. **Tick boxes:** tap to tick or untick, then **Submit** (**Next** or **Done** where the agent calls it that)
 - **Show more options** — the agent shows only part of a long list; this fetches the rest
-- **An answer of your own** — tap the "Type something" row, write it in the message box, Send. It is ticked with the others; Submit sends them all
+- **An answer of your own** — write it in the message box and Send, or tap the "Type something" row first. With tick boxes it is ticked with the others; Submit sends them all. When Claude asks leave for something, what you write goes with **No**, as what to do instead
+- A long question of Claude's shows whole, with all its options, also where its screen has room for one
+- **You were writing a message** when Claude asked: tap an option and the message stays in the box, unsent. Send makes it the answer; a question that comes up just as you tap Send leaves the message where it is
+- **A dashed tick box** is one that Claude's screen hasn't shown since you opened the terminal: **Show more options** looks
 - Tried with Claude Code, Gemini CLI, Qwen Code and OpenCode. In OpenCode an answer of your own to a question with tick boxes is typed in the terminal
 - **Setting up an agent on the phone:** the first pages of Claude Code and Antigravity (signing in, colors, terms) are buttons too; a sign-in code is pasted into the message field
+
+## What Claude runs in the background
+
+- **N in background**, above the message box, lists the commands and agents that Claude Code has running. The messages stay in view, and so does what you were writing
+- **Tap one** for its command, run time and latest output. **Stop** asks once more, then stops it
+- **Close** ends the list; so does sending a message
+- The list is Claude's own (`/tasks`): opened with the arrow keys or at the computer, it looks the same here
 
 ## Mobile keybar
 

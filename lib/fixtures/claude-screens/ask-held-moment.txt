@@ -1,0 +1,20 @@
+  │ Should I keep the exception as it
+  │ is and close #417 once the pull
+  │ request is merged?
+    1. Yes, keep the exception and
+       close #417 once merged
+       (Recommended)
+       Keeps the sheets readable. The
+       sampled sheets showed no missed
+       capacitor, and the issue is
+       closed by the merge itself.
+    ↓ 4 more
+
+
+ ↑ 11 more lines
+  You can answer in a moment
+                     ◐ medium · /effort
+─────────────────────────────────────────
+❯ 
+─────────────────────────────────────────
+  ⏸ manual mode on · esc to interrupt …

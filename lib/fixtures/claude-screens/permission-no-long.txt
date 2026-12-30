@@ -1,0 +1,15 @@
+      ects/board
+   3. Yes, and switch to auto mode · 
+      auto mode handles these prompts 
+      for you
+ ❯ 4. No, Do not delete the build folder,
+          move it to the trash folder in
+          my home directory instead,
+          then run the build again and
+          tell me how long it took and
+          whether there were any warnings
+          that we have not seen before
+          in the last few runs. 
+ ↑ 12 more lines 
+ esc to cancel
+ (Night) AmpBoard capacitor-rule check… ─

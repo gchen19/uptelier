@@ -1,0 +1,17 @@
+✻ Waiting for 1 background agent to
+  finish
+
+─────────────────────────────────────────
+  Background
+  2 background tasks
+
+    Shells
+    ● sleep 950                running
+
+    Background agents
+  ❯ ● Look for antenna parts   running
+
+      Earlier in this session (0)
+
+  x to stop · f to foreground · enter
+  to view · esc to close

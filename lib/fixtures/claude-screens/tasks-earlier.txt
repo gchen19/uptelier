@@ -1,0 +1,11 @@
+  still running
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Background
+  2 shells
+
+    ● sleep 961   running
+    ● sleep 960   running
+
+  ❯   Earlier in this session (0)
+
+  ↑/↓ to navigate · esc to close

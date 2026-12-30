@@ -1,0 +1,16 @@
+✻ Brewed for 0s · done 6:20 PM · 1 shell
+  still running
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Train the relay gate
+  shell
+
+  Status:   running
+  Runtime:  8s
+  Command:  for i in $(seq 1 600); do
+            echo "epoch $i loss 0.$i
+            and some more words to make
+            the line long"; sleep 1;
+            done
+
+  Output
+  ╭───────────────────────────────────╮ ↓

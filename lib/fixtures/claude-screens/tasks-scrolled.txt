@@ -1,0 +1,16 @@
+✻ Baked for 0s · done 6:20 PM · 12 shells
+  still running
+▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔▔
+  Background
+  12 shells
+
+    ↑ 3 more
+    ● sleep 908   running
+    ● sleep 900   running
+    ● sleep 903   running
+    ● sleep 905   running
+  ❯ ● sleep 907   running
+    ↓ 5 more
+
+  x to stop · enter to view · esc to
+  close

@@ -1,0 +1,20 @@
+  │ leaves out capacitors whose drawn
+  │ wire already leads to a chip,
+  │ because listing them put needless
+  │ warnings on most of the dual-supply
+  │ op-amp sheets that were sampled.
+  │ Should I keep the exception as it
+  │ is and close #417 once the pull
+  │ request is merged?
+    ↑ 4 more
+  ❯ 5. own
+
+
+
+
+
+
+
+ ↑ 6 more lines
+  enter to submit · ctrl+g to edit in
+  Vim · esc to cancel

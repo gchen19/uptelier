@@ -307,6 +307,16 @@
               <button type="button" class="ss-more ss-all" hidden>Conversations in all folders…</button>
             </div>
           </div>
+          <!-- What Claude runs in the background (task-list.js). -->
+          <div id="cc-tasks" class="cc-tasks" hidden>
+            <div class="tk-head">
+              <button type="button" class="tk-back" data-tk="back" aria-label="Back to the list" hidden>‹ Back</button>
+              <span class="tk-title"></span>
+              <button type="button" class="tk-close" data-tk="close">Close</button>
+            </div>
+            <div class="tk-body"></div>
+            <div class="tk-end"></div>
+          </div>
           <div id="cc-menu" class="cc-menu" hidden>
             <div id="cc-menu-q" class="cc-menu-q"></div>
             <div id="cc-menu-note" class="cc-menu-note" hidden></div>
@@ -361,6 +371,7 @@
                say what a running program is. -->
           <div class="chat-target-row">
             <button type="button" id="chat-mode" class="chat-mode" aria-live="polite">Connecting…</button>
+            <button type="button" id="chat-tasks-btn" class="chat-queue-btn" hidden></button>
             <button type="button" id="chat-queue-btn" class="chat-queue-btn" hidden>Run in the shell after</button>
           </div>
           <!-- Attach: in the composer, always on screen (it used to be the
@@ -3870,6 +3881,7 @@
           window.HearthTui ? null : loadScriptRetry('/tui-detect.js?v=auto').catch(() => {}),
           window.HearthStart ? null : loadScriptRetry('/agent-start.js?v=auto').catch(() => {}),
           window.HearthSessions ? null : loadScriptRetry('/session-list.js?v=auto').catch(() => {}),
+          window.HearthTasks ? null : loadScriptRetry('/task-list.js?v=auto').catch(() => {}),
           window.HearthTermLimits ? null : loadScriptRetry('/term-limits.js?v=auto').catch(() => {}),
         ]));
       xtermLoadPromise = p;
@@ -4042,7 +4054,7 @@
       agentHint: null, agentId: null, mode: 'auto', chatAvail: null, ccFresh: false, ccSentAt: 0, attachMenu: null,
       link: null, linkOff: false, rbTok: 0, lastWrite: 0, composerShell: null, suggestSig: '', suggestMenu: null, commands: null, suggestTimer: 0, commandsKey: '', commandsAt: 0, commandsLoading: false,
       // Agent card (#144): working since, "done" shown until, asking, picked option.
-      workStart: 0, doneUntil: 0, doneText: '', asking: false, ccPicked: null, menuSeen: null, menuAt: 0, menuTop: 0, statusTimer: 0,
+      workStart: 0, doneUntil: 0, doneText: '', asking: false, ccPicked: null, menuSeen: null, menuAt: 0, menuGone: 0, menuSince: 0, noneAt: 0, pickedAt: 0, pickBusy: null, answering: null, boxTaken: null, tasksTyped: null, tasksN: 0, tasksAt: 0, tasksTimer: 0, menuTop: 0, statusTimer: 0,
       // Shell (#144): a command is running (its prompt not back yet); sends
       // made meanwhile wait in shellQueue and go out one per prompt.
       shellBusy: false, shellQueue: [], agentAway: false, lastCmd: '',
@@ -4127,7 +4139,7 @@
       chat.windowUid = (row && row.uid) || null;
       chat.windowKey = recKey(chat.windowUid);
       chat.agentHint = null; chat.agentId = null; chat.chatAvail = null; chat.attachMenu = null; chat.setup = false;
-      chat.boxSeen = false; chat.boxCut = false; chat.sizedAt = 0; chat.keyedAt = 0; chat.boxGoneAt = 0; chat.autoScreen = false; chat.screenLeft = false; chat.wantsText = false; clearTimeout(chat.goneTimer);
+      chat.noneAt = 0; chat.menuGone = 0; chat.pickedAt = 0; chat.boxSeen = false; chat.boxCut = false; chat.sizedAt = 0; chat.keyedAt = 0; chat.boxGoneAt = 0; chat.autoScreen = false; chat.screenLeft = false; chat.wantsText = false; clearTimeout(chat.goneTimer);
       chat.launch = null; chat.autoLink = null; chat.ccFresh = false; chat.ccSentAt = 0; chat.shellSeen = false; chat.openingUntil = 0;
       chat.list = null; chat.listGoneAt = 0; clearTimeout(chat.listTimer);
       setPicking(null);
@@ -4188,6 +4200,9 @@
       setConnState();
     }
     function chatDetach() {
+      // (Left before Claude had the command: out of its box again.)
+      if (chat.tasksTyped && chat.tasksTyped === chat.windowKey) ntSend('\x7f'.repeat('/tasks'.length));
+      chat.tasksTyped = null;
       ccStop();
       chatLetGo(); chat.resetDue = false;
       recSave(); // the draft and the queue stay with their window
@@ -4203,7 +4218,7 @@
       clearTimeout(chat.quietTimer); clearTimeout(chat.recTimer); clearTimeout(chat.badTimer);
       chatFocusOut();
       chat.shellBusy = false; chat.shellQueue = []; chat.agentSeen = null; chat.focusIn = false;
-      chat.workStart = 0; chat.doneUntil = 0; chat.asking = false; chat.ccMenuSig = null; chat.ccPicked = null; chat.menuSeen = null;
+      chat.workStart = 0; chat.doneUntil = 0; chat.asking = false; chat.ccMenuSig = null; chat.ccPicked = null; chat.menuSeen = null; chat.pickBusy = null; chat.answering = null; chat.boxTaken = null; chat.tasksN = 0;
       if (chat.statusTimer) { clearInterval(chat.statusTimer); chat.statusTimer = 0; }
       const pl = chatEl('chat-pending');
       if (pl) pl.textContent = '';
@@ -4515,6 +4530,7 @@
             // transcript shortly.)
             setCcMode(paneFg() !== 'shell');
             if (added && chat.stick && !chatHandsOn()) sc.scrollTop = sc.scrollHeight;
+            if (added && chat.asking && chat.cc.asks.size) ccUpdateCard(); // (the question in full)
             if (j.more) next = 0;
           }
         } catch (_) {
@@ -4632,13 +4648,98 @@
       if (p) sessionList.show(p); else { sessionList.hide(); setPeek(false); }
       view.classList.toggle('agent-picking', !!p);
     }
+    // ---- What Claude runs in the background -----------------------------------
+    // Its /tasks dialog as rows over the message box, the conversation still in
+    // view. p: parseTasks, or null: it isn't open.
+    let taskList = null;
+    function setTasks(p) {
+      if (p && !taskList && window.HearthTasks) {
+        taskList = HearthTasks.create(chatEl('cc-tasks'), {
+          read: () => (paneScrolled() ? null : readTasks()),
+          type: (d) => { if (!chatActive() || !ntOnline()) { showToast('Waiting for the connection…'); return false; } ccTypeKeys(d); return true; },
+          toast: (t) => showToast(t),
+        });
+      }
+      const chip = chatEl('chat-tasks-btn');
+      const at = document.activeElement;
+      const inside = chatEl('cc-tasks').contains(at);
+      if (taskList) { if (p) taskList.show(p); else taskList.hide(); }
+      chatEl('chat-view').classList.toggle('agent-tasks', !!p);
+      // The button for it, by the count under Claude's box; it stays while that
+      // can't be read (a question is open, the row says something else).
+      const b = chip;
+      const claude = claudeHere() && !!chat.target && chat.target.kind === 'agent' && !!window.HearthTasks;
+      const box = claude && !chat.boxTaken ? agentRead(true) : null; // (not under its list of commands)
+      const n = box ? HearthTasks.countTasks(box.below) : 0;
+      if (n || !claude) { chat.tasksN = n; chat.tasksAt = Date.now(); }
+      else if (chat.tasksN && box && Date.now() - chat.tasksAt > 1500) chat.tasksN = 0;
+      else if (chat.tasksN && box) { clearTimeout(chat.tasksTimer); chat.tasksTimer = setTimeout(() => { if (chatActive()) ccUpdateCard(); }, 1600); }
+      const label = p || !chat.tasksN ? '' : `${chat.tasksN} in background`;
+      if (b.textContent !== label) { b.textContent = label; b.setAttribute('aria-label', `${label}: show`); }
+      b.hidden = !label;
+      // (By keyboard: on in the list, and back.)
+      if (p && at === b) setTimeout(() => { if (taskList.open()) chatEl('cc-tasks').querySelector('.tk-close').focus({ preventScroll: true }); }, 0); // (the card is shown just after this)
+      else if (!p && inside && label) b.focus({ preventScroll: true });
+    }
+    // Claude, also while a dialog hides what its screen is known by (over ssh
+    // that is all there is to go by).
+    function claudeHere() {
+      const a = currentAgent();
+      return a ? a.id === 'claude' : chat.agentId === 'claude' && paneFg() !== 'shell' && pinMode() === 'auto';
+    }
+    function readTasks() {
+      return claudeHere() && window.HearthTasks && !agentBoxVisible() ? HearthTasks.parseTasks(ccScreenLines()) : null;
+    }
+    // Asks Claude for that dialog. Its box has to be free for the command: a
+    // draft of this composer is taken out and stays here, any other is left alone.
+    async function openTasks() {
+      if (chat.boxTaken || readTasks()) return;
+      if (!ntOnline()) { showToast('Waiting for the connection…'); return; }
+      const key = chat.windowKey;
+      const taken = chat.boxTaken = {};
+      const box = () => (chat.windowKey === key ? agentRead(true) : null);
+      const wait = async (ok, ms) => { for (const end = Date.now() + ms; chat.windowKey === key && Date.now() < end;) { if (ok()) return true; await new Promise((r) => setTimeout(r, 40)); } return false; };
+      const input = chatEl('chat-input');
+      if (document.activeElement === input && matchMedia('(pointer: coarse)').matches) input.blur(); // (room for the list)
+      try {
+        chat.tasksTyped = null;
+        if (paneScrolled()) { await leaveCopyMode(); await wait(() => !paneScrolled() && box(), 3000); }
+        const r = box();
+        if (!r || HearthClaude.isHeld(ccScreenLines())) { showToast("Claude isn't at its input box"); return; }
+        if (r.text || r.cut) {
+          if (!boxIsMine(r)) { showToast('There is other text in Claude\u2019s input box. Send or clear it first.'); return; }
+          chat.link = null; chat.rbTok++; chat.rbActive = false;
+          if (!await emptyAgentBox(key)) { showToast('Claude\u2019s input box could not be cleared'); return; }
+        } else if (chat.link) { chat.link = null; chat.rbTok++; chat.rbActive = false; }
+        wsType('/tasks');
+        chat.tasksTyped = key;
+        const there = await wait(() => (box() || {}).text === '/tasks', 4000);
+        await new Promise((res) => setTimeout(res, 150)); // (its list of commands)
+        if (there && (box() || {}).text === '/tasks') { chat.tasksTyped = null; wsType('\r'); if (await wait(readTasks, 5000)) return; }
+        if (chat.windowKey !== key) return;
+        if ((box() || {}).text === '/tasks') await emptyAgentBox(key);
+        showToast('Claude did not show its background tasks');
+      } finally {
+        if (chat.boxTaken === taken) chat.boxTaken = null;
+        if (chat.tasksTyped === key) chat.tasksTyped = null;
+        if (chat.windowKey === key && chatActive()) ccUpdateCard();
+      }
+    }
+    // Does Claude's box (r: agentRead) hold what is in this composer, or a copy
+    // of what was typed here?
+    function boxIsMine(r) {
+      const flat = (s) => String(s || '').replace(/\s+/g, '');
+      const there = flat(r.text);
+      const had = chat.link && !chat.link.adopted ? chat.link.sent : '';
+      return !!there && [chatEl('chat-input').value, had].map(flat).some((x) => x === there || (r.cut && x.includes(there)));
+    }
     // Scrolled back in tmux the list can't be read, and Esc only ends the
     // scrolling: back to the end first. Rejects if another terminal is open then.
     async function pickerBack() {
       if (!paneScrolled()) return;
       const key = chat.windowKey;
       await leaveCopyMode();
-      for (let i = 0; i < 60 && chat.windowKey === key && (paneScrolled() || !HearthStart.parseSessions(ccScreenLines())); i++) await new Promise((r) => setTimeout(r, 50));
+      for (let i = 0; i < 60 && chat.windowKey === key && (paneScrolled() || !(HearthStart.parseSessions(ccScreenLines()) || readTasks())); i++) await new Promise((r) => setTimeout(r, 50));
       if (chat.windowKey !== key) throw new Error('another terminal');
     }
     function setPeek(on) {
@@ -4685,17 +4786,21 @@
       else if (!list) chat.list = null;
       const picking = list || (held ? chat.list : null);
       setPicking(picking);
-      const anyMenu = !lines.length || picking ? null : agent ? a.findPrompt(lines) : HearthClaude.parseMenu(lines);
+      const tasks = lines.length && !boxUp && !picking && !chat.boxTaken ? readTasks() : null;
+      setTasks(tasks);
+      const anyMenu = !lines.length || picking || tasks || chat.boxTaken ? null : agent ? menuOn(a, lines) : HearthClaude.parseMenu(lines);
       const keysWanted = !!lines.length && !!window.HearthClaude && HearthClaude.wantsKeys(lines);
       const menu = agent || (anyMenu && (anyMenu.nav || keysWanted)) ? anyMenu : null;
       const working = agent ? a.findWorking(lines) : '';
       const mode = agent ? a.findMode(lines) : '';
       const list0 = menu ? menuMerged(menu) : null;
+      if (!menu && !chat.menuSeen && (boxUp || working)) chat.noneAt = Date.now(); // (seen without a question)
       const links = {}; // (a link that isn't on the screen is not offered)
       if (menu) for (const o of list0.options) if (o.href) links[o.n] = o.href; else if (o.link) links[o.n] = HearthChat.screenLink(nativeTerm.term, new RegExp(o.link));
+      if (!menu && !chat.menuGone) chat.menuGone = Date.now();
       if (menu) { chat.menuSeen = list0; chat.menuAt = Date.now(); } else if (Date.now() - chat.menuAt > 600) chat.menuSeen = null; // (not for one frame without it)
       // (Ticks and the highlighted row change in place: a rebuilt button loses the finger on it.)
-      const sig = !menu ? '' : menu.question + '|' + (menu.note || '') + (menu.enter ? 'e' : '') + '|' + (list0.multi ? 'ticks|' + list0.options.map((o) => o.n + o.label).join('|')
+      const sig = !menu ? '' : list0.question + '|' + (menu.note || '') + (menu.enter ? 'e' : '') + '|' + (list0.multi ? 'ticks|' + list0.options.map((o) => o.n + o.label).join('|')
         : list0.options.map((o) => o.n + o.label + (o.selected && !menu.enter ? '*' : '') + (o.keys || '') + (links[o.n] || '')).join('|'));
       if (sig !== chat.ccMenuSig) {
         chat.ccMenuSig = sig;
@@ -4703,11 +4808,11 @@
         const box = chatEl('cc-menu');
         const opts = chatEl('cc-menu-opts');
         if (!box.hidden) chat.menuTop = opts.scrollTop;
-        const top = menu && menu.question === chatEl('cc-menu-q').textContent ? chat.menuTop : 0;
+        const top = menu && HearthClaude.sameQuestion(list0.question, chatEl('cc-menu-q').textContent) ? chat.menuTop : 0;
         box.hidden = !menu;
         opts.textContent = '';
         if (menu) {
-          chatEl('cc-menu-q').textContent = menu.question;
+          chatEl('cc-menu-q').textContent = list0.question;
           chatEl('cc-menu-note').textContent = menu.note || '';
           chatEl('cc-menu-note').hidden = !menu.note;
           // Nothing to type on this page: the keyboard makes room for it.
@@ -4742,8 +4847,10 @@
             opts.appendChild(b);
           }
           opts.scrollTop = top;
-          requestAnimationFrame(menuOwnInView);
+          chatEl('cc-menu-q').scrollTop = askSeen = 0;
+          requestAnimationFrame(() => { menuOwnInView(); menuAskInView(); });
           if (!chat.asking) agentAttention();
+          if (a.id === 'claude' && chat.ccTimer && !menuAsks().length) { clearTimeout(chat.ccTimer); chat.ccTimer = setTimeout(ccPoll, 0); } // (what it asks, in full)
         }
       }
       if (menu) menuMarks(list0);
@@ -4778,7 +4885,7 @@
       // Judged by how long the box has been gone, not by a quiet screen: a
       // full-screen agent may never stop drawing (a spinner, falling snow).
       if (boxUp) chat.boxSeen = true;
-      if (!agent || boxUp || menu || picking || working) chat.boxGoneAt = 0;
+      if (!agent || boxUp || menu || picking || tasks || chat.boxTaken || working) chat.boxGoneAt = 0;
       else if (!chat.boxGoneAt) chat.boxGoneAt = now;
       const goneFor = chat.boxGoneAt ? now - chat.boxGoneAt : 0;
       // Gone about when the window got a new size, before or after, and not by a
@@ -4793,17 +4900,17 @@
       clearTimeout(chat.goneTimer);
       if (chat.boxGoneAt && (goneFor <= 3000 || redrawing)) chat.goneTimer = setTimeout(() => { if (chatActive()) ccUpdateCard(); }, goneFor <= 700 ? 750 - goneFor : redrawing ? 500 : 3050 - goneFor);
       chat.agentAway = goneFor > 700 && !redrawing;
-      chat.wantsText = menu && menu.text ? 'text' : lines.length && !boxUp && !menu && !picking && window.HearthClaude ? HearthClaude.wantsText(lines) : '';
+      chat.wantsText = menu && menu.text ? 'text' : lines.length && !boxUp && !menu && !picking && !tasks && window.HearthClaude ? HearthClaude.wantsText(lines) : '';
       const question = chat.wantsText === 'answer';
       const kind = chat.target ? chat.target.kind : '';
       // A first screen without a hint or a list we can read ("Yep!  Nope"). Not for
       // an agent whose box we may never recognise.
       const known = agent && ['claude', 'gemini', 'copilot', 'codex', 'agy', 'opencode', 'qwen', 'crush'].includes(a.id);
-      const pad = !menu && !picking && (chat.agentAway ? chat.boxSeen || keysWanted || chat.wantsText || (goneFor > 3000 && known && lines.filter((l) => l.trim()).length > 3) : keysWanted && (kind === 'fullscreen' || kind === 'program'));
+      const pad = !menu && !picking && !tasks && !chat.boxTaken && (chat.agentAway ? chat.boxSeen || keysWanted || chat.wantsText || (goneFor > 3000 && known && lines.filter((l) => l.trim()).length > 3) : keysWanted && (kind === 'fullscreen' || kind === 'program'));
       chatEl('agent-elsewhere').hidden = !pad;
-      card.hidden = !menu && !picking && st.hidden && !pad;
+      card.hidden = !menu && !picking && !tasks && st.hidden && !pad;
       ccCheckStuck();
-      if (pad || menu || picking) commandOpened();
+      if (pad || menu || picking || tasks) commandOpened();
       if (pad) {
         // (An open question: there is nothing to move through.)
         for (const b of chatEl('agent-elsewhere').querySelectorAll('[data-pad]')) {
@@ -4815,19 +4922,24 @@
           : `${agent ? a.label : 'The program'} has something open. Use these keys:`;
         if (ccMode() && !view.classList.contains('cc-screen') && !chat.screenLeft && !chatHandsOn()) { chat.autoScreen = true; setTimeout(() => { if (chat.autoScreen) setScreenView(true); }, 0); }
       }
-      if (boxUp) {
+      if (boxUp || tasks) {
         chat.screenLeft = false;
         if (chat.autoScreen && !chatHandsOn()) { chat.autoScreen = false; if (view.classList.contains('cc-screen')) setTimeout(() => setScreenView(false), 0); }
       }
       if (agent) {
         const input = chatEl('chat-input');
-        const ph = picking ? 'Pick a conversation above' : menu ? (menu.text || (menuOwn() ? 'Type your own answer' : 'Pick an option above')) : question ? 'Type your answer' : chat.wantsText ? 'Type or paste it here' : pad ? 'Use the keys above' : mode ? `Message · ${mode}` : `Message ${a.label}`;
+        const ph = picking ? 'Pick a conversation above' : menu ? (menu.text || askHint()) : question ? 'Type your answer' : chat.wantsText ? 'Type or paste it here' : pad ? 'Use the keys above' : mode ? `Message · ${mode}` : `Message ${a.label}`;
         if (input.placeholder !== ph) input.placeholder = ph;
       } else if (chat.target && kind === 'program') { // an agent still starting, not known as one yet
         const input = chatEl('chat-input');
-        const ph = picking ? 'Pick a conversation above' : menu ? (menuOwn() ? 'Type your own answer' : 'Pick an option above') : HearthChat.targetText(chat.target).placeholder;
+        const ph = picking ? 'Pick a conversation above' : menu ? askHint() : HearthChat.targetText(chat.target).placeholder;
         if (input.placeholder !== ph) input.placeholder = ph;
       }
+    }
+    function askHint() {
+      if (menuOwn()) return 'Type your own answer';
+      const how = menuTakes();
+      return how === 'own' ? 'Pick an option, or type an answer' : how === 'no' ? 'Or type what to do instead' : 'Pick an option above';
     }
     // A message sent to the agent that is still sitting in its input box a few
     // seconds later was not submitted (the Enter went elsewhere or was eaten).
@@ -4862,12 +4974,26 @@
     // An option tapped: show it as sent until the agent's screen changes; if
     // nothing changes for a while, let it be tapped again.
     function ccPick(b) {
-      if (b.dataset.menu === 'send') { menuSend(); return; }
       if (b.dataset.menu === 'more') { menuMore(); return; }
+      // The second of two quick taps, and the next question is there already.
+      if (chat.menuSince > chat.pickedAt && Date.now() - chat.pickedAt < 400) return;
+      chat.pickedAt = Date.now();
+      if (b.dataset.menu === 'send') { menuSend(); return; }
       if (b.dataset.own) chatEl('chat-input').focus(); // (iOS: only within the tap)
+      // (An answer is on its way: what comes next was not seen yet.)
+      if (chat.pickBusy || (chat.answering && !b.dataset.tick)) return;
       if (b.dataset.go && !b.dataset.keys) { menuPick(+b.dataset.n, b); return; }
       if (b.dataset.tick) { menuTick(+b.dataset.n, !!b.dataset.own); return; }
       const n = b.dataset.n;
+      // On the row for an answer of one's own a number is text: off it with the
+      // arrows first. (That row itself is where the text goes, nothing to press.)
+      const on = chat.menuSeen && !chat.menuSeen.nav && !chat.menuSeen.page && chat.menuSeen.options.find((o) => o.selected);
+      if (on && on.custom) {
+        const ag = currentAgent();
+        if (String(on.n) === n) return;
+        if (ag && ag.id === 'opencode') menuUnown(n); else menuPick(+n, b);
+        return;
+      }
       // A second tap before the agent redrew would send the keys again: for an
       // arrow-key menu that overshoots, and the extra Enter lands on whatever
       // comes next. One pick per menu until it changes (or the retry toast).
@@ -4876,8 +5002,20 @@
       const tapped = performance.now();
       for (const x of chatEl('cc-menu-opts').children) x.classList.toggle('cc-opt-sending', x === b);
       b.setAttribute('aria-busy', 'true');
-      ccTypeKeys(b.dataset.keys || n);
       chat.stick = true;
+      const list = chat.menuSeen;
+      const a = currentAgent();
+      if (list && !list.nav && !list.page && a && a.id === 'claude' && (list.held || Date.now() - chat.menuSince < 700)) {
+        menuAlone(async () => {
+          const m = await menuFree();
+          if (list.gate) return;
+          if (!m || !HearthClaude.sameMenu(list, m)) { menuFailed(); return; }
+          ccUpdateCard();
+          chat.ccPicked = { n, sig: chat.ccMenuSig, at: Date.now() };
+          for (const x of chatEl('cc-menu-opts').children) x.classList.toggle('cc-opt-sending', x.dataset.n === n);
+          ccTypeKeys(b.dataset.keys || n);
+        });
+      } else ccTypeKeys(b.dataset.keys || n);
       setTimeout(() => {
         if (chat.ccPicked && chat.ccPicked.n === n && chat.ccMenuSig && chat.ccMenuSig === chat.ccPicked.sig) {
           b.classList.remove('cc-opt-sending');
@@ -4895,20 +5033,61 @@
     // keys that arrive together, and lists scroll and wrap round. One job after
     // the other, so Submit waits for the tick before it.
     let menuTail = Promise.resolve();
+    let menuKey = null; // the terminal the job is for
     function menuJob(job) {
       const key = chat.windowKey;
-      const run = menuTail.then(() => (chat.windowKey === key ? job() : null));
+      const run = menuTail.then(() => { menuKey = key; return chat.windowKey === key ? job() : null; });
       menuTail = run.catch(() => {}).then(() => { if (chatActive()) ccUpdateCard(); });
       return run;
     }
+    // One that answers the question: no tap counts till it is done. The next
+    // question would get it, unseen.
+    function menuAlone(job) {
+      const busy = chat.pickBusy = {};
+      const end = () => { if (chat.pickBusy === busy) chat.pickBusy = null; };
+      return menuJob(job).then(end, end);
+    }
+    // The question on the screen; also with nothing left of it but the end of a
+    // long answer that is being typed.
+    function menuOn(a, lines) {
+      return a.findPrompt(lines) || (a.id === 'claude' && !agentBoxVisible() ? HearthClaude.typedRest(lines, chat.menuSeen) : null);
+    }
     function menuMerged(menu) {
-      return menu.nav || menu.page || !HearthClaude.mergeMenu ? { ...menu, multi: false, more: false } : HearthClaude.mergeMenu(chat.menuSeen, menu);
+      // It was gone for a while, and nothing was drawn since: this is a new one,
+      // though it may read the same. The ticks of the old one are not its own.
+      if (chat.menuGone && Date.now() - chat.menuGone > 600) { chat.menuSeen = null; chat.noneAt = Date.now(); }
+      chat.menuGone = 0;
+      if (!HearthClaude.sameMenu(chat.menuSeen, menu)) chat.menuSince = Date.now();
+      return menu.nav || menu.page ? { ...menu, multi: false, more: false } : HearthClaude.fullMenu(HearthClaude.mergeMenu(chat.menuSeen, menu, Date.now() - chat.noneAt < 5000), menuAsks());
+    }
+    // What Claude's transcript says about the question that is open.
+    function menuAsks() { return chat.cc && chat.cc.asks ? [...chat.cc.asks.values()].flat() : []; }
+    // Ready for keys? -> the menu, or null. Claude holds a question back while
+    // its input box has text in it: that is taken out first. A draft of this
+    // composer stays there; another one Claude keeps, and brings back later.
+    async function menuFree() {
+      const key = chat.windowKey;
+      let m = await menuStill();
+      if (m && m.held) {
+        const box = agentRead(true);
+        const mine = box && boxIsMine(box);
+        chat.link = null; chat.rbTok++; chat.rbActive = false;
+        if (mine) await emptyAgentBox(key);
+        else if (!box || box.text || box.cut) ntSend('\x13'); // Ctrl+S: stash (also "! ls", which isn't read)
+        m = await menuPress('', (x) => !x.held);
+        if (!m) return null;
+      }
+      // Keys in its first moment still go to the box.
+      const a = currentAgent();
+      const wait = a && a.id === 'claude' ? chat.menuSince + 700 - Date.now() : 0;
+      if (wait > 0) { await new Promise((r) => setTimeout(r, wait)); m = m && await menuStill(); }
+      return chat.windowKey === key ? m : null;
     }
     function menuNow() {
       if (paneScrolled() || !nativeTerm.term) return null;
       const lines = ccScreenLines();
       const a = currentAgent();
-      const m = a ? a.findPrompt(lines) : HearthClaude.parseMenu(lines);
+      const m = a ? menuOn(a, lines) : HearthClaude.parseMenu(lines);
       if (!m || m.nav) return null;
       chat.menuSeen = menuMerged(m);
       return m;
@@ -4918,6 +5097,7 @@
     async function menuPress(d, ok, ms = ntOnline() ? 4000 : 10000) {
       const key = chat.windowKey, until = performance.now() + ms;
       let gone = 0, last = '';
+      if (key !== menuKey) return null; // another terminal by now
       if (d) { ntSend(d); sendNativeControl('active'); }
       while (gone || performance.now() < until) {
         await new Promise((r) => setTimeout(r, 25));
@@ -4940,8 +5120,8 @@
     // Move the highlight till there(menu). n: the option it is about, if one is.
     async function menuGo(there, n) {
       let m = await menuStill();
-      const q = m && m.question;
-      for (let i = 0; m && m.question === q && i < 60; i++) {
+      const q = m;
+      for (let i = 0; m && HearthClaude.sameMenu(q, m) && i < 60; i++) {
         if (there(m)) return m;
         const at = m.options.find((o) => o.selected);
         const row = n && menuRow(m, n);
@@ -4955,32 +5135,55 @@
     function menuTick(n, own) {
       const b = chatEl('cc-menu-opts').querySelector(`[data-n="${n}"]`);
       if (b) b.classList.add('cc-opt-wait');
+      const list = chat.menuSeen;
+      const unknown = ((list && menuRow(list, n)) || {}).checked === undefined;
       menuJob(async () => {
         try {
-          let m = await menuStill();
-          if (!m || !m.multi) return;
-          // A row to type on is only moved to: the text ticks it.
-          if (own || m.space || n > 9) m = await menuGo((x) => (menuRow(x, n) || {}).selected, n);
+          let m = await menuFree();
+          if (!m || !m.multi || !HearthClaude.sameMenu(list, m)) { menuChanged(); return; }
+          // A row to type on is only moved to: the text ticks it. (Out of
+          // sight, a tick can't be seen to change.) And while the highlight is
+          // on such a row, a number is text.
+          const on = chat.menuSeen.options.find((o) => o.selected);
+          if (own || m.space || n > 9 || !menuRow(m, n) || (on && on.custom)) m = await menuGo((x) => (menuRow(x, n) || {}).selected, n);
           if (!m) { menuFailed(); return; }
           if (own) return;
           const was = (chat.menuSeen.options.find((o) => o.n === n) || {}).checked;
+          if (unknown && was) return; // (it was ticked, out of sight)
           const got = await menuPress(m.space ? ' ' : n > 9 ? '\r' : String(n), (x) => { const o = menuRow(x, n); return !!o && o.checked !== was; });
           if (got === false) menuFailed();
         } finally { if (b) b.classList.remove('cc-opt-wait'); }
       });
     }
+    // OpenCode, with the row for one's own answer open: Esc closes that row (and
+    // nothing else, only while it is), and one row up numbers pick again.
+    function menuUnown(n) {
+      const list = chat.menuSeen;
+      menuAlone(async () => {
+        let m = await menuStill();
+        if (!m || !HearthClaude.sameMenu(list, m)) return;
+        if (m.options.some((o) => o.selected)) m = await menuPress('\x1b', (x) => !x.options.some((o) => o.selected));
+        if (!m || !HearthClaude.sameMenu(list, m)) { menuFailed(); return; }
+        ntSend('\x1b[A');
+        await new Promise((r) => setTimeout(r, 120));
+        ccTypeKeys(n);
+      });
+    }
+    function menuChanged() { showToast('The question has changed. Look again.'); }
     // An option that takes Enter on its row, not its number.
     function menuPick(n, b) {
-      if (b.getAttribute('aria-busy')) return;
+      const list = chat.menuSeen;
       b.setAttribute('aria-busy', 'true');
       b.classList.add('cc-opt-sending');
       chat.stick = true;
-      menuJob(async () => {
+      menuAlone(async () => {
         try {
+          const now = await menuStill();
+          if (now && !HearthClaude.sameMenu(list, now)) return;
           const m = await menuGo((x) => (menuRow(x, n) || {}).selected, n);
           // (A page may stay, with a box ticked on it.)
           const was = m && menuRow(m, n).checked;
-          if (!m || await menuPress('\r', (x) => x.question !== m.question || (was !== undefined && (menuRow(x, n) || {}).checked === !was)) === false) menuFailed();
+          if (!m || await menuPress('\r', (x) => !HearthClaude.sameMenu(m, x) || (was !== undefined && (menuRow(x, n) || {}).checked === !was)) === false) menuFailed();
         } finally { b.classList.remove('cc-opt-sending'); b.removeAttribute('aria-busy'); }
       });
     }
@@ -4989,21 +5192,22 @@
       if (b.getAttribute('aria-busy')) return;
       b.setAttribute('aria-busy', 'true');
       chat.stick = true;
+      const list = chat.menuSeen;
       menuJob(async () => {
         try {
-          let m = await menuStill();
-          if (!m || !m.multi) return;
+          let m = await menuFree();
+          if (!m || !m.multi || !HearthClaude.sameMenu(list, m)) { menuChanged(); return; }
           if (m.send) { // a key leaves the page; after the last one, Enter sends what the next page sums up
-            const q = m.question, last = !!m.done && m.done.label === 'Submit';
-            m = await menuPress(m.send, (x) => !x.multi || x.question !== q);
+            const q = m, last = !!m.done && m.done.label === 'Submit';
+            m = await menuPress(m.send, (x) => !HearthClaude.sameMenu(q, x));
             if (m && last && m.review) m = await menuPress('\r', (x) => !x.review);
             if (m === false) menuFailed(); else { chat.menuSeen = null; menuNow(); }
             return;
           }
           if (!m.space) m = await menuGo((x) => !!x.done && x.done.selected);
           if (!m) { menuFailed(); return; }
-          const q = m.question;
-          if (await menuPress('\r', (x) => !x.multi || x.question !== q) === false) menuFailed();
+          const q = m;
+          if (await menuPress('\r', (x) => !HearthClaude.sameMenu(q, x)) === false) menuFailed();
           else { chat.menuSeen = null; menuNow(); } // the same question again starts without these ticks
         } finally { b.removeAttribute('aria-busy'); }
       });
@@ -5014,9 +5218,10 @@
       b.setAttribute('aria-busy', 'true');
       menuJob(async () => {
         try {
-          let m = await menuStill();
+          let m = await menuFree();
           for (let i = 0; m && chat.menuSeen.more && i < 60; i++) {
-            const up = chat.menuSeen.options[0].n > 1;
+            const first = chat.menuSeen.options.find((o) => o.checked === undefined && chat.menuSeen.multi);
+            const up = chat.menuSeen.options[0].n > 1 || (!!first && first.n < ((m.options.find((o) => o.selected) || {}).n || 0));
             const at = (m.options.find((o) => o.selected) || {}).n || 0, was = menuState(m);
             m = await menuPress(up ? '\x1b[A' : '\x1b[B', (x) => menuState(x) !== was);
             const now = m ? (m.options.find((o) => o.selected) || {}).n || 0 : 0;
@@ -5030,14 +5235,54 @@
       const o = chat.asking && chat.menuSeen && chat.menuSeen.options.find((x) => x.selected);
       return !!o && !!o.custom;
     }
+    // Does the open question take an answer in one's own words, and where?
+    // 'own': on a row of its own. 'no': Claude asks leave for something, and
+    // "No" goes with what to do instead (Tab, there). '': it doesn't.
+    function menuTakes() {
+      const l = chat.asking && !chat.list && chat.menuSeen;
+      if (!l || l.page) return '';
+      if (l.gate) return 'gate';
+      if (!l.nav && l.options.some((o) => o.custom)) return 'own';
+      const a = currentAgent();
+      return !l.nav && !l.multi && !l.more && a && a.id === 'claude' && /^no$/i.test(l.options[l.options.length - 1].label) ? 'no' : '';
+    }
+    // One at a time: a second Send would go to the next question.
     async function menuAnswer(text) {
+      if (chat.answering || chat.pickBusy) return;
+      const mine = chat.answering = {};
+      try { await menuAnswer1(text); } finally { if (chat.answering === mine) chat.answering = null; }
+    }
+    async function menuAnswer1(text) {
       const key = chat.windowKey;
+      const list = chat.menuSeen;
       const sent = await menuJob(async () => {
-        let m = await menuStill();
-        if (!m || !menuOwn()) return false;
-        const n = m.options.find((o) => o.selected).n;
+        let m = await menuFree();
+        if (!m) return false;
+        if (list.gate || !HearthClaude.sameMenu(list, m)) return 'new';
+        const how = menuTakes();
         const t = HearthTermLimits.pasteText(text).replace(/\s*[\r\n]+\s*/g, ' ').trim();
-        if (!t) return false;
+        if (!how || !t) return null;
+        const paste = nativeTerm.term.modes.bracketedPasteMode ? `\x1b[200~${t}\x1b[201~` : t;
+        if (how === 'no') {
+          const n = chat.menuSeen.options[chat.menuSeen.options.length - 1].n;
+          m = await menuGo((x) => (menuRow(x, n) || {}).selected, n);
+          if (!m || !m.amend) return false;
+          const is = (x) => (menuRow(x, n) || {}).label || '';
+          const plain = is(m);
+          if (!await menuPress('\t', (x) => is(x) !== is(m))) return false;
+          const empty = is(menuNow() || m);
+          if (!await menuPress(paste, (x) => is(x) !== empty)) return false;
+          // (The next one may ask for leave in the same words.)
+          return await menuPress('\r', (x) => !HearthClaude.sameMenu(m, x) || is(x) === plain) !== false;
+        }
+        if (!menuOwn()) {
+          const own = chat.menuSeen.options.find((o) => o.custom);
+          // (OpenCode has no highlight to move: the number opens that row.)
+          if (own && !m.multi && !m.options.some((o) => o.selected)) m = await menuPress(String(own.n), (x) => (menuRow(x, own.n) || {}).selected);
+          else if (!own || !(m = await menuGo((x) => (menuRow(x, own.n) || {}).selected, own.n))) return false;
+          if (!m) return false;
+        }
+        const n = m.options.find((o) => o.selected).n;
         const label = () => (menuRow(menuNow() || m, n) || {}).label;
         const had = label();
         // Instead of what it says already.
@@ -5050,12 +5295,14 @@
           }
         }
         const before = label();
-        if (!await menuPress(nativeTerm.term.modes.bracketedPasteMode ? `\x1b[200~${t}\x1b[201~` : t, (x) => (menuRow(x, n) || {}).label !== before)) return false;
-        if (!m.multi) { const q = m.question; await menuPress('\r', (x) => x.question !== q); }
+        if (!await menuPress(paste, (x) => (menuRow(x, n) || {}).label !== before)) return false;
+        if (!m.multi) await menuPress('\r', (x) => !HearthClaude.sameMenu(m, x));
         return true;
       });
       if (chat.windowKey !== key) return;
-      if (sent) { if (chatEl('chat-input').value === text) setComposerText(''); recSave(); }
+      if (sent === 'new') showToast('Here is what is asked. Send again to answer it.');
+      else if (sent) { if (chatEl('chat-input').value === text) setComposerText(''); recSave(); }
+      else if (sent === null) showToast('Pick an option first — your message is kept');
       else menuFailed();
     }
     // Ticks, the highlighted row and the two buttons under the list.
@@ -5067,18 +5314,30 @@
       const r = b.getBoundingClientRect(), v = opts.getBoundingClientRect();
       if (r.bottom > v.bottom) opts.scrollTop += r.bottom - v.bottom; else if (r.top < v.top) opts.scrollTop -= v.top - r.top;
     }
-    if (window.ResizeObserver) new ResizeObserver(menuOwnInView).observe(chatEl('cc-menu-opts'));
+    // A question with no room for all of it shows its end: that is where it asks.
+    let askSeen = 0;
+    function menuAskInView() {
+      const q = chatEl('cc-menu-q');
+      const more = q.scrollHeight - q.clientHeight;
+      if (more < 2) { askSeen = 0; return; }
+      if (q.scrollTop === askSeen) { q.scrollTop = more; askSeen = q.scrollTop; } // (not once it was scrolled by hand)
+    }
+    if (window.ResizeObserver) {
+      new ResizeObserver(menuOwnInView).observe(chatEl('cc-menu-opts'));
+      new ResizeObserver(menuAskInView).observe(chatEl('cc-menu-q'));
+    }
     function menuMarks(list) {
       for (const b of chatEl('cc-menu-opts').children) {
         const o = list.options.find((x) => String(x.n) === b.dataset.n);
         if (o && b.dataset.go && !b.dataset.tick) b.classList.toggle('cc-opt-sel', !!o.selected);
         if (!o || !b.dataset.tick) continue;
-        b.setAttribute('aria-checked', String(!!o.checked));
+        b.setAttribute('aria-checked', o.checked === undefined ? 'mixed' : String(!!o.checked)); // (not seen yet)
         b.classList.toggle('cc-opt-sel', !!o.checked || (!!o.custom && o.selected));
       }
       chatEl('cc-menu-more').hidden = !list.more;
       const send = chatEl('cc-menu-send');
       send.hidden = !list.multi;
+      chatEl('cc-menu').classList.toggle('cc-menu-ends', !!list.multi || !!list.more);
       const label = list.label || 'Submit';
       if (send.textContent !== label) send.textContent = label;
     }
@@ -5268,10 +5527,15 @@
       if (seen) chat.agentId = seen.id;
       return seen;
     }
-    function agentRead() {
+    // The agent's input box: null when it isn't there for typing in, also while
+    // openTasks has it. held:
+    // also when a question waits behind it (Claude: "Send or clear your
+    // message to answer"): what is typed then would only keep it waiting.
+    function agentRead(held) {
       const t = nativeTerm.term;
       const a = currentAgent();
       const r = t && a ? a.readInput(t.buffer.active, t.rows) : null;
+      if (r && !held && (chat.boxTaken || (window.HearthClaude && HearthClaude.isHeld(ccScreenLines())))) return null;
       // The highlighted row of a list of conversations looks like Codex's box.
       if (r && Number.isInteger(r.top) && window.HearthStart) {
         const p = HearthStart.parseSessions(ccScreenLines());
@@ -6776,6 +7040,19 @@
       const input = chatEl('chat-input');
       if (currentSession === null) return;
       if (nativeTerm.ended) { showToast('This terminal has ended'); return; }
+      if (chat.answering) return; // (this text is on its way)
+      const tapped = Date.now();
+      // Claude's list of background tasks makes room for a message.
+      if (chat.boxTaken || (taskList && readTasks())) {
+        if (chat.returning) return;
+        const key = chat.returning = chat.windowKey;
+        const wait = async (ok) => { for (let i = 0; i < 160 && chat.windowKey === key && !ok(); i++) await new Promise((r) => setTimeout(r, 50)); };
+        try {
+          await wait(() => !chat.boxTaken);
+          if (chat.windowKey === key && taskList && readTasks() && await taskList.close()) await wait(agentBoxVisible);
+        } finally { chat.returning = null; }
+        if (chat.windowKey !== key || !input.value) return;
+      }
       // Gone only just: the agent is drawing it again, or something opens over it.
       const blink = () => chat.boxSeen && !chat.agentAway && !chat.asking && !chat.wantsText;
       const cut = paneScrolled() || chat.boxCut;
@@ -6804,7 +7081,11 @@
       if (kind === 'password') { sendSecret(); return; }
       if (kind === 'fullscreen') { openTerminalFor(); return; }
       if (ok !== true && draftWrong()) { updateConfirm(true); return; }
-      if (text && (kind === 'agent' || kind === 'program') && !agentBoxVisible() && menuOwn()) { await menuAnswer(text); return; }
+      if (text && (kind === 'agent' || kind === 'program') && !agentBoxVisible() && menuTakes()) {
+        // A message, and the question came just as it was sent: not its answer.
+        if (chat.menuSince > tapped - 1000) { showToast('A question just came up. Send again to answer it with this.'); return; }
+        await menuAnswer(text); return;
+      }
       // The agent's box isn't on screen (a picker, a dialog): text would land
       // in whatever is open. Keep it, and show what Claude is showing.
       if (kind === 'agent' && text && !agentBoxVisible() && !chat.wantsText) {
@@ -6963,7 +7244,7 @@
       const t0 = performance.now();
       let was = null, since = t0, gone = 0, tries = 0, changed = false;
       while (chat.windowKey === key && performance.now() - t0 < 15000) {
-        const r = agentRead(), now = performance.now();
+        const r = agentRead(true), now = performance.now();
         const text = r ? r.hidden + ':' + r.text : '';
         if (r) gone = 0;
         if (r && !r.text && !r.cut) return true;
@@ -7114,6 +7395,8 @@
           if (qb.dataset.q === 'now') deliver(q.text, tg);
         }
       });
+      keepFocusTaps(chatEl('cc-tasks'), 'button[data-tk]', (b) => { pickerBack().then(() => { if (taskList) taskList.tap(b); }, () => {}); });
+      keepFocusTaps(chatEl('chat-composer'), '#chat-tasks-btn', () => { chat.stick = true; openTasks(); });
       keepFocusTaps(chatEl('cc-sessions'), 'button:not([data-ss])', (b) => { pickerBack().then(() => { if (sessionList) sessionList.tap(b); }, () => {}); });
       keepFocusTaps(chatEl('cc-sessions'), 'button[data-ss]', (b) => {
         if (b.dataset.ss === 'esc') pickerBack().then(() => ccTypeKeys('\x1b'), () => {});

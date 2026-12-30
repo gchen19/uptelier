@@ -8,7 +8,8 @@
 //   "/"           command menu drawn ABOVE the box, ❯ marks the highlight
 //   /model        numbered picker (❯ on the current one); a digit picks
 //   /help         prints a few lines
-//   /effort x     writes x into the box's upper rule, as Claude Code does
+//   /effort x     writes x into the box's upper rule, as Claude Code does: a
+//                 long one takes the whole of it but the last dash
 //   any prompt    "✻ Working… (Ns · esc to interrupt)" for WORK_MS, then a
 //                 reply that names files (relative, absolute, path:line)
 //   prompt "ask"  a permission question (1. Yes / 2. No) and a BEL
@@ -17,6 +18,13 @@
 //                 out of sight, round at the end. "boxes space": as Qwen Code,
 //                 only Space ticks, Enter sends. Both of those take only the
 //                 first of several keys that arrive together
+//   prompt "long" a question longer than the screen, as Claude Code: one option
+//                 in view, numbers pick any of them, the last takes a text.
+//                 "long later": it comes after LATER_MS, and with a draft in the
+//                 box it waits for that to be sent or cleared
+//   prompt "jobs" starts three background commands ("· 3 shells" under the box)
+//   /tasks        lists them, as Claude Code: Enter shows one, x stops it. A
+//                 burst of arrows is taken for a scroll wheel, and it says so
 //   Esc           closes a menu / interrupts work
 //   --resume      a list of 15 earlier conversations first, a few at a time, as
 //                 Claude Code draws it; typing filters it. Enter in one go with
@@ -49,7 +57,13 @@ const COMMANDS = [
   ['remote-control', 'Continue from another device'],
   ['review', 'Review a pull request'],
   ['rewind', 'Go back to an earlier message'],
+  ['tasks', 'Show what runs in the background'],
 ];
+const LATER_MS = 2500;
+const LONG = {
+  ask: ['The parts list names two suppliers', 'for the clamp, and only one of them', 'has it in stock this week. Which', 'one should I order from?'],
+  options: [['Order from the first supplier and', 'wait until it is back in stock'], ['Order from the second supplier, at', 'the higher price'], ['Order nothing for now', ''], ['Ask both for a quote', '']],
+};
 const MODELS = ['Default (recommended)', 'Big model', 'Small model'];
 
 const out = process.stdout;
@@ -73,6 +87,9 @@ let pending = '';        // the prompt being worked on
 let filter = '';         // typed into the rewind overlay
 let back = 0;            // lines scrolled back
 let label = '';          // written into the box's upper rule
+let long = null;         // { own: text of one's own, open: takes keys }
+let jobs = [], job = -1; // background commands; the one that is shown
+let notice = '';
 
 function wrap(s, w) {
   const outL = [];
@@ -123,6 +140,23 @@ function render() {
     } else bottom.push(...rowsOf.flat());
     bottom.push('', kind === 'space' ? '  ↑/↓: Navigate | Space: Toggle | Enter: Confirm | Esc: Cancel' : '  space to toggle · esc to cancel');
   }
+  const held = state === 'long' && !long.open;
+  if (state === 'long') {
+    const n = LONG.options.length, at = held ? 0 : sel;
+    bottom.push(rule, '  Ask · Supplier', '', ...LONG.ask.map((l) => `  │ ${l}`));
+    if (at) bottom.push(`    ↑ ${at} more`);
+    if (at === n) bottom.push(`  ❯ ${n + 1}. ${long.own || 'Type something else'}`);
+    else bottom.push(`  ${held ? ' ' : '❯'} ${at + 1}. ${LONG.options[at][0]}`, ...(LONG.options[at][1] ? [`       ${LONG.options[at][1]}`] : []), '       What it means, in a line', `    ↓ ${n - at} more`);
+    bottom.push('', held ? `  ${input ? 'Send or clear your message to answer ·…' : 'You can answer in a moment'}` : '  enter to select · esc to cancel');
+  }
+  if (state === 'tasks') {
+    bottom.push(notice ? ` ${notice} · … ▔` : '▔'.repeat(cols));
+    if (job >= 0) bottom.push(`  ${jobs[job].what}`, '  shell', '', '  Status:   running', '  Runtime:  7s', `  Command:  ${jobs[job].cmd}`, '', '  Output', `  ╭${'─'.repeat(cols - 6)}╮`, `  │ ${'line one'.padEnd(cols - 8)} │`, `  ╰${'─'.repeat(cols - 6)}╯`, '  Showing 1 line', '', '  ← to go back · x to stop ·', '  enter/space to close · esc to close');
+    else {
+      bottom.push('  Background', `  ${jobs.length} shell${jobs.length === 1 ? '' : 's'}`, '', ...jobs.map((j, i) => `${i === sel ? '  ❯ ' : '    '}● ${j.cmd.padEnd(18)}running`), '', `${sel === jobs.length ? '  ❯ ' : '    '}  Earlier in this session (0)`, '');
+      bottom.push(...(sel === jobs.length ? ['  ↑/↓ to navigate · esc to close'] : ['  x to stop · enter to view · esc to', '  close']));
+    }
+  }
   if (state === 'rewind') {
     // No box, no numbered options: something the chat can't turn into a card.
     // Anything typed shows up in its filter line.
@@ -151,12 +185,12 @@ function render() {
       rest = rest.slice(cut).replace(/^ /, '');
       first = false;
     } while (rest.length); }
-  const top = label ? `${'─'.repeat(Math.max(2, cols - label.length - 3))} ${label} ─` : rule;
+  const top = label.length > cols - 7 ? ` ${label.slice(0, cols - 4)}… ─` : label ? `${'─'.repeat(Math.max(2, cols - label.length - 3))} ${label} ─` : rule;
   // More rows than the box may have: its end, under "─── ↑ N more ───".
   const over = draft.length - Math.max(3, Math.floor(rows / 2) - 5);
   if (over > 0) draft.splice(0, over);
-  const box = [over > 0 ? `─── ↑ ${over} more `.padEnd(cols, '─') : top, ...draft, rule, '  ⏵⏵ auto mode on'];
-  if (state === 'picker' || state === 'ask' || state === 'rewind' || state === 'resume' || state === 'boxes') box.length = 0;
+  const box = [over > 0 ? `─── ↑ ${over} more `.padEnd(cols, '─') : top, ...draft, rule, `  ⏵⏵ auto mode on${jobs.length ? ` · ${jobs.length} shell${jobs.length === 1 ? '' : 's'}` : ''}`];
+  if (state === 'picker' || state === 'ask' || state === 'rewind' || state === 'resume' || state === 'boxes' || state === 'tasks' || (state === 'long' && !held)) box.length = 0;
   const avail = rows - bottom.length - box.length;
   const body = [];
   for (const l of log) body.push(...wrap(l, cols));
@@ -176,6 +210,15 @@ function say(...lines) { log.push(...lines); }
 
 function startWork(prompt) {
   say('', '❯ ' + prompt);
+  if (/^long\b/.test(prompt)) {
+    const open = () => { sel = 0; state = 'long'; long = { own: '', open: !input }; render(); };
+    if (/later/.test(prompt)) { render(); setTimeout(open, LATER_MS); } else open();
+    return;
+  }
+  if (/^jobs\b/.test(prompt)) {
+    jobs = [['npm run watch', 'Rebuild on every change'], ['sleep 900', 'Wait for the order'], ['tail -f a.log', 'Follow the log']].map(([cmd, what]) => ({ cmd, what }));
+    say('  ⎿  Started 3 commands'); render(); return;
+  }
   if (/^boxes\b/.test(prompt)) { state = 'boxes'; sel = 0; boxes = { kind: prompt.slice(6), on: new Set(), own: '', from: 0 }; render(); return; }
   if (/\bask\b/i.test(prompt)) { state = 'ask'; sel = 0; out.write('\x07'); render(); return; }
   state = 'working';
@@ -213,6 +256,7 @@ function submit() {
     if (cmd[1] === 'exit') { bye(); return; }
     if (cmd[1] === 'model') { state = 'picker'; sel = model; render(); return; }
     if (cmd[1] === 'rewind') { state = 'rewind'; filter = ''; render(); return; }
+    if (cmd[1] === 'tasks') { log.splice(-2); state = 'tasks'; job = jobs.length === 1 ? 0 : -1; notice = ''; render(); return; }
     if (cmd[1] === 'effort') { label = cmd[2]; render(); return; }
     if (cmd[1] === 'help') say('  ⎿  Commands: ' + COMMANDS.map(([n]) => '/' + n).join(' '));
     else if (cmd[1] === 'clear') log.length = 0;
@@ -243,13 +287,37 @@ function onBoxes(k) {
   render();
 }
 
+function onLong(k) {
+  const own = LONG.options.length;
+  const done = (t) => { say(`  ⎿  Supplier: ${t}`); state = 'idle'; sel = 0; };
+  if (k === '\x1b[A') sel = Math.max(0, sel - 1);
+  else if (k === '\x1b[B') sel = Math.min(own, sel + 1);
+  else if (k === '\r') { if (sel < own) done(LONG.options[sel].join(' ').trim()); else if (long.own) done(`"${long.own}"`); }
+  else if (sel === own) { if (k === '\x15') long.own = ''; else if (k === '\x7f') long.own = long.own.slice(0, -1); else if (!k.startsWith('\x1b')) long.own += k; }
+  else if (+k === own + 1) sel = own;
+  else if (/^[1-4]$/.test(k)) done(LONG.options[k - 1].join(' ').trim());
+  render();
+}
+function onTasks(k) {
+  const end = () => { state = 'idle'; job = -1; sel = 0; };
+  if (k === '\x1b') end();
+  else if (k === '\x1b[D') job = -1;
+  else if (k === 'x' && (job >= 0 || sel < jobs.length)) { jobs.splice(job >= 0 ? job : sel, 1); job = -1; if (!jobs.length) end(); }
+  else if (job >= 0) { if (k === '\r' || k === ' ') end(); }
+  else if (k === '\x1b[A') sel = Math.max(0, sel - 1);
+  else if (k === '\x1b[B') sel = Math.min(jobs.length, sel + 1);
+  else if (k === '\r' && sel < jobs.length) job = sel;
+  render();
+}
+
 let selWas = 0; // the highlight when the keys now handled arrived
 function onKey(k) {
   if (k === '\x1b' && state === 'resume') bye();
   if (k === '\x03') { if (state === 'working') { interrupt(); return; } input = ''; render(); return; }
   if (k === '\x1b') {
+    if (state === 'tasks') return onTasks(k);
     if (state === 'working') return interrupt();
-    if (state === 'picker' || state === 'ask' || state === 'rewind' || state === 'boxes') { state = 'idle'; say('  ⎿  Cancelled'); render(); return; }
+    if (state === 'picker' || state === 'ask' || state === 'rewind' || state === 'boxes' || (state === 'long' && long.open)) { state = 'idle'; say('  ⎿  Cancelled'); render(); return; }
     input = ''; render(); return;
   }
   if (state === 'picker' || state === 'ask') {
@@ -266,6 +334,14 @@ function onKey(k) {
     return;
   }
   if (state === 'boxes') return onBoxes(k);
+  if (state === 'tasks') return onTasks(k);
+  if (state === 'long') {
+    if (long.open) return onLong(k);
+    // Not yet: this is for the box.
+    if (k === '\x13') input = ''; else if (k === '\x7f') input = input.slice(0, -1); else if (k === '\r') { say('❯ ' + input); input = ''; } else if (!k.startsWith('\x1b')) input += k;
+    if (!input) setTimeout(() => { if (state === 'long' && !input && !long.open) { long.open = true; sel = 0; render(); } }, 500);
+    render(); return;
+  }
   if (state === 'rewind') { if (k === '\x7f') filter = filter.slice(0, -1); else if (k === '\r') say('  ⎿  REWOUND (filter: ' + filter + ')'); else if (!k.startsWith('\x1b')) filter += k; if (k === '\r') state = 'idle'; render(); return; }
   if (state === 'resume') {
     if (k === '\x1b[A') sel = Math.max(0, sel - 1);
@@ -325,6 +401,7 @@ process.stdin.on('data', (d) => {
     if (a === -1) {
       const ks = keys(held);
       if (state === 'boxes' && boxes.kind) ks.length = Math.min(1, ks.length);
+      if (state === 'tasks' && ks.filter((k) => /^\x1b\[[AB]$/.test(k)).length > 7) notice = 'scroll wheel is sending arrow keys'; // eslint-disable-line no-control-regex
       for (const k of ks) onKey(k);
       held = ''; break;
     }
@@ -333,6 +410,7 @@ process.stdin.on('data', (d) => {
     held = held.slice(b + PASTE[1].length);
     for (const k of keys(before)) onKey(k);
     if (state === 'boxes' && sel === PARTS.length) { boxes.own += text; boxes.on.add(sel); render(); }
+    if (state === 'long' && long.open && sel === LONG.options.length) { long.own += text; render(); }
     if (state === 'idle') { input += text.replace(/\r\n?/g, '\n'); sel = 0; render(); }
   }
   if (typed) ask();

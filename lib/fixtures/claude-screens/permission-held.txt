@@ -1,0 +1,26 @@
+  ⎿  $ rm -rf build && npm run build
+
+─────────────────────────────────────────
+ Bash command
+ Rebuild from scratch
+
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+ rm -rf build && npm run build
+╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌╌
+
+ Do you want to proceed?
+   1. Yes
+   2. Yes, and don't ask again for rm
+      -rf build and npm run * commands
+      in /home/me/projects/board
+   3. Yes, and switch to auto mode ·
+      auto mode handles these prompts
+      for you
+   4. No
+
+  Send or clear your message to answer ·…
+                     ◐ medium · /effort
+─────────────────────────────────────────
+❯ Keep 417 up
+─────────────────────────────────────────
+  ⏸ manual mode on
