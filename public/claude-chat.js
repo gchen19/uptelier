@@ -85,7 +85,12 @@
   }
 
   function table(lines) {
-    const cells = (l) => l.trim().replace(/^\||\|$/g, '').split('|').map((c) => c.trim());
+    // "\|" is a pipe in a cell, also in code; two backslashes are not its escape.
+    const cells = (l) => {
+      const c = l.trim().replace(/^\|/, '').replace(/\\.|\|/g, (m) => (m === '|' ? '\n' : m === '\\|' ? '|' : m)).split('\n');
+      if (c.length > 1 && !c[c.length - 1]) c.pop(); // after the closing pipe
+      return c.map((t) => t.trim());
+    };
     const head = cells(lines[0]);
     const body = lines.slice(2).map(cells);
     return '<div class="cc-table-wrap"><table><thead><tr>' + head.map((c) => `<th>${inline(c)}</th>`).join('')
