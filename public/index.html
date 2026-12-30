@@ -12,25 +12,42 @@
        on the system blurs the top of an app that draws under the status bar, and
        makes its page shorter than the screen by the height of that bar. -->
   <meta name="theme-color" content="#12100e">
-  <title>Hearthbay</title>
+  <title>Uptelier</title>
   <link rel="manifest" href="/manifest.webmanifest">
   <link rel="apple-touch-icon" href="/icons/icon-180.png">
+  <!-- The tab icon is a drawing of its own: the app icon is mush at 16 px. -->
+  <link rel="icon" type="image/svg+xml" href="/icons/favicon.svg">
+  <link rel="icon" type="image/png" sizes="32x32" href="/icons/favicon-32.png">
   <link rel="icon" type="image/png" sizes="192x192" href="/icons/icon-192.png">
   <!-- Apply the saved theme + text size BEFORE the stylesheet paints, so there's
        no flash of the default theme. The full controller lives in the body
        script; this is the minimal pre-paint half. Keys mirror those constants. -->
   <script>
+    // Settings saved while the app was called Hearthbay: copied once. The old ones
+    // stay, for a server that goes back to the version before.
+    (function () {
+      try {
+        if (localStorage.getItem('uptelier:moved')) return;
+        var old = [];
+        for (var i = 0; i < localStorage.length; i++) if (/^hearthbay:/.test(localStorage.key(i))) old.push(localStorage.key(i));
+        old.forEach(function (k) {
+          var n = 'uptelier:' + k.slice('hearthbay:'.length);
+          if (localStorage.getItem(n) === null) localStorage.setItem(n, localStorage.getItem(k));
+        });
+        localStorage.setItem('uptelier:moved', '1');
+      } catch (e) {}
+    })();
     (function () {
       try {
         // Mode (auto|light|dark) picks between a light and a dark scheme, each
         // of them choosable. Mirrors themeState() in the body script, including
-        // the read of the pre-mode 'hearthbay:theme' key.
+        // the read of the pre-mode 'uptelier:theme' key.
         var LIGHT = { solarized: 1, paper: 1, daylight: 1 };
-        var mode = localStorage.getItem('hearthbay:mode');
-        var light = localStorage.getItem('hearthbay:theme-light') || 'daylight';
-        var dark = localStorage.getItem('hearthbay:theme-dark') || 'ember';
+        var mode = localStorage.getItem('uptelier:mode');
+        var light = localStorage.getItem('uptelier:theme-light') || 'daylight';
+        var dark = localStorage.getItem('uptelier:theme-dark') || 'ember';
         if (!mode) {
-          var old = localStorage.getItem('hearthbay:theme');
+          var old = localStorage.getItem('uptelier:theme');
           if (old && old !== 'auto') { if (LIGHT[old]) { mode = 'light'; light = old; } else { mode = 'dark'; dark = old; } }
           else mode = 'auto';
         }
@@ -38,7 +55,7 @@
           window.matchMedia('(prefers-color-scheme: dark)').matches));
         var resolved = wantDark ? dark : light;
         document.documentElement.setAttribute('data-theme', resolved);
-        var scale = localStorage.getItem('hearthbay:text-scale');
+        var scale = localStorage.getItem('uptelier:text-scale');
         if (scale) { document.documentElement.style.setProperty('--ui-scale', scale); document.documentElement.dataset.textScale = scale; }
         // theme-color drives the iOS status bar / Android address bar, and it is
         // read at first paint — before the stylesheet loads, so --bg cannot be
@@ -56,7 +73,7 @@
     })();
   </script>
   <!-- The server fills in what "auto" stands for, and the version of this page: lib/page.js. -->
-  <meta name="hearthbay-page" content="">
+  <meta name="uptelier-page" content="">
   <link rel="stylesheet" href="style.css?v=auto">
   <link rel="stylesheet" href="terminals.css?v=auto">
   <script>
@@ -120,7 +137,7 @@
     <div class="rotate-prompt-inner">
       <div class="rotate-prompt-icon">↻</div>
       <p class="rotate-prompt-title">Rotate to portrait</p>
-      <p class="rotate-prompt-sub">Hearthbay is portrait-only on phones</p>
+      <p class="rotate-prompt-sub">Uptelier is portrait-only on phones</p>
     </div>
   </div>
 
@@ -130,7 +147,19 @@
   <!-- List View -->
   <div id="list-view" class="view active">
     <div class="header">
-      <h1>Hearthbay</h1>
+      <!-- The name becomes this computer's once the server has said it. -->
+      <div class="header-name">
+        <!-- brand/tab.svg, in the colors of the theme (.header-mark). -->
+        <svg class="header-mark" viewBox="0 0 16 16" width="28" height="28" aria-hidden="true">
+          <rect class="mark-u" width="16" height="16" rx="3.5"/>
+          <path class="mark-bowl" d="M3 0H13V8.5A4.5 4.5 0 0 1 8.5 13H7.5A4.5 4.5 0 0 1 3 8.5Z"/>
+          <path class="mark-t" d="M4 2H12V4H9V11H7V4H4Z"/>
+          <circle class="mark-1" cx="5" cy="7.4" r="1.55"/>
+          <circle class="mark-2" cx="11" cy="6.5" r="1.55"/>
+          <circle class="mark-3" cx="10.8" cy="10" r="1.4"/>
+        </svg>
+        <h1>Uptelier</h1>
+      </div>
       <div class="header-actions">
         <button class="icon-btn btn-header" onclick="openAppearanceDrawer()" title="Settings" aria-label="Settings" data-icon="gear"></button>
         <button class="icon-btn btn-header" onclick="createSession()" title="New terminal" aria-label="New terminal">+</button>
@@ -181,7 +210,7 @@
         <h3>Speaking</h3>
         <details class="speech-details">
           <summary id="speech-summary">Speak messages instead of typing them</summary>
-          <p class="settings-hint">Optional. Adds a microphone beside Send. What you say is written down by the computer Hearthbay runs on, and goes nowhere else. You check the text before it is sent. It needs a speech model on that computer: choose one.</p>
+          <p class="settings-hint">Optional. Adds a microphone beside Send. What you say is written down by the computer Uptelier runs on, and goes nowhere else. You check the text before it is sent. It needs a speech model on that computer: choose one.</p>
           <p class="settings-hint speech-unfit" id="speech-note" hidden></p>
           <div id="speech-check"></div>
           <div id="speech-models"></div>
@@ -253,7 +282,7 @@
     </div>
     <div id="terminal-wrapper" class="terminal-wrapper">
       <iframe id="terminal-frame" class="terminal-frame" title="Terminal"></iframe>
-      <!-- First-party xterm.js mount (HEARTHBAY_TERM=native). Hidden unless the
+      <!-- First-party xterm.js mount (UPTELIER_TERM=native). Hidden unless the
            native backend is active; the iframe above is hidden in that case. -->
       <div id="terminal-native" class="terminal-native" hidden></div>
       <!-- Chat view (#144): the same terminal, rendered as reflowing page text
@@ -960,7 +989,7 @@
         + '<span>' + escapeHtml(message) + '</span></div>';
     }
 
-    // One-time localStorage migration: project renamed from claude-dash → hearthbay.
+    // One-time localStorage migration: from claude-dash, the first name.
     // Copy old keys to new prefix the first time the new build loads, so saved
     // macros / hidden-keys / pin-height carry over.
     (function migrateLegacyStorage() {
@@ -971,7 +1000,7 @@
           if (k && k.startsWith('claude-dash:')) old.push(k);
         }
         for (const k of old) {
-          const newK = 'hearthbay:' + k.slice('claude-dash:'.length);
+          const newK = 'uptelier:' + k.slice('claude-dash:'.length);
           if (localStorage.getItem(newK) == null) {
             localStorage.setItem(newK, localStorage.getItem(k));
           }
@@ -1423,13 +1452,13 @@
     // We set the attribute on <html>; the picker swatches set it on themselves
     // to preview live. "auto" follows the OS light/dark setting. Text size sets
     // --ui-scale, which scales the root font-size every other size derives from.
-    // Both prefs persist in localStorage under the hearthbay: namespace and are
+    // Both prefs persist in localStorage under the uptelier: namespace and are
     // applied pre-paint by the inline <head> script (this re-applies + keeps the
     // PWA status-bar colour in sync).
     // ---------------------------------------------------------------------
-    const THEME_KEY = 'hearthbay:theme';
-    const SCALE_KEY = 'hearthbay:text-scale';
-    const TERM_MODE_KEY = 'hearthbay:term-accent-mode';
+    const THEME_KEY = 'uptelier:theme';
+    const SCALE_KEY = 'uptelier:text-scale';
+    const TERM_MODE_KEY = 'uptelier:term-accent-mode';
     // Each entry's id matches a [data-theme="id"] block in style.css.
     // `scheme` says which mode a theme can be picked for (see themeState()).
     const THEMES = [
@@ -1442,9 +1471,9 @@
       { id: 'paper',     name: 'Paper',     scheme: 'light' },
       { id: 'solarized', name: 'Solarized', scheme: 'light' },
     ];
-    const THEME_MODE_KEY = 'hearthbay:mode';
-    const THEME_LIGHT_KEY = 'hearthbay:theme-light';
-    const THEME_DARK_KEY = 'hearthbay:theme-dark';
+    const THEME_MODE_KEY = 'uptelier:mode';
+    const THEME_LIGHT_KEY = 'uptelier:theme-light';
+    const THEME_DARK_KEY = 'uptelier:theme-dark';
     const DEFAULT_LIGHT = 'daylight';
     const DEFAULT_DARK = 'ember';
     // Discrete, accessible text sizes. `px` is the label glyph size (fixed, so
@@ -1552,7 +1581,7 @@
 
     // Appearance is a mode (auto | light | dark) plus one scheme picked for
     // each of light and dark. Before the mode existed there was a single
-    // 'hearthbay:theme' value (a theme id, or 'auto'); while no mode is stored
+    // 'uptelier:theme' value (a theme id, or 'auto'); while no mode is stored
     // that value is still honoured, so nobody's saved theme changes under them.
     function themeById(id) { return THEMES.find((t) => t.id === id) || null; }
     function themeState() {
@@ -1611,7 +1640,7 @@
     // Terminal palette selection — independent of the chrome theme, and
     // selectable per agent type. Resolution for a session's terminal:
     //   per-agent override > global default > "match" (follow chrome theme).
-    // Stored: hearthbay:term-palette (global) and :<agent> (per agent).
+    // Stored: uptelier:term-palette (global) and :<agent> (per agent).
     const AGENTS = [
       { id: 'hub',     label: 'Claude' },
       { id: 'agy',     label: 'Antigravity' },
@@ -1628,22 +1657,22 @@
         : 'hub';
     }
     function getTermPaletteDefault() {
-      try { return localStorage.getItem('hearthbay:term-palette') || 'match'; } catch (_) { return 'match'; }
+      try { return localStorage.getItem('uptelier:term-palette') || 'match'; } catch (_) { return 'match'; }
     }
     function setTermPaletteDefault(v) {
-      try { if (!v || v === 'match') localStorage.removeItem('hearthbay:term-palette');
-            else localStorage.setItem('hearthbay:term-palette', v); } catch (_) {}
+      try { if (!v || v === 'match') localStorage.removeItem('uptelier:term-palette');
+            else localStorage.setItem('uptelier:term-palette', v); } catch (_) {}
     }
     function getTermPaletteForAgent(agent) {
-      try { return localStorage.getItem('hearthbay:term-palette:' + agent) || 'default'; } catch (_) { return 'default'; }
+      try { return localStorage.getItem('uptelier:term-palette:' + agent) || 'default'; } catch (_) { return 'default'; }
     }
     function setTermPaletteForAgent(agent, v) {
-      try { if (!v || v === 'default') localStorage.removeItem('hearthbay:term-palette:' + agent);
-            else localStorage.setItem('hearthbay:term-palette:' + agent, v); } catch (_) {}
+      try { if (!v || v === 'default') localStorage.removeItem('uptelier:term-palette:' + agent);
+            else localStorage.setItem('uptelier:term-palette:' + agent, v); } catch (_) {}
     }
     // Per-window palette override (settable from the in-session drawer). Highest
     // precedence; 'default' (or absent) defers to the per-agent / global rules.
-    function termPaletteWinKey(session, index) { return `hearthbay:term-palette-win:${session}:${index}`; }
+    function termPaletteWinKey(session, index) { return `uptelier:term-palette-win:${session}:${index}`; }
     function getTermPaletteForWindow(session, index) {
       if (session == null) return null;
       try { return localStorage.getItem(termPaletteWinKey(session, index)); } catch (_) { return null; }
@@ -1765,7 +1794,7 @@
     // Per-window override (Phase 3): 'agent' | a colour hex | null (= Default,
     // which follows the global mode). Stored per session:index.
     function termOverrideKey(session, index) {
-      return `hearthbay:term-theme:${session}:${index}`;
+      return `uptelier:term-theme:${session}:${index}`;
     }
     function getTermOverride(session, index) {
       if (session == null) return null;
@@ -1914,7 +1943,7 @@
       }
     }
 
-    // Which copy of Hearthbay this is. Asked each time: an update may have
+    // Which copy of Uptelier this is. Asked each time: an update may have
     // restarted the server under an open page.
     async function renderVersion() {
       const top = document.getElementById('settings-version');
@@ -1949,7 +1978,7 @@
       renderVersion();
       renderPushSettings();
       d.classList.add('open');
-      if (window.HearthSpeech) HearthSpeech.settings();
+      if (window.UptelSpeech) UptelSpeech.settings();
       openDialog(d);
       pushOverlay('appearance', closeAppearanceDrawer); // Android Back closes it (#53)
       buzz();
@@ -2027,7 +2056,7 @@
     // server.
     let termBackend = 'native';
     // Whether the engine passes output through to this terminal's own
-    // scrollback (hearthd) instead of keeping it in an engine copy-mode.
+    // scrollback (upteld) instead of keeping it in an engine copy-mode.
     // From /api/hostname.
     let localScrollback = false;
     // Windows' console behind the terminals (xterm's windowsPty option), or null.
@@ -2035,12 +2064,12 @@
 
     // Debug mode drives debug-only UI (e.g. the terminal-open profiler overlay).
     // Resolved synchronously from ?debug=1 or localStorage so it's available
-    // before the first openSession; the server default (HEARTHBAY_DEBUG, used by
+    // before the first openSession; the server default (UPTELIER_DEBUG, used by
     // staging) is OR'd in once /api/hostname resolves.
     let debugEnabled = (() => {
       try {
         return /[?&]debug=1\b/.test(location.search)
-          || localStorage.getItem('hearthbay:debug') === '1';
+          || localStorage.getItem('uptelier:debug') === '1';
       } catch (_) { return false; }
     })();
 
@@ -2056,12 +2085,12 @@
     // Clears every arming path a reload could pick up again: the localStorage
     // key, and ?debug=1 in the URL (stripped via replaceState, so a pull-to-
     // refresh doesn't re-arm). It does NOT override a server-side
-    // HEARTHBAY_DEBUG — that comes back on the next /api/hostname, which is
+    // UPTELIER_DEBUG — that comes back on the next /api/hostname, which is
     // correct: a staging instance is supposed to be in debug mode, and the
     // operator turns it off in the environment.
     function disableDebug() {
       debugEnabled = false;
-      try { localStorage.removeItem('hearthbay:debug'); } catch (_) {}
+      try { localStorage.removeItem('uptelier:debug'); } catch (_) {}
       try {
         const u = new URL(location.href);
         if (u.searchParams.has('debug')) {
@@ -2201,7 +2230,7 @@
     function agentLabel(w) {
       if (w.admin) return w.locked ? 'Administrator, locked' : 'Administrator';
       if (w.kind !== 'agent') return 'Shell';
-      const a = window.HearthAgents && window.HearthAgents.byId(w.agent);
+      const a = window.UptelAgents && window.UptelAgents.byId(w.agent);
       if (a && a.label) return a.label;
       // The labels load with the first terminal that is opened.
       const id = w.agent && w.agent !== 'generic' ? w.agent : 'agent';
@@ -2221,10 +2250,10 @@
     // Order: 'needs' (what wants you, then what's busy), 'recent' (last one
     // you opened on this device), 'az'. Each of them within its project.
     const SORTS = [['needs', 'Needs you'], ['recent', 'Recent'], ['az', 'A–Z']];
-    const SORT_KEY = 'hearthbay:list-sort';
-    const OPENED_KEY = 'hearthbay:opened';
-    const LAST_KEY = 'hearthbay:last';
-    const OPENLAST_KEY = 'hearthbay:open-last';
+    const SORT_KEY = 'uptelier:list-sort';
+    const OPENED_KEY = 'uptelier:opened';
+    const LAST_KEY = 'uptelier:last';
+    const OPENLAST_KEY = 'uptelier:open-last';
     function getSort() {
       try {
         const v = localStorage.getItem(SORT_KEY);
@@ -2291,7 +2320,7 @@
     // shells. All but the first collapse, which this device remembers by the
     // project's key, with when it was last seen: a project gone for months is
     // forgotten, one that is away while the server is down is not.
-    const COLLAPSED_KEY = 'hearthbay:list-collapsed';
+    const COLLAPSED_KEY = 'uptelier:list-collapsed';
     const COLLAPSED_FOR = 90 * 86400e3;
     let collapsedNow = null; // what storage would not take: refused, or full
     function collapsedSections() {
@@ -2653,7 +2682,7 @@
     async function pickWindow(session, index, name) {
       const w = lastWindows.find((x) => x.session === session && x.index === index);
       const seq = ++pickSeq;
-      if (w && w.locked && !(await HearthTerminals.unlock())) return;
+      if (w && w.locked && !(await UptelTerminals.unlock())) return;
       if (seq !== pickSeq) return;
       // Files, a viewer or a sheet over the terminal belong to the old one.
       closeOverlays((n) => n === 'session');
@@ -2731,7 +2760,7 @@
       if (agent !== sessionAgent) { sessionAgent = agent; updateSessionAccent(); postTermTheme(); }
       document.body.dataset.winKind = w.kind === 'agent' ? 'agent' : 'shell';
       document.body.classList.toggle('win-admin', !!w.admin);
-      if (w.locked) HearthTerminals.relock();
+      if (w.locked) UptelTerminals.relock();
       document.getElementById('session-name').textContent = windowTitle(w);
       // Room for one folder name beside the header's buttons.
       const dir = (w.path || '').split(/[\\/]/).filter(Boolean).pop() || '';
@@ -2954,7 +2983,7 @@
       watch.setAttribute('aria-pressed', String(!!w.watch));
       watch.textContent = w.watch ? 'Will tell you when it goes quiet ✓' : 'Tell me when it goes quiet';
       document.getElementById('ws-facts').innerHTML = facts.map(([k, v]) => `<dt>${k}</dt><dd>${escapeHtml(v)}</dd>`).join('');
-      HearthTerminals.onWindowSheet(w);
+      UptelTerminals.onWindowSheet(w);
       sheet.classList.add('open');
       openDialog(sheet);
       pushOverlay('windowsheet', closeWindowSheet);
@@ -3065,7 +3094,7 @@
       // hardcoded 'claude-hub' is a last resort if /api/hostname hasn't landed —
       // it 400s on instances whose TMUX_SESSIONS omits it (e.g. staging).
       const target = session
-        || HearthTerminals.defaultSession();
+        || UptelTerminals.defaultSession();
       openNewSessionModal(target);
     }
 
@@ -3085,7 +3114,7 @@
       // the keyboard reliably.
       openDialog(modal, { focus: input });
       pushOverlay('newsession', closeNewSessionModal); // Android Back closes it (#53)
-      HearthTerminals.onNew();
+      UptelTerminals.onNew();
     }
 
     function closeNewSessionModal() {
@@ -3098,8 +3127,8 @@
     }
 
     // ---- Where a new terminal starts ---------------------------------------
-    const NS_CWD_KEY = 'hearthbay:new-cwd';
-    const NS_RECENT_KEY = 'hearthbay:new-cwd-recent';
+    const NS_CWD_KEY = 'uptelier:new-cwd';
+    const NS_RECENT_KEY = 'uptelier:new-cwd-recent';
     let serverSessionCwd = '';
     let nsDir = null; // the /api/dirs answer for the chosen folder
     function nsRecents() {
@@ -3201,7 +3230,7 @@
         btn.appendChild(name);
         container.appendChild(btn);
       });
-      if (window.HearthTerminals) HearthTerminals.drawUsage();
+      if (window.UptelTerminals) UptelTerminals.drawUsage();
     }
 
     async function submitNewSession(tool) {
@@ -3218,7 +3247,7 @@
       // legacy boolean still opens a bare shell when that's what was picked.
       const shell = (tool === 'shell');
       // The passphrase sheet, when needed, opens over this one.
-      const chosen = await HearthTerminals.newOptions(session);
+      const chosen = await UptelTerminals.newOptions(session);
       if (!chosen) return;
       closeNewSessionModal();
       const picked = pickSeq;
@@ -3613,8 +3642,8 @@
     // Breaks the open path into phases (POST → ttyd-ready → iframe-load →
     // xterm-ready) and shows the per-phase ms in a fixed overlay, so we can see
     // where the time goes on a real phone over the tunnel. All no-ops unless
-    // debugEnabled (HEARTHBAY_DEBUG=1 on staging, or ?debug=1 / localStorage
-    // 'hearthbay:debug'=1 on any instance), so there's zero cost in production.
+    // debugEnabled (UPTELIER_DEBUG=1 on staging, or ?debug=1 / localStorage
+    // 'uptelier:debug'=1 on any instance), so there's zero cost in production.
     let openT = {};
     function otStart() { if (!debugEnabled) return; openT = { t0: performance.now() }; otRender(); }
     function otMark(phase) { if (!debugEnabled) return; openT[phase] = performance.now(); otRender(); }
@@ -3634,7 +3663,7 @@
         + `total ${tot} ms`;
     }
 
-    // ── First-party terminal (HEARTHBAY_TERM=native) ─────────────────────────
+    // ── First-party terminal (UPTELIER_TERM=native) ─────────────────────────
     // Renders xterm.js directly over a WebSocket to a node-pty bridge, with no
     // iframe and no ttyd in the loop — which is what makes visualViewport a
     // reliable keyboard signal on iOS (mobile-strategy.md §2.3/§3c). Additive:
@@ -3655,7 +3684,7 @@
     // ---- Terminal socket: send, queue, reconnect (#144) ----------------------
     // A phone drops its sockets on sleep, app switch and Wi-Fi <-> cellular.
     // Input is never thrown away: it is queued while down and flushed when the
-    // window reconnects (hearthd/tmux kept the program running meanwhile).
+    // window reconnects (upteld/tmux kept the program running meanwhile).
     const NT_QUEUE_MAX = 64 * 1024;
     const ntEnc = new TextEncoder();
     function ntSend(d) {
@@ -3906,20 +3935,20 @@
         .then(() => Promise.all([
           window.FitAddon ? null : loadScriptRetry('/vendor/xterm/addon-fit.js'),
           window.WebglAddon ? null : loadScriptRetry('/vendor/xterm/addon-webgl.js'),
-          window.HearthChat ? null : loadScriptRetry('/chat-view.js?v=auto').catch(() => {}),
-          window.HearthSignin ? null : loadScriptRetry('/signin-detect.js?v=auto').catch(() => {}),
-          window.HearthSigninCard ? null : loadScriptRetry('/signin.js?v=auto').catch(() => {}),
-          window.HearthLinks ? null : loadScriptRetry('/file-links.js?v=auto').catch(() => {}),
-          window.HearthAgents ? null : loadScriptRetry('/agents.js?v=auto').catch(() => {}),
-          window.HearthPredict ? null : loadScriptRetry('/predict-echo.js?v=auto').catch(() => {}),
-          window.HearthFling ? null : loadScriptRetry('/fling.js?v=auto').catch(() => {}),
-          window.HearthTables ? null : loadScriptRetry('/table-fit.js?v=auto').catch(() => {}),
-          window.HearthClaude ? null : loadScriptRetry('/claude-chat.js?v=auto').catch(() => {}),
-          window.HearthTui ? null : loadScriptRetry('/tui-detect.js?v=auto').catch(() => {}),
-          window.HearthStart ? null : loadScriptRetry('/agent-start.js?v=auto').catch(() => {}),
-          window.HearthSessions ? null : loadScriptRetry('/session-list.js?v=auto').catch(() => {}),
-          window.HearthTasks ? null : loadScriptRetry('/task-list.js?v=auto').catch(() => {}),
-          window.HearthTermLimits ? null : loadScriptRetry('/term-limits.js?v=auto').catch(() => {}),
+          window.UptelChat ? null : loadScriptRetry('/chat-view.js?v=auto').catch(() => {}),
+          window.UptelSignin ? null : loadScriptRetry('/signin-detect.js?v=auto').catch(() => {}),
+          window.UptelSigninCard ? null : loadScriptRetry('/signin.js?v=auto').catch(() => {}),
+          window.UptelLinks ? null : loadScriptRetry('/file-links.js?v=auto').catch(() => {}),
+          window.UptelAgents ? null : loadScriptRetry('/agents.js?v=auto').catch(() => {}),
+          window.UptelPredict ? null : loadScriptRetry('/predict-echo.js?v=auto').catch(() => {}),
+          window.UptelFling ? null : loadScriptRetry('/fling.js?v=auto').catch(() => {}),
+          window.UptelTables ? null : loadScriptRetry('/table-fit.js?v=auto').catch(() => {}),
+          window.UptelClaude ? null : loadScriptRetry('/claude-chat.js?v=auto').catch(() => {}),
+          window.UptelTui ? null : loadScriptRetry('/tui-detect.js?v=auto').catch(() => {}),
+          window.UptelStart ? null : loadScriptRetry('/agent-start.js?v=auto').catch(() => {}),
+          window.UptelSessions ? null : loadScriptRetry('/session-list.js?v=auto').catch(() => {}),
+          window.UptelTasks ? null : loadScriptRetry('/task-list.js?v=auto').catch(() => {}),
+          window.UptelTermLimits ? null : loadScriptRetry('/term-limits.js?v=auto').catch(() => {}),
         ]));
       xtermLoadPromise = p;
       p.catch(() => { if (xtermLoadPromise === p) xtermLoadPromise = null; });
@@ -4195,15 +4224,15 @@
       setPicking(null);
       if (chat.tuiSw) chat.tuiSw.reset();
       recLoad();
-      if (!window.HearthChat) return; // script failed to load: terminal only
-      chat.renderer = new HearthChat.ChatRenderer(term, chatEl('chat-history'), chatEl('chat-live'), {
+      if (!window.UptelChat) return; // script failed to load: terminal only
+      chat.renderer = new UptelChat.ChatRenderer(term, chatEl('chat-history'), chatEl('chat-live'), {
         theme: term.options.theme,
         // The app's own (empty) input box is hidden in favour of our composer;
         // its status line ("auto mode on · esc to interrupt") moves into the
         // composer's placeholder so it isn't lost.
         onStatus: (status) => {
           const tg = chat.target;
-          chatEl('chat-input').placeholder = status && tg && tg.kind === 'agent' ? `Message · ${status}` : HearthChat.targetText(tg).placeholder;
+          chatEl('chat-input').placeholder = status && tg && tg.kind === 'agent' ? `Message · ${status}` : UptelChat.targetText(tg).placeholder;
         },
         // Agents other than Claude: their adapter finds (and hides) their
         // empty input box. undefined = the renderer's Claude shapes.
@@ -4258,7 +4287,7 @@
       if (signinCard) signinCard.reset(); // what was typed there was for this window
       chatLetGo(); chat.resetDue = false;
       recSave(); // the draft and the queue stay with their window
-      if (window.HearthSpeech) HearthSpeech.leave();
+      if (window.UptelSpeech) UptelSpeech.leave();
       chat.windowKey = null; chat.windowUid = null;
       setComposerText('');
       const sec = chatEl('chat-secret');
@@ -4509,16 +4538,16 @@
     }
 
     // ---- Transcript mode (#144 phase 2) ---------------------------------------
-    // A Claude window launched by Hearthbay records its transcript path (a
+    // A Claude window launched by Uptelier records its transcript path (a
     // per-launch SessionStart hook); /api/chat serves the conversation from it
     // as events. Polled by byte offset while the chat view is visible.
     function ccMode() { return chatEl('chat-view').classList.contains('cc-mode'); }
 
     function ccStart() {
       ccStop();
-      if (!window.HearthClaude) return;
+      if (!window.UptelClaude) return;
       if (!chat.cc) {
-        chat.cc = new HearthClaude.TranscriptView(chatEl('cc-transcript'), {
+        chat.cc = new UptelClaude.TranscriptView(chatEl('cc-transcript'), {
           // A prompt reached the transcript: drop the composer's optimistic
           // copy of it.
           onUser: (text) => {
@@ -4686,15 +4715,15 @@
     let sessionList = null;
     function setPicking(p) {
       const view = chatEl('chat-view');
-      if (p && !sessionList && window.HearthSessions) {
-        sessionList = HearthSessions.create(chatEl('cc-sessions'), {
-          read: () => HearthStart.parseSessions(ccScreenLines()),
+      if (p && !sessionList && window.UptelSessions) {
+        sessionList = UptelSessions.create(chatEl('cc-sessions'), {
+          read: () => UptelStart.parseSessions(ccScreenLines()),
           type: (d) => { if (!chatActive() || !ntOnline()) { showToast('Waiting for the connection…'); return false; } ccTypeKeys(d); return true; },
-          edit: (a, b) => HearthChat.composerEdit(a, b),
+          edit: (a, b) => UptelChat.composerEdit(a, b),
           toast: (t) => showToast(t),
           picked: () => { chat.openingUntil = Date.now() + 6000; if (ccMode()) setCcMode(true); },
           // Those of other folders open in a terminal of their own.
-          everywhere: () => { const a = currentAgent(); return a && a.id === 'claude' && window.HearthTerminals ? () => HearthTerminals.openRecent() : null; },
+          everywhere: () => { const a = currentAgent(); return a && a.id === 'claude' && window.UptelTerminals ? () => UptelTerminals.openRecent() : null; },
         });
       }
       if (!sessionList) return;
@@ -4707,8 +4736,8 @@
     // view. p: parseTasks, or null: it isn't open.
     let taskList = null;
     function setTasks(p) {
-      if (p && !taskList && window.HearthTasks) {
-        taskList = HearthTasks.create(chatEl('cc-tasks'), {
+      if (p && !taskList && window.UptelTasks) {
+        taskList = UptelTasks.create(chatEl('cc-tasks'), {
           read: () => (paneScrolled() ? null : readTasks()),
           type: (d) => { if (!chatActive() || !ntOnline()) { showToast('Waiting for the connection…'); return false; } ccTypeKeys(d); return true; },
           toast: (t) => showToast(t),
@@ -4722,9 +4751,9 @@
       // The button for it, by the count under Claude's box; it stays while that
       // can't be read (a question is open, the row says something else).
       const b = chip;
-      const claude = claudeHere() && !!chat.target && chat.target.kind === 'agent' && !!window.HearthTasks;
+      const claude = claudeHere() && !!chat.target && chat.target.kind === 'agent' && !!window.UptelTasks;
       const box = claude && !chat.boxTaken ? agentRead(true) : null; // (not under its list of commands)
-      const n = box ? HearthTasks.countTasks(box.below) : 0;
+      const n = box ? UptelTasks.countTasks(box.below) : 0;
       if (n || !claude) { chat.tasksN = n; chat.tasksAt = Date.now(); }
       else if (chat.tasksN && box && Date.now() - chat.tasksAt > 1500) chat.tasksN = 0;
       else if (chat.tasksN && box) { clearTimeout(chat.tasksTimer); chat.tasksTimer = setTimeout(() => { if (chatActive()) ccUpdateCard(); }, 1600); }
@@ -4742,7 +4771,7 @@
       return a ? a.id === 'claude' : chat.agentId === 'claude' && paneFg() !== 'shell' && pinMode() === 'auto';
     }
     function readTasks() {
-      return claudeHere() && window.HearthTasks && !agentBoxVisible() ? HearthTasks.parseTasks(ccScreenLines()) : null;
+      return claudeHere() && window.UptelTasks && !agentBoxVisible() ? UptelTasks.parseTasks(ccScreenLines()) : null;
     }
     // Asks Claude for that dialog. Its box has to be free for the command: a
     // draft of this composer is taken out and stays here, any other is left alone.
@@ -4759,7 +4788,7 @@
         chat.tasksTyped = null;
         if (paneScrolled()) { await leaveCopyMode(); await wait(() => !paneScrolled() && box(), 3000); }
         const r = box();
-        if (!r || HearthClaude.isHeld(ccScreenLines())) { showToast("Claude isn't at its input box"); return; }
+        if (!r || UptelClaude.isHeld(ccScreenLines())) { showToast("Claude isn't at its input box"); return; }
         if (r.text || r.cut) {
           if (!boxIsMine(r)) { showToast('There is other text in Claude\u2019s input box. Send or clear it first.'); return; }
           chat.link = null; chat.rbTok++; chat.rbActive = false;
@@ -4793,7 +4822,7 @@
       if (!paneScrolled()) return;
       const key = chat.windowKey;
       await leaveCopyMode();
-      for (let i = 0; i < 60 && chat.windowKey === key && (paneScrolled() || !(HearthStart.parseSessions(ccScreenLines()) || readTasks())); i++) await new Promise((r) => setTimeout(r, 50));
+      for (let i = 0; i < 60 && chat.windowKey === key && (paneScrolled() || !(UptelStart.parseSessions(ccScreenLines()) || readTasks())); i++) await new Promise((r) => setTimeout(r, 50));
       if (chat.windowKey !== key) throw new Error('another terminal');
     }
     function setPeek(on) {
@@ -4830,7 +4859,7 @@
       // before its input box (and its transcript) exist.
       const lines = agent || !shellAtPrompt() ? ccScreenLines() : [];
       const boxUp = agent && agentBoxVisible();
-      const list = lines.length && !boxUp && window.HearthStart && window.HearthSessions ? HearthStart.parseSessions(lines) : null;
+      const list = lines.length && !boxUp && window.UptelStart && window.UptelSessions ? UptelStart.parseSessions(lines) : null;
       // Scrolled back in tmux, the old output gets here before the word that it
       // is: a list that is gone is kept until that had time to come (ccHoldCard).
       clearTimeout(chat.listTimer);
@@ -4842,15 +4871,15 @@
       setPicking(picking);
       const tasks = lines.length && !boxUp && !picking && !chat.boxTaken ? readTasks() : null;
       setTasks(tasks);
-      const anyMenu = !lines.length || picking || tasks || chat.boxTaken ? null : agent ? menuOn(a, lines) : HearthClaude.parseMenu(lines);
-      const keysWanted = !!lines.length && !!window.HearthClaude && HearthClaude.wantsKeys(lines);
+      const anyMenu = !lines.length || picking || tasks || chat.boxTaken ? null : agent ? menuOn(a, lines) : UptelClaude.parseMenu(lines);
+      const keysWanted = !!lines.length && !!window.UptelClaude && UptelClaude.wantsKeys(lines);
       const menu = agent || (anyMenu && (anyMenu.nav || keysWanted)) ? anyMenu : null;
       const working = agent ? a.findWorking(lines) : '';
       const mode = agent ? a.findMode(lines) : '';
       const list0 = menu ? menuMerged(menu) : null;
       if (!menu && !chat.menuSeen && (boxUp || working)) chat.noneAt = Date.now(); // (seen without a question)
       const links = {}; // (a link that isn't on the screen is not offered)
-      if (menu) for (const o of list0.options) if (o.href) links[o.n] = o.href; else if (o.link) links[o.n] = HearthChat.screenLink(nativeTerm.term, new RegExp(o.link));
+      if (menu) for (const o of list0.options) if (o.href) links[o.n] = o.href; else if (o.link) links[o.n] = UptelChat.screenLink(nativeTerm.term, new RegExp(o.link));
       if (!menu && !chat.menuGone) chat.menuGone = Date.now();
       if (menu) { chat.menuSeen = list0; chat.menuAt = Date.now(); } else if (Date.now() - chat.menuAt > 600) chat.menuSeen = null; // (not for one frame without it)
       // (Ticks and the highlighted row change in place: a rebuilt button loses the finger on it.)
@@ -4862,7 +4891,7 @@
         const box = chatEl('cc-menu');
         const opts = chatEl('cc-menu-opts');
         if (!box.hidden) chat.menuTop = opts.scrollTop;
-        const top = menu && HearthClaude.sameQuestion(list0.question, chatEl('cc-menu-q').textContent) ? chat.menuTop : 0;
+        const top = menu && UptelClaude.sameQuestion(list0.question, chatEl('cc-menu-q').textContent) ? chat.menuTop : 0;
         box.hidden = !menu;
         opts.textContent = '';
         if (menu) {
@@ -4955,7 +4984,7 @@
       clearTimeout(chat.goneTimer);
       if (chat.boxGoneAt && (goneFor <= 3000 || redrawing)) chat.goneTimer = setTimeout(() => { if (chatActive()) ccUpdateCard(); }, goneFor <= 700 ? 750 - goneFor : redrawing ? 500 : 3050 - goneFor);
       chat.agentAway = goneFor > 700 && !redrawing;
-      chat.wantsText = menu && menu.text ? 'text' : lines.length && !boxUp && !menu && !picking && !tasks && window.HearthClaude ? HearthClaude.wantsText(lines) : '';
+      chat.wantsText = menu && menu.text ? 'text' : lines.length && !boxUp && !menu && !picking && !tasks && window.UptelClaude ? UptelClaude.wantsText(lines) : '';
       const question = chat.wantsText === 'answer';
       const kind = chat.target ? chat.target.kind : '';
       // A first screen without a hint or a list we can read ("Yep!  Nope"). Not for
@@ -4991,7 +5020,7 @@
         if (input.placeholder !== ph) input.placeholder = ph;
       } else if (chat.target && kind === 'program') { // an agent still starting, not known as one yet
         const input = chatEl('chat-input');
-        const ph = picking ? 'Pick a conversation above' : menu ? askHint() : HearthChat.targetText(chat.target).placeholder;
+        const ph = picking ? 'Pick a conversation above' : menu ? askHint() : UptelChat.targetText(chat.target).placeholder;
         if (input.placeholder !== ph) input.placeholder = ph;
       }
     }
@@ -5068,7 +5097,7 @@
         menuAlone(async () => {
           const m = await menuFree();
           if (list.gate) return;
-          if (!m || !HearthClaude.sameMenu(list, m)) { menuFailed(); return; }
+          if (!m || !UptelClaude.sameMenu(list, m)) { menuFailed(); return; }
           ccUpdateCard();
           chat.ccPicked = { n, sig: chat.ccMenuSig, at: Date.now() };
           for (const x of chatEl('cc-menu-opts').children) x.classList.toggle('cc-opt-sending', x.dataset.n === n);
@@ -5109,15 +5138,15 @@
     // The question on the screen; also with nothing left of it but the end of a
     // long answer that is being typed.
     function menuOn(a, lines) {
-      return a.findPrompt(lines) || (a.id === 'claude' && !agentBoxVisible() ? HearthClaude.typedRest(lines, chat.menuSeen) : null);
+      return a.findPrompt(lines) || (a.id === 'claude' && !agentBoxVisible() ? UptelClaude.typedRest(lines, chat.menuSeen) : null);
     }
     function menuMerged(menu) {
       // It was gone for a while, and nothing was drawn since: this is a new one,
       // though it may read the same. The ticks of the old one are not its own.
       if (chat.menuGone && Date.now() - chat.menuGone > 600) { chat.menuSeen = null; chat.noneAt = Date.now(); }
       chat.menuGone = 0;
-      if (!HearthClaude.sameMenu(chat.menuSeen, menu)) chat.menuSince = Date.now();
-      return menu.nav || menu.page ? { ...menu, multi: false, more: false } : HearthClaude.fullMenu(HearthClaude.mergeMenu(chat.menuSeen, menu, Date.now() - chat.noneAt < 5000), menuAsks());
+      if (!UptelClaude.sameMenu(chat.menuSeen, menu)) chat.menuSince = Date.now();
+      return menu.nav || menu.page ? { ...menu, multi: false, more: false } : UptelClaude.fullMenu(UptelClaude.mergeMenu(chat.menuSeen, menu, Date.now() - chat.noneAt < 5000), menuAsks());
     }
     // What Claude's transcript says about the question that is open.
     function menuAsks() { return chat.cc && chat.cc.asks ? [...chat.cc.asks.values()].flat() : []; }
@@ -5146,7 +5175,7 @@
       if (paneScrolled() || !nativeTerm.term) return null;
       const lines = ccScreenLines();
       const a = currentAgent();
-      const m = a ? menuOn(a, lines) : HearthClaude.parseMenu(lines);
+      const m = a ? menuOn(a, lines) : UptelClaude.parseMenu(lines);
       if (!m || m.nav) return null;
       chat.menuSeen = menuMerged(m);
       return m;
@@ -5180,7 +5209,7 @@
     async function menuGo(there, n) {
       let m = await menuStill();
       const q = m;
-      for (let i = 0; m && HearthClaude.sameMenu(q, m) && i < 60; i++) {
+      for (let i = 0; m && UptelClaude.sameMenu(q, m) && i < 60; i++) {
         if (there(m)) return m;
         const at = m.options.find((o) => o.selected);
         const row = n && menuRow(m, n);
@@ -5199,7 +5228,7 @@
       menuJob(async () => {
         try {
           let m = await menuFree();
-          if (!m || !m.multi || !HearthClaude.sameMenu(list, m)) { menuChanged(); return; }
+          if (!m || !m.multi || !UptelClaude.sameMenu(list, m)) { menuChanged(); return; }
           // A row to type on is only moved to: the text ticks it. (Out of
           // sight, a tick can't be seen to change.) And while the highlight is
           // on such a row, a number is text.
@@ -5220,9 +5249,9 @@
       const list = chat.menuSeen;
       menuAlone(async () => {
         let m = await menuStill();
-        if (!m || !HearthClaude.sameMenu(list, m)) return;
+        if (!m || !UptelClaude.sameMenu(list, m)) return;
         if (m.options.some((o) => o.selected)) m = await menuPress('\x1b', (x) => !x.options.some((o) => o.selected));
-        if (!m || !HearthClaude.sameMenu(list, m)) { menuFailed(); return; }
+        if (!m || !UptelClaude.sameMenu(list, m)) { menuFailed(); return; }
         ntSend('\x1b[A');
         await new Promise((r) => setTimeout(r, 120));
         ccTypeKeys(n);
@@ -5238,11 +5267,11 @@
       menuAlone(async () => {
         try {
           const now = await menuStill();
-          if (now && !HearthClaude.sameMenu(list, now)) return;
+          if (now && !UptelClaude.sameMenu(list, now)) return;
           const m = await menuGo((x) => (menuRow(x, n) || {}).selected, n);
           // (A page may stay, with a box ticked on it.)
           const was = m && menuRow(m, n).checked;
-          if (!m || await menuPress('\r', (x) => !HearthClaude.sameMenu(m, x) || (was !== undefined && (menuRow(x, n) || {}).checked === !was)) === false) menuFailed();
+          if (!m || await menuPress('\r', (x) => !UptelClaude.sameMenu(m, x) || (was !== undefined && (menuRow(x, n) || {}).checked === !was)) === false) menuFailed();
         } finally { b.classList.remove('cc-opt-sending'); b.removeAttribute('aria-busy'); }
       });
     }
@@ -5255,10 +5284,10 @@
       menuJob(async () => {
         try {
           let m = await menuFree();
-          if (!m || !m.multi || !HearthClaude.sameMenu(list, m)) { menuChanged(); return; }
+          if (!m || !m.multi || !UptelClaude.sameMenu(list, m)) { menuChanged(); return; }
           if (m.send) { // a key leaves the page; after the last one, Enter sends what the next page sums up
             const q = m, last = !!m.done && m.done.label === 'Submit';
-            m = await menuPress(m.send, (x) => !HearthClaude.sameMenu(q, x));
+            m = await menuPress(m.send, (x) => !UptelClaude.sameMenu(q, x));
             if (m && last && m.review) m = await menuPress('\r', (x) => !x.review);
             if (m === false) menuFailed(); else { chat.menuSeen = null; menuNow(); }
             return;
@@ -5266,7 +5295,7 @@
           if (!m.space) m = await menuGo((x) => !!x.done && x.done.selected);
           if (!m) { menuFailed(); return; }
           const q = m;
-          if (await menuPress('\r', (x) => !HearthClaude.sameMenu(q, x)) === false) menuFailed();
+          if (await menuPress('\r', (x) => !UptelClaude.sameMenu(q, x)) === false) menuFailed();
           else { chat.menuSeen = null; menuNow(); } // the same question again starts without these ticks
         } finally { b.removeAttribute('aria-busy'); }
       });
@@ -5317,9 +5346,9 @@
       const sent = await menuJob(async () => {
         let m = await menuFree();
         if (!m) return false;
-        if (list.gate || !HearthClaude.sameMenu(list, m)) return 'new';
+        if (list.gate || !UptelClaude.sameMenu(list, m)) return 'new';
         const how = menuTakes();
-        const t = HearthTermLimits.pasteText(text).replace(/\s*[\r\n]+\s*/g, ' ').trim();
+        const t = UptelTermLimits.pasteText(text).replace(/\s*[\r\n]+\s*/g, ' ').trim();
         if (!how || !t) return null;
         const paste = nativeTerm.term.modes.bracketedPasteMode ? `\x1b[200~${t}\x1b[201~` : t;
         if (how === 'no') {
@@ -5332,7 +5361,7 @@
           const empty = is(menuNow() || m);
           if (!await menuPress(paste, (x) => is(x) !== empty)) return false;
           // (The next one may ask for leave in the same words.)
-          return await menuPress('\r', (x) => !HearthClaude.sameMenu(m, x) || is(x) === plain) !== false;
+          return await menuPress('\r', (x) => !UptelClaude.sameMenu(m, x) || is(x) === plain) !== false;
         }
         if (!menuOwn()) {
           const own = chat.menuSeen.options.find((o) => o.custom);
@@ -5345,9 +5374,9 @@
         const label = () => (menuRow(menuNow() || m, n) || {}).label;
         const had = label();
         // Instead of what it says already.
-        if (!HearthClaude.ownRow(had)) {
+        if (!UptelClaude.ownRow(had)) {
           await menuPress('\x15', (x) => (menuRow(x, n) || {}).label !== had, 600);
-          for (let i = 0, still = 0; i < 300 && still < 4 && label() && !HearthClaude.ownRow(label()); i++) { // Gemini has no Ctrl+U there
+          for (let i = 0, still = 0; i < 300 && still < 4 && label() && !UptelClaude.ownRow(label()); i++) { // Gemini has no Ctrl+U there
             const was = label();
             // (A space that goes is not seen.)
             still = await menuPress('\x7f', (x) => (menuRow(x, n) || {}).label !== was, 400) ? 0 : still + 1;
@@ -5355,7 +5384,7 @@
         }
         const before = label();
         if (!await menuPress(paste, (x) => (menuRow(x, n) || {}).label !== before)) return false;
-        if (!m.multi) await menuPress('\r', (x) => !HearthClaude.sameMenu(m, x));
+        if (!m.multi) await menuPress('\r', (x) => !UptelClaude.sameMenu(m, x));
         return true;
       });
       if (chat.windowKey !== key) return;
@@ -5423,25 +5452,25 @@
     // The cursor's line up to the cursor.
     function lineBefore() {
       const t = nativeTerm.term;
-      return t ? HearthChat.readShellInput(t.buffer.active, t.cols, 0) || '' : '';
+      return t ? UptelChat.readShellInput(t.buffer.active, t.cols, 0) || '' : '';
     }
     function agentLabelOf(id) {
       const a = agentApi().byId(id);
       return a ? a.label : id ? id[0].toUpperCase() + id.slice(1) : '';
     }
     // What is in front, from the server's word and the screen: the decision
-    // itself is HearthChat.composerTarget (pure, tested in lib/).
+    // itself is UptelChat.composerTarget (pure, tested in lib/).
     function readTarget() {
       const t = nativeTerm.term;
-      if (!t || termBackend !== 'native' || !window.HearthChat || !HearthChat.composerTarget) return null;
+      if (!t || termBackend !== 'native' || !window.UptelChat || !UptelChat.composerTarget) return null;
       const b = t.buffer.active;
-      HearthChat.setKnownPrompt(chat.prompt, paneFg() === 'program' && !!nativeTerm.pane.agent);
+      UptelChat.setKnownPrompt(chat.prompt, paneFg() === 'program' && !!nativeTerm.pane.agent);
       const box = paneFg() === 'shell' ? null : currentAgent(true);
       const live = box && box.readInput(b, t.rows) ? box.id : null;
       const seen = chat.agentSeen && chat.agentSeen.cmd === paneCmd() ? chat.agentSeen.id : null;
       const sw = chat.tuiSw;
       const now = performance.now();
-      return HearthChat.composerTarget({
+      return UptelChat.composerTarget({
         pane: nativeTerm.pane,
         screen: {
           ready: nativeTerm.gotData,
@@ -5449,7 +5478,7 @@
           blank: !ccScreenLines().some((l) => l.trim()),
           alt: b.type === 'alternate',
           before: lineBefore(), row: b.getLine(b.baseY + b.cursorY).translateToString(false, 0, b.cursorX), prompt: chat.prompt,
-          onLine: !!HearthChat.findShellLine(b, t.cols, chat.prompt),
+          onLine: !!UptelChat.findShellLine(b, t.cols, chat.prompt),
           agent: live, agentSeen: seen || (!paneFg() && ccMode() ? chat.agentId || chat.agentHint : null),
           looksAgent: sw && sw.kind === 'agent' ? sw.agent : null,
           hint: agentApi().byId(chat.agentHint) ? chat.agentHint : null,
@@ -5520,12 +5549,12 @@
     function settleDraft() {
       const d = chat.draftFor;
       if (!d || !d.ahead || !chat.target || Date.now() - chat.draftAt < 2500) return;
-      chat.draftFor = { ...(HearthChat.draftFits(d, chat.target) ? draftTarget(chat.target) : d), ahead: false };
+      chat.draftFor = { ...(UptelChat.draftFits(d, chat.target) ? draftTarget(chat.target) : d), ahead: false };
     }
     function draftWrong() {
       const tg = chat.target;
       return !!tg && tg.kind !== 'password' && tg.kind !== 'fullscreen' && !!chatEl('chat-input').value
-        && !HearthChat.draftFits(chat.draftFor, tg);
+        && !UptelChat.draftFits(chat.draftFor, tg);
     }
     function updateConfirm(now) {
       const bar = chatEl('chat-confirm');
@@ -5554,18 +5583,18 @@
     // Without it (failed to load) only Claude is understood, as before.
     const CLAUDE_ONLY = {
       byId: (id) => (id === 'claude' ? CLAUDE_ONLY.claude : null),
-      detect: (buf, rows) => (HearthChat.readClaudeInput(buf, rows) ? CLAUDE_ONLY.claude : null),
-      fits: (buf, rows) => (HearthChat.readClaudeInput(buf, rows) ? [CLAUDE_ONLY.claude] : []),
+      detect: (buf, rows) => (UptelChat.readClaudeInput(buf, rows) ? CLAUDE_ONLY.claude : null),
+      fits: (buf, rows) => (UptelChat.readClaudeInput(buf, rows) ? [CLAUDE_ONLY.claude] : []),
       ADAPTERS: [],
       claude: {
         id: 'claude', label: 'Claude', transcript: true, boxStatus: null,
-        readInput: (buf, rows) => HearthChat.readClaudeInput(buf, rows),
-        findPrompt: (l) => (window.HearthClaude ? HearthClaude.parseMenu(l) : null),
-        findWorking: (l) => (window.HearthClaude ? HearthClaude.findWorking(l) : ''),
-        findMode: (l) => (window.HearthClaude ? HearthClaude.findMode(l) : ''),
+        readInput: (buf, rows) => UptelChat.readClaudeInput(buf, rows),
+        findPrompt: (l) => (window.UptelClaude ? UptelClaude.parseMenu(l) : null),
+        findWorking: (l) => (window.UptelClaude ? UptelClaude.findWorking(l) : ''),
+        findMode: (l) => (window.UptelClaude ? UptelClaude.findMode(l) : ''),
       },
     };
-    function agentApi() { return window.HearthAgents || CLAUDE_ONLY; }
+    function agentApi() { return window.UptelAgents || CLAUDE_ONLY; }
 
     // The adapter for the current window: the chip's pick, else the one the
     // server names (launch record / process tree), else what the screen shows.
@@ -5573,7 +5602,7 @@
     // composerKind, which must still fall back to the shell).
     function currentAgent(screenOnly) {
       const t = nativeTerm.term;
-      if (!t || !window.HearthChat) return null;
+      if (!t || !window.UptelChat) return null;
       const A = agentApi();
       if (paneFg() === 'shell') return null; // whatever is left on the screen
       const pin = pinMode();
@@ -5594,10 +5623,10 @@
       const t = nativeTerm.term;
       const a = currentAgent();
       const r = t && a ? a.readInput(t.buffer.active, t.rows) : null;
-      if (r && !held && (chat.boxTaken || (window.HearthClaude && HearthClaude.isHeld(ccScreenLines())))) return null;
+      if (r && !held && (chat.boxTaken || (window.UptelClaude && UptelClaude.isHeld(ccScreenLines())))) return null;
       // The highlighted row of a list of conversations looks like Codex's box.
-      if (r && Number.isInteger(r.top) && window.HearthStart) {
-        const p = HearthStart.parseSessions(ccScreenLines());
+      if (r && Number.isInteger(r.top) && window.UptelStart) {
+        const p = UptelStart.parseSessions(ccScreenLines());
         const y = p && p.line >= 0 ? p.line + t.buffer.active.baseY : -1;
         if (y >= r.top && y <= r.bottom) return null;
       }
@@ -5667,9 +5696,9 @@
     // The label, the field's look and the send button all follow the target.
     function updateModeChip() {
       const b = chatEl('chat-mode');
-      if (!b || !window.HearthChat || !HearthChat.targetText) return;
+      if (!b || !window.UptelChat || !UptelChat.targetText) return;
       const tg = chat.target;
-      const txt = HearthChat.targetText(tg);
+      const txt = UptelChat.targetText(tg);
       const view = chatEl('chat-view');
       view.dataset.target = tg ? tg.kind : '';
       if (b.textContent !== txt.label) b.textContent = txt.label;
@@ -5751,15 +5780,15 @@
     }
     function tuiTick() {
       const t = nativeTerm.term;
-      if (!t || !window.HearthTui) return;
-      if (!chat.tuiSw) chat.tuiSw = new HearthTui.Switcher();
+      if (!t || !window.UptelTui) return;
+      if (!chat.tuiSw) chat.tuiSw = new UptelTui.Switcher();
       const sw = chat.tuiSw;
       // An empty terminal reads as a shell too: only one that was really there
       // makes the agent after it a new one. (Older output drawn again while
       // the window opens shows prompts long gone; a command sent from here is proof.)
       if (paneFg() ? paneFg() === 'shell' : chat.shellBusy || (performance.now() - chat.attachedAt > 1200 && shellAtPrompt())) chat.shellSeen = true;
       const was = sw.kind;
-      const changed = sw.update(HearthTui.classify(tuiScreen()));
+      const changed = sw.update(UptelTui.classify(tuiScreen()));
       const wait = sw.pending();
       if (wait) { clearTimeout(chat.tuiTimer); chat.tuiTimer = setTimeout(scheduleChatRender, wait + 20); }
       if (!changed) return;
@@ -5783,10 +5812,10 @@
     }
     // A shell command the composer sent: an agent CLI means its TUI is coming.
     function noteLaunch(text) {
-      if (!window.HearthTui) return;
+      if (!window.UptelTui) return;
       const extra = {};
       for (const a of agentApi().ADAPTERS || []) if (a.custom) extra[a.id.toLowerCase()] = a.id;
-      const l = HearthTui.launchFromCommand(String(text || '').split('\n')[0], extra);
+      const l = UptelTui.launchFromCommand(String(text || '').split('\n')[0], extra);
       chat.launch = l ? { ...l, at: Date.now() } : null;
       if (l) chat.shellSeen = true;
     }
@@ -5876,11 +5905,11 @@
       const t = nativeTerm.term;
       const b = t.buffer.active;
       const box = kind === 'agent' ? agentRead() : null;
-      const off = kind === 'shell' ? HearthChat.cursorOffset(b, t.cols) : 0;
+      const off = kind === 'shell' ? UptelChat.cursorOffset(b, t.cols) : 0;
       // The shell's line may already hold something (typed at the desk, or a
       // draft left there): what is typed here replaces it, never adds to it.
-      const at = kind === 'shell' ? HearthChat.findShellLine(b, t.cols, chat.prompt) : null;
-      const before = kind === 'shell' ? HearthChat.readShellInput(b, t.cols, 0) || '' : '';
+      const at = kind === 'shell' ? UptelChat.findShellLine(b, t.cols, chat.prompt) : null;
+      const before = kind === 'shell' ? UptelChat.readShellInput(b, t.cols, 0) || '' : '';
       const tail = shellTail(at);
       if (kind === 'shell' && (at ? tail : chat.dirty)) wsType(clearLineKeys(at && at.text + tail));
       chat.dirty = false;
@@ -5916,15 +5945,15 @@
     // and enough DELs. The server names the shell everywhere but on Windows.
     function clearLineKeys(held) {
       const cmd = paneCmd();
-      if (cmd && !/^(?:pwsh|powershell|cmd)$/i.test(cmd) && !HearthChat.isWinPrompt(chat.prompt)) return '\x05\x15';
+      if (cmd && !/^(?:pwsh|powershell|cmd)$/i.test(cmd) && !UptelChat.isWinPrompt(chat.prompt)) return '\x05\x15';
       return '\x1b[F' + '\x7f'.repeat(held ? Array.from(held).length : 200);
     }
     // Right of the cursor on the shell's own line (at: findShellLine's answer).
-    function shellTail(at) { const t = nativeTerm.term; return at ? HearthChat.lineTail(t.buffer.active, t.cols) : ''; }
+    function shellTail(at) { const t = nativeTerm.term; return at ? UptelChat.lineTail(t.buffer.active, t.cols) : ''; }
     // What makes the shell's line hold exactly `text`.
     function shellEdit(at, text) {
       const tail = shellTail(at);
-      if (at && !tail) return HearthChat.composerEdit(at.text, text);
+      if (at && !tail) return UptelChat.composerEdit(at.text, text);
       return (at || chat.dirty ? clearLineKeys(at && at.text + tail) : '') + text;
     }
     // Re-anchor a shell link from its own echo: once the line ends with what
@@ -5937,10 +5966,10 @@
       const b = t.buffer.active;
       const m = l.marker;
       const start = m && !m.isDisposed && m.line >= 0 ? m.line : undefined;
-      const full = HearthChat.readShellInput(b, t.cols, 0, start);
+      const full = UptelChat.readShellInput(b, t.cols, 0, start);
       if (full === null || !full.endsWith(l.sent)) return false;
       const row = b.baseY + b.cursorY;
-      const from = start !== undefined && start <= row ? start : row - Math.floor(HearthChat.cursorOffset(b, t.cols) / t.cols);
+      const from = start !== undefined && start <= row ? start : row - Math.floor(UptelChat.cursorOffset(b, t.cols) / t.cols);
       l.promptLen = (row - from) * t.cols + b.cursorX - l.sent.length;
       l.prompt = full.slice(0, full.length - l.sent.length);
       if (l.prompt.trim()) chat.prompt = l.prompt;
@@ -5953,12 +5982,12 @@
       if (chat.link.kind === 'shell') {
         // By its prompt first: that holds after a resize, when the row and
         // the prompt's length in cells no longer do.
-        const at = HearthChat.findShellLine(t.buffer.active, t.cols, chat.link.prompt);
+        const at = UptelChat.findShellLine(t.buffer.active, t.cols, chat.link.prompt);
         if (at) return at.text;
         if (chat.link.cols !== t.cols) return null;
         const m = chat.link.marker;
         const start = m && !m.isDisposed && m.line >= 0 ? m.line : undefined;
-        return HearthChat.readShellInput(t.buffer.active, t.cols, chat.link.promptLen, start);
+        return UptelChat.readShellInput(t.buffer.active, t.cols, chat.link.promptLen, start);
       }
       const r = agentRead();
       return r && !r.cut ? r.text : null;
@@ -5981,7 +6010,7 @@
         if (r.cut) return { is: !r.cutEnd && norm(l.sent).endsWith(norm(r.text)) ? 'same' : 'unknown' };
         return { is: norm(r.text) === norm(l.sent) ? 'same' : r.text ? 'edited' : 'moved', text: r.text };
       }
-      const at = HearthChat.findShellLine(t.buffer.active, t.cols, l.prompt);
+      const at = UptelChat.findShellLine(t.buffer.active, t.cols, l.prompt);
       if (!at) return { is: 'unknown' };
       const tail = shellTail(at);
       if (!tail && norm(at.text) === norm(l.sent)) return { is: 'same', text: at.text };
@@ -6010,7 +6039,7 @@
         return;
       }
       if (st.mid) { chat.link = null; chat.rbTok++; chat.dirty = true; return; } // replaced on the next key, or on Send
-      if ((document.activeElement === input && !adopting()) || HearthChat.needsPaste(st.text)) return; // settled on Send
+      if ((document.activeElement === input && !adopting()) || UptelChat.needsPaste(st.text)) return; // settled on Send
       chat.adoptUntil = 0;
       setComposerText(st.text);
       l.sent = l.ok = st.text;
@@ -6031,7 +6060,7 @@
       if (chat.link || chat.linkOff || chat.shellBusy || chat.rbActive || !chat.target || chat.target.kind !== 'shell') return;
       if (performance.now() - chat.lastWrite < 400 || performance.now() - chat.attachedAt < 600) return;
       const t = nativeTerm.term;
-      const at = HearthChat.findShellLine(t.buffer.active, t.cols, chat.prompt);
+      const at = UptelChat.findShellLine(t.buffer.active, t.cols, chat.prompt);
       if (!at || shellTail(at) || draftWrong()) return;
       const mine = input.value;
       if (!at.text.trim()) { chat.dirty = false; return; }
@@ -6046,7 +6075,7 @@
     // Not typed into the app's line as it is written, but pasted on Send:
     // several lines, and for an agent a long text (Claude Code turns 800
     // characters at once into "[Pasted text]", which one DEL then removes).
-    function sendsWhole(kind, v) { return HearthChat.needsPaste(v) || (kind === 'agent' && v.length > 500); }
+    function sendsWhole(kind, v) { return UptelChat.needsPaste(v) || (kind === 'agent' && v.length > 500); }
 
     function onComposerInput() {
       const input = chatEl('chat-input');
@@ -6054,9 +6083,9 @@
       const tg = syncTarget();
       const kind = tg && tg.kind;
       if (kind === 'shell' || kind === 'program') {
-        const plain = HearthChat.plainPunct(v);
+        const plain = UptelChat.plainPunct(v);
         if (plain !== v) {
-          const caret = HearthChat.plainPunct(v.slice(0, input.selectionStart)).length;
+          const caret = UptelChat.plainPunct(v.slice(0, input.selectionStart)).length;
           input.value = plain;
           input.setSelectionRange(caret, caret);
           v = plain;
@@ -6091,7 +6120,7 @@
         chat.linkOff = true;
         return;
       }
-      const d = HearthChat.composerEdit(chat.link.sent, v);
+      const d = UptelChat.composerEdit(chat.link.sent, v);
       if (!d || wsType(d)) chat.link.sent = v;
       chat.stick = true;
       updateSuggest(); // the list follows the typing, not the app's redraw
@@ -6142,7 +6171,7 @@
           if (r && !chat.draftFor) chat.draftFor = draftTarget(chat.target);
           recSaveSoon();
         } else {
-          const d = HearthChat.composerEdit(r, input.value);
+          const d = UptelChat.composerEdit(r, input.value);
           if (!d || wsType(d)) chat.link.sent = input.value;
         }
       };
@@ -6182,10 +6211,10 @@
       const seq = { tab: '\t', up: app ? '\x1bOA' : '\x1b[A', down: app ? '\x1bOB' : '\x1b[B', esc: '\x1b', 'ctrl-c': '\x03' }[k];
       if (!seq) return false;
       if (!chat.link) { // Up / Tab can fill an empty composer
-        if (HearthChat.needsPaste(input.value)) return false;
+        if (UptelChat.needsPaste(input.value)) return false;
         linkStart(kind);
         // Text not in the app's line yet goes first, or Tab completes nothing.
-        const d = HearthChat.composerEdit(chat.link.sent, input.value);
+        const d = UptelChat.composerEdit(chat.link.sent, input.value);
         if (d && input.value && wsType(d)) chat.link.sent = input.value;
       }
       if (!wsType(seq)) return false;
@@ -6243,7 +6272,7 @@
             chat.commands.push({ name, desc: /\u2026$/.test(it.desc) ? '' : it.desc, kind: 'seen' });
           }
         }
-        const hits = HearthChat.filterCommands(chat.commands || [], input.value.slice(1), 60);
+        const hits = UptelChat.filterCommands(chat.commands || [], input.value.slice(1), 60);
         const bare = (currentAgent() || {}).bareCommands;
         if (hits.length) menu = { items: hits.map((c) => ({ label: '/' + c.name, desc: c.desc, fill: '/' + c.name + (bare && c.kind === 'builtin' ? '' : ' ') })), selected: -1 };
       }
@@ -6360,7 +6389,7 @@
       onComposerInput();
     }
     function setupSpeech() {
-      const S = window.HearthSpeech;
+      const S = window.UptelSpeech;
       if (!S) return;
       keepFocusTaps(chatEl('chat-composer'), '#chat-mic', () => S.start());
       keepFocusTaps(chatEl('chat-composer'), '#chat-rec-done', () => S.finish());
@@ -6503,7 +6532,7 @@
       if (p && typeof p.alt === 'boolean' ? p.alt : t.buffer.active.type !== 'normal') return false;
       if (!(t.buffer.active.cursorX > 0)) return false;
       const before = lineBefore();
-      return HearthChat.isPrompt(before, chat.prompt) || (paneFg() === 'program' && HearthChat.genericPrompt(before));
+      return UptelChat.isPrompt(before, chat.prompt) || (paneFg() === 'program' && UptelChat.genericPrompt(before));
     }
     // Busy from Enter until the screen has shown something that isn't a bare
     // prompt (the command's own echo, its output) and then a prompt again.
@@ -6518,7 +6547,7 @@
     }
     function busyTick() {
       const t = nativeTerm.term;
-      if (!t || !window.HearthChat || !HearthChat.isPrompt) return;
+      if (!t || !window.UptelChat || !UptelChat.isPrompt) return;
       const fg = paneFg();
       const quiet = performance.now() - chat.lastWrite;
       const at = shellAtPrompt();
@@ -6536,14 +6565,14 @@
           // something that could be a prompt: then that is what its prompts
           // look like now (a new PS1, another shell started with exec).
           if (fg !== 'shell') return;
-          if (Date.now() - b.since < 2500 || quiet < 2000 || !HearthChat.maybePrompt(lineBefore())) {
+          if (Date.now() - b.since < 2500 || quiet < 2000 || !UptelChat.maybePrompt(lineBefore())) {
             clearTimeout(chat.busyTimer); chat.busyTimer = setTimeout(scheduleChatRender, 700);
             return;
           }
           // (Not `> `, `quote> `: a command that goes on.)
-          if (chat.prompt && HearthChat.isReplPrompt(lineBefore()) && !HearthChat.isReplPrompt(chat.prompt)) return;
+          if (chat.prompt && UptelChat.isReplPrompt(lineBefore()) && !UptelChat.isReplPrompt(chat.prompt)) return;
           // (Nor the known prompt with text on it already: an uploaded file's path.)
-          if (!HearthChat.findShellLine(t.buffer.active, t.cols, chat.prompt)) chat.prompt = HearthChat.learnPrompt(t.buffer.active, t.cols, true) || chat.prompt;
+          if (!UptelChat.findShellLine(t.buffer.active, t.cols, chat.prompt)) chat.prompt = UptelChat.learnPrompt(t.buffer.active, t.cols, true) || chat.prompt;
         } else if (!b.sawRun && Date.now() - b.since < (b.held ? 10000 : 1500)) { setTimeout(scheduleChatRender, 300); return; }
         chat.shellBusy = false;
       }
@@ -6551,7 +6580,7 @@
       if (chat.link || quiet < 200) return;
       const before = lineBefore();
       if (at) chat.prompt = before;
-      else if (!chat.prompt) chat.prompt = HearthChat.learnPrompt(t.buffer.active, t.cols, fg === 'shell' && quiet > 600);
+      else if (!chat.prompt) chat.prompt = UptelChat.learnPrompt(t.buffer.active, t.cols, fg === 'shell' && quiet > 600);
     }
     function shellTick() {
       const i = chat.shellQueue.findIndex((x) => !x.held);
@@ -6562,7 +6591,7 @@
       if (!shellAtPrompt() || (chat.link && chat.link.sent)) return;
       const next = chat.shellQueue[i];
       // Only at the prompt it was queued for, not that of a shell inside it.
-      if (next.prompt && !HearthChat.samePrompt(lineBefore(), next.prompt)) return;
+      if (next.prompt && !UptelChat.samePrompt(lineBefore(), next.prompt)) return;
       chat.shellQueue.splice(i, 1);
       dropPending(next.el);
       recSaveSoon();
@@ -6632,7 +6661,7 @@
         // The line was sent or cleared meanwhile: this is an unsent draft.
         if (st.is === 'moved') { chat.link = null; return; }
         if (st.is !== 'edited') return;
-        const d = st.mid ? clearLineKeys(st.text) + v : HearthChat.composerEdit(st.text, v);
+        const d = st.mid ? clearLineKeys(st.text) + v : UptelChat.composerEdit(st.text, v);
         if (!d || wsType(d)) chat.link.sent = v;
       }, 900);
     }
@@ -6682,8 +6711,8 @@
     // happens when one is opened.
     let linkStates = null, chatLinks = null;
     function setupLinks() {
-      if (chatLinks || !window.HearthLinks || !window.HearthChat) return chatLinks;
-      linkStates = new HearthLinks.LinkStates({
+      if (chatLinks || !window.UptelLinks || !window.UptelChat) return chatLinks;
+      linkStates = new UptelLinks.LinkStates({
         window: () => (currentSession === null ? null : `${currentSession}/${currentIndex}`),
         ask: async (win, groups) => {
           const [s, i] = win.split('/');
@@ -6697,7 +6726,7 @@
         },
         changed: () => { chatLinks.look(); if (nativeTerm.links) nativeTerm.links.soon(); },
       });
-      chatLinks = new HearthLinks.ChatLinks({
+      chatLinks = new UptelLinks.ChatLinks({
         box: chatEl('chat-scroll'), live: chatEl('chat-live'), states: linkStates,
         cols: () => (nativeTerm.term ? nativeTerm.term.cols : 80),
         lists: () => ['cc-transcript', 'chat-history', 'chat-live'].map(chatEl),
@@ -6732,7 +6761,7 @@
       const q = new URLSearchParams({ path: p });
       if (place) { q.set('from', place.from || ''); for (const k of ['near', 'own']) for (const n of (place[k] || []).slice(0, 16)) q.append(k, n); }
       const [s, i] = [currentSession, currentIndex];
-      const j = await patiently(HearthFetch.getJson(`/api/resolve/${encodeURIComponent(s)}/${encodeURIComponent(i)}?${q}`), `Looking for ${plainPath(p)}…`);
+      const j = await patiently(UptelFetch.getJson(`/api/resolve/${encodeURIComponent(s)}/${encodeURIComponent(i)}?${q}`), `Looking for ${plainPath(p)}…`);
       if (currentSession !== s || currentIndex !== i) throw new Error('another terminal is open now');
       return j;
     }
@@ -6806,7 +6835,7 @@
     async function openOutside(j, run) {
       let g;
       try {
-        g = await patiently(HearthFetch.postJson(`/api/outside/${encodeURIComponent(currentSession)}/${encodeURIComponent(currentIndex)}`, { path: j.path }), `Opening ${plainPath(j.path)}…`);
+        g = await patiently(UptelFetch.postJson(`/api/outside/${encodeURIComponent(currentSession)}/${encodeURIComponent(currentIndex)}`, { path: j.path }), `Opening ${plainPath(j.path)}…`);
       } catch (e) { showToast(`Can't open ${j.path}: ${e.message}`); return undefined; }
       return run(useResolved({ ...g, line: j.line, endLine: j.endLine }));
     }
@@ -6858,7 +6887,7 @@
       const path = parts.join('/'), name = rel.slice(rel.lastIndexOf('/') + 1);
       let j;
       try {
-        j = await patiently(HearthFetch.getJson(fbStatUrl(path)), `Opening ${name}…`);
+        j = await patiently(UptelFetch.getJson(fbStatUrl(path)), `Opening ${name}…`);
       } catch (e) { showToast(`Can't open ${name || 'this link'}: ${e.message}`); return; }
       if (!j.file) { // a folder
         closeOverlays((n) => APP_SURFACES.has(n) || n === 'files');
@@ -6936,7 +6965,7 @@
     let htmlView = null; // { url, j, stop }
     const htmlFrameTo = (url) => freshFrame('fb-htmlview-frame', url);
     async function previewUrl(j) {
-      const r = await HearthFetch.postJson(`/api/preview/${encodeURIComponent(fbSession)}/${encodeURIComponent(fbIndex)}`, { path: j.rel, root: j.root });
+      const r = await UptelFetch.postJson(`/api/preview/${encodeURIComponent(fbSession)}/${encodeURIComponent(fbIndex)}`, { path: j.rel, root: j.root });
       // Of its own it goes into a frame there, which keeps it from leaving.
       previewUrl.tab = r.network ? r.url : `/preview-tab.html#${r.url}`;
       return r.url;
@@ -7041,9 +7070,9 @@
     function signinLook() {
       signinAt = performance.now();
       if (!signinCard) {
-        if (!window.HearthSignin || !window.HearthSigninCard || !window.HearthChat) return;
+        if (!window.UptelSignin || !window.UptelSigninCard || !window.UptelChat) return;
         const el = chatEl('signin-card');
-        signinCard = new HearthSigninCard.SigninCard(el, {
+        signinCard = new UptelSigninCard.SigninCard(el, {
           window: () => {
             const uid = chat.windowUid || sessionUid;
             return nativeTerm.term && nativeTerm.session !== null && uid ? { session: nativeTerm.session, index: nativeTerm.index, uid } : null;
@@ -7053,13 +7082,13 @@
             if (!t || paneScrolled()) return null;
             const b = t.buffer.active, end = b.baseY + t.rows;
             return {
-              lines: HearthChat.bufferText(b, Math.max(0, end - SIGNIN_ROWS), end), cols: t.cols, rows: t.rows,
+              lines: UptelChat.bufferText(b, Math.max(0, end - SIGNIN_ROWS), end), cols: t.cols, rows: t.rows,
               atPrompt: paneFg() === 'shell' && shellAtPrompt(),
               full: () => (readTarget() || {}).kind === 'fullscreen',
             };
           },
           front: () => ({ shell: paneFg() === 'shell', program: paneFg() === 'program' && !nativeTerm.pane.alt, agent: (nativeTerm.pane && nativeTerm.pane.agent) || null, sure: paneSure(), away: paneAway(), id: paneJob() }),
-          // hearthd gives the page the same rows that it has itself, further back
+          // upteld gives the page the same rows that it has itself, further back
           // than they are looked at here. (tmux: only what is on the screen.)
           text: localScrollback ? null : async (win) => {
             const r = await fetch(`/api/capture/${encodeURIComponent(win.session)}/${encodeURIComponent(win.index)}?scrollback=300`);
@@ -7157,11 +7186,11 @@
       const w = wrap.getBoundingClientRect(), r = scr.getBoundingClientRect(), row = r.height / t.rows, y = r.top - w.top + t.buffer.active.cursorY * row;
       // (⋯ has its keys over the last lines, and the terminal's picture moved up.)
       const keys = chatEl('keybar-panel').hidden ? 0 : chatEl('keybar-panel').offsetHeight;
-      const beside = (o) => HearthSigninCard.besideCursor({ height: w.height - keys, cursorTop: y, cursorBottom: y + row, ...o });
+      const beside = (o) => UptelSigninCard.besideCursor({ height: w.height - keys, cursorTop: y, cursorBottom: y + row, ...o });
       // (An agent may ask at any time, and here it isn't known when.)
       const { room } = beside({ card: Infinity }), short = signinCard.fold(room, !!(nativeTerm.pane && nativeTerm.pane.agent));
       // Opened where there is little, or typed in: then it may cover the line.
-      const typing = !short && (room < HearthSigninCard.ROOM || (el.contains(document.activeElement) && document.activeElement.matches('input')));
+      const typing = !short && (room < UptelSigninCard.ROOM || (el.contains(document.activeElement) && document.activeElement.matches('input')));
       const at = beside({ card: el.offsetHeight, typing, ...(short ? { gap: 2 } : {}) }); // (.signin-short)
       el.classList.toggle('signin-top', at.top);
       if (keys && !at.top) el.style.bottom = `${keys + (short ? 2 : 8)}px`;
@@ -7194,8 +7223,8 @@
       const short = signinCard.fold(asks || lists ? room : room - 90, asks || lists);
       // (Nor may the message box be pushed out of view.)
       view.classList.toggle('signin-tight', short && (tight || view.scrollHeight > view.clientHeight + 1));
-      view.classList.toggle('signin-opened', !short && room < HearthSigninCard.ROOM);
-      if (!short && room >= HearthSigninCard.ROOM && (asks || lists)) el.style.maxHeight = Math.floor(room) + 'px';
+      view.classList.toggle('signin-opened', !short && room < UptelSigninCard.ROOM);
+      if (!short && room >= UptelSigninCard.ROOM && (asks || lists)) el.style.maxHeight = Math.floor(room) + 'px';
       if (sc.scrollTop !== was) sc.scrollTop = was;
       chatPin();
     }
@@ -7343,8 +7372,8 @@
           // Its echo was never seen: a slow link, or someone else typed there
           // meanwhile. A shell can be given the whole line again either way.
           const d = !seen && other && chat.link.kind === 'shell' ? clearLineKeys(st.text + chat.link.sent) + text
-            : seen && other ? (st.mid ? clearLineKeys(st.text) + text : HearthChat.composerEdit(st.text, text))
-            : HearthChat.composerEdit(chat.link.sent, text); // (not all of it got there: more than can wait for a connection)
+            : seen && other ? (st.mid ? clearLineKeys(st.text) + text : UptelChat.composerEdit(st.text, text))
+            : UptelChat.composerEdit(chat.link.sent, text); // (not all of it got there: more than can wait for a connection)
           if (d && !wsType(d)) { showToast('Not sent. Your text is kept.'); return; }
         }
       }
@@ -7377,14 +7406,14 @@
     // business): the question goes away.
     async function deliver(text, tg, asked) {
       const kind = tg.kind;
-      const paste = HearthChat.needsPaste(text);
+      const paste = UptelChat.needsPaste(text);
       if (!paste && (kind === 'shell' || kind === 'program')) {
         let d = text;
         if (kind === 'shell') {
           // Over whatever the line holds, never after it. (Right behind another
           // command the line on screen is still that one's.)
           const t = nativeTerm.term;
-          if (!chat.shellBusy) d = shellEdit(HearthChat.findShellLine(t.buffer.active, t.cols, chat.prompt), text);
+          if (!chat.shellBusy) d = shellEdit(UptelChat.findShellLine(t.buffer.active, t.cols, chat.prompt), text);
         }
         // Shown only while it can't leave: the terminal echoes the rest.
         const p = text && !ntDirect() ? addPending(text, 'queued') : null;
@@ -7409,7 +7438,7 @@
         if (pending && kind === 'agent') pending.dataset.agent = '1';
         if (kind === 'shell') {
           const t = nativeTerm.term;
-          const line = () => HearthChat.findShellLine(t.buffer.active, t.cols, chat.prompt);
+          const line = () => UptelChat.findShellLine(t.buffer.active, t.cols, chat.prompt);
           const at = chat.shellBusy ? null : line();
           const d = chat.shellBusy ? '' : shellEdit(at, '');
           if (d) {
@@ -7458,7 +7487,7 @@
         // window, else as that window's own draft.
         const mine = { kind, name: tg.name, ahead: false };
         if (chat.windowKey === key) {
-          if (chatEl('chat-input').value === '') { setComposerText(text); chat.draftFor = mine; if (HearthChat.needsPaste(text)) chat.linkOff = true; }
+          if (chatEl('chat-input').value === '') { setComposerText(text); chat.draftFor = mine; if (UptelChat.needsPaste(text)) chat.linkOff = true; }
           showToast('Send failed: ' + e.message);
           return;
         }
@@ -7690,7 +7719,7 @@
       keepFocusTaps(chatEl('chat-suggest'), 'button[data-i]', (b) => pickSuggestion(+b.dataset.i));
       keepFocusTaps(chatEl('chat-composer'), '.chat-send', () => chatSend());
       keepFocusTaps(chatEl('chat-composer'), '#chat-mode', () => offerModes());
-      if (window.HearthSpeech) setupSpeech(); else document.addEventListener('DOMContentLoaded', setupSpeech);
+      if (window.UptelSpeech) setupSpeech(); else document.addEventListener('DOMContentLoaded', setupSpeech);
       keepFocusTaps(chatEl('chat-keys'), '#cc-attach-btn', () => offerAttach());
       input.addEventListener('focus', () => sendNativeControl('active'));
 
@@ -7751,8 +7780,8 @@
       sc.addEventListener('touchstart', (e) => {
         if (appFling) appFling.stop(); // any touch catches a running fling
         appDrag = false;
-        if (e.touches.length !== 1 || !sc.classList.contains('chat-app-scroll') || !window.HearthFling) return;
-        if (!appFling) appFling = new HearthFling.Fling(chatAppStep);
+        if (e.touches.length !== 1 || !sc.classList.contains('chat-app-scroll') || !window.UptelFling) return;
+        if (!appFling) appFling = new UptelFling.Fling(chatAppStep);
         appFling.start(e.touches[0].clientY);
         appDrag = true;
       }, { passive: true });
@@ -7859,8 +7888,8 @@
         macOptionClickForcesSelection: true,
         ...(serverWindowsPty && { windowsPty: serverWindowsPty }),
       });
-      if (window.HearthTermLimits) HearthTermLimits.guard(term);
-      if (window.HearthChat) term.onResize(() => HearthChat.trimAlternate(term)); // first: the others read the rows
+      if (window.UptelTermLimits) UptelTermLimits.guard(term);
+      if (window.UptelChat) term.onResize(() => UptelChat.trimAlternate(term)); // first: the others read the rows
       const fit = new FitAddon.FitAddon();
       term.loadAddon(fit);
 
@@ -7870,9 +7899,9 @@
       term.attachCustomWheelEventHandler(nativeWheel);
       term.attachCustomKeyEventHandler((e) => !copyKey(e, term));
       // Text copied from a website can carry the mark that ends a paste.
-      if (window.HearthTermLimits && term.element) term.element.addEventListener('paste', (e) => {
+      if (window.UptelTermLimits && term.element) term.element.addEventListener('paste', (e) => {
         const text = e.clipboardData ? e.clipboardData.getData('text/plain') : '';
-        const clean = HearthTermLimits.pasteText(text);
+        const clean = UptelTermLimits.pasteText(text);
         if (clean === text) return;
         e.preventDefault();
         e.stopPropagation();
@@ -7891,7 +7920,7 @@
 
       nativeTerm.term = term;
       nativeTerm.links = setupLinks()
-        ? new HearthLinks.TermLinks({ term, states: linkStates, open: openTermLink, layer: document.getElementById('term-links') }) : null;
+        ? new UptelLinks.TermLinks({ term, states: linkStates, open: openTermLink, layer: document.getElementById('term-links') }) : null;
       nativeTerm.fit = fit;
       nativeTerm.session = session;
       nativeTerm.index = index;
@@ -7909,8 +7938,8 @@
       // User input → PTY as binary frames (so a literal "{" is never parsed as
       // a control message server-side).
       // Predictive echo (#146): optional, off until echo is measurably slow.
-      nativeTerm.predict = window.HearthPredict
-        ? new HearthPredict.PredictiveEcho(term, { show: showPrediction })
+      nativeTerm.predict = window.UptelPredict
+        ? new UptelPredict.PredictiveEcho(term, { show: showPrediction })
         : null;
       if (nativeTerm.predict) {
         const pe = nativeTerm.predict;
@@ -8326,7 +8355,7 @@
     //  - Plain shell (no mouse reporting): scroll tmux's scrollback via
     //    copy-mode; xterm's local buffer doesn't hold tmux history (tmux
     //    repaints in place rather than feeding lines into scrollback).
-    //    On a pass-through engine (hearthd, #134: localScrollback from
+    //    On a pass-through engine (upteld, #134: localScrollback from
     //    /api/hostname) it does: the app's output lands in xterm's own
     //    scrollback, the engine has no copy-mode, so scroll locally.
     function nativeScrollStep(dir /* -1 up, +1 down */) {
@@ -8556,7 +8585,7 @@
       let fling = null;
       let caughtFling = false; // this touch stopped a fling: not a tap
       const getFling = () => {
-        if (!fling && window.HearthFling) fling = new HearthFling.Fling((dir) => nativeScrollStep(dir), { stepPx: SCROLL_STEP });
+        if (!fling && window.UptelFling) fling = new UptelFling.Fling((dir) => nativeScrollStep(dir), { stepPx: SCROLL_STEP });
         return fling;
       };
       stopTermFling = () => { if (fling) fling.stop(); };
@@ -8723,8 +8752,10 @@
       .then(r => r.json())
       .then(data => {
         if (data.hostname) {
-          document.title = data.hostname + ' — Hearthbay';
-          document.querySelector('#list-view .header h1').textContent = data.hostname;
+          document.title = data.hostname + ' — Uptelier';
+          const h1 = document.querySelector('#list-view .header h1');
+          h1.textContent = data.hostname;
+          h1.classList.toggle('long', data.hostname.length > 16);
         }
         serverPush = data.push !== false;
         if (data.defaultSession) serverDefaultSession = data.defaultSession;
@@ -8744,8 +8775,8 @@
         }
         // Custom agents: agents.js picks these up when it loads (or now).
         if (Array.isArray(data.agents)) {
-          window.HEARTHBAY_AGENTS = data.agents;
-          if (window.HearthAgents) window.HearthAgents.configure(data.agents);
+          window.UPTELIER_AGENTS = data.agents;
+          if (window.UptelAgents) window.UptelAgents.configure(data.agents);
         }
         if (Array.isArray(data.tools) && data.tools.length) {
           serverTools = data.tools;
@@ -9189,12 +9220,12 @@
       { label: '/think',   text: '/think' },
       { label: 'think',    text: 'think hard about ' },
     ];
-    const MACROS_LS_KEY = 'hearthbay:macros';
+    const MACROS_LS_KEY = 'uptelier:macros';
     const MAX_USER_MACROS = 10;
     const MAX_LABEL_LEN = 14;
     const MAX_TEXT_LEN = 200;
 
-    // Per-session storage: key is "hearthbay:macros:<session>" once a
+    // Per-session storage: key is "uptelier:macros:<session>" once a
     // session is active. Reading falls back to the legacy global key so
     // existing customizations survive the upgrade; writes always go to
     // the per-session key. Users get fresh defaults per hub session and
@@ -9290,7 +9321,7 @@
     // Per-key visibility settings (Phase 4 backlog: customizable layout).
     // Hidden keys are persisted to localStorage and applied via .key-hidden.
     // Arrows collapse to a single toggle ("arrows") that hides all four.
-    const HIDDEN_LS_KEY = 'hearthbay:hidden-keys';
+    const HIDDEN_LS_KEY = 'uptelier:hidden-keys';
     function hiddenKeysStorageKey() {
       return currentSession ? `${HIDDEN_LS_KEY}:${currentSession}` : null;
     }
@@ -9343,7 +9374,7 @@
     // floor for --kb-bottom: max(measured, manualPinHeight). When the auto
     // signal reads 0 but the keyboard is actually open (no signals fire),
     // the floor keeps the bar pinned at a conservative height.
-    const PIN_LS_KEY = 'hearthbay:pin-height';
+    const PIN_LS_KEY = 'uptelier:pin-height';
     const PIN_DEFAULT_HEIGHT = 320;
     function pinStorageKey() {
       return currentSession ? `${PIN_LS_KEY}:${currentSession}` : null;
@@ -9776,7 +9807,7 @@
       setRecent(true);
       list.innerHTML = loadingState();
       let data;
-      try { data = await HearthFetch.getJson(fbStatUrl('').replace('/stat?', '/recent?')); } catch (err) {
+      try { data = await UptelFetch.getJson(fbStatUrl('').replace('/stat?', '/recent?')); } catch (err) {
         if (gen === fbListGen) fbFailed(list, err, [['Try again', err.again && (() => { setRecent(false); toggleRecent(); })], ['Show folder', () => loadFiles(fbPath)]]);
         return;
       }
@@ -9827,7 +9858,7 @@
       return (n, total) => {
         if (Date.now() < next) return;
         next = Date.now() + 300;
-        more.textContent = ` ${HearthFetch.amount(n, total)}`;
+        more.textContent = ` ${UptelFetch.amount(n, total)}`;
       };
     }
 
@@ -9839,7 +9870,7 @@
       list.innerHTML = loadingState();
       try {
         const rootParam = fbRootPath ? `&root=${encodeURIComponent(fbRootPath)}` : '';
-        const data = await HearthFetch.getJson(`/api/files/${fbSession}/${fbIndex}?path=${encodeURIComponent(rel)}${rootParam}`);
+        const data = await UptelFetch.getJson(`/api/files/${fbSession}/${fbIndex}?path=${encodeURIComponent(rel)}${rootParam}`);
         if (gen !== fbListGen) return;
         fbRoot = data.root;
         fbPath = data.path = fbRel(data.path);
@@ -10009,7 +10040,7 @@
     // there's more than one root — the common case stays exactly as before.
     async function loadRoots() {
       try {
-        const data = await HearthFetch.getJson(`/api/roots/${fbSession}/${fbIndex}`);
+        const data = await UptelFetch.getJson(`/api/roots/${fbSession}/${fbIndex}`);
         fbRoots = Array.isArray(data.roots) ? data.roots : [];
       } catch (_) {
         fbRoots = [];
@@ -10225,7 +10256,7 @@
         let src = '';
         try {
           if (!again) img.hidden = true;
-          const a = await HearthFetch.open(url, { signal: ctl.signal, onProgress: again ? null : fbLoading(note()) });
+          const a = await UptelFetch.open(url, { signal: ctl.signal, onProgress: again ? null : fbLoading(note()) });
           src = URL.createObjectURL(new Blob([await a.bytes()], { type: a.res.headers.get('content-type') || '' }));
           const next = new Image();
           await new Promise((ok, no) => { next.onload = ok; next.onerror = () => no(Object.assign(new Error('This image is damaged, or still being written.'), { status: 200, again: true })); next.src = src; });
@@ -10456,7 +10487,7 @@
     }
     function loadViewerHost() {
       if (!viewerHostPromise) {
-        viewerHostPromise = HearthFetch.within(import('/viewers/host.js')).then((m) => m.createHost(viewerDeps()));
+        viewerHostPromise = UptelFetch.within(import('/viewers/host.js')).then((m) => m.createHost(viewerDeps()));
         viewerHostPromise.catch(() => { viewerHostPromise = null; }); // retry on the next tap
       }
       return viewerHostPromise;
@@ -10497,7 +10528,7 @@
         entries: async (sub) => {
           if (sub === undefined && !fbRecent && fbPath === dir && entries.some((e) => e.name === name)) return entries;
           const root = fbRootPath ? `&root=${encodeURIComponent(fbRootPath)}` : '';
-          try { return (await HearthFetch.getJson(`/api/files/${fbSession}/${fbIndex}?path=${encodeURIComponent([dir, sub].filter(Boolean).join('/'))}${root}`)).entries; } catch (e) { if (e.status) return []; throw e; }
+          try { return (await UptelFetch.getJson(`/api/files/${fbSession}/${fbIndex}?path=${encodeURIComponent([dir, sub].filter(Boolean).join('/'))}${root}`)).entries; } catch (e) { if (e.status) return []; throw e; }
         },
       });
     }
@@ -10601,7 +10632,7 @@
     // plain text (this one, diffs, the full text of a report or log), remembered
     // on this device. On until switched off: prose and logs can't be read when
     // they are cut off at the edge of a phone, and code is wrapped in diffs too.
-    const WRAP_KEY = 'hearthbay:text-wrap';
+    const WRAP_KEY = 'uptelier:text-wrap';
     let fbWrap = true, fbWrapChosen = false;
     try { const v = localStorage.getItem(WRAP_KEY); if (v) { fbWrap = v !== '0'; fbWrapChosen = true; } } catch (_) {}
     function fbSetWrap(on) {
@@ -10792,9 +10823,9 @@
         // in it, and by the server when it is too large for text.
         const sniff = first && !opts.source && !opts.line && fbSniffed(name);
         try {
-          const bytes = await HearthFetch.getBytes(url, { signal: ctl.signal, onProgress: again ? null : progress });
+          const bytes = await UptelFetch.getBytes(url, { signal: ctl.signal, onProgress: again ? null : progress });
           // Not told apart (its reader did not load): it is text all the same.
-          if (sniff && await HearthFetch.within(sniff.is(bytes)).catch(() => false)) return toViewer(sniff.viewer);
+          if (sniff && await UptelFetch.within(sniff.is(bytes)).catch(() => false)) return toViewer(sniff.viewer);
           if (gen !== fbCodeGen) return true; // closed or superseded mid-load
           bad = null;
           fbViewBytes = bytes;
@@ -10806,7 +10837,7 @@
           if (gen !== fbCodeGen) return true;
           if (again && err.status !== 413) return false;
           if (sniff && err.status === 413) {
-            const fits = await HearthFetch.open(`${url}&as=${sniff.as}`, { method: 'HEAD', signal: ctl.signal }).catch(() => null);
+            const fits = await UptelFetch.open(`${url}&as=${sniff.as}`, { method: 'HEAD', signal: ctl.signal }).catch(() => null);
             if (gen !== fbCodeGen) return true;
             if (fits) return toViewer(sniff.viewer);
           }
@@ -10891,7 +10922,7 @@
     async function loadGitStatus() {
       const gen = ++fbGitGen;
       let data = null, err = null;
-      try { data = await HearthFetch.getJson(fbGitUrl('status')); } catch (e) { err = e; }
+      try { data = await UptelFetch.getJson(fbGitUrl('status')); } catch (e) { err = e; }
       if (gen !== fbGitGen) return null;
       fbGitErr = err;
       fbGitStatus = (data && data.repo) ? data : null;
@@ -11029,7 +11060,7 @@
         // renamed file diffs as a whole-file addition.
         if (entry.oldPath) params.old = entry.oldPath;
         if (entry.untracked) params.untracked = '1';
-        const data = await HearthFetch.getJson(fbGitUrl('diff', params));
+        const data = await UptelFetch.getJson(fbGitUrl('diff', params));
         if (gen !== fbDiffGen) return; // closed or superseded mid-load
         renderDiff(data, entry);
       } catch (err) {
@@ -11517,7 +11548,7 @@
         + (scrollback ? `?scrollback=${scrollback}` : '');
       try {
         const tFetch = performance.now();
-        const got = await HearthFetch.open(url), res = got.res;
+        const got = await UptelFetch.open(url), res = got.res;
         if (D) {
           D.netMs = performance.now() - tFetch;
           D.serverMs = parseFloat(res.headers.get('X-Capture-Ms'));
@@ -11737,7 +11768,7 @@
     // vv catching up at session start — once vv has spoken, it's authoritative
     // and the floor only causes the keybar to float above the keyboard.
     let hasObservedRealKbSignal = false;
-    // Last hearthbay:kb state the iframe reported about its OWN visualViewport.
+    // Last uptelier:kb state the iframe reported about its OWN visualViewport.
     // The iframe's vv is the reliable iOS signal when the parent's stays quiet
     // (focus inside the iframe), so we consult it before collapsing the keybar.
     let iframeLastKb = { open: false, at: 0 };
@@ -11792,7 +11823,7 @@
         if (iframe && iframe.contentWindow) {
           try {
             iframe.contentWindow.postMessage(
-              { type: 'hearthbay:scroll-to-bottom' },
+              { type: 'uptelier:scroll-to-bottom' },
               window.location.origin,
             );
           } catch (_) {}
@@ -11952,8 +11983,8 @@
 
       // Debug HUD (soft-keyboard-debug.md, Fixture 1): mirror every kb-relevant
       // postMessage into the HUD's event log. No-op unless the HUD is mounted.
-      if (window.__kbNote && typeof data.type === 'string' && data.type.startsWith('hearthbay:'))
-        window.__kbNote(data.type.replace('hearthbay:', '') + (('open' in data) ? `(${data.open ? 'O' : 'x'}${Math.round(data.height || 0)})` : ''));
+      if (window.__kbNote && typeof data.type === 'string' && data.type.startsWith('uptelier:'))
+        window.__kbNote(data.type.replace('uptelier:', '') + (('open' in data) ? `(${data.open ? 'O' : 'x'}${Math.round(data.height || 0)})` : ''));
 
       // The injected terminal-theme.js signals once ttyd's xterm exists; reply
       // with the current palette so the terminal paints in the active theme.
@@ -11969,11 +12000,11 @@
       // to recognize transient focus shifts inside the iframe — focusin
       // cancels a pending focusout cleanup, focusout schedules one with
       // a 100ms grace period.
-      if (data.type === 'hearthbay:focus') {
+      if (data.type === 'uptelier:focus') {
         clearTimeout(focusoutClearTimer);
         return;
       }
-      if (data.type === 'hearthbay:blur') {
+      if (data.type === 'uptelier:blur') {
         clearTimeout(focusoutClearTimer);
         focusoutClearTimer = setTimeout(() => {
           if (keybar.dataset.kbFallback) {
@@ -12000,7 +12031,7 @@
       // self-heals if the first signal got dropped — every key fixes it.
       // Also re-issue the scroll-to-bottom hint so the prompt stays in
       // view as xterm reflows during the keyboard slide-in animation.
-      if (data.type === 'hearthbay:keydown') {
+      if (data.type === 'uptelier:keydown') {
         // triggerProvisionalKbOpen arms the recurring fallback watchdog, which
         // collapses the 400px floor once the keyboard is provably gone — even
         // when it's dismissed long after the last keystroke (no vv event, no
@@ -12014,8 +12045,8 @@
       // Debug-only raw echo of the iframe's own visualViewport numbers
       // (soft-keyboard-debug.md, Fixture 2). Stashed for the HUD so we can
       // compare the iframe's gap math against the parent's for the same
-      // physical keyboard. MUST sit before the hearthbay:kb return below.
-      if (data.type === 'hearthbay:kbdebug') {
+      // physical keyboard. MUST sit before the uptelier:kb return below.
+      if (data.type === 'uptelier:kbdebug') {
         window.__kbIframe = {
           gap: data.gap, innerH: data.innerH, vvH: data.vvH,
           active: data.active, at: performance.now(),
@@ -12023,7 +12054,7 @@
         return;
       }
 
-      if (data.type !== 'hearthbay:kb') return;
+      if (data.type !== 'uptelier:kb') return;
       // Record the iframe's own view of its keyboard (consulted by
       // kbProvablyClosed before we override a "leave pinned" guard).
       iframeLastKb = { open: !!data.open, at: performance.now() };
@@ -12138,7 +12169,7 @@
     // and parentGap tracks the keyboard. See soft-keyboard-debug.md.
     // Hoisted (not an IIFE) and mount-guarded so it can be armed either
     // synchronously here (?debug=1 / localStorage) OR later from the
-    // /api/hostname callback, which is when the server HEARTHBAY_DEBUG flag
+    // /api/hostname callback, which is when the server UPTELIER_DEBUG flag
     // flips debugEnabled on staging — by which point this eval has long passed.
     function mountKeybarHud() {
       if (window.__kbHudMounted || !debugEnabled) return;
@@ -12313,8 +12344,8 @@
     // server, and every terminal's address (?s=…&i=…) has a copy there.
     (function followUpdates() {
       // ('' from a server that is still the one before an update: another one, too.)
-      const mine = document.querySelector('meta[name="hearthbay-page"]').content;
-      const TRIED = 'hearthbay:reloaded-for';
+      const mine = document.querySelector('meta[name="uptelier-page"]').content;
+      const TRIED = 'uptelier:reloaded-for';
       let waiting = 0;
       // Not while something is being written, asked or sent.
       const busy = () => uploading || openDialogs.length || document.querySelector('.sheet.open')
@@ -12360,7 +12391,7 @@
     }
 
     // -- Push notifications -----------------------------------------------
-    const PUSH_DISMISS_KEY = 'hearthbay:push-banner-dismissed';
+    const PUSH_DISMISS_KEY = 'uptelier:push-banner-dismissed';
 
     function urlBase64ToUint8Array(base64String) {
       const padding = '='.repeat((4 - base64String.length % 4) % 4);
@@ -12373,14 +12404,14 @@
 
     // Set by "Turn off" in Settings: the permission stays granted, so without
     // it the next start would subscribe again.
-    const PUSH_OFF_KEY = 'hearthbay:push-off';
+    const PUSH_OFF_KEY = 'uptelier:push-off';
 
     // Why this device can't have notifications; '' when it can.
     function pushBlocked() {
-      if (!window.isSecureContext) return 'Notifications need a secure address. Open Hearthbay over https (for example with tailscale serve).';
+      if (!window.isSecureContext) return 'Notifications need a secure address. Open Uptelier over https (for example with tailscale serve).';
       if (!('serviceWorker' in navigator) || !('PushManager' in window) || !('Notification' in window)) {
         return /iP(hone|ad|od)/.test(navigator.userAgent) || (/Mac/.test(navigator.userAgent) && navigator.maxTouchPoints > 1)
-          ? 'On an iPhone or iPad, add Hearthbay to the Home Screen and open it from there to get notifications.'
+          ? 'On an iPhone or iPad, add Uptelier to the Home Screen and open it from there to get notifications.'
           : 'This browser cannot show notifications.';
       }
       if (Notification.permission === 'denied') return 'Notifications are blocked for this address. Allow them in the browser or system settings, then come back here.';

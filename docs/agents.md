@@ -20,7 +20,7 @@
   on 18 June 2026 and points them to Antigravity; it goes on for Code Assist
   Standard and Enterprise and for paid API keys. It is still recognised and
   shown as before. To have the button back:
-  `HEARTHBAY_TOOLS={"gemini":{"label":"Gemini","cmd":"gemini"}}`.
+  `UPTELIER_TOOLS={"gemini":{"label":"Gemini","cmd":"gemini"}}`.
 
 ## What is left of the plan
 
@@ -39,20 +39,21 @@ installed" are said there too, and the button still opens the agent.
 | OpenCode | nothing | only whether it is installed |
 
 - The agent's own program is asked, and it asks its maker with your sign-in.
-  Hearthbay reads no credentials. No prompt is sent, so asking uses nothing up,
+  Uptelier reads no credentials. No prompt is sent, so asking uses nothing up,
   and your Claude hooks and MCP servers are not started for it.
 - It is asked when the sheet opens, and not again for five minutes.
 - Nothing is shown for an API key (it has no plan), for an agent in a WSL shell,
-  or when `HEARTHBAY_TOOLS` starts it with something in front (`env … claude`):
+  or when `UPTELIER_TOOLS` starts it with something in front (`env … claude`):
   those may use another account.
-- `HEARTHBAY_USAGE=0` turns it off.
+- `UPTELIER_USAGE=0` turns it off.
 
 ## Custom agents
 
 The phone chat view knows Claude Code, Antigravity CLI, Gemini CLI, Copilot CLI,
 Codex, OpenCode, Qwen Code and Crush. What it can't turn into buttons (a help page, a settings
 list) is shown as it is, with large keys to drive it. Any other terminal AI
-coding CLI can be added in `~/.hearthbay/agents.json`, with
+coding CLI can be added in `~/.uptelier/agents.json` (`~/.hearthbay/agents.json`
+if [that folder](setup.md#coming-from-hearthbay) is there), with
 no code changes and no restart (the file is re-read when it changes). The
 CLI then gets the linked composer (your typing goes into its input line),
 its slash commands as suggestions, its numbered choices as tap-to-answer

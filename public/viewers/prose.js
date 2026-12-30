@@ -5,7 +5,7 @@ import { repeatsTooMuch } from './svg-parse.js';
 import { sanitizeHtml } from './sanitize.js';
 import { parseMarkdown } from './md-parse.js';
 import { highlight, languageOf } from './highlight.js';
-import '../table-fit.js'; // -> HearthTables, also used by the chat view
+import '../table-fit.js'; // -> UptelTables, also used by the chat view
 import { el, ico, safeHref, openLink } from './doc-ui.js';
 
 const VENDOR = new URL('../vendor/', import.meta.url).href;
@@ -169,7 +169,7 @@ export function createProse(ctx, { dark = ctx.dark, base = '' } = {}) {
   function finish(root) {
     root.querySelectorAll('pre').forEach(code);
     root.querySelectorAll('img').forEach(picture);
-    root.querySelectorAll('table').forEach((t) => { const w = el('div', 'pr-table'); if (t.dir) w.dir = t.dir; t.replaceWith(w); w.append(t); HearthTables.fitTable(t); });
+    root.querySelectorAll('table').forEach((t) => { const w = el('div', 'pr-table'); if (t.dir) w.dir = t.dir; t.replaceWith(w); w.append(t); UptelTables.fitTable(t); });
     root.querySelectorAll('input[type=checkbox]').forEach((i) => { const li = i.closest('li'); if (li) li.classList.add('pr-task'); });
     root.querySelectorAll('a[href]').forEach((a) => {
       const h = a.getAttribute('href');

@@ -2,7 +2,7 @@
 // phone gets native inertial scroll, free font size, and real text selection
 // instead of a fixed character grid.
 //
-// Source of truth is the browser's own xterm instance (on the hearthd engine it
+// Source of truth is the browser's own xterm instance (on the upteld engine it
 // holds the full history -- localScrollback, #134), read through the public
 // buffer API, so this needs no server support and works the same against
 // @xterm/headless in tests.
@@ -24,7 +24,7 @@
 (function (root, factory) {
   const api = factory();
   if (typeof module === 'object' && module.exports) module.exports = api;
-  else root.HearthChat = api;
+  else root.UptelChat = api;
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 

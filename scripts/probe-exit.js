@@ -21,7 +21,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawn, execFile } = require('child_process');
-const { connect } = require('../lib/hearthd/client');
+const { connect } = require('../lib/upteld/client');
 
 const arg = (n, d) => { const a = process.argv.find((x) => x.startsWith(`--${n}=`)); return a ? a.slice(n.length + 3) : d; };
 const ROUNDS = Number(arg('rounds', 10));
@@ -127,7 +127,7 @@ async function startDaemon() {
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'hb-probe-')));
   const ns = `probe-${process.pid}-${started++}`;
   const dll = arg('dll');
-  const proc = spawn(process.execPath, [path.join(__dirname, '..', 'lib', 'hearthd', 'hearthd.js'), `--ns=${ns}`, `--state-dir=${dir}`, `--parent-pid=${process.pid}`,
+  const proc = spawn(process.execPath, [path.join(__dirname, '..', 'lib', 'upteld', 'upteld.js'), `--ns=${ns}`, `--state-dir=${dir}`, `--parent-pid=${process.pid}`,
     ...(dll ? [`--conpty-dll=${dll}`] : [])], { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true });
   let err = '';
   proc.stderr.setEncoding('utf8').on('data', (s) => { err = (err + s).slice(-4000); });

@@ -4,7 +4,7 @@
 // and a tap moves its highlight there first.
 (function (root, factory) {
   if (typeof module === 'object' && module.exports) module.exports = factory();
-  else root.HearthTasks = factory();
+  else root.UptelTasks = factory();
 }(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 

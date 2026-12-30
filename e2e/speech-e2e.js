@@ -3,7 +3,7 @@
 // button on an emulated phone, with Chromium's stand-in for a microphone, and
 // its part of Settings. The speech model is a stand-in as well
 // (scripts/lib/speech-standin.js); --speech-dir=DIR takes a real one, as
-// Hearthbay keeps it in ~/.hearthbay/speech.
+// Uptelier keeps it in ~/.uptelier/speech.
 //
 //   node e2e/speech-e2e.js [--engine=native|tmux] [--shots=DIR] [--speech-dir=DIR]
 
@@ -29,12 +29,12 @@ async function until(fn, ms = 10000) { const end = Date.now() + ms; for (;;) { l
 const freePort = () => new Promise((r) => { const s = net.createServer().listen(0, '127.0.0.1', () => { const n = s.address().port; s.close(() => r(n)); }); });
 
 const env = {
-  ...process.env, HEARTHBAY_ENGINE: ENGINE, HEARTHBAY_HOST: '127.0.0.1', HEARTHBAY_HEARTHD_NS: `sp-${process.pid}`, HEARTHBAY_TMUX_MIRROR: '0',
-  HEARTHD_STATE_DIR: path.join(DIR, 'state'), TMUX_TMPDIR: DIR, UPLOAD_DIR: path.join(DIR, 'up'), PUSH_ENABLED: '0', HEARTHBAY_USAGE: '0',
-  HEARTHBAY_AGENT_SESSIONS_DIR: path.join(DIR, 'hb', 'agent-sessions'), HEARTHBAY_SESSION_CWD: ROOT, HEARTHBAY_CHAT_TRANSCRIPT: '0',
-  HOME: DIR, USERPROFILE: DIR, HEARTHD_SPAWN: 'detached', SHELL: '/bin/bash',
+  ...process.env, UPTELIER_ENGINE: ENGINE, UPTELIER_HOST: '127.0.0.1', UPTELIER_UPTELD_NS: `sp-${process.pid}`, UPTELIER_TMUX_MIRROR: '0',
+  UPTELD_STATE_DIR: path.join(DIR, 'state'), TMUX_TMPDIR: DIR, UPLOAD_DIR: path.join(DIR, 'up'), PUSH_ENABLED: '0', UPTELIER_USAGE: '0',
+  UPTELIER_AGENT_SESSIONS_DIR: path.join(DIR, 'hb', 'agent-sessions'), UPTELIER_SESSION_CWD: ROOT, UPTELIER_CHAT_TRANSCRIPT: '0',
+  HOME: DIR, USERPROFILE: DIR, UPTELD_SPAWN: 'detached', SHELL: '/bin/bash',
 };
-for (const k of ['TMUX', 'TMUX_PANE', 'HEARTH_WINDOW', 'HEARTHD_NS', 'HEARTHBAY_SPEECH']) delete env[k];
+for (const k of ['TMUX', 'TMUX_PANE', 'UPTEL_WINDOW', 'HEARTH_WINDOW', 'UPTELD_NS', 'HEARTHD_NS', 'UPTELIER_SPEECH']) delete env[k];
 
 // What an install leaves behind, with the stand-in in it. Not the first model:
 // that one is there to be downloaded.
@@ -81,7 +81,7 @@ const shot = async (name) => { if (args.shots) { await sleep(300); await page.sc
   putStandIn();
   const port = await freePort();
   const base = `http://127.0.0.1:${port}`;
-  const srv = spawn(process.execPath, ['server.js'], { cwd: ROOT, env: { ...env, HEARTHBAY_PORT: String(port) }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const srv = spawn(process.execPath, ['server.js'], { cwd: ROOT, env: { ...env, UPTELIER_PORT: String(port) }, stdio: ['ignore', 'pipe', 'pipe'] });
   let log = ''; for (const s of [srv.stdout, srv.stderr]) s.on('data', (d) => { log += d; });
   const browser = await chromium.launch({ args: ['--use-fake-ui-for-media-stream', '--use-fake-device-for-media-stream', `--use-file-for-fake-audio-capture=${soundFile()}`] });
   const errors = [];
@@ -100,7 +100,7 @@ const shot = async (name) => { if (args.shots) { await sleep(300); await page.sc
     page = await ctx.newPage();
     page.setDefaultTimeout(8000);
     page.on('pageerror', (e) => errors.push(e.message));
-    await page.addInitScript(() => { if (window === top) localStorage.setItem('hearthbay:open-last', '0'); });
+    await page.addInitScript(() => { if (window === top) localStorage.setItem('uptelier:open-last', '0'); });
     const open = async (index, target) => {
       await page.goto(`${base}/?s=${S}&i=${index}`);
       await page.waitForSelector('#chat-view:not([hidden])', { timeout: 15000 });
@@ -219,7 +219,7 @@ const shot = async (name) => { if (args.shots) { await sleep(300); await page.sc
         r.fulfill({ json: j });
       });
       const row = page.locator(`.speech-model[data-model="${id}"]`);
-      await page.evaluate(() => HearthSpeech.settings());
+      await page.evaluate(() => UptelSpeech.settings());
       await row.getByRole('button', { name: 'Download' }).tap();
       ok(await until(async () => /2[2-9]0 MB of 680 MB/.test(await row.textContent())), await row.textContent());
       await shot('6-downloading');
@@ -240,7 +240,7 @@ const shot = async (name) => { if (args.shots) { await sleep(300); await page.sc
         r.fulfill({ json: j });
       });
       const box = page.locator('#speech-check');
-      await page.evaluate(() => HearthSpeech.settings());
+      await page.evaluate(() => UptelSpeech.settings());
       ok(await until(async () => /downloads 55 MB/.test(await box.textContent())), await box.textContent());
       await page.locator('#speech-summary').scrollIntoViewIfNeeded(); await shot('7-check');
       await box.getByRole('button', { name: 'Check this computer' }).tap();
@@ -257,11 +257,11 @@ const shot = async (name) => { if (args.shots) { await sleep(300); await page.sc
       ok(/Here: 7× as fast/.test(said[3]), said[3]);
       await shot('8-checked');
       await page.unroute(paths);
-      await page.evaluate(() => HearthSpeech.settings());
+      await page.evaluate(() => UptelSpeech.settings());
     });
     await check('Settings: another model, its names, and none at all', async () => {
       putModel(MODELS[0], 'good');
-      await page.evaluate(() => HearthSpeech.settings());
+      await page.evaluate(() => UptelSpeech.settings());
       await page.locator(`.speech-model[data-model="${MODELS[0].id}"]`).getByRole('button', { name: 'Use this one' }).tap();
       await page.waitForSelector('#speech-words-box:not([hidden])');
       await page.fill('#speech-words', 'BlueHeron');
@@ -279,7 +279,7 @@ const shot = async (name) => { if (args.shots) { await sleep(300); await page.sc
     await browser.close().catch(() => {});
     srv.kill();
     if (ENGINE === 'tmux') endTmux(env);
-    else spawnSync(process.execPath, [path.join(ROOT, 'bin', 'hearth'), `--ns=${env.HEARTHBAY_HEARTHD_NS}`, `--state-dir=${env.HEARTHD_STATE_DIR}`, 'shutdown'], { env, timeout: 10000 });
+    else spawnSync(process.execPath, [path.join(ROOT, 'bin', 'uptel'), `--ns=${env.UPTELIER_UPTELD_NS}`, `--state-dir=${env.UPTELD_STATE_DIR}`, 'shutdown'], { env, timeout: 10000 });
     await sleep(300);
     try { fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 }); } catch (e) { console.log(`left: ${DIR} (${e.code})`); }
     const bad = results.filter((r) => !r).length;

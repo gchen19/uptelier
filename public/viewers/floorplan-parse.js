@@ -210,12 +210,12 @@ function quartusChip(d) {
 }
 
 // ---- The text file of the Vivado and Quartus scripts ----
-const HEAD = 'hearthbay-floorplan';
-export const looksLikeFloorplan = (text) => String(text).slice(0, 200).replace(/^\ufeff/, '').startsWith(HEAD);
+const HEAD = /^(?:uptelier|hearthbay)-floorplan/; // files from before the new name
+export const looksLikeFloorplan = (text) => String(text).slice(0, 200).replace(/^\ufeff/, '').match(HEAD) !== null;
 export function parseExport(text) {
-  if (!looksLikeFloorplan(text)) throw new Error('This is not a floorplan written by Hearthbay\u2019s script.');
+  if (!looksLikeFloorplan(text)) throw new Error('This is not a floorplan written by Uptelier\u2019s script.');
   const lines = String(text).split(/\r?\n/), v = lines[0].split('\t')[1];
-  if (finite(v) !== 1) throw new Error('This floorplan was written by a newer script. Update Hearthbay to open it.');
+  if (finite(v) !== 1) throw new Error('This floorplan was written by a newer script. Update Uptelier to open it.');
   const d = { tool: 'Vivado', design: '', part: '', unplaced: 0, cells: [], tiles: [], regions: [], size: null, up: false, separator: '/', wired: false, paths: [], notes: [], remarks: [], corner: '' };
   const span = new Map(), index = new Map();
   let ended = false, nowhere = 0;

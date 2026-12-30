@@ -1,4 +1,4 @@
 #!/usr/bin/env node
-// `hearth`: Hearthbay's terminals from a terminal.
-// See lib/hearthd/cli.js for commands.
-require('../lib/hearthd/cli').run();
+// `uptel` under its name from before Uptelier: logon tasks, shell profiles and
+// other checkouts still call it.
+require('./uptel');

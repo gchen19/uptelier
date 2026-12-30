@@ -15,7 +15,7 @@
     var open = gap > 100;
     try {
       window.parent.postMessage({
-        type: 'hearthbay:kb',
+        type: 'uptelier:kb',
         open: open,
         height: Math.max(0, gap),
       }, '*');
@@ -26,7 +26,7 @@
       if (window.__hbDebug) {
         var ae = document.activeElement;
         window.parent.postMessage({
-          type: 'hearthbay:kbdebug',
+          type: 'uptelier:kbdebug',
           gap: Math.round(gap),
           innerH: window.innerHeight,
           vvH: Math.round(vv.height),
@@ -49,7 +49,7 @@
 (function acceptParentHints() {
   window.addEventListener('message', function(e) {
     if (e.origin && e.origin !== window.location.origin) return;
-    if (!e.data || e.data.type !== 'hearthbay:scroll-to-bottom') return;
+    if (!e.data || e.data.type !== 'uptelier:scroll-to-bottom') return;
     if (window.term && typeof window.term.scrollToBottom === 'function') {
       try { window.term.scrollToBottom(); } catch (_) {}
     }
@@ -66,15 +66,15 @@
 //   1. xterm's term.onData — fires for every key xterm processes,
 //      including the iOS quirky cases where DOM keydown is swallowed.
 //   2. DOM keydown — caught in capture phase as a fallback.
-// Both fire hearthbay:keydown; the parent dedupes via an internal
+// Both fire uptelier:keydown; the parent dedupes via an internal
 // guard. focusin/focusout remain for transient-focus-shift handling.
 (function reportFocusState() {
   if (window.parent === window) return;
   function post(type) {
     try { window.parent.postMessage({ type: type }, '*'); } catch (_) {}
   }
-  document.addEventListener('focusin',  function() { post('hearthbay:focus'); }, true);
-  document.addEventListener('focusout', function() { post('hearthbay:blur'); }, true);
+  document.addEventListener('focusin',  function() { post('uptelier:focus'); }, true);
+  document.addEventListener('focusout', function() { post('uptelier:blur'); }, true);
 
   // Lightly-debounced keystroke notifier — multiple DOM events fire per
   // keystroke (keydown + beforeinput + input + compositionend on iOS),
@@ -84,7 +84,7 @@
     var now = Date.now();
     if (now - lastPostAt < 40) return;
     lastPostAt = now;
-    post('hearthbay:keydown');
+    post('uptelier:keydown');
   }
   // iOS Safari soft keyboards reliably fire `input` and `beforeinput`
   // even when DOM keydown is swallowed. Capture-phase listeners ensure

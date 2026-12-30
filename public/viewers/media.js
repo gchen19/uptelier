@@ -11,7 +11,7 @@ export async function mount(body, ctx) {
   await new Promise((resolve, reject) => {
     // It waits for ever when nothing comes; any sign of life starts this anew.
     let timer = 0;
-    const wait = () => { clearTimeout(timer); timer = setTimeout(late, HearthFetch.LIMITS.stall); };
+    const wait = () => { clearTimeout(timer); timer = setTimeout(late, UptelFetch.LIMITS.stall); };
     const late = () => {
       // Some browsers load nothing before Play is pressed: that is no fault.
       if (el.networkState === el.NETWORK_IDLE) resolve();

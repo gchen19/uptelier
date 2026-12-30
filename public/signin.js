@@ -18,10 +18,10 @@
 (function (root, factory) {
   const api = factory(root);
   if (typeof module === 'object' && module.exports) module.exports = api;
-  else root.HearthSigninCard = api;
+  else root.UptelSigninCard = api;
 })(typeof self !== 'undefined' ? self : this, function (root) {
   'use strict';
-  const detect = () => (typeof module === 'object' && module.exports ? require('./signin-detect.js') : root.HearthSignin);
+  const detect = () => (typeof module === 'object' && module.exports ? require('./signin-detect.js') : root.UptelSignin);
 
   const GONE_MS = 1200;      // out of sight this long before the card goes: apps redraw
   const CONFIRM_MS = 60000;  // a paste waits this long for a yes
@@ -611,7 +611,7 @@
       const r = await this.ask(`/api/paste/${encodeURIComponent(win.session)}/${encodeURIComponent(win.index)}`, {
         text: code, submit: true, uid: s.uid, signinCode: true, host: s.signin.host,
       });
-      this.answer(s, r.ok ? 'Sent. The terminal shows the result.' : r.error || 'No answer from Hearthbay. Look at the terminal, or paste it again.');
+      this.answer(s, r.ok ? 'Sent. The terminal shows the result.' : r.error || 'No answer from Uptelier. Look at the terminal, or paste it again.');
     }
 
     // text: what was pasted; left out: what waited for the yes.
@@ -638,7 +638,7 @@
         return;
       }
       // Not "signed in": only the program knows that.
-      this.answer(s, r.ok ? 'Passed on. The terminal shows the result.' : r.error || 'No answer from Hearthbay. Look at the terminal, or paste it again.');
+      this.answer(s, r.ok ? 'Passed on. The terminal shows the result.' : r.error || 'No answer from Uptelier. Look at the terminal, or paste it again.');
     }
 
     // -> { ok, error?, code?, port? }. An error of the network says nothing that

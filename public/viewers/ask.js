@@ -23,7 +23,7 @@ const MAX_DRAFTS = 5;
 // Unsent work per file, so a stray tap outside the sheet loses nothing. The
 // words also go to sessionStorage: a phone may drop the page to free memory.
 const drafts = new Map();
-const storeKey = (path) => 'hearthbay:ask:' + path;
+const storeKey = (path) => 'uptelier:ask:' + path;
 function loadDraft(path) {
   if (drafts.has(path)) return drafts.get(path);
   let text = '';
@@ -475,8 +475,8 @@ class Sheet {
 
   async confirmScreen(w) {
     const screen = await this.request(`/api/capture/${encodeURIComponent(w.session)}/${encodeURIComponent(w.index)}`, {}, 8000);
-    const A = window.HearthAgents;
-    const a = A && window.HearthClaude && A.byId(w.agent);
+    const A = window.UptelAgents;
+    const a = A && window.UptelClaude && A.byId(w.agent);
     // A question that appeared since the server last looked.
     if (a && a.findPrompt) {
       let p = null;

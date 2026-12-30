@@ -1,7 +1,7 @@
-# --- Hearthbay agents in the hub (PowerShell) ---
+# --- Uptelier agents in the hub (PowerShell) ---
 # The Windows-native counterpart of bashrc.example. Wraps `claude` and the other
 # CLI agents so each invocation runs inside a shared hub session that the
-# Hearthbay dashboard monitors -- so a session you start from this terminal is
+# Uptelier dashboard monitors -- so a session you start from this terminal is
 # immediately visible and controllable from your phone.
 #
 # You do NOT need this to use the dashboard: tapping "+" in the web app creates
@@ -11,50 +11,63 @@
 # Install: dot-source it from your $PROFILE (run `notepad $PROFILE` to edit):
 #     . "$HOME\hearthbay-live\profile.example.ps1"
 #
-# On the native engine (the default) they use `hearth run` of the checkout this
-# file is in, which starts hearthd if it isn't running; Ctrl-B d detaches and the
+# On the native engine (the default) they use `uptel run` of the checkout this
+# file is in, which starts upteld if it isn't running; Ctrl-B d detaches and the
 # agent keeps running. What prints and ends (`claude -p "..."`, `claude mcp list`),
-# a pipe, VS Code's terminal and a terminal that is Hearthbay's own run the agent
-# as if this file weren't there. So does everything while $env:HEARTHBAY_RUN is 0.
-# Set HEARTHBAY_TMUX to drive tmux.exe instead (HEARTHBAY_ENGINE=tmux).
+# a pipe, VS Code's terminal and a terminal that is Uptelier's own run the agent
+# as if this file weren't there. So does everything while $env:UPTELIER_RUN is 0.
+# Set UPTELIER_TMUX to drive tmux.exe instead (UPTELIER_ENGINE=tmux).
 #
 # For Command Prompt: profile.example.cmd.
 
-$script:HearthbayRoot = $PSScriptRoot
-function hearth { & node (Join-Path $script:HearthbayRoot 'bin\hearth') @args }
+$script:UptelierRoot = $PSScriptRoot
 
-$script:HearthbayTmux = if ($env:HEARTHBAY_TMUX) { $env:HEARTHBAY_TMUX } else { 'tmux' }
+# Settings under their names from before Uptelier (HEARTHBAY_RUN) still count.
+foreach ($v in @(Get-ChildItem Env:)) {
+  $n = $v.Name -creplace '^HEARTHBAY_HEARTHD_', 'UPTELIER_UPTELD_' -creplace '^HEARTHBAY_', 'UPTELIER_' -creplace '^HEARTHD_', 'UPTELD_' -creplace '^HEARTH_', 'UPTEL_'
+  if ($n -cne $v.Name -and -not (Test-Path "Env:$n")) { Set-Item "Env:$n" $v.Value }
+}
 
-# --- Hearthbay service controls (Windows equivalents of the bashrc helpers) ---
-function Start-Hearthbay {
+function uptel { & node (Join-Path $script:UptelierRoot 'bin\uptel') @args }
+
+$script:UptelierTmux = if ($env:UPTELIER_TMUX) { $env:UPTELIER_TMUX } else { 'tmux' }
+
+# --- Uptelier service controls (Windows equivalents of the bashrc helpers) ---
+function Start-Uptelier {
   # Idempotent: only start the logon Scheduled Task if it isn't already running.
   $t = Get-ScheduledTask -TaskName Hearthbay -ErrorAction SilentlyContinue
   if (-not $t) { Write-Warning 'Hearthbay task not found. Install: scripts\install-service.ps1 -Native'; return }
   if ($t.State -ne 'Running') {
     Start-ScheduledTask -TaskName Hearthbay
-    Write-Host 'hearthbay started on port 7682'
+    Write-Host 'uptelier started on port 7682'
   }
 }
-function Stop-Hearthbay    { Stop-ScheduledTask -TaskName Hearthbay; Write-Host 'hearthbay stopped' }
-function Restart-Hearthbay { & "$HOME\hearthbay-live\scripts\restart-service.ps1" }
-Set-Alias hearth-start   Start-Hearthbay
-Set-Alias hearth-stop    Stop-Hearthbay
-Set-Alias hearth-restart Restart-Hearthbay
+function Stop-Uptelier    { Stop-ScheduledTask -TaskName Hearthbay; Write-Host 'uptelier stopped' }
+function Restart-Uptelier { & "$HOME\hearthbay-live\scripts\restart-service.ps1" }
+Set-Alias uptelier-start   Start-Uptelier
+Set-Alias uptelier-stop    Stop-Uptelier
+Set-Alias uptelier-restart Restart-Uptelier
+# The names from before Uptelier.
+Set-Alias hearth          uptel
+Set-Alias hearth-start    Start-Uptelier
+Set-Alias hearth-stop     Stop-Uptelier
+Set-Alias hearth-restart  Restart-Uptelier
+Set-Alias hearthbay-attach uptelier-attach
 
 # The program itself, not the wrapper of the same name (as bash's `command claude`).
 function Invoke-RealAgent([string]$Exe, [object[]]$AgentArgs = @()) {
   $real = Get-Command $Exe -CommandType Application -ErrorAction SilentlyContinue | Select-Object -First 1
   if (-not $real) { Write-Error "$Exe not found on PATH."; return }
-  # Started by hand in a Hearthbay terminal: with the chat view's hooks the phone
+  # Started by hand in an Uptelier terminal: with the chat view's hooks the phone
   # shows the conversation as messages.
-  if ($Exe -eq 'claude' -and $env:HEARTH_WINDOW -and $env:HEARTHBAY_CLAUDE_SETTINGS -and $AgentArgs -notcontains '--settings') {
-    $AgentArgs = @('--settings', $env:HEARTHBAY_CLAUDE_SETTINGS) + $AgentArgs
+  if ($Exe -eq 'claude' -and $env:UPTEL_WINDOW -and $env:UPTELIER_CLAUDE_SETTINGS -and $AgentArgs -notcontains '--settings') {
+    $AgentArgs = @('--settings', $env:UPTELIER_CLAUDE_SETTINGS) + $AgentArgs
   }
   & $real.Source @AgentArgs
 }
 
 # --- Core: run an agent in a new hub window, then attach --------------------
-function Invoke-HearthbayAgent {
+function Invoke-UptelierAgent {
   param(
     [Parameter(Mandatory)][string]$Session,   # e.g. 'claude-hub'
     [Parameter(Mandatory)][string]$Exe,        # e.g. 'claude'
@@ -63,27 +76,27 @@ function Invoke-HearthbayAgent {
     [switch]$EnsureUp,                          # start the dashboard first
     [switch]$NoAttach                           # create the window but don't attach
   )
-  $tmux = if ($env:HEARTHBAY_TMUX) { $script:HearthbayTmux } else { $null }
+  $tmux = if ($env:UPTELIER_TMUX) { $script:UptelierTmux } else { $null }
 
-  # Already inside a hub pane (hearthd or tmux), or in the VS Code integrated
+  # Already inside a hub pane (upteld or tmux), or in the VS Code integrated
   # terminal (its own tabs and bell handling) -> run the agent directly.
-  if ($env:HEARTH_WINDOW -or $env:TMUX -or $env:TERM_PROGRAM -eq 'vscode' -or $env:HEARTHBAY_RUN -eq '0') {
+  if ($env:UPTEL_WINDOW -or $env:TMUX -or $env:TERM_PROGRAM -eq 'vscode' -or $env:UPTELIER_RUN -eq '0') {
     Invoke-RealAgent $Exe ($ExeFlags + $AgentArgs)
     return
   }
 
   if (-not $tmux) {
     # Exit code 97: this one belongs right here. (So does one that can't start.)
-    if ($EnsureUp -and -not $script:HearthbayUp) { $script:HearthbayUp = $true; Start-Hearthbay }
+    if ($EnsureUp -and -not $script:UptelierUp) { $script:UptelierUp = $true; Start-Uptelier }
     $run = @('run', '--shell', (Get-Process -Id $PID).Path)
     if ($NoAttach) { $run += '-d' }
     $global:LASTEXITCODE = 97
-    try { hearth @run $Exe @ExeFlags @AgentArgs } catch { Write-Warning "hearth: $_" }
+    try { uptel @run $Exe @ExeFlags @AgentArgs } catch { Write-Warning "uptel: $_" }
     if ($LASTEXITCODE -eq 97) { Invoke-RealAgent $Exe ($ExeFlags + $AgentArgs) }
     return
   }
 
-  if ($EnsureUp) { Start-Hearthbay }
+  if ($EnsureUp) { Start-Uptelier }
 
   $cwd     = (Get-Location).Path
   $dirName = Split-Path -Leaf $cwd
@@ -120,24 +133,24 @@ function Invoke-HearthbayAgent {
 foreach ($name in 'claude', 'agy', 'codex', 'copilot', 'opencode', 'gemini', 'qwen', 'crush') {
   Set-Item "function:global:$name" ([scriptblock]::Create(@"
 if (`$MyInvocation.ExpectingInput) { `$real = Get-Command '$name' -CommandType Application | Select-Object -First 1; `$input | & `$real.Source @args }
-else { Invoke-HearthbayAgent -Session '$name-hub' -Exe '$name' -AgentArgs `$args -EnsureUp }
+else { Invoke-UptelierAgent -Session '$name-hub' -Exe '$name' -AgentArgs `$args -EnsureUp }
 "@))
 }
 
 # --- Listing / attaching (mirrors the bashrc *-ls / *-attach helpers) ---------
 function ai-code-ls {
-  if (-not $env:HEARTHBAY_TMUX) { hearth ls; return }
-  $tmux = $script:HearthbayTmux
+  if (-not $env:UPTELIER_TMUX) { uptel ls; return }
+  $tmux = $script:UptelierTmux
   foreach ($s in 'claude-hub','agy-hub','gemini-hub','copilot-hub','opencode-hub') {
     Write-Host "[$s]"
     & $tmux list-windows -t $s 2>$null | ForEach-Object { "  $_" }
   }
 }
 
-function hearthbay-attach {
+function uptelier-attach {
   param([Parameter(Mandatory)][string]$Session, [Parameter(Mandatory)][string]$Index)
-  if (-not $env:HEARTHBAY_TMUX) { hearth attach "${Session}:${Index}"; return }
-  $tmux = $script:HearthbayTmux
+  if (-not $env:UPTELIER_TMUX) { uptel attach "${Session}:${Index}"; return }
+  $tmux = $script:UptelierTmux
   $gsess = "$Session-$PID"
   & $tmux new-session -d -t $Session -s $gsess
   & $tmux select-window -t "${gsess}:${Index}"

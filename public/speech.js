@@ -1,7 +1,7 @@
 'use strict';
 
 // Speaking a message: the microphone button beside Send, and its part of
-// Settings. The recording goes to the computer Hearthbay runs on, which writes
+// Settings. The recording goes to the computer Uptelier runs on, which writes
 // it down (lib/speech.js), and the text into the message box. It is not sent.
 //
 // The phone's own dictation (the microphone on its keyboard) works in that box
@@ -9,12 +9,12 @@
 // app on an iPhone's home screen has none, and elsewhere it may send what is
 // said to the browser's maker.
 //
-//   HearthSpeech.setup({ target, insert, toast })
+//   UptelSpeech.setup({ target, insert, toast })
 //     target()          -> { key, hint } of the box as it is now, or null
 //     insert(t, text)   what was said, for the box it was said to
-//   HearthSpeech.refresh()     is there a model to write with? (again)
-//   HearthSpeech.leave()       the box is another terminal's now
-//   HearthSpeech.settings(el)  draws the part of Settings
+//   UptelSpeech.refresh()     is there a model to write with? (again)
+//   UptelSpeech.leave()       the box is another terminal's now
+//   UptelSpeech.settings(el)  draws the part of Settings
 
 (function () {
   const RATE = 16000;   // what the models listen at
@@ -70,7 +70,7 @@
       r.ctx.resume().catch(() => {}); // (the microphone's start may have stopped it: iPhone)
       await r.ctx.audioWorklet.addModule('/speech-worklet.js');
       if (rec !== r) return;
-      r.node = new AudioWorkletNode(r.ctx, 'hearthbay-take', { numberOfInputs: 1, numberOfOutputs: 1 });
+      r.node = new AudioWorkletNode(r.ctx, 'uptelier-take', { numberOfInputs: 1, numberOfOutputs: 1 });
       r.node.port.onmessage = (e) => {
         if (rec !== r) return;
         r.parts.push(e.data);
@@ -237,7 +237,7 @@
     if (s.unsupported) { list.replaceChildren(); note.hidden = false; note.textContent = s.unsupported; $('speech-words-box').hidden = true; return; }
     if (!canRecord()) {
       note.hidden = false;
-      note.textContent = window.isSecureContext ? 'This browser can’t record.' : 'The microphone needs Hearthbay’s https address: browsers allow no recording at this one.';
+      note.textContent = window.isSecureContext ? 'This browser can’t record.' : 'The microphone needs Uptelier’s https address: browsers allow no recording at this one.';
     }
     list.replaceChildren(...s.models.map((m) => {
       const row = el('div', `speech-model${m.used ? ' is-used' : ''}`);
@@ -271,7 +271,7 @@
     else if (!!s.ready !== !!state.ready) refresh();
   }
 
-  window.HearthSpeech = {
+  window.UptelSpeech = {
     setup, refresh, settings, start, finish, cancel: drop,
     leave() { if (stage === 'recording') finish(); else if (stage === 'asking') drop(); },
     saveWords: async () => { try { await post('/words', { words: $('speech-words').value }); } catch (e) { on.toast(e.message, true); } },

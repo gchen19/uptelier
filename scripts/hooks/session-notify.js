@@ -2,7 +2,7 @@
 // Claude Code hook for the chat view's transcript mode (#144 phase 2).
 //
 // Records which Claude session (and so which transcript JSONL) is running in
-// which Hearthbay window, so the chat view can render real message bubbles
+// which Uptelier window, so the chat view can render real message bubbles
 // from the transcript instead of scraping a TUI that repaints.
 //
 // Wired to SessionStart (fires on startup, resume, /clear and compact -- every
@@ -12,37 +12,39 @@
 // Stop, StopFailure and PermissionRequest feed the window's status instead:
 // the reply's last text, why a turn failed, and what a permission is for.
 // Gemini CLI runs it too (`--agent gemini`, SessionStart / BeforeAgent /
-// SessionEnd): its hook input has the same fields. Hearthbay passes it per launch
+// SessionEnd): its hook input has the same fields. Uptelier passes it per launch
 // with `claude --settings <file>` (lib/claude-transcript.js), so the user's own
 // ~/.claude/settings.json is never touched.
 //
 // It writes a small JSON file rather than POSTing to the server: no port to
-// know, and no conflict with HEARTHBAY_REQUIRE_TS_USER, which rejects any
+// know, and no conflict with UPTELIER_REQUIRE_TS_USER, which rejects any
 // request lacking the tailscale identity header (localhost included).
 //
 // Contract: silent and harmless. It prints NOTHING (SessionStart stdout is
 // injected into Claude's context), never blocks, and always exits 0.
-// Window identity: HEARTH_WINDOW ("session:index", hearthd) or TMUX_PANE
+// Window identity: UPTEL_WINDOW ("session:index", upteld) or TMUX_PANE
 // ("%12", tmux). Outside both it does nothing.
 
 const fs = require('fs');
-const os = require('os');
 const path = require('path');
+const { adoptEnv, stateHome } = require('../../lib/old-names');
+
+adoptEnv(); // a terminal opened by a daemon from before the new names
 
 function dir() {
-  return process.env.HEARTHBAY_AGENT_SESSIONS_DIR
-    || path.join(os.homedir(), '.hearthbay', 'agent-sessions');
+  return process.env.UPTELIER_AGENT_SESSIONS_DIR
+    || path.join(stateHome(), 'agent-sessions');
 }
 
-// Filename for a window key: hearthd "claude-hub:3" in namespace "dev" ->
+// Filename for a window key: upteld "claude-hub:3" in namespace "dev" ->
 // "hearthd~dev~claude-hub~3" (window indices repeat across namespaces, so the
 // namespace is part of the key; "~" can't occur in any of the three parts);
 // without a namespace the older "hearthd_claude-hub_3". tmux "%12" ->
 // "tmux_12". Mirrors windowKeyFiles() in lib/claude-transcript.js.
 function keyFile(env) {
-  const hw = env.HEARTH_WINDOW || '';
+  const hw = env.UPTEL_WINDOW || '';
   const m = /^([A-Za-z0-9_.-]{1,64}):(\d{1,5})$/.exec(hw);
-  const ns = /^[A-Za-z0-9_.-]{1,64}$/.test(env.HEARTHD_NS || '') ? env.HEARTHD_NS : '';
+  const ns = /^[A-Za-z0-9_.-]{1,64}$/.test(env.UPTELD_NS || '') ? env.UPTELD_NS : '';
   if (m && ns) return `hearthd~${ns}~${m[1]}~${m[2]}.json`;
   if (m) return `hearthd_${m[1]}_${m[2]}.json`;
   const pane = env.TMUX_PANE || '';

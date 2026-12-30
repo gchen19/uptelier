@@ -1,6 +1,6 @@
-// Injected into the ttyd client page by hearthbay's proxy (server.js), the same
+// Injected into the ttyd client page by uptelier's proxy (server.js), the same
 // way touch-scroll.js is. Lets the parent dashboard recolor the xterm.js
-// terminal so it follows the user-selected hearthbay theme.
+// terminal so it follows the user-selected uptelier theme.
 //
 // The parent owns all palette resolution; this script is intentionally dumb:
 // it waits for ttyd's xterm Terminal (window.term), announces readiness, and

@@ -10,11 +10,13 @@ const os = require('os');
 const fs = require('fs');
 
 // Load .env if present. This MUST run before any other ./lib require:
-// getBackend() picks the multiplexer engine from HEARTHBAY_ENGINE at
+// getBackend() picks the multiplexer engine from UPTELIER_ENGINE at
 // construction time — and worktrees.js constructs it at require time — so a
 // loader placed after those lines makes every engine/binary variable in .env
-// silently inert (the live-service bug: HEARTHBAY_ENGINE in .env was ignored
+// silently inert (the live-service bug: UPTELIER_ENGINE in .env was ignored
 // and the tmux engine booted instead).
+const { adoptEnv, stateHome, withOldNames } = require('./lib/old-names');
+adoptEnv();
 const { loadDotEnv, settingsProblems } = require('./lib/settings');
 loadDotEnv(path.join(__dirname, '.env'));
 
@@ -23,12 +25,12 @@ const { ShellRegistry, publicShells, syntaxOf } = require('./lib/shells');
 const { getBackend, engineName, windowsPty, PARK_WINDOW, SENTINEL_WINDOW } = require('./lib/terminal-backend');
 
 // Fail fast on a setting that can't work, such as an engine that no longer exists
-// (HEARTHBAY_ENGINE=zellij), rather than booting something else. Checked here,
+// (UPTELIER_ENGINE=zellij), rather than booting something else. Checked here,
 // before ./lib/worktrees constructs the backend at require time, so the operator
 // sees one line, not a stack.
 {
   const problems = settingsProblems();
-  for (const p of problems) console.error(`hearthbay: ${p}`);
+  for (const p of problems) console.error(`uptelier: ${p}`);
   if (problems.length) process.exit(1);
 }
 
@@ -65,7 +67,7 @@ const { TmuxMirror } = require('./lib/tmux-mirror');
 const { SigninRelay, listeners, windowCols, BACK_ROWS } = require('./lib/signin-relay');
 const signinCode = require('./lib/signin-code');
 const signinRecords = require('./lib/signin-records');
-const HearthTui = require('./public/tui-detect.js');
+const UptelTui = require('./public/tui-detect.js');
 
 // The multiplexer engine, behind the TerminalBackend seam (#87). Every tmux
 // invocation in this file funnels through `backend` so a second engine can be
@@ -75,24 +77,24 @@ const backend = getBackend();
 const zlib = require('zlib');
 
 // Config from env with defaults
-const PORT = parseInt(process.env.HEARTHBAY_PORT || '7682', 10);
-// Network guard (see security.md). HEARTHBAY_HOST picks the bind interface;
+const PORT = parseInt(process.env.UPTELIER_PORT || '7682', 10);
+// Network guard (see security.md). UPTELIER_HOST picks the bind interface;
 // unset, only this computer can connect ("tailscale" resolves the machine's
 // Tailscale IPv4; throwing here is deliberate — systemd retries until
 // tailscaled is up). The allowlist
 // rejects requests whose Host/Origin doesn't name this machine, which is
-// the DNS-rebinding defense; HEARTHBAY_ALLOWED_HOSTS adds extras (e.g. a
-// reverse-proxy name) or "*" to disable. HEARTHBAY_REQUIRE_TS_USER gates
+// the DNS-rebinding defense; UPTELIER_ALLOWED_HOSTS adds extras (e.g. a
+// reverse-proxy name) or "*" to disable. UPTELIER_REQUIRE_TS_USER gates
 // every request on the identity header injected by `tailscale serve` —
-// only meaningful with HEARTHBAY_HOST=127.0.0.1 behind that proxy.
-const BIND_HOST = netguard.resolveBindHost(process.env.HEARTHBAY_HOST);
-const ALLOWED_HOSTS = netguard.buildAllowedHosts(process.env.HEARTHBAY_ALLOWED_HOSTS, { publicUrl: process.env.HEARTHBAY_PUBLIC_URL });
-const REQUIRED_TS_USER = (process.env.HEARTHBAY_REQUIRE_TS_USER || '').trim();
+// only meaningful with UPTELIER_HOST=127.0.0.1 behind that proxy.
+const BIND_HOST = netguard.resolveBindHost(process.env.UPTELIER_HOST);
+const ALLOWED_HOSTS = netguard.buildAllowedHosts(process.env.UPTELIER_ALLOWED_HOSTS, { publicUrl: process.env.UPTELIER_PUBLIC_URL });
+const REQUIRED_TS_USER = (process.env.UPTELIER_REQUIRE_TS_USER || '').trim();
 // ttyd is only required for the legacy ttyd backend. The default native backend
 // needs no ttyd, so a missing binary must NOT take the server down (README and
 // doctor.sh both treat ttyd as optional). Resolve it as required only when
-// HEARTHBAY_TERM=ttyd; otherwise absence yields a null path and a warning.
-const TTYD_REQUIRED = (process.env.HEARTHBAY_TERM || 'native').trim().toLowerCase() === 'ttyd';
+// UPTELIER_TERM=ttyd; otherwise absence yields a null path and a warning.
+const TTYD_REQUIRED = (process.env.UPTELIER_TERM || 'native').trim().toLowerCase() === 'ttyd';
 const TTYD_PATH = process.env.TTYD_PATH || findBinary('ttyd', { required: TTYD_REQUIRED });
 const SESSIONS = (process.env.TMUX_SESSIONS || 'claude-hub,agy-hub,gemini-hub,copilot-hub,opencode-hub').split(',').map((s) => s.trim());
 // Administrator terminals (Windows, lib/admin-backend.js) are one more session.
@@ -101,11 +103,11 @@ const adminTerminals = getBackend().admin || null;
 if (adminTerminals && !SESSIONS.includes(ADMIN_SESSION)) SESSIONS.push(ADMIN_SESSION);
 // Tool registry: id -> launch command for a fresh window. The single source of
 // truth for what "start a tool" means. Operators extend/override it via the
-// HEARTHBAY_TOOLS JSON env (see lib/tools.js); a malformed value warns and
+// UPTELIER_TOOLS JSON env (see lib/tools.js); a malformed value warns and
 // falls back to defaults rather than taking the server down.
 let TOOL_REGISTRY;
 // The tool list plus every custom agent with a launch command (re-read when
-// its config file changes; HEARTHBAY_TOOLS entries of the same id win).
+// its config file changes; UPTELIER_TOOLS entries of the same id win).
 function toolRegistry() {
   const extra = agents.customs().filter((c) => c.cmd && !TOOL_REGISTRY.has(c.id));
   if (!extra.length) return TOOL_REGISTRY;
@@ -114,7 +116,7 @@ function toolRegistry() {
   return m;
 }
 try {
-  TOOL_REGISTRY = tools.buildToolRegistry(process.env.HEARTHBAY_TOOLS);
+  TOOL_REGISTRY = tools.buildToolRegistry(process.env.UPTELIER_TOOLS);
 } catch (err) {
   console.warn(`Tools: ${err.message}; using defaults`);
   TOOL_REGISTRY = tools.buildToolRegistry(null);
@@ -124,38 +126,38 @@ const TTYD_FONT_SIZE = parseInt(process.env.TTYD_FONT_SIZE || '14', 10);
 // Terminal backend: 'native' (default, epic #49 — the first-party xterm.js +
 // node-pty + WebSocket path) or 'ttyd' (the legacy proxied-iframe fallback).
 // The cutover to native-by-default landed in the epic #49 Phase 3; ttyd stays
-// as a one-env-var escape hatch (`HEARTHBAY_TERM=ttyd`) until the native path
+// as a one-env-var escape hatch (`UPTELIER_TERM=ttyd`) until the native path
 // has soaked and the ttyd machinery is deleted. See mobile-strategy.md and
 // .env.example.
-const TERM_BACKEND = (process.env.HEARTHBAY_TERM || 'native').trim().toLowerCase();
+const TERM_BACKEND = (process.env.UPTELIER_TERM || 'native').trim().toLowerCase();
 // Working directory for sessions/windows started from the web app. Defaults to
 // $HOME so behavior is unchanged unless an operator opts into a workspace dir.
 // $HOME is unset on native Windows (it's %USERPROFILE%), so fall back to
 // os.homedir() before the last-resort '/' — otherwise sessions spawn in '/',
 // which isn't a valid cwd on Windows.
 const SESSION_CWD =
-  process.env.HEARTHBAY_SESSION_CWD || process.env.HOME || os.homedir() || '/';
+  process.env.UPTELIER_SESSION_CWD || process.env.HOME || os.homedir() || '/';
 
 // Chat view transcript mode (#144): agent windows launched from here learn
 // their session -- Claude and Gemini through a per-launch hook (`claude
 // --settings <file>`, GEMINI_CLI_SYSTEM_DEFAULTS_PATH), Copilot and OpenCode by
-// choosing the session id, Codex and Antigravity by discovery (lib/agents). HEARTHBAY_CHAT_TRANSCRIPT=0
+// choosing the session id, Codex and Antigravity by discovery (lib/agents). UPTELIER_CHAT_TRANSCRIPT=0
 // turns it off; the chat view then renders the terminal.
-const LAUNCH_SETTINGS = process.env.HEARTHBAY_CHAT_TRANSCRIPT === '0'
+const LAUNCH_SETTINGS = process.env.UPTELIER_CHAT_TRANSCRIPT === '0'
   ? { claude: null, gemini: null }
   : agents.writeLaunchSettings();
-// Every hearthd window gets these, so an agent started by hand in a shell
+// Every upteld window gets these, so an agent started by hand in a shell
 // window can find them: Gemini CLI reads its variable itself (its hook then
 // maps the window), and a shell wrapper can pass the Claude settings on
-// (`claude --settings "$HEARTHBAY_CLAUDE_SETTINGS"`).
+// (`claude --settings "$UPTELIER_CLAUDE_SETTINGS"`).
 const PANE_ENV = {};
 if (LAUNCH_SETTINGS.gemini) PANE_ENV.GEMINI_CLI_SYSTEM_DEFAULTS_PATH = LAUNCH_SETTINGS.gemini;
-if (LAUNCH_SETTINGS.claude) PANE_ENV.HEARTHBAY_CLAUDE_SETTINGS = LAUNCH_SETTINGS.claude;
-// The hooks must write where this server reads. A hearthd daemon does not
+if (LAUNCH_SETTINGS.claude) PANE_ENV.UPTELIER_CLAUDE_SETTINGS = LAUNCH_SETTINGS.claude;
+// The hooks must write where this server reads. An upteld daemon does not
 // reliably hand its own environment to its windows (seen on Windows: the
 // variable was empty in the pane, so records went to the default folder).
-if (process.env.HEARTHBAY_AGENT_SESSIONS_DIR) PANE_ENV.HEARTHBAY_AGENT_SESSIONS_DIR = transcript.sessionsDir();
-// HEARTHBAY_BROWSER_HOOK=1: $BROWSER in new terminals, on every engine
+if (process.env.UPTELIER_AGENT_SESSIONS_DIR) PANE_ENV.UPTELIER_AGENT_SESSIONS_DIR = transcript.sessionsDir();
+// UPTELIER_BROWSER_HOOK=1: $BROWSER in new terminals, on every engine
 // (lib/signin-records.js). null: off, and what is written there is only removed.
 const browserHook = signinRecords.setUp();
 // Also when it is off: terminals opened while it was on still write.
@@ -165,7 +167,7 @@ setInterval(sweepSignins, signinRecords.SWEEP_MS).unref();
 
 // Image upload config. Defaults match image-upload.md spec.
 const UPLOAD_DIR = process.env.UPLOAD_DIR
-  || path.join(os.homedir(), '.hearthbay', 'uploads');
+  || path.join(stateHome(), 'uploads');
 const UPLOAD_MAX_BYTES = parseInt(process.env.UPLOAD_MAX_BYTES || '10485760', 10);
 const UPLOAD_RETENTION_DAYS = parseInt(process.env.UPLOAD_RETENTION_DAYS || '7', 10);
 const UPLOAD_ALLOWED_TYPES = (
@@ -210,12 +212,12 @@ const FILEBROWSER_GIT = (process.env.FILEBROWSER_GIT || '1') !== '0';
 // an error would not. 1 MiB matches the text-viewer cap.
 const FILEBROWSER_DIFF_MAX = parseInt(process.env.FILEBROWSER_DIFF_MAX || '1048576', 10);
 
-// Debug mode. Off by default; staging turns it on via HEARTHBAY_DEBUG=1 in .env.
+// Debug mode. Off by default; staging turns it on via UPTELIER_DEBUG=1 in .env.
 // Surfaced to the client through /api/hostname so debug-only UI (e.g. the
 // terminal-open timing overlay) stays dormant in production. The client can also
 // opt in per-device via ?debug=1 or localStorage, so this is the default, not a
 // hard gate.
-const DEBUG = (process.env.HEARTHBAY_DEBUG || '0') !== '0';
+const DEBUG = (process.env.UPTELIER_DEBUG || '0') !== '0';
 
 // Push notifications. Disabled by default so a fresh checkout doesn't
 // silently start signing and sending pushes until the operator opts in.
@@ -255,9 +257,9 @@ let statusTickInFlight = false;
 // is doing (lib/window-status.js), and which just started needing the user.
 // /api/windows serves the result; the same pass sends the notifications, so
 // the list and the lock screen can never disagree.
-const STATUS_POLL_MS = parseInt(process.env.HEARTHBAY_STATUS_POLL_MS || '2000', 10);
+const STATUS_POLL_MS = parseInt(process.env.UPTELIER_STATUS_POLL_MS || '2000', 10);
 const statusTracker = new windowStatus.StatusTracker();
-const kindSwitchers = new Map();   // window key -> HearthTui.Switcher (screen-only detection)
+const kindSwitchers = new Map();   // window key -> UptelTui.Switcher (screen-only detection)
 const windowFiles = new Map();     // window key -> record/meta file names
 const lastStatusPush = new Map();  // window key -> ms of the last status notification
 const topics = new Map();          // window key -> { topic, topicSource } (lib/window-topic.js)
@@ -321,9 +323,9 @@ function windowAgent(key, w, screen, rows, running = null) {
   const seen = windowStatus.readScreen(known || 'generic', screen.lines);
   if (known && (seen.prompt || seen.working)) return known;
   let sw = kindSwitchers.get(key);
-  if (!sw) { sw = new HearthTui.Switcher(); kindSwitchers.set(key, sw); }
+  if (!sw) { sw = new UptelTui.Switcher(); kindSwitchers.set(key, sw); }
   const launching = rec && rec.rec && rec.rec.launch && Date.now() - (rec.rec.ts || 0) < agents.LAUNCH_GRACE_MS;
-  sw.update(HearthTui.classify({
+  sw.update(UptelTui.classify({
     lines: screen.lines, cursorRow: screen.cursorRow, cursorCol: screen.cursorCol, alt: !!screen.alt,
     launch: launching ? { agent: rec.agent, at: rec.rec.ts } : null,
   }));
@@ -373,11 +375,11 @@ function sendStatusPush(w, title, body, kind) {
     .catch((err) => console.warn(`Status: fanout failed: ${err.message}`));
 }
 
-// tmux mirror (lib/tmux-mirror.js): with Hearthbay handling the terminals
-// itself (HEARTHBAY_ENGINE=native) on macOS/Linux, show them as a tmux session
-// too when tmux is installed. HEARTHBAY_TMUX_MIRROR=0 turns it off, =1 says
+// tmux mirror (lib/tmux-mirror.js): with Uptelier handling the terminals
+// itself (UPTELIER_ENGINE=native) on macOS/Linux, show them as a tmux session
+// too when tmux is installed. UPTELIER_TMUX_MIRROR=0 turns it off, =1 says
 // why when it can't run. Under the tmux engine the terminals already are tmux.
-const TMUX_MIRROR_PREF = (process.env.HEARTHBAY_TMUX_MIRROR || 'auto').trim().toLowerCase();
+const TMUX_MIRROR_PREF = (process.env.UPTELIER_TMUX_MIRROR || 'auto').trim().toLowerCase();
 let tmuxMirror = null;       // set once it is known to be usable
 let tmuxMirrorNote = '';     // why not, said once
 async function tmuxMirrorSetup() {
@@ -390,15 +392,15 @@ async function tmuxMirrorSetup() {
   if (engineName() !== 'native') return off('the terminals are tmux already');
   if (process.platform === 'win32') return off('no tmux on Windows');
   const m = new TmuxMirror({
-    ns: backend.ns || process.env.HEARTHD_NS || 'default',
-    stateDir: backend.stateDir || process.env.HEARTHD_STATE_DIR || undefined,
-    tmux: process.env.HEARTHBAY_TMUX_BIN || 'tmux',
+    ns: backend.ns || process.env.UPTELD_NS || 'default',
+    stateDir: backend.stateDir || process.env.UPTELD_STATE_DIR || undefined,
+    tmux: process.env.UPTELIER_TMUX_BIN || 'tmux',
   });
   if (!(await m.available())) return off('tmux is not installed');
   // An older daemon would let the tmux side resize the phone's terminal.
   const can = await backend.hasFeature('passive-attach');
   if (can === null) return null; // no daemon yet: nothing to show, ask again
-  if (!can) return off('hearthd is older than this checkout; run `hearth upgrade`');
+  if (!can) return off('upteld is older than this checkout; run `uptel upgrade`');
   if (!tmuxMirror) console.log(`tmux mirror: on (tmux attach -t ${require('./lib/tmux-mirror').mirrorName(m.ns, SESSIONS[0])})`);
   tmuxMirrorNote = '';
   return m;
@@ -488,7 +490,7 @@ async function statusTick() {
       if (w.hasBell && !hadBell && canPush && !entered && Date.now() - (lastStatusPush.get(key) || 0) > 15000
           && (!prev || windowStatus.bellCounts(state))) {
         const where = w.path ? ` · ${path.basename(w.path)}` : '';
-        sendStatusPush(w, windowMeta.tidy(name, 60) || 'Hearthbay',
+        sendStatusPush(w, windowMeta.tidy(name, 60) || 'Uptelier',
           state.kind === 'shell' ? `Rang the bell${where}` : 'Wants your attention', 'bell');
       }
       lastBellState.set(key, w.hasBell);
@@ -544,7 +546,7 @@ const MIME_TO_EXT = {
   'image/heif': 'heif',
 };
 
-// Ensure UPLOAD_DIR exists at startup. Recursive so the parent .hearthbay dir
+// Ensure UPLOAD_DIR exists at startup. Recursive so the parent .uptelier dir
 // is created too. Failure is logged but non-fatal: the rest of the dashboard
 // (terminals, keybar, bell alerts) keeps working; the upload endpoint returns
 // 503 until the dir is writable.
@@ -557,7 +559,7 @@ try {
 }
 
 // Multer storage points directly at UPLOAD_DIR (not /tmp) to avoid EXDEV when
-// /tmp is tmpfs and ~/.hearthbay is on disk. Keeps the entire write on one
+// /tmp is tmpfs and ~/.uptelier is on disk. Keeps the entire write on one
 // filesystem — see image-upload.md "Storage path".
 //
 // Our own storage rather than multer's: that one leaves the file open and on
@@ -624,13 +626,13 @@ const TOUCH_SCROLL_JS = fs.readFileSync(path.join(__dirname, 'touch-scroll.js'),
 const TOUCH_SCROLL_SCRIPT = `<script>${TOUCH_SCROLL_JS}</script>`;
 
 // terminal-theme.js: lets the parent dashboard recolor the xterm surface to
-// match the selected hearthbay theme. Injected the same way. See terminal-theming.md.
+// match the selected uptelier theme. Injected the same way. See terminal-theming.md.
 const TERMINAL_THEME_JS = fs.readFileSync(path.join(__dirname, 'terminal-theme.js'), 'utf8');
 const TERMINAL_THEME_SCRIPT = `<script>${TERMINAL_THEME_JS}</script>`;
 
 // Expose the server debug flag to the injected iframe scripts so the
 // soft-keyboard debug echo (touch-scroll.js, soft-keyboard-debug.md Fixture 2)
-// stays off in production. Set HEARTHBAY_DEBUG=1 to enable on staging.
+// stays off in production. Set UPTELIER_DEBUG=1 to enable on staging.
 const DEBUG_FLAG_SCRIPT = `<script>window.__hbDebug=${DEBUG ? 'true' : 'false'};</script>`;
 
 // Combined blob injected before </body> of the ttyd client page.
@@ -653,7 +655,7 @@ function findBinary(name, { required = true } = {}) {
       console.error(`Could not find ${name} in PATH`);
       process.exit(1);
     }
-    console.warn(`Optional binary '${name}' not found in PATH — only needed for HEARTHBAY_TERM=ttyd; continuing.`);
+    console.warn(`Optional binary '${name}' not found in PATH — only needed for UPTELIER_TERM=ttyd; continuing.`);
     return null;
   }
 }
@@ -664,7 +666,7 @@ const manager = new TtydManager({
   fontSize: TTYD_FONT_SIZE,
 });
 
-// First-party terminal bridge (HEARTHBAY_TERM=native). Instantiated regardless
+// First-party terminal bridge (UPTELIER_TERM=native). Instantiated regardless
 // of the flag (cheap), but only fed connections when the upgrade handler routes
 // the native WebSocket path to it. noServer:true — we do the protocol upgrade
 // ourselves in server.on('upgrade') so netguard runs first, same as the ttyd
@@ -766,7 +768,7 @@ app.use((req, res, next) => {
 // null (see /preview below); nothing else may.
 app.use(netguard.expressGuard(ALLOWED_HOSTS, REQUIRED_TS_USER, { nullOriginPath: /^\/preview\/[A-Za-z0-9_-]{32}\// }));
 // What may run in this origin, and who may frame it: lib/page-csp.js. ttyd's
-// own page (HEARTHBAY_TERM=ttyd) is one big inline script.
+// own page (UPTELIER_TERM=ttyd) is one big inline script.
 const { pageCsp, FRAMES: FRAMES_CSP } = require('./lib/page-csp');
 const publicDir = path.join(__dirname, 'public');
 const page = require('./lib/page').createPage(publicDir);
@@ -915,7 +917,7 @@ function withJail(req, res, fn) {
   });
 }
 
-// Settings shows this: it tells one copy of Hearthbay from another.
+// Settings shows this: it tells one copy of Uptelier from another.
 app.get('/api/version', (req, res) => {
   res.set('Cache-Control', 'no-store').json({ ...VERSION, machine: os.hostname(), port: PORT });
 });
@@ -932,7 +934,7 @@ app.get('/api/hostname', (req, res) => {
     defaultSession: SESSIONS[0],
     debug: DEBUG,
     backend: TERM_BACKEND,
-    // Pass-through engines (hearthd) feed the browser terminal's scrollback,
+    // Pass-through engines (upteld) feed the browser terminal's scrollback,
     // so the client scrolls it locally rather than asking for copy-mode.
     localScrollback: !!backend.localScrollback,
     // What the browser's terminal has to know about Windows' console, or null.
@@ -945,7 +947,7 @@ app.get('/api/hostname', (req, res) => {
     // Whether notifications can be had here, so the client need not ask for a
     // key and get a refusal.
     push: PUSH_ENABLED,
-    // Custom agents (~/.hearthbay/agents.json): how to read their screens.
+    // Custom agents (~/.uptelier/agents.json): how to read their screens.
     // No launch commands here; those stay in the registry.
     agents: agents.customs().map((c) => c.client),
   });
@@ -955,7 +957,7 @@ app.get('/api/hostname', (req, res) => {
 // whether more is coming. Agents inside WSL have sign-ins of their own.
 const agentUsage = new AgentUsage({ dir: path.join(transcript.settingsDir(), 'usage') });
 app.get('/api/agent-usage', (req, res) => {
-  const off = process.env.HEARTHBAY_USAGE === '0' || engineName() === 'wsl';
+  const off = process.env.UPTELIER_USAGE === '0' || engineName() === 'wsl';
   res.set('Cache-Control', 'no-store').json(off ? { usage: {}, pending: false } : agentUsage.get([...toolRegistry().values()]));
 });
 
@@ -990,7 +992,7 @@ function pushDisabled(res) {
 // Speaking messages (lib/speech.js): an add-on, nothing of it is here until it
 // is asked for in Settings.
 const { Speech, MAX_SECONDS: SPEECH_SECONDS } = require('./lib/speech');
-const speech = new Speech({ dir: path.join(transcript.settingsDir(), 'speech'), off: process.env.HEARTHBAY_SPEECH === '0' });
+const speech = new Speech({ dir: path.join(transcript.settingsDir(), 'speech'), off: process.env.UPTELIER_SPEECH === '0' });
 const speechRoute = (does) => async (req, res) => {
   res.set('Cache-Control', 'no-store');
   try { res.json((await does(req)) || { ok: true }); } catch (e) {
@@ -1093,9 +1095,9 @@ app.patch('/api/push/mutes', (req, res) => {
 app.post('/api/push/test', async (req, res) => {
   if (!PUSH_ENABLED) return pushDisabled(res);
   const result = await pushManager.fanout({
-    title: (req.body && req.body.title) || 'Hearthbay test',
+    title: (req.body && req.body.title) || 'Uptelier test',
     body: (req.body && req.body.body) || 'If you see this, push notifications are working.',
-    tag: 'hearthbay-test',
+    tag: 'uptelier-test',
     data: { test: true },
   });
   res.json(result);
@@ -1152,7 +1154,7 @@ app.get('/api/windows', async (req, res) => {
   }));
 });
 
-// Name a window: a free-text title and description, kept by Hearthbay (the
+// Name a window: a free-text title and description, kept by Uptelier (the
 // engine's own window name is untouched). Either field may be omitted; an
 // empty title falls back to the engine's name.
 app.patch('/api/window/:session/:index', async (req, res) => {
@@ -1183,7 +1185,7 @@ app.patch('/api/window/:session/:index', async (req, res) => {
 // Create a new tmux window and launch the selected tool in it. The client
 // sends a `tool` id; the id -> command mapping lives in the server-side
 // registry (strict allowlist), so no raw command ever crosses the wire.
-// hearthd reuses window indices, and a window can die without the kill route
+// upteld reuses window indices, and a window can die without the kill route
 // (daemon restart, the shell exiting): drop any transcript record left at the
 // new window's key, then write the launch's own (#144). -> the key files.
 function newWindowKeyFiles(session, made) {
@@ -1199,7 +1201,7 @@ const shellRegistry = new ShellRegistry();
 async function windowShells() {
   const found = (await shellRegistry.list())
     .map((s) => (typeof backend.adaptShell === 'function' ? backend.adaptShell(s) : s)).filter(Boolean);
-  const own = backend.shell && backend.shell.cmd ? shellName(backend.shell.cmd) : null; // HEARTHBAY_HEARTHD_SHELL
+  const own = backend.shell && backend.shell.cmd ? shellName(backend.shell.cmd) : null; // UPTELIER_UPTELD_SHELL
   const i = own ? found.findIndex((s) => s.cmd && shellName(s.cmd) === own) : 0;
   if (i < 0) return [{ id: 'default', label: own, cmd: '', args: [], syntax: syntaxOf(own) }, ...found];
   return i ? [found[i], ...found.slice(0, i), ...found.slice(i + 1)] : found;
@@ -1274,9 +1276,9 @@ app.get('/api/dirs', async (req, res) => {
 
 // ---- from phone to desk and back --------------------------------------------
 // How to be in this terminal from the computer itself.
-const hearthOnPath = (() => {
+const uptelOnPath = (() => {
   const { which } = require('./lib/shells');
-  return !!which('hearth');
+  return !!which('uptel');
 })();
 app.get('/api/handoff/:session/:index', (req, res) => {
   const { session, index } = req.params;
@@ -1284,12 +1286,12 @@ app.get('/api/handoff/:session/:index', (req, res) => {
   if (!validateIndex(index)) return res.status(400).json({ error: 'Invalid index' });
   const m = tmuxMirror && session !== ADMIN_SESSION ? require('./lib/tmux-mirror').mirrorName(tmuxMirror.ns, session) : null;
   const commands = handoff.desktopCommands({
-    engine: engineName(), session, index, ns: backend.ns, stateDir: backend.stateDir || process.env.HEARTHD_STATE_DIR || null, distro: backend.distro, admin: session === ADMIN_SESSION,
-    mirror: m, hearthOnPath,
+    engine: engineName(), session, index, ns: backend.ns, stateDir: backend.stateDir || process.env.UPTELD_STATE_DIR || null, distro: backend.distro, admin: session === ADMIN_SESSION,
+    mirror: m, uptelOnPath,
   });
   // A page opened as localhost can't be opened from a phone; name the machine.
   const host = [...ALLOWED_HOSTS.hosts].find((h) => /\.ts\.net$/.test(h)) || null;
-  const publicUrl = process.env.HEARTHBAY_PUBLIC_URL
+  const publicUrl = process.env.UPTELIER_PUBLIC_URL
     || (host ? (BIND_HOST === '127.0.0.1' ? `https://${host}` : `http://${host}:${PORT}`) : null);
   res.json({ hostname: os.hostname(), user: os.userInfo().username, commands, publicUrl });
 });
@@ -1310,7 +1312,7 @@ app.get('/api/session-id/:session/:index', async (req, res) => {
 app.get('/api/agent-sessions', async (req, res) => {
   try {
     const list = handoff.recentSessions({ limit: 40 });
-    // Which of them a Hearthbay terminal already shows.
+    // Which of them an Uptelier terminal already shows.
     const open = new Map();
     const wins = (await backend.listWindows(SESSIONS)).filter((w) => !isHiddenWindow(w) && !w.admin);
     let panes = [];
@@ -1382,7 +1384,7 @@ app.post('/api/session/:session', async (req, res) => {
   const launch = l ? l.line : null;
   const opts = { name, cwd: startDir };
   if (shell && shell.cmd) opts.shell = shell;
-  if (!elevated && backend.localScrollback && Object.keys(PANE_ENV).length) opts.env = PANE_ENV;
+  if (!elevated && backend.localScrollback && Object.keys(PANE_ENV).length) opts.env = withOldNames(PANE_ENV); // (a daemon from before the new names adds none itself)
   try {
     if (!elevated && browserHook) opts.env = { ...opts.env, ...signinRecords.envFor(browserHook, await signinRecords.oldBrowser((name) => backend.inheritedEnv(session, name))) };
     const fresh = !(await backend.hasSession(session));
@@ -1428,7 +1430,7 @@ app.delete('/api/session/:session/:index', async (req, res) => {
       windowStatus.forgetHook(transcript.sessionsDir(), gone.files);
       signinRecords.forget(transcript.sessionsDir(), gone.files);
       forgetWindow(`${session}:${Number(index)}`);
-      // hearthd reuses window indices: don't let a later window inherit this
+      // upteld reuses window indices: don't let a later window inherit this
       // one's transcript (#144). tmux pane ids are never reused.
       transcript.forgetMapping(transcript.windowKeyFiles(session, index, null, backend.ns));
       res.json({ ok: true });
@@ -1614,7 +1616,7 @@ app.get('/api/capture/:session/:index', (req, res) => {
 // content (not per-newline submits); -d deletes the temp buffer afterwards.
 // With { submit: true } we follow up with Enter.
 const MAX_PASTE_LEN = 100 * 1024;
-// The window's record files (hearthd: session:index; tmux: pane id too) and
+// The window's record files (upteld: session:index; tmux: pane id too) and
 // its pane's root pid, for the routes below.
 async function chatWindow(session, index) {
   let pane = null;
@@ -2242,7 +2244,7 @@ function withFile(req, res, fn) {
 // It also gets no wider view of the machine than a page needs, and as little
 // network to send it to as a browser can enforce: lib/preview.js.
 const PREVIEW_TTL_MS = 12 * 3600 * 1000;
-const PREVIEW_NETWORK = (process.env.HEARTHBAY_PREVIEW_NETWORK || '0') !== '0';
+const PREVIEW_NETWORK = (process.env.UPTELIER_PREVIEW_NETWORK || '0') !== '0';
 const HOME_REAL = (() => { try { return filebrowser.realpath(os.homedir()); } catch (_) { return os.homedir(); } })();
 const previews = new Map(); // token -> { root (realpath), flat, pages, network, exp }
 function previewToken(scope, page, network) {
@@ -2308,7 +2310,7 @@ app.get(/^\/preview\/([A-Za-z0-9_-]{32})\/(.*)$/, async (req, res) => {
   });
   const only = preview.connections(v);
   if (only) res.set('Connection-Allowlist', only);
-  if (!v || v.exp < Date.now()) return res.status(404).type('text/plain').send('Preview expired: open it again from Hearthbay.');
+  if (!v || v.exp < Date.now()) return res.status(404).type('text/plain').send('Preview expired: open it again from Uptelier.');
   if (preview.asOurScript(req.headers)) return res.status(403).end();
   const framed = preview.inFrame(req.headers, req.originalUrl, v);
   if (framed) return res.redirect(302, framed);
@@ -2617,7 +2619,7 @@ server.on('upgrade', (req, socket, head) => {
 async function handleUpgrade(req, socket, head) {
   if (!(await netguard.upgradeAllowed(req, socket, ALLOWED_HOSTS, REQUIRED_TS_USER)) || socket.destroyed) return;
 
-  // First-party terminal path (HEARTHBAY_TERM=native): /ws/term/:session/:index.
+  // First-party terminal path (UPTELIER_TERM=native): /ws/term/:session/:index.
   // netguard already ran above — same auth as the ttyd socket. We terminate the
   // WebSocket here (handleUpgrade) and hand the live socket to the PTY bridge.
   // Session/index are validated against the monitored-session allowlist before
@@ -2655,7 +2657,7 @@ async function handleUpgrade(req, socket, head) {
 }
 
 server.on('error', (err) => {
-  console.error(`hearthbay: ${err.message}`);
+  console.error(`uptelier: ${err.message}`);
   if (!server.listening) process.exit(1); // port taken, bad address
 });
 server.listen(PORT, BIND_HOST, () => {
@@ -2663,16 +2665,16 @@ server.listen(PORT, BIND_HOST, () => {
   // request or lost child must not take it down. Startup errors still do.
   process.on('uncaughtException', (err) => console.error('UNCAUGHT', (err && err.stack) || err));
   process.on('unhandledRejection', (err) => console.error('UNHANDLED', (err && err.stack) || err));
-  console.log(`hearthbay running on http://localhost:${PORT}`);
+  console.log(`Uptelier running on http://localhost:${PORT}`);
   if (VERSION.commit) console.log(`Version: ${VERSION.commit.slice(0, 7)}${VERSION.branch ? ` (${VERSION.branch})` : ''}`);
   console.log(`Bind: ${BIND_HOST}${BIND_HOST === '0.0.0.0'
-    ? ' — ALL interfaces, including your LAN; unset HEARTHBAY_HOST to restrict (see security.md)'
+    ? ' — ALL interfaces, including your LAN; unset UPTELIER_HOST to restrict (see security.md)'
     : ''}`);
-  if (!(process.env.HEARTHBAY_HOST || '').trim()) {
-    console.log(`Only this computer can connect. For other devices: tailscale serve --bg http://localhost:${PORT}, or set HEARTHBAY_HOST (see README, Security)`);
+  if (!(process.env.UPTELIER_HOST || '').trim()) {
+    console.log(`Only this computer can connect. For other devices: tailscale serve --bg http://localhost:${PORT}, or set UPTELIER_HOST (see README, Security)`);
   }
   if (ALLOWED_HOSTS.wildcard) {
-    console.log('Host/Origin validation: DISABLED (HEARTHBAY_ALLOWED_HOSTS=*)');
+    console.log('Host/Origin validation: DISABLED (UPTELIER_ALLOWED_HOSTS=*)');
   } else {
     console.log(`Host/Origin allowlist: ${[...ALLOWED_HOSTS.hosts].sort().join(', ')}`);
   }

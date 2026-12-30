@@ -3,10 +3,10 @@
 **Goal of the next session:** stand up the first-party `xterm.js` + `node-pty` + WebSocket terminal path **behind a feature flag**, render it without an iframe, prove the soft keyboard tracks via first-party `visualViewport` with **zero `postMessage`**, and **deploy it to the staging server** for on-device validation.
 
 **Definition of done**
-- `HEARTHBAY_TERM=native` serves a working terminal for at least one tmux window, rendered first-party in the dashboard page (no iframe, no ttyd in the loop for that path).
+- `UPTELIER_TERM=native` serves a working terminal for at least one tmux window, rendered first-party in the dashboard page (no iframe, no ttyd in the loop for that path).
 - Keyboard + keybar track correctly on **iOS Safari tab, installed PWA, and Android Chrome** across the repro sequence below.
-- ttyd path is **untouched and default** (`HEARTHBAY_TERM=ttyd`) — this is additive and reversible.
-- Running on **staging** (`hearthbay-staging.service`, port 7883) via the `deploy-staging` skill, with `HEARTHBAY_TERM=native` set in staging `.env`.
+- ttyd path is **untouched and default** (`UPTELIER_TERM=ttyd`) — this is additive and reversible.
+- Running on **staging** (`hearthbay-staging.service`, port 7883) via the `deploy-staging` skill, with `UPTELIER_TERM=native` set in staging `.env`.
 
 **Scope boundary (do NOT do this session):** do not remove the iframe, the `proxyRes` injection, the viewport-meta rewrite, the 5-signal arbitration, or the synthetic-SGR scroll. That deletion is **Phase 3** and only happens after staging soak. This session is **Phases 0–2 core**, flag-gated.
 
@@ -17,7 +17,7 @@
 - **Epic / tracker:** [#49](https://github.com/gchen19/hearthbay/issues/49) — the phased plan; this session executes the Phase 0 spike folded into Phase 1–2.
 - **Strategy:** `mobile-strategy.md` — §3 (why option (c)), §4 (the first-party keyboard/scroll/perf playbook — *this is the spec*), §4.4 (responsive/device decision), §6 (phases).
 - **Tactical fallback (still live for the ttyd path):** `soft-keyboard-debug.md` — §7 is the **on-device repro sequence** to validate against.
-- **Deploy:** the `deploy-staging` skill. Staging runs `HEARTHBAY_DEBUG=1` already (HUD available).
+- **Deploy:** the `deploy-staging` skill. Staging runs `UPTELIER_DEBUG=1` already (HUD available).
 
 **Decisive facts that shape the implementation** (from §2): iOS exposes the keyboard **only** via JS `visualViewport` (no CSS, no VirtualKeyboard API, no `interactive-widget` on WebKit). Android Blink supports the modern APIs — progressively enhance. First-party is what makes `visualViewport` reliable.
 
@@ -25,7 +25,7 @@
 
 ## Preflight
 
-- **New deps:** `node-pty` and `ws` (neither is in `package.json` today). `node-pty` is a **native module** — it compiles on `npm install`. The CI/CD runner is **self-hosted** (see memory `hearthbay-cicd-infra`), so confirm build toolchain (`make`, `g++`, Python) is present on the runner before relying on the deploy. Pin versions; commit `package-lock.json`.
+- **New deps:** `node-pty` and `ws` (neither is in `package.json` today). `node-pty` is a **native module** — it compiles on `npm install`. The CI/CD runner is **self-hosted** (see memory `uptelier-cicd-infra`), so confirm build toolchain (`make`, `g++`, Python) is present on the runner before relying on the deploy. Pin versions; commit `package-lock.json`.
 - **xterm:** vendor `@xterm/xterm` (v5+ scoped package) + `@xterm/addon-fit` + `@xterm/addon-webgl` into `public/vendor/xterm/` (mirrors how `public/vendor/three` is handled — no build step). Do **not** reuse ttyd's inlined copy.
 
 ---
@@ -50,8 +50,8 @@ ws.on('close', () => term.kill());
 - **tmux caveat:** `attach-session -t name:index` negotiates size to the smallest attached client (same as today with ttyd). Acceptable for the spike; note per-client sizing (grouped session / `aggressive-resize`) as a follow-up, don't solve it now.
 
 ### B. Wire into `server.js`
-- WebSocket upgrades **bypass Express** and are handled at `server.on('upgrade', ...)` (`server.js:1050`), already gated by `netguard.upgradeAllowed(...)` (`:1051`). **Branch there:** if `HEARTHBAY_TERM==='native'` and the path matches the native route (e.g. `/ws/term/:session/:index`), hand the socket to `ws`'s `handleUpgrade` → `lib/native-term.js`; **else** fall through to the existing `proxy.ws(...)` (`:1059`). Keep netguard in front for **both** paths — same auth as today.
-- Add a flag: `const TERM_BACKEND = process.env.HEARTHBAY_TERM || 'ttyd';`. Add a `POST /api/terminal/...` branch (or a new `GET /api/term-info`) that returns `{backend:'native'}` so the client knows which path to take instead of allocating a ttyd port.
+- WebSocket upgrades **bypass Express** and are handled at `server.on('upgrade', ...)` (`server.js:1050`), already gated by `netguard.upgradeAllowed(...)` (`:1051`). **Branch there:** if `UPTELIER_TERM==='native'` and the path matches the native route (e.g. `/ws/term/:session/:index`), hand the socket to `ws`'s `handleUpgrade` → `lib/native-term.js`; **else** fall through to the existing `proxy.ws(...)` (`:1059`). Keep netguard in front for **both** paths — same auth as today.
+- Add a flag: `const TERM_BACKEND = process.env.UPTELIER_TERM || 'ttyd';`. Add a `POST /api/terminal/...` branch (or a new `GET /api/term-info`) that returns `{backend:'native'}` so the client knows which path to take instead of allocating a ttyd port.
 - `express.static(public)` (`:378`) already serves `public/vendor/...` — no new static route needed.
 
 ### C. Frontend — `public/index.html`
@@ -66,15 +66,15 @@ ws.on('close', () => term.kill());
 - **Focus determinism:** call `term.focus()` inside the user-gesture task on session-enter and after keybar taps so iOS raises the keyboard.
 
 ### E. Flag + env
-- Document `HEARTHBAY_TERM=native|ttyd` (default `ttyd`) in `.env.example` near the `TTYD_*` block.
-- Staging `.env`: set `HEARTHBAY_TERM=native` (keep `HEARTHBAY_DEBUG=1` for the HUD).
+- Document `UPTELIER_TERM=native|ttyd` (default `ttyd`) in `.env.example` near the `TTYD_*` block.
+- Staging `.env`: set `UPTELIER_TERM=native` (keep `UPTELIER_DEBUG=1` for the HUD).
 
 ---
 
 ## Validate on staging
 
 1. Deploy the branch to staging with the `deploy-staging` skill.
-2. Set `HEARTHBAY_TERM=native` in staging `.env`; restart `hearthbay-staging.service`.
+2. Set `UPTELIER_TERM=native` in staging `.env`; restart `hearthbay-staging.service`.
 3. On a phone over the tunnel, run the `soft-keyboard-debug.md` §7 sequence for **each shell** (Safari tab, installed PWA, Android Chrome):
    open session → tap terminal → type a char → tap a keybar key (Esc) → dismiss keyboard → re-tap.
 4. **Acceptance:** keyboard raises on focus; keybar pins flush above it (no blank band, no desync); typing reaches the agent; swipe scrolls scrollback smoothly; rotate + PWA both hold. Compare against the ttyd path (flip the flag) to confirm parity-or-better.

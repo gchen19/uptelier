@@ -14,8 +14,8 @@ const os = require('os');
 const path = require('path');
 const { spawn, spawnSync } = require('child_process');
 const { chromium, devices } = require('playwright');
-const { hashPassphrase } = require('../lib/hearthd/guard');
-const { adminPaths } = require('../lib/hearthd/admin');
+const { hashPassphrase } = require('../lib/upteld/guard');
+const { adminPaths } = require('../lib/upteld/admin');
 const { endTmux } = require('../scripts/lib/end-tmux');
 
 const usageStandIn = require('./stand-ins/usage');
@@ -32,19 +32,19 @@ const ID = '11111111-2222-4333-8444-555555555555';
 const project = path.join(DIR, 'robot arm');
 
 const env = {
-  ...process.env, HEARTHBAY_ENGINE: ENGINE, HEARTHBAY_HOST: '127.0.0.1', HEARTHBAY_HEARTHD_NS: NS, HEARTHBAY_TMUX_MIRROR: '0',
-  HEARTHD_STATE_DIR: path.join(DIR, 'state'), TMUX_TMPDIR: DIR, UPLOAD_DIR: path.join(DIR, 'up'), PUSH_ENABLED: '0',
-  HEARTHBAY_AGENT_SESSIONS_DIR: path.join(DIR, 'rec'), HEARTHBAY_SESSION_CWD: DIR, HEARTHBAY_ADMIN_DIR: path.join(DIR, 'admin'),
-  CLAUDE_CONFIG_DIR: path.join(DIR, 'claude'), HOME: DIR, USERPROFILE: DIR, HEARTHBAY_PUBLIC_URL: 'https://workstation.example.ts.net',
+  ...process.env, UPTELIER_ENGINE: ENGINE, UPTELIER_HOST: '127.0.0.1', UPTELIER_UPTELD_NS: NS, UPTELIER_TMUX_MIRROR: '0',
+  UPTELD_STATE_DIR: path.join(DIR, 'state'), TMUX_TMPDIR: DIR, UPLOAD_DIR: path.join(DIR, 'up'), PUSH_ENABLED: '0',
+  UPTELIER_AGENT_SESSIONS_DIR: path.join(DIR, 'rec'), UPTELIER_SESSION_CWD: DIR, UPTELIER_ADMIN_DIR: path.join(DIR, 'admin'),
+  CLAUDE_CONFIG_DIR: path.join(DIR, 'claude'), HOME: DIR, USERPROFILE: DIR, UPTELIER_PUBLIC_URL: 'https://workstation.example.ts.net',
   // Stand in for the agents: they print how they were started, and answer what is left of their plans.
   PATH: `${path.join(DIR, 'bin')}${path.delimiter}${process.env.PATH}`,
   // On Windows the daemon is normally started outside this process's environment.
-  HEARTHD_SPAWN: 'detached',
-  HEARTHBAY_SHELLS: JSON.stringify({ plain: { label: 'Plain sh', cmd: WIN ? 'cmd.exe' : '/bin/sh' } }), SHELL: '/bin/bash',
-  HEARTHBAY_TOOLS: JSON.stringify({ codex: { label: 'Codex', cmd: 'codex' }, agy: { label: 'Antigravity', cmd: 'agy' } }),
-  STANDIN_USAGE: JSON.stringify({ claude: { session: 37, week: 64 }, codex: { primary: 97, secondary: 81 }, copilot: 'signedout', agy: { gemini: 1 } }), HEARTHBAY_AGY_DIR: path.join(DIR, 'agy'),
+  UPTELD_SPAWN: 'detached',
+  UPTELIER_SHELLS: JSON.stringify({ plain: { label: 'Plain sh', cmd: WIN ? 'cmd.exe' : '/bin/sh' } }), SHELL: '/bin/bash',
+  UPTELIER_TOOLS: JSON.stringify({ codex: { label: 'Codex', cmd: 'codex' }, agy: { label: 'Antigravity', cmd: 'agy' } }),
+  STANDIN_USAGE: JSON.stringify({ claude: { session: 37, week: 64 }, codex: { primary: 97, secondary: 81 }, copilot: 'signedout', agy: { gemini: 1 } }), UPTELIER_AGY_DIR: path.join(DIR, 'agy'),
 };
-for (const k of ['TMUX', 'TMUX_PANE', 'HEARTH_WINDOW', 'HEARTHD_NS']) delete env[k];
+for (const k of ['TMUX', 'TMUX_PANE', 'UPTEL_WINDOW', 'HEARTH_WINDOW', 'UPTELD_NS', 'HEARTHD_NS']) delete env[k];
 
 const kids = [];
 const start = (a, extra) => { const p = spawn(process.execPath, a, { cwd: ROOT, env: { ...env, ...extra }, stdio: ['ignore', 'pipe', 'pipe'] }); p.log = ''; for (const s of [p.stdout, p.stderr]) s.on('data', (d) => { p.log += d; }); kids.push(p); return p; };
@@ -65,7 +65,7 @@ async function setup() {
   const p = adminPaths({ ns: NS, env });
   fs.mkdirSync(path.dirname(p.passphrase), { recursive: true });
   fs.writeFileSync(p.passphrase, await hashPassphrase(PASS));
-  start([path.join(ROOT, 'lib', 'hearthd', 'hearthd.js'), `--ns=${p.ns}`, `--state-dir=${p.stateDir}`, `--guard=${p.passphrase}`, `--parent-pid=${process.pid}`]);
+  start([path.join(ROOT, 'lib', 'upteld', 'upteld.js'), `--ns=${p.ns}`, `--state-dir=${p.stateDir}`, `--guard=${p.passphrase}`, `--parent-pid=${process.pid}`]);
   return p;
 }
 
@@ -128,7 +128,7 @@ esac; done
     page = await (await browser.newContext({ ...devices['iPhone 13'], defaultBrowserType: undefined })).newPage();
     page.setDefaultTimeout(6000);
     page.on('pageerror', (e) => errors.push(e.message));
-    await page.addInitScript(() => { if (window !== top) return; if (!localStorage.getItem('hearthbay:list-sort')) localStorage.setItem('hearthbay:list-sort', 'dir'); localStorage.setItem('hearthbay:open-last', '0'); });
+    await page.addInitScript(() => { if (window !== top) return; if (!localStorage.getItem('uptelier:list-sort')) localStorage.setItem('uptelier:list-sort', 'dir'); localStorage.setItem('uptelier:open-last', '0'); });
     for (const [k, cwd] of [['main', repo], ['tree', tree], ['other', project]]) {
       const w = wins[k] = { ...await post(`/api/session/${S}`, { tool: 'shell', cwd }), cwd };
       ok(Number.isInteger(w.index), `not started: ${JSON.stringify(w)}`);
@@ -229,7 +229,7 @@ esac; done
   });
 
   await check('the list: the old "Folder" order is A–Z', async () => {
-    eq(await page.evaluate(() => localStorage.getItem('hearthbay:list-sort')), 'dir', 'what was saved');
+    eq(await page.evaluate(() => localStorage.getItem('uptelier:list-sort')), 'dir', 'what was saved');
     eq(await page.$$eval('#drawer-sort .seg-btn', (b) => b.map((x) => [x.dataset.sort, x.getAttribute('aria-pressed')])), [['needs', 'false'], ['recent', 'false'], ['az', 'true']]);
     const heads = (await list()).filter((x) => x.head && x.head !== 'Shells').map((x) => x.head);
     eq(heads, heads.slice().sort((a, b) => a.localeCompare(b)));
@@ -324,7 +324,7 @@ async function updateChecks({ browser, errors }) {
   for (const d of ['lib', 'node_modules']) fs.symlinkSync(fs.realpathSync(path.join(ROOT, d)), path.join(app, d), 'junction');
   fs.cpSync(path.join(ROOT, 'public'), path.join(app, 'public'), { recursive: true });
   const port = await freePort();
-  const srv = start([path.join(app, 'server.js')], { HEARTHBAY_PORT: String(port) });
+  const srv = start([path.join(app, 'server.js')], { UPTELIER_PORT: String(port) });
   const base = `http://127.0.0.1:${port}`;
   ok(await until(() => fetch(`${base}/api/hostname`).then((r) => r.ok), 20000), srv.log);
   const { index } = await fetch(`${base}/api/session/${S}`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ tool: 'shell', name: 'kept' }) }).then((r) => r.json());
@@ -419,9 +419,9 @@ async function updateChecks({ browser, errors }) {
 
 async function main() {
   const p = await setup();
-  ok(await until(() => fs.existsSync(p.token)), `the administrator hearthd did not start: ${kids[0].log}`);
+  ok(await until(() => fs.existsSync(p.token)), `the administrator upteld did not start: ${kids[0].log}`);
   const port = await freePort();
-  const srv = start([path.join(ROOT, 'server.js')], { HEARTHBAY_PORT: String(port) });
+  const srv = start([path.join(ROOT, 'server.js')], { UPTELIER_PORT: String(port) });
   const base = `http://127.0.0.1:${port}`;
   ok(await until(() => fetch(`${base}/api/hostname`).then((r) => r.ok), 20000), srv.log);
   const windows = () => fetch(`${base}/api/windows`).then((r) => r.json());
@@ -547,7 +547,7 @@ async function main() {
         eq(await p2.evaluate(() => getComputedStyle(document.documentElement).getPropertyValue('--kb-gap').trim()), '0px');
         await p2.goBack(); await sleep(200);
         for (const [id, field, button, open] of [
-          ['admin-sheet', '.ht-input', 'button[type="submit"]', () => { HearthTerminals.unlock(); }],
+          ['admin-sheet', '.ht-input', 'button[type="submit"]', () => { UptelTerminals.unlock(); }],
           ['input-modal', '#input-modal-input', '[data-input="ok"]', () => { inputDialog({ title: 'Rename' }); }],
         ]) {
           await p2.evaluate(open);
@@ -593,7 +593,7 @@ async function main() {
     ok(got.split('CLAUDE-ARGS:').pop().includes(project.replace(/ /g, '')), got);
   });
 
-  // One Hearthbay didn't start: no hook tells its session, and nothing is sent.
+  // One Uptelier didn't start: no hook tells its session, and nothing is sent.
   await check('a Claude that was already running shows its messages, not the terminal', async () => {
     if (WIN) return; // (no way there to give a stand-in its name)
     const id = '5e55105e-0000-4000-8000-00000000c1a0';
@@ -830,7 +830,7 @@ async function main() {
 
 main().catch((e) => { console.error(e); results.push(false); }).finally(async () => {
   if (ENGINE === 'tmux') endTmux(env);
-  else spawnSync(process.execPath, [path.join(ROOT, 'bin', 'hearth'), `--ns=${NS}`, `--state-dir=${env.HEARTHD_STATE_DIR}`, 'shutdown'], { env, timeout: 10000 });
+  else spawnSync(process.execPath, [path.join(ROOT, 'bin', 'uptel'), `--ns=${NS}`, `--state-dir=${env.UPTELD_STATE_DIR}`, 'shutdown'], { env, timeout: 10000 });
   for (const k of kids) k.kill();
   await sleep(500);
   await fs.promises.rm(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });

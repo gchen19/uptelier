@@ -1,6 +1,6 @@
 # Known limitations and what has not been tested
 
-What Hearthbay does not do, does only in part, or has not been tried with.
+What Uptelier does not do, does only in part, or has not been tried with.
 Checked against the code on December 27, 2026.
 
 - [The ones to know first](#the-ones-to-know-first)
@@ -24,10 +24,10 @@ Checked against the code on December 27, 2026.
 The threat model and accepted risks are in [security.md](../security.md).
 
 - No second factor such as a passkey. A lost or shared device that is still signed in to your tailnet has full access until you remove it there.
-- Checking who you are (`HEARTHBAY_REQUIRE_TS_USER`) is off by default and works only behind `tailscale serve`. On another VPN, everyone on it can open your terminals.
+- Checking who you are (`UPTELIER_REQUIRE_TS_USER`) is off by default and works only behind `tailscale serve`. On another VPN, everyone on it can open your terminals.
 - It is made for one person: no accounts, no separate permissions.
-- By default it answers only on its own computer. A phone needs `tailscale serve`, or `HEARTHBAY_HOST` set.
-- With `HEARTHBAY_HOST=tailscale`, `tailscale serve` can't reach the server, and the check after an automatic update fails. Use `127.0.0.1` with `tailscale serve`.
+- By default it answers only on its own computer. A phone needs `tailscale serve`, or `UPTELIER_HOST` set.
+- With `UPTELIER_HOST=tailscale`, `tailscale serve` can't reach the server, and the check after an automatic update fails. Use `127.0.0.1` with `tailscale serve`.
 - Files that look like secrets are blocked by name and path. A hard link with another name is not recognized.
 - Administrator terminals on Windows don't protect against a program that already runs as you: it can type into them while they are unlocked.
 
@@ -36,14 +36,14 @@ The threat model and accepted risks are in [security.md](../security.md).
 - A terminal has one size at a time, set by the device you typed on last. Others get that size and a tap to fit it to their screen.
 - Only sessions named in `TMUX_SESSIONS` are listed (default `claude-hub`, `gemini-hub`, `copilot-hub`). Add others there and restart the server.
 - In a program that takes the mouse (a full-screen agent, vim, htop), hold Shift to select text, or Option on a Mac.
-- A name you give a terminal stays in Hearthbay. It does not rename the conversation in Claude Code; use `/rename` there.
+- A name you give a terminal stays in Uptelier. It does not rename the conversation in Claude Code; use `/rename` there.
 - History ends where the engine stops keeping it: 5,000 lines on the native engine, tmux's own `history-limit` on tmux.
 - **tmux:** when a terminal gets wider and its prompt was long enough to wrap, bash redraws the prompt over the last lines of output. A short prompt avoids it, and so does the native engine.
 - **tmux older than 3.2:** a shared terminal has the size of the smallest device, and colors are rounded to 256. Clickable links that programs print need 3.4.
 - **Web addresses broken over rows** are put together, but not when the site's name itself is cut, or in a drawn box. If one ends exactly at the edge, a single word right under it can be taken for its end, or its last piece be left out.
 - **tmux, scrolled back:** an address that starts on the top row of the screen is no link, because tmux writes its position over that row. Scroll one row further.
-- **tmux mirror:** needs tmux and does not exist on Windows. A window you create in tmux does not become a Hearthbay terminal.
-- **ttyd** (`HEARTHBAY_TERM=ttyd`): no chat view, one shared view for all devices, and not with the native engine.
+- **tmux mirror:** needs tmux and does not exist on Windows. A window you create in tmux does not become an Uptelier terminal.
+- **ttyd** (`UPTELIER_TERM=ttyd`): no chat view, one shared view for all devices, and not with the native engine.
 - Memory for the agents runs out first: about 300 MB per Claude Code. The figures are under [How many terminals](terminals.md).
 
 ## Phone and messages
@@ -82,7 +82,7 @@ How it works is in [Signing in to other services](phone.md#signing-in-to-other-s
 
   Compare the code with the one your program shows.
 - **No card although a program still waits:** after you stopped it with `^Z` or started it with `&` and brought it back with `fg`, and for shell code in the terminal itself (a function, a sourced script, a loop typed at the prompt) that waits with one command after another, such as `sleep 2` in a loop: each counts as another program, and the card goes after a few seconds. The code and the link are in the terminal.
-- **Shells it can't recognize:** one on another computer (`ssh`), in a container, in a tmux inside the terminal or started inside another shell (`bash`), and those outside the usual ones (bash, zsh, fish, PowerShell, cmd and some more). There Hearthbay sees a program, not a shell at its prompt, so what `cat` shows can get a card. A code from the card is then held back only by the text: something must ask for it on the last line.
+- **Shells it can't recognize:** one on another computer (`ssh`), in a container, in a tmux inside the terminal or started inside another shell (`bash`), and those outside the usual ones (bash, zsh, fish, PowerShell, cmd and some more). There Uptelier sees a program, not a shell at its prompt, so what `cat` shows can get a card. A code from the card is then held back only by the text: something must ask for it on the last line.
 - **Short of room** the card is one line, with the site's address and **Show**. Opened there it can cover the line you type on. With only a few rows left, over the terminal, not even the line is shown.
 - No card: with ttyd, while you are scrolled back, in a full-screen program, once more than 15 lines have been printed under the address, and for an address over 2,048 characters, which is no link either. A card you put away is back when the page is loaded again.
 - **Native engine, started in a wider terminal:** if you then open it on the phone, the line with the cursor is cut at the phone's width and the rest of it is lost. If that line is the question (for a code to paste, or `gh`'s "Press Enter to open github.com"), there is no card. The address is still a link, and the code is still in the terminal. A sign-in that goes back to `127.0.0.1` gets its card, and on tmux all of them do.
@@ -96,15 +96,15 @@ Going back to the computer (`127.0.0.1`) can't be finished from the phone when
 - the address to go back to is `https://`, or has no port.
 - on Linux, **the program that listens is not one of the terminal's own**: in a container, started with `sudo`, or detached from the terminal. It is refused, and there is no "do it anyway". Use the tool's [other command](phone.md#commands-that-work-from-another-device) or [curl](phone.md#without-the-card).
 
-On macOS and Windows Hearthbay can't tell whose port it is. It names the port and the path and leaves it to you. On Linux it asks as well, with the program's name, when the sign-in page is of a service it doesn't know, or leads back to another path than that service's own tool uses. The name is that of the file that runs, so for many tools just `node` or `python3`. If another program has taken the port when you say yes, nothing is sent, and the card asks again, with that one's name.
+On macOS and Windows Uptelier can't tell whose port it is. It names the port and the path and leaves it to you. On Linux it asks as well, with the program's name, when the sign-in page is of a service it doesn't know, or leads back to another path than that service's own tool uses. The name is that of the file that runs, so for many tools just `node` or `python3`. If another program has taken the port when you say yes, nothing is sent, and the card asks again, with that one's name.
 
 - A code you paste for the program goes to it as typed text. If the program shows it, it stays in the terminal's history.
 - The card doesn't send a code if there is a space in it or a character that such codes don't have, if a shell is in front, or if the question is no longer the last thing in the terminal. An agent gets one only for its own sign-in page. An installer that came through a pipe (`curl … | bash`) and asks for the code itself looks like a shell, so it is refused too. If the program does still ask for it, paste it in the terminal.
-- The `$BROWSER` way (`HEARTHBAY_BROWSER_HOOK`) is off by default and has [limits of its own](configuration.md#sign-in-pages-through-browser). With it, a card can stay for up to 10 minutes after the sign-in, if nothing on the screen says that it is over. It sends no notification.
+- The `$BROWSER` way (`UPTELIER_BROWSER_HOOK`) is off by default and has [limits of its own](configuration.md#sign-in-pages-through-browser). With it, a card can stay for up to 10 minutes after the sign-in, if nothing on the screen says that it is over. It sends no notification.
 
 ## Agents
 
-- The **+** sheet offers a shell, Claude, Antigravity, Copilot and OpenCode. For others, type the command in a shell, or add a button with `HEARTHBAY_TOOLS` or [agents.json](agents.md).
+- The **+** sheet offers a shell, Claude, Antigravity, Copilot and OpenCode. For others, type the command in a shell, or add a button with `UPTELIER_TOOLS` or [agents.json](agents.md).
 - **Continue a Claude conversation** is for Claude only: the 40 newest of the last 30 days. For other agents, type their own resume command.
 - Continuing a conversation that is still open at the computer makes two copies write to one history. The app warns only if it was active in the last two minutes.
 - **Handing files over** (`bin/handoff`): both machines need a clone of the same repository, no file can be over 100 MB, and only Claude Code can tell another session by itself. For other agents you paste the code. Whoever can read the repository can read the files while they wait. A Claude cloud machine can't delete the branch after receiving; it prints the command for another machine.
@@ -117,9 +117,9 @@ On macOS and Windows Hearthbay can't tell whose port it is. It names the port an
 - A run that prints and ends (`claude -p`, `codex exec`, `opencode run`) stays a shell and is not shown as a conversation.
 - **Codex** does not say which conversation it opened, so the newest in the folder is taken. Two started in one folder at the same time can be mixed up, and a resumed one shows the terminal until something new is written.
 - **Claude Code from before about March 2026**, started by yourself, shows its terminal until the next message is sent.
-- Agents inside a WSL distribution or an administrator terminal don't get Hearthbay's session hook, so their screen may show instead of their messages.
+- Agents inside a WSL distribution or an administrator terminal don't get Uptelier's session hook, so their screen may show instead of their messages.
 - **Link transcript** offers at most five conversations, from the same folder and the last 12 hours.
-- Hearthbay does no automation, on purpose: it schedules, resumes and approves nothing for you.
+- Uptelier does no automation, on purpose: it schedules, resumes and approves nothing for you.
 
 ## Files and git
 
@@ -130,7 +130,7 @@ On macOS and Windows Hearthbay can't tell whose port it is. It names the port an
 - Which terminal works in which worktree is worked out from running processes on Linux only. Elsewhere it goes by the terminal's folder at best.
 - The optional worktree hook works only for Claude Code inside tmux.
 - **Ask** sends only to an agent that is in front and not waiting for an answer. Otherwise it is refused and your message is kept.
-- **Page preview:** a page loads only files of its project and the common script and font libraries (`HEARTHBAY_PREVIEW_NETWORK=1` lifts this). It reloads by itself only when its own file changes, not its CSS or scripts.
+- **Page preview:** a page loads only files of its project and the common script and font libraries (`UPTELIER_PREVIEW_NETWORK=1` lifts this). It reloads by itself only when its own file changes, not its CSS or scripts.
 - **Logs** of known chip and FPGA tools open as a summary; any other is plain text up to 1 MiB. One that is written to without a pause is followed live up to 2 MB.
 - About 1 MB of colored code scrolls a little roughly on a phone, and switching word wrap there takes up to 2 seconds.
 
@@ -179,8 +179,8 @@ Other limits:
 | Diff of one file | 1 MiB | `FILEBROWSER_DIFF_MAX` |
 | Changed files in git review | 2,000 | none |
 | Uploaded picture | 10 MB, kept 7 days | `UPLOAD_*` |
-| Lines kept per terminal (native) | 5,000 | `HEARTHBAY_HEARTHD_SCROLLBACK` |
-| Lines a browser gets on opening (native) | 1,000 | `HEARTHBAY_HEARTHD_ATTACH_SCROLLBACK` |
+| Lines kept per terminal (native) | 5,000 | `UPTELIER_UPTELD_SCROLLBACK` |
+| Lines a browser gets on opening (native) | 1,000 | `UPTELIER_UPTELD_ATTACH_SCROLLBACK` |
 | Text sent to another terminal | 100 KB | none |
 | Typed while offline, sent on reconnect | 64 KB | none |
 | A snippet, or a file path sent to the terminal | 200 characters | none |
@@ -189,7 +189,7 @@ Other limits:
 ## Windows and WSL
 
 - tmux on native Windows crashes when Claude Code draws its screen. Use the default native engine, or `wsl`.
-- With `HEARTHBAY_ENGINE=wsl` only the chosen distribution, PowerShell and Command Prompt can be opened.
+- With `UPTELIER_ENGINE=wsl` only the chosen distribution, PowerShell and Command Prompt can be opened.
 - A computer runs either the native or the WSL2 service, not both.
 - The current folder is known only from the prompt of PowerShell, Command Prompt or Git Bash: not in a WSL shell, in a PowerShell started with its own arguments, or on a network folder.
 - The hidden password field appears only when the prompt on the screen reads like a password question.
@@ -214,12 +214,12 @@ Other limits:
 
 ## Install and update
 
-- In Command Prompt the agent wrappers are macros: they work for a line that starts with the agent's name, not after `&&` or in a script. An argument with a quotation mark inside it makes the agent start without a Hearthbay terminal.
-- The agent wrappers do not work with `HEARTHBAY_ENGINE=wsl`.
+- In Command Prompt the agent wrappers are macros: they work for a line that starts with the agent's name, not after `&&` or in a script. An argument with a quotation mark inside it makes the agent start without an Uptelier terminal.
+- The agent wrappers do not work with `UPTELIER_ENGINE=wsl`.
 - The service starts when you log in, not when the computer boots. On a Linux server, run `loginctl enable-linger`.
 - On Linux, node-pty is compiled during the install (`make`, `g++`, Python). The steps are written for Ubuntu and Debian, and the service needs systemd.
 - There is no uninstall command on macOS and Linux.
-- After an update, the native engine keeps its old code until `hearth upgrade`. That waits until every terminal is closed; `--now` ends them.
+- After an update, the native engine keeps its old code until `uptel upgrade`. That waits until every terminal is closed; `--now` ends them.
 - A Linux service installed before December 2026 can end its terminals when it restarts. Run `npm run install-systemd` once.
 - Automatic updates need your own GitHub Actions runner on each computer, and never go back to the old version by themselves.
 
@@ -252,7 +252,7 @@ Other limits:
 - **macOS:** the CI job is started by hand and has no browser tests. It passed on 2026-12-28 (Apple silicon, Node 25.9, tmux 3.6a). There are no capacity figures.
 - **Windows:** CI runs the session daemon and 13 other test files, no browser tests, and none for the file browser, git review, links, notifications or agents. The sign-in scenarios of the chat tests and 16 others skip themselves there. Not tried: any other Windows version, PowerShell 7 at phone width, prompts such as oh-my-posh, a stopped WSL distribution, an ordinary network share.
 - **Administrator terminals:** the install test is started by hand, from an elevated prompt, and has never been run in CI. It passed on one PC on 2026-12-28.
-- `hearth install-task` has a test that no CI job turns on.
+- `uptel install-task` has a test that no CI job turns on.
 - **ttyd:** tested only where it is installed, otherwise skipped without failing. Never with the on-screen keyboard.
 - **Node.js 18**, the oldest supported version, is not run by any CI job.
 - The picture comparison covers three screens. Terminals, chat and viewers have none.
@@ -296,10 +296,10 @@ Other limits:
 
 - **No sign-in was completed with a real account from a phone**, neither with a real phone nor to the end of any real tool. How far each command was tried is in [the table](phone.md#commands-that-work-from-another-device). `gcloud`, `az` and `wrangler` were not run at all, so whether the card recognizes them is an assumption.
 - **Not tried on an iPhone or iPad**, neither Safari nor the installed app. It is not known whether the address of a page that can't be reached can be copied whole there. If it can't, use a command that needs no such step.
-- **Android:** in Chrome 113 on an Android 14 emulator that address could be copied whole, also from the kind of window an installed app is expected to open, and the first page was still as it was left. The first page was a small test page, not Hearthbay. Not tried: a real phone, a newer Chrome, Firefox, Samsung Internet, and Android closing Hearthbay in the meantime.
+- **Android:** in Chrome 113 on an Android 14 emulator that address could be copied whole, also from the kind of window an installed app is expected to open, and the first page was still as it was left. The first page was a small test page, not Uptelier. Not tried: a real phone, a newer Chrome, Firefox, Samsung Internet, and Android closing Uptelier in the meantime.
 - The card is tested in Chromium on Linux, at the size of a phone and of a computer, against a stand-in for the tool. Its question before passing on to a program behind an unknown page is tested against the real server on Linux. The form it has on macOS and Windows, with the port alone, was only tried with a made-up answer of the server. The card's tests are skipped on Windows.
 - Passing on is tested on tmux and on the native engine, on Linux. With the real `aws login` 2.36.33, a wrong `state` was held back and the right one reached the program.
-- `HEARTHBAY_BROWSER_HOOK` was not run on macOS, nor with a real tmux older than 3.2.
+- `UPTELIER_BROWSER_HOOK` was not run on macOS, nor with a real tmux older than 3.2.
 - The [`curl` line](phone.md#without-the-card) was run in `bash` on Linux with a stand-in for the tool, not in `zsh` and not on macOS.
 
 ## Open questions
@@ -308,7 +308,7 @@ Other limits:
 
 Seen, not explained:
 
-- On Windows, a 28 KB paste through `hearth attach` once stopped 763 bytes short. 20 repeats passed.
+- On Windows, a 28 KB paste through `uptel attach` once stopped 763 bytes short. 20 repeats passed.
 - On Windows, two tests of the native engine failed now and then on a busy PC.
 
 # Keeping this page right

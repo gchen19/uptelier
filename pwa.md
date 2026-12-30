@@ -4,7 +4,7 @@ Status: draft. Not started.
 
 ## Why
 
-Hearthbay is overwhelmingly used from a phone — the whole point is to keep an
+Uptelier is overwhelmingly used from a phone — the whole point is to keep an
 eye on agents while away from the desk. Today the only way to "open" the
 dashboard on a phone is to navigate to a URL in a browser tab, which means:
 
@@ -15,22 +15,22 @@ dashboard on a phone is to navigate to a URL in a browser tab, which means:
 - Push notifications are impossible on iOS without it (Safari only delivers
   Web Push to PWAs added to the home screen, iOS 16.4+).
 
-Making Hearthbay a PWA is the prerequisite for the next thing we actually
+Making Uptelier a PWA is the prerequisite for the next thing we actually
 want (push when an agent rings a bell or finishes), and is a meaningful
 quality-of-life improvement on its own even before push lands.
 
 ## UX flow
 
-1. User opens hearthbay in Safari/Chrome on their phone for the first time.
+1. User opens uptelier in Safari/Chrome on their phone for the first time.
 2. They tap "Share → Add to Home Screen" (iOS) or get an install prompt
    (Android Chrome). v1 does **not** add a custom in-app install banner —
    the native affordance is enough.
-3. Tapping the home-screen icon launches hearthbay in standalone mode: no
+3. Tapping the home-screen icon launches uptelier in standalone mode: no
    URL bar, no tab strip, status bar themed to match.
 4. The list view loads exactly as it does today. Sessions, terminals, and
    the keybar are unchanged from the user's perspective.
 5. If the network is down at launch, the user sees a small "offline — can't
-   reach hearthbay" screen instead of the browser's generic error page.
+   reach uptelier" screen instead of the browser's generic error page.
 
 ## Architecture
 
@@ -40,8 +40,8 @@ New file `public/manifest.webmanifest`:
 
 ```json
 {
-  "name": "Hearthbay",
-  "short_name": "Hearthbay",
+  "name": "Uptelier",
+  "short_name": "Uptelier",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
@@ -74,7 +74,7 @@ rotates and lands on that cover — the same lock by other means.
 ### Service worker
 
 New file `public/sw.js`. The minimum the install prompt requires is a
-registered service worker with a `fetch` handler. Hearthbay specifically
+registered service worker with a `fetch` handler. Uptelier specifically
 **should not** do aggressive offline caching because:
 
 - The whole UI is a live proxy to ttyd over WebSocket. A cached `index.html`
@@ -108,7 +108,7 @@ self.addEventListener('install', (e) => {
 ```
 
 `/offline.html` is a single static file: black background, "Can't reach
-hearthbay" message, retry button that does `location.reload()`.
+uptelier" message, retry button that does `location.reload()`.
 
 `skipWaiting` + `clients.claim` means a deploy of a new SW takes over on the
 next page load instead of waiting until every tab closes. We're a
@@ -190,7 +190,7 @@ Options, in rough order of friction:
 
 1. **Tailscale Funnel** — exposes the local port over HTTPS with a
    `*.ts.net` hostname, no extra config. Zero ongoing cost. Recommended
-   for the single-user case hearthbay is built for.
+   for the single-user case uptelier is built for.
 2. **Cloudflare Tunnel** — same shape, requires a domain on Cloudflare.
 3. **Caddy / nginx reverse proxy** with Let's Encrypt — works if the host
    has a public DNS name and port 80/443 reachable. Heavier setup.
@@ -208,11 +208,11 @@ Safari but blocks PWA install.
 - "Add to Home Screen" is manual — there is no install prompt API on iOS.
   We can detect that the app isn't installed and show a one-time hint
   ("Tap Share → Add to Home Screen"), but v1 doesn't bother.
-- Once installed, the standalone window has **no back button**. Hearthbay's
+- Once installed, the standalone window has **no back button**. Uptelier's
   list/session navigation is already in-app (the `← back` button in
   `session-view`), so this is fine.
 - Standalone mode breaks `target=_blank` and some history APIs in subtle
-  ways. Hearthbay doesn't open external links from the dashboard, so this
+  ways. Uptelier doesn't open external links from the dashboard, so this
   shouldn't bite us — but worth a smoke test.
 - iOS treats the standalone PWA as a **separate browser context** from
   Safari, including cookies and localStorage. If the user is logged into
@@ -241,7 +241,7 @@ Safari but blocks PWA install.
 ## Implications (read this section carefully)
 
 1. **HTTPS becomes a hard requirement for the primary use case.** Today
-   hearthbay works fine over plain HTTP on the LAN. After this change,
+   uptelier works fine over plain HTTP on the LAN. After this change,
    *that path still works* — the app degrades to a regular tab — but
    "install on phone" requires HTTPS. README needs an updated install
    path or this becomes a support question.
@@ -282,7 +282,7 @@ Safari but blocks PWA install.
 - Push notifications (separate spec).
 - Offline mode for terminals (impossible — they're live).
 - Background sync (no use case yet).
-- Custom install prompt UI / "Install Hearthbay" banner.
+- Custom install prompt UI / "Install Uptelier" banner.
 - Splash screen tuning beyond what the manifest gives for free.
 - Per-session deep links (`/s/claude-hub`) — would be nice for the
   home-screen shortcut feature but needs router work first.

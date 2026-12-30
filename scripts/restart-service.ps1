@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Restart the Hearthbay Scheduled Task and wait for the server to answer.
+  Restart Uptelier's Scheduled Task (Hearthbay) and wait for the server to answer.
 
 .DESCRIPTION
   `Stop-ScheduledTask` terminates the task's own process, but the native task runs
@@ -20,7 +20,7 @@
   Before anything is stopped, the settings are checked (check-settings.js): a
   server that runs is not given up for one that would refuse to start.
 
-  Used by the `deploy-win` CI job and by `hearth-restart`; keeping it in one file
+  Used by the `deploy-win` CI job and by `uptelier-restart`; keeping it in one file
   means the interactive and automated paths cannot drift.
 
 .PARAMETER RepoPath
@@ -68,8 +68,8 @@ if (-not $Port) {
   $Port = 7682
   $envFile = Join-Path $RepoPath '.env'
   if (Test-Path -LiteralPath $envFile) {
-    $m = Select-String -LiteralPath $envFile -Pattern '^\s*HEARTHBAY_PORT\s*=\s*(\d+)' |
-      Select-Object -First 1
+    $m = Select-String -LiteralPath $envFile -Pattern '^\s*(?:UPTELIER|HEARTHBAY)_PORT\s*=\s*(\d+)' |
+      Sort-Object { $_.Line -match 'HEARTHBAY_' } | Select-Object -First 1
     if ($m) { $Port = [int]$m.Matches[0].Groups[1].Value }
   }
 }
@@ -149,7 +149,7 @@ if ($StopOnly) {
 Start-ScheduledTask -TaskName $TaskName
 
 # --- wait for it to actually serve --------------------------------------------
-# A 403 is the identity gate (HEARTHBAY_REQUIRE_TS_USER) rejecting an
+# A 403 is the identity gate (UPTELIER_REQUIRE_TS_USER) rejecting an
 # unauthenticated loopback probe - which still proves the server is up.
 # Accept 200 (gate off) or 403 (gate on). And it has to be this folder's version
 # (lib/version.js; a folder of before that, or without git, names none): a process
@@ -166,13 +166,13 @@ foreach ($i in 1..$TimeoutSec) {
   try {
     $r = Invoke-WebRequest "http://localhost:$Port/" -UseBasicParsing -TimeoutSec 5
     $code = $r.StatusCode
-    $got = [string]$r.Headers['X-Hearthbay-Version']
+    $got = [string]$r.Headers['X-Uptelier-Version']
   } catch {
     $r = $_.Exception.Response
     if ($r) {
       $code = [int]$r.StatusCode
       # (Windows PowerShell and PowerShell 7 have different classes here.)
-      try { $got = [string]($r.Headers.GetValues('X-Hearthbay-Version')) } catch { $got = '' }
+      try { $got = [string]($r.Headers.GetValues('X-Uptelier-Version')) } catch { $got = '' }
     }
   }
   if ($code -eq 200 -or $code -eq 403) {

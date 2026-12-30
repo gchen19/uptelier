@@ -11,4 +11,4 @@ class Take extends AudioWorkletProcessor {
     return true;
   }
 }
-registerProcessor('hearthbay-take', Take);
+registerProcessor('uptelier-take', Take);

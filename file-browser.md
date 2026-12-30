@@ -4,11 +4,11 @@ Status: implemented (v1).
 
 ## Why
 
-Image upload made hearthbay one-directional: you can push a screenshot *in* to
+Image upload made uptelier one-directional: you can push a screenshot *in* to
 an agent, but you can't pull anything *out*. When Claude (or Gemini/Copilot)
 generates a PNG, an STL, a report, or edits source in its working directory,
 there was no way to see or retrieve it from a phone — you had to SSH/SCP back
-to the host. This closes that gap and turns hearthbay from "remote control"
+to the host. This closes that gap and turns uptelier from "remote control"
 into "actually work with agents away from your desk."
 
 The enabler already existed: every tmux window reports its working directory as
@@ -139,9 +139,9 @@ self-owned first.
 `scripts/hooks/worktree-notify.js` is a dependency-free Node hook. It reads the
 PostToolUse JSON on stdin, takes the worktree path from `tool_response`
 (falling back to `tool_input.path`), reads `$TMUX_PANE` from its inherited env,
-and POSTs `{ pane, cwd, event }` to hearthbay — silently, never blocking or
+and POSTs `{ pane, cwd, event }` to uptelier — silently, never blocking or
 failing the tool call. `ExitWorktree` sends an empty cwd to clear the override.
-Point `HEARTHBAY_URL` at the server if it isn't on the default
+Point `UPTELIER_URL` at the server if it isn't on the default
 `http://127.0.0.1:7682`.
 
 It installs itself. `npm run setup` (via `install-launchagent.sh` /
@@ -345,7 +345,7 @@ the hunk header is `position: sticky` so "which lines am I looking at" survives 
 scroll; long lines **wrap** by default (a 390 px viewport makes horizontal
 scrolling per line worse than a wrapped line) with a Wrap button for when they
 shouldn't. It is the same setting as in the text viewer and in the full text of
-a log or report (`fbSetWrap`, `hearthbay:text-wrap`).
+a log or report (`fbSetWrap`, `uptelier:text-wrap`).
 
 Colours are derived tokens in `public/style.css` (`--diff-add-bg`,
 `--diff-del-bg`, `--diff-add-fg`, `--diff-del-fg`) built with `color-mix()` off
@@ -572,7 +572,7 @@ engine would hold every file request.
 ## Landscape (#124)
 
 The file-browser overlays — image lightbox, the common viewer, text/hex, page
-preview, changed-file list and diff — are the only surfaces in Hearthbay that may be used
+preview, changed-file list and diff — are the only surfaces in Uptelier that may be used
 sideways on a phone. Everything else stays portrait.
 
 **Why they're exempt.** The portrait lock is a *terminal* accommodation: soft
@@ -650,7 +650,7 @@ strictly **read-only**.
    `.git-credentials`, `id_rsa*`/`id_dsa*`/`id_ecdsa*`/`id_ed25519*`, `*.pem`,
    `*.key`, cloud and tool logins (`.kube`, `.config/gh`, `.docker/config.json`, …),
    the agents' own (`.claude/.credentials.json`, `.codex/auth.json`, …), shell
-   histories (`.*_history`), plus anything under `~/.hearthbay`, `~/.ssh`,
+   histories (`.*_history`), plus anything under `~/.uptelier`, `~/.ssh`,
    `~/.gnupg`, `~/.aws`. The full list is `DEFAULT_DENY` in `lib/filebrowser.js`.
    A glob with a `/` names consecutive folders (`.config/gh`).
    Extend via `FILEBROWSER_DENY`. Applied in listings AND re-checked on every
@@ -696,7 +696,7 @@ strictly **read-only**.
    fonts). It is always shown in a frame, also in a tab of its own
    (`public/preview-tab.html`), so that it can't navigate elsewhere with what it
    read. The remaining gaps are in [security.md](security.md). `POST /api/preview` with
-   `{"network": true}`, or `HEARTHBAY_PREVIEW_NETWORK=1`, lifts the network limit.
+   `{"network": true}`, or `UPTELIER_PREVIEW_NETWORK=1`, lifts the network limit.
 8. **One file outside the root** (`Grants` in `lib/file-refs.js`). An agent often
    writes to `/tmp`. When a link names such a file, the page shows its full path
    and asks; the yes (`POST /api/outside`) becomes a random token that stands for
@@ -744,7 +744,7 @@ compared with `lib/viewer-types.js` and `lib/filebrowser.js` by
 | `FILEBROWSER_VIEW_MAX` | `104857600` (100 MiB) | Cap of every other viewer; media streams and has none |
 | `FILEBROWSER_LIST_MAX` | `2000` | Max directory entries per listing |
 | `FILEBROWSER_DENY` | (empty) | Extra deny-list globs (CSV), merged with built-ins |
-| `HEARTHBAY_PREVIEW_NETWORK` | `0` | `1` lets previewed HTML pages load from and send to any address |
+| `UPTELIER_PREVIEW_NETWORK` | `0` | `1` lets previewed HTML pages load from and send to any address |
 | `FILEBROWSER_WORKTREES` | `1` | Offer the repo's git worktrees as extra roots; `0` confines to the terminal cwd |
 | `FILEBROWSER_GIT` | `1` | Git review surface; `0` makes `/api/git/*` return `503` and the client hides the button |
 | `FILEBROWSER_DIFF_MAX` | `1048576` (1 MiB) | Per-file diff byte cap; over it the diff is clipped on a line boundary and flagged `truncated` |

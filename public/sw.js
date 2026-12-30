@@ -1,6 +1,6 @@
-// Hearthbay service worker.
+// Uptelier service worker.
 //
-// Deliberately minimal for static content: hearthbay streams a live terminal
+// Deliberately minimal for static content: uptelier streams a live terminal
 // over WebSocket (a first-party node-pty bridge by default, or the ttyd proxy
 // fallback), so aggressive offline caching is *worse* than failing fast —
 // a cached shell paired with a dead WS endpoint would mislead the user about
@@ -27,7 +27,7 @@
 //   - bump VERSION below (busts the offline-page cache name)
 //   - the install handler's skipWaiting() + activate's clients.claim()
 //     mean the next page load gets the new SW immediately.
-const VERSION = 'hb-v4';
+const VERSION = 'hb-v5';
 const OFFLINE_URL = '/offline.html';
 
 self.addEventListener('install', (event) => {
@@ -71,11 +71,11 @@ self.addEventListener('push', (event) => {
   } catch (_) {
     data = {};
   }
-  const title = data.title || 'Hearthbay';
+  const title = data.title || 'Uptelier';
   const options = {
     body: (data.body || '').slice(0, 200),
     icon: data.icon || '/icons/icon-192.png',
-    badge: data.badge || '/icons/icon-192.png',
+    badge: data.badge || '/icons/badge-96.png',
     tag: data.tag,
     data: data.data || {},
     renotify: false,
@@ -83,7 +83,7 @@ self.addEventListener('push', (event) => {
   event.waitUntil(self.registration.showNotification(title, options));
 });
 
-// Notification tap: prefer focusing an existing hearthbay window and posting
+// Notification tap: prefer focusing an existing uptelier window and posting
 // a navigation message. Falls back to opening a new window with the deep-link
 // URL (?s=...&i=...) for the dashboard's load handler to consume.
 self.addEventListener('notificationclick', (event) => {

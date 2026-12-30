@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // The agent in the README's demo recordings: a script, not a model. It draws
 // the screen of a full-screen coding agent and, as Claude Code does, writes its
-// conversation to a transcript and reports to Hearthbay's hook. So everything
+// conversation to a transcript and reports to Uptelier's hook. So everything
 // around it (messages, status, questions, links, live files) is the app's own
 // doing. No account, no network. See record.js.
 //

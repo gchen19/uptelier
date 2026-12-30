@@ -1,4 +1,4 @@
-# win-probe.ps1 -- validate tmux-windows for Hearthbay Phase 2 (issue #88 gate).
+# win-probe.ps1 -- validate tmux-windows for Uptelier Phase 2 (issue #88 gate).
 #
 # Run in Windows Sandbox (or any throwaway Windows box). Put tmux.exe either on
 # PATH or right next to this script (the script auto-locates a sibling tmux.exe).

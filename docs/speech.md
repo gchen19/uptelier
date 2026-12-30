@@ -1,6 +1,6 @@
 # Speaking a message
 
-An optional microphone beside Send. You speak, the computer Hearthbay runs on writes it down, and the text appears in the message field for you to check. It is never sent by itself.
+An optional microphone beside Send. You speak, the computer Uptelier runs on writes it down, and the text appears in the message field for you to check. It is never sent by itself.
 
 The recording goes to that computer and nowhere else, and is not kept.
 
@@ -19,9 +19,9 @@ The recording goes to that computer and nowhere else, and is not kept.
 3. Choose a model and tap **Download**. It is tried with a test sentence, and Settings then says how fast it is on your computer.
 4. Open an agent. The microphone is beside **Send**. Tap it, speak, tap **Done**.
 
-The browser asks once whether Hearthbay may use the microphone. It only does so at the https address (see [Setup](setup.md)). An app on an iPhone's home screen asks again each time it is started.
+The browser asks once whether Uptelier may use the microphone. It only does so at the https address (see [Setup](setup.md)). An app on an iPhone's home screen asks again each time it is started.
 
-Nothing is downloaded until you ask for it. The models are kept in `~/.hearthbay/speech`, and **Remove** deletes them. While nobody has spoken for ten minutes, the model takes no memory. `HEARTHBAY_SPEECH=0` in `.env` takes the whole feature away.
+Nothing is downloaded until you ask for it. The models are kept in `~/.uptelier/speech`, and **Remove** deletes them. While nobody has spoken for ten minutes, the model takes no memory. `UPTELIER_SPEECH=0` in `.env` takes the whole feature away.
 
 ## Which model
 
@@ -50,7 +50,7 @@ With Parakeet you can give a list of names in Settings, one on each line: projec
 
 The dictation your device has works in the message field as in any other: the microphone on the keyboard of an iPhone or Android phone, Dictation on a Mac, Windows key + H on Windows. How well it knows technical words, and where the recording goes, depends on the device.
 
-Hearthbay doesn't use the browser's own speech recognition: an app on an iPhone's home screen has none, and in some browsers the recording goes to the browser's maker.
+Uptelier doesn't use the browser's own speech recognition: an app on an iPhone's home screen has none, and in some browsers the recording goes to the browser's maker.
 
 ## How the models were tested
 

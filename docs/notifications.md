@@ -86,4 +86,4 @@ A line like `2026-05-17 22:48 stop pane=%37 pty=/dev/ttys000` means the bell rea
 
 ## How sentinel windows work (Linux only)
 
-On headless Linux servers, tmux doesn't track bell flags without an attached client. Hearthbay automatically creates a hidden sentinel tmux session (grouped with each monitored session) and attaches a background client to it. This ensures `window_bell_flag` is set on all real windows when a bell fires. macOS skips this — the assumption is you already have an interactive client attached somewhere.
+On headless Linux servers, tmux doesn't track bell flags without an attached client. Uptelier automatically creates a hidden sentinel tmux session (grouped with each monitored session) and attaches a background client to it. This ensures `window_bell_flag` is set on all real windows when a bell fires. macOS skips this — the assumption is you already have an interactive client attached somewhere.

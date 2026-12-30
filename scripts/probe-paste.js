@@ -7,9 +7,9 @@
 //   node scripts/probe-paste.js [--path=attach|direct|input] [--rounds=50]
 //        [--parallel=4] [--dll=1|0] [--pastes=3] [--load=0]
 //
-//   attach  terminal -> hearth attach -> hearthd -> program (as in the test)
+//   attach  terminal -> uptel attach -> upteld -> program (as in the test)
 //   direct  terminal -> program: without any of ours
-//   input   hearthd -> program: what the app does
+//   input   upteld -> program: what the app does
 //   --dll   the terminal's console: node-pty's own (1) or that of Windows (0)
 //   --load  this many processes that keep the processor busy meanwhile. To make
 //           it scarce without slowing the whole computer down, on two of its
@@ -18,8 +18,8 @@
 //   --submit    something else: a message and its Enter, sent by the app's own code
 //               (--submit=250: Enter so many ms later, whatever the length). How often does the program get both in one piece?
 //               Then it can take the Enter for a part of the text.
-//   --raise=ours|all  a higher priority (above normal) for hearthd, its consoles
-//               and hearth attach; all: also the terminal's console and the program
+//   --raise=ours|all  a higher priority (above normal) for upteld, its consoles
+//               and uptel attach; all: also the terminal's console and the program
 //   --slow=5    a paste that took longer is shown with its longest pause
 //
 // A daemon of its own; other terminals are left alone.
@@ -28,7 +28,7 @@ const os = require('os');
 const path = require('path');
 const { spawn } = require('child_process');
 
-// ---- in the program that is pasted into, and in `hearth attach` ----
+// ---- in the program that is pasted into, and in `uptel attach` ----
 
 // Notes every 100 ms, so that a gap says that the process itself was stuck.
 if (process.env.PASTE_TRACE && !process.argv.includes('--reader')) {
@@ -82,16 +82,16 @@ const consolesOf = (pid) => new Promise((resolve) => {
 });
 
 async function main() {
-  const { connect } = require('../lib/hearthd/client');
-  const { releasePty } = require('../lib/hearthd/daemon');
+  const { connect } = require('../lib/upteld/client');
+  const { releasePty } = require('../lib/upteld/daemon');
   const pty = require('node-pty');
   const PATH = arg('path', 'attach'), ROUNDS = +arg('rounds', 50), PASTES = +arg('pastes', 3), DLL = arg('dll', '1') !== '0', RAISE = arg('raise', '');
   const STILL = +arg('still', 20) * 1000, SLOW = +arg('slow', 5) * 1000;
   const dir = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'hb-paste-')));
   const ns = `paste-${process.pid}`;
-  const env = { ...process.env, HEARTHD_NS: ns, HEARTHD_STATE_DIR: dir, HEARTHD_NO_AUTOSTART: '1' };
+  const env = { ...process.env, UPTELD_NS: ns, UPTELD_STATE_DIR: dir, UPTELD_NO_AUTOSTART: '1' };
   const load = Array.from({ length: +arg('load', 0) }, () => spawn(process.execPath, ['-e', 'for(;;);'], { stdio: 'ignore', windowsHide: true }));
-  const daemon = spawn(process.execPath, [path.join(__dirname, '..', 'lib', 'hearthd', 'hearthd.js'), `--ns=${ns}`, `--state-dir=${dir}`, `--parent-pid=${process.pid}`], { stdio: 'ignore', windowsHide: true });
+  const daemon = spawn(process.execPath, [path.join(__dirname, '..', 'lib', 'upteld', 'upteld.js'), `--ns=${ns}`, `--state-dir=${dir}`, `--parent-pid=${process.pid}`], { stdio: 'ignore', windowsHide: true });
   const gone = new Promise((r) => daemon.once('exit', r));
   let c = null;
   await until(async () => (c = await connect({ ns, stateDir: dir, autostart: false }).catch(() => null)), 10000, 100);
@@ -109,7 +109,7 @@ async function main() {
     let target = null, p = null, out = '', ended = false;
     if (PATH !== 'direct') ({ target } = await c.newWindow({ session: `p${n}`, cmd: process.execPath, args: program, cwd: dir }));
     if (PATH !== 'input') {
-      p = pty.spawn(process.execPath, PATH === 'direct' ? program : [path.join(__dirname, '..', 'bin', 'hearth'), 'attach', target], {
+      p = pty.spawn(process.execPath, PATH === 'direct' ? program : [path.join(__dirname, '..', 'bin', 'uptel'), 'attach', target], {
         name: 'xterm-256color', cols: 120, rows: 30, cwd: dir, useConptyDll: DLL,
         env: PATH === 'direct' ? env : { ...env, PASTE_TRACE: trace, NODE_OPTIONS: `--require ${JSON.stringify(__filename.replace(/\\/g, '/'))}` },
       });
@@ -158,7 +158,7 @@ async function main() {
       sum.stopped++;
       const stage = () => {
         const s = p && p._agent ? p._agent.inSocket : null;
-        let t = null; try { t = JSON.parse(text(trace)); t.beatAgo = Date.now() - t.at; delete t.at; } catch (_) { /* no `hearth attach` */ }
+        let t = null; try { t = JSON.parse(text(trace)); t.beatAgo = Date.now() - t.at; delete t.at; } catch (_) { /* no `uptel attach` */ }
         return { program: size(file) - from, programBeatAgo: Date.now() - +text(`${file}.beat`), ...(s && { pipeLeft: s.writableLength, pipeWritten: s.bytesWritten }), ...(t && { attach: t }), ended };
       };
       const report = { round: n, paste: k, of: paste.length, same, quartersAt: at, stopped: stage() };
@@ -180,8 +180,8 @@ async function main() {
 
   // Text without line ends, so that a CR is the Enter.
   async function submits() {
-    const { HearthdBackend } = require('../lib/hearthd-backend');
-    const app = new HearthdBackend({ ns, stateDir: dir, autostart: false });
+    const { UpteldBackend } = require('../lib/upteld-backend');
+    const app = new UpteldBackend({ ns, stateDir: dir, autostart: false });
     const fixed = +arg('submit', 0);
     for (const kb of [0.2, 1, 4, 8, 16, 28, 100]) {
       const r = { kb, tries: 0, together: 0, lost: 0 }, read = [], gap = [];

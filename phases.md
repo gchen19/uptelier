@@ -4,7 +4,7 @@ Status: draft. Phase 0 is shipped; everything below is design.
 
 ## Why
 
-`hearthbay` serves a mobile-first web shell over a tmux-backed terminal
+`uptelier` serves a mobile-first web shell over a tmux-backed terminal
 (`claude-hub`, `gemini-hub`, `copilot-hub`). The OS soft
 keyboard on iOS/Android exposes letters, digits, punctuation, Enter, and
 Backspace. That's not enough to drive Claude Code's TUI (or Gemini/Copilot
@@ -188,7 +188,7 @@ are queued for future passes.
 - **[shipped] Keyboard-tracking Mitigation 1 (iframe bootstrap).**
   `touch-scroll.js` now reports the iframe's own
   `visualViewport.{resize,scroll}` upstream as a `postMessage`
-  (`{ type: 'hearthbay:kb', open, height }`). The parent listens on
+  (`{ type: 'uptelier:kb', open, height }`). The parent listens on
   `window.message` (same-origin filter), clears any `kbFallback` flag,
   and writes `--kb-bottom` directly. Authoritative — supersedes both
   the parent's own vv listener and the blur fallback. Activated via
@@ -212,7 +212,7 @@ are queued for future passes.
   3. Switched to keystroke signals only — multiple DOM events
      (`keydown`, `beforeinput`, `input`, `compositionend`) plus xterm's
      `term.onData`, all feeding a single debounced
-     `hearthbay:keydown` postMessage. Parent applies provisional
+     `uptelier:keydown` postMessage. Parent applies provisional
      kb-open + 400px floor + `dataset.kbFallback = 'keydown'`. Every
      keystroke re-fires the trigger (self-healing if any one event got
      dropped). The 'open:false' suppression while a fallback is set
@@ -239,7 +239,7 @@ are queued for future passes.
   `iframeReporting = true` for a 2s window; the parent vv `update()`
   and blur handler both short-circuit when that flag is set, leaving
   the iframe as the sole authority. Additionally, 120ms after every
-  kb-state change, the parent posts `{ type: 'hearthbay:scroll-to-bottom' }`
+  kb-state change, the parent posts `{ type: 'uptelier:scroll-to-bottom' }`
   to the iframe, which calls `window.term.scrollToBottom()`. This snaps
   the TUI prompt back into view after xterm reflows to the new
   terminal-wrapper height.
@@ -247,7 +247,7 @@ are queued for future passes.
   Settings drawer has a "Keyboard tracking" section with a single
   checkbox: "Keep keybar pinned above keyboard." Toggling it sets
   `manualPinHeight` (per-session storage at
-  `hearthbay:pin-height:<session>`). The value acts as a *floor*
+  `uptelier:pin-height:<session>`). The value acts as a *floor*
   for `--kb-bottom`: `max(measured, manualPinHeight)`. So if iframe/vv
   report a real keyboard height, that wins; if they report 0 (auto
   detection broken), the 320px floor keeps the bar pinned. Blur
@@ -266,7 +266,7 @@ are queued for future passes.
   opens it; tap `×` still collapses the bar as before — the existing
   `pending` dispatch was extended with `kind: 'close'` so the long-press
   pattern is the same as custom-macro delete. Storage:
-  `localStorage["hearthbay:hidden-keys"]` = array of key IDs. Hidden
+  `localStorage["uptelier:hidden-keys"]` = array of key IDs. Hidden
   keys get `.key-hidden { display: none !important; }`. Arrows are a
   single grouped toggle ("arrows" hides all four). Modifiers, palette
   toggles (⋯ /), close (×), and the FAB itself are intentionally not
@@ -283,7 +283,7 @@ are queued for future passes.
   element follows the finger; an `inset` side-shadow on the sibling
   under the pointer marks the drop position (left half → insert before,
   right half → after). Order persists via the existing per-session
-  `hearthbay:macros:<session>` storage. Also fixed a latent bug
+  `uptelier:macros:<session>` storage. Also fixed a latent bug
   uncovered along the way: custom-macro pending struct didn't carry
   `kind: 'macro'`, so tap-to-send silently no-op'd — re-firing now.
 - **[shipped] Saved snippet macros.** `POST /api/macro/:s/:i` body
@@ -295,7 +295,7 @@ are queued for future passes.
   Edit/macros palettes are mutually exclusive (toggling one closes the
   other).
 - **[shipped] Custom user macros.** `localStorage` key
-  `hearthbay:macros` holds an array of `{ label, text }`. Rendered
+  `uptelier:macros` holds an array of `{ label, text }`. Rendered
   after defaults in row 4, with a subtle green tint hinting they're
   user-defined. A `+` button at the row end opens two `prompt()`
   dialogs (label, text) to add. Long-pressing a custom macro for
@@ -306,7 +306,7 @@ are queued for future passes.
   a second line.
 - **[shipped] Per-session preferences.** Hidden-keys and macros are
   now persisted per session — localStorage keys are
-  `hearthbay:hidden-keys:<session>` and `hearthbay:macros:<session>`.
+  `uptelier:hidden-keys:<session>` and `uptelier:macros:<session>`.
   Reads fall back to the legacy global key (so existing customizations
   survive the upgrade); writes always go to the per-session key.
   `openSession()` calls a new `reloadPreferences()` that swaps in the

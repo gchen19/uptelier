@@ -7,7 +7,7 @@
 //   node scripts/check-serving.js [folder] [--port=N] [--timeout=SECONDS]
 //
 // The port is the one in the folder's .env. A 403 counts as an answer: it is
-// HEARTHBAY_REQUIRE_TS_USER turning away a request without an identity. The
+// UPTELIER_REQUIRE_TS_USER turning away a request without an identity. The
 // server names its version to this machine alone (netguard.fromThisMachine).
 // Exit code 1, and what answered instead, if not. Runs without node_modules.
 
@@ -18,7 +18,7 @@ const { readCommit, HEADER } = require('../lib/version');
 
 const opts = Object.fromEntries(process.argv.slice(2).filter((a) => a.startsWith('--')).map((a) => a.slice(2).split('=')));
 const dir = path.resolve(process.argv.slice(2).find((a) => !a.startsWith('--')) || path.join(__dirname, '..'));
-const port = Number(opts.port || readDotEnv(path.join(dir, '.env')).HEARTHBAY_PORT) || 7682;
+const port = Number(opts.port || readDotEnv(path.join(dir, '.env')).UPTELIER_PORT) || 7682;
 const timeout = Number(opts.timeout) || 20;
 const want = readCommit(dir).commit;
 

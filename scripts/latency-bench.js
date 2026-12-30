@@ -4,7 +4,7 @@
 //   node scripts/latency-bench.js --server http://127.0.0.1:7690 --session dev-hub \
 //        [--profiles local,phone] [--chrome <path to chrome.exe>] [--reps 5]
 //
-// Needs a running hearthbay (native engine) at --server. For each network
+// Needs a running uptelier (native engine) at --server. For each network
 // profile it starts a proxy in-process, loads the app through it in an
 // iPhone-sized Chromium, and reports (ms):
 //   load      navigation -> app script ready (all startup requests done)

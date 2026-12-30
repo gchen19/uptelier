@@ -1,9 +1,9 @@
 // What may go into a terminal: sane counts for the parser (xterm.js, in the
-// browser and in hearthd), and clean text for a paste.
+// browser and in upteld), and clean text for a paste.
 //
 // "Insert N lines", "delete N lines", "scroll N lines", "repeat the last
 // character N times" and "N tab stops on" are done one at a time, whatever N says. Ten bytes in a
-// log can ask for two billion, and the parser is busy for minutes; in hearthd,
+// log can ask for two billion, and the parser is busy for minutes; in upteld,
 // where all windows share one process, every terminal stands still with it.
 // More lines than the screen has, or characters than fit on it, look no
 // different: so that is the most they get.
@@ -19,7 +19,7 @@
 (function (root, factory) {
   const api = factory();
   if (typeof module === 'object' && module.exports) module.exports = api;
-  else root.HearthTermLimits = api;
+  else root.UptelTermLimits = api;
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
   const LIMITS = {

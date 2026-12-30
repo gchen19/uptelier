@@ -186,9 +186,9 @@ export function createHost(deps) {
     return b;
   }
 
-  // HearthFetch (file-fetch.js): it ends when nothing comes any more, and its
+  // UptelFetch (file-fetch.js): it ends when nothing comes any more, and its
   // errors are in plain words.
-  const load = async (file, rel, signal, onProgress) => (await HearthFetch.getBytes(file.rawUrl(rel), { signal, onProgress })).buffer;
+  const load = async (file, rel, signal, onProgress) => (await UptelFetch.getBytes(file.rawUrl(rel), { signal, onProgress })).buffer;
 
   // file: { rel, name, size?, viewer, rawUrl(rel), statUrl, entries }
   // bytes: the file, when it is here already.
@@ -228,12 +228,12 @@ export function createHost(deps) {
     try {
       const spec = VIEWERS[file.viewer];
       if (!spec) throw Object.assign(new Error('No viewer for this file'), { useSource: true });
-      const mod = await HearthFetch.within(import(spec.module));
+      const mod = await UptelFetch.within(import(spec.module));
       // Media streams from its URL; everything else needs the bytes, so fetch
       // them while the loading state is still up. A <video> can't say that its
       // file is missing or refused, so that is asked first.
       if (file.viewer !== 'media') ctx.size = (await bytes()).byteLength;
-      else await HearthFetch.getJson(file.statUrl, { signal: abort.signal });
+      else await UptelFetch.getJson(file.statUrl, { signal: abort.signal });
       if (!live()) return;
       body.replaceChildren();
       const handle = await mod.mount(body, ctx);

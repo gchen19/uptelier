@@ -1,7 +1,7 @@
 name: Speech
 
 # Speaking (docs/speech.md) with the real engine and a real model, on the three
-# computers Hearthbay runs on. The suites of ci-cd.yml use a stand-in for both.
+# computers Uptelier runs on. The suites of ci-cd.yml use a stand-in for both.
 # Only when that code changes, or by hand (there with any model). It holds up no
 # deploy, installs nothing, and leaves the live copy and its models alone. The
 # downloads (200 MB with the small model) stay in the runner's

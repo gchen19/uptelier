@@ -1,10 +1,10 @@
 #!/usr/bin/env bash
-# scripts/doctor.sh — preflight that hearthbay's terminal stack actually works,
+# scripts/doctor.sh — preflight that uptelier's terminal stack actually works,
 # not just that the binaries exist. Native (first-party xterm.js + node-pty +
 # WebSocket) is the default backend, so the required checks target it: node-pty
 # must load and the vendored xterm assets must be present.
 #
-# ttyd is now the legacy fallback (HEARTHBAY_TERM=ttyd) — it's optional. When
+# ttyd is now the legacy fallback (UPTELIER_TERM=ttyd) — it's optional. When
 # ttyd IS installed we still run the high-value functional probe: spawn a real
 # ttyd against a throwaway tmux session and confirm it serves a page. That
 # catches the ttyd/libwebsockets ABI skew (a `brew upgrade libwebsockets` that
@@ -25,7 +25,7 @@ note() { printf '      %s\n' "$*"; }
 # Resolve the repo root so asset checks work regardless of cwd.
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")/.." && pwd)"
 
-echo "hearthbay doctor"
+echo "uptelier doctor"
 echo "----------------"
 
 # 1. Required binaries on PATH (ttyd is optional — checked separately below).
@@ -76,13 +76,13 @@ else
   note "The native backend serves xterm.js from public/vendor/xterm/."
 fi
 
-# 3. ttyd is the legacy fallback (HEARTHBAY_TERM=ttyd) — optional.
+# 3. ttyd is the legacy fallback (UPTELIER_TERM=ttyd) — optional.
 if command -v ttyd >/dev/null 2>&1; then
   ok "ttyd -> $(command -v ttyd)  (fallback backend)"
   ttyd --version 2>&1 | head -1 | sed 's/^/      ttyd: /'
   TTYD_PRESENT=1
 else
-  warn "ttyd not found in PATH — only needed for the HEARTHBAY_TERM=ttyd fallback"
+  warn "ttyd not found in PATH — only needed for the UPTELIER_TERM=ttyd fallback"
   TTYD_PRESENT=0
 fi
 

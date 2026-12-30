@@ -52,16 +52,16 @@ async function startApp(story) {
   const port = await new Promise((r) => { const s = net.createServer().listen(0, '127.0.0.1', () => { const n = s.address().port; s.close(() => r(n)); }); });
   const env = {
     PATH: process.env.PATH, LANG: 'en_US.UTF-8', TERM: 'xterm-256color', HOME: home, SHELL: '/bin/bash', BASH_SILENCE_DEPRECATION_WARNING: '1',
-    HEARTHBAY_PORT: String(port), HEARTHBAY_HOST: '127.0.0.1', HEARTHBAY_ENGINE: 'native', HEARTHBAY_HEARTHD_NS: ns, HEARTHD_SPAWN: 'detached',
-    HEARTHD_STATE_DIR: path.join(dir, 'state'), HEARTHBAY_AGENT_SESSIONS_DIR: path.join(dir, 'rec'), HEARTHBAY_TMUX_MIRROR: '0', HEARTHBAY_STATUS_POLL_MS: '500',
-    HEARTHBAY_SESSION_CWD: proj, TMUX_SESSIONS: S, UPLOAD_DIR: path.join(dir, 'up'), PUSH_ENABLED: '0', HEARTHBAY_USAGE: '0',
+    UPTELIER_PORT: String(port), UPTELIER_HOST: '127.0.0.1', UPTELIER_ENGINE: 'native', UPTELIER_UPTELD_NS: ns, UPTELD_SPAWN: 'detached',
+    UPTELD_STATE_DIR: path.join(dir, 'state'), UPTELIER_AGENT_SESSIONS_DIR: path.join(dir, 'rec'), UPTELIER_TMUX_MIRROR: '0', UPTELIER_STATUS_POLL_MS: '500',
+    UPTELIER_SESSION_CWD: proj, TMUX_SESSIONS: S, UPLOAD_DIR: path.join(dir, 'up'), PUSH_ENABLED: '0', UPTELIER_USAGE: '0',
   };
   const log = fs.openSync(path.join(dir, 'server.log'), 'w');
   const srv = spawn(process.execPath, [path.join(ROOT, 'server.js')], { cwd: ROOT, env, stdio: ['ignore', log, log] });
   const base = `http://127.0.0.1:${port}`;
   const stop = async () => {
     srv.kill('SIGTERM');
-    spawnSync(process.execPath, [path.join(ROOT, 'bin', 'hearth'), `--ns=${ns}`, `--state-dir=${env.HEARTHD_STATE_DIR}`, 'shutdown'], { env });
+    spawnSync(process.execPath, [path.join(ROOT, 'bin', 'uptel'), `--ns=${ns}`, `--state-dir=${env.UPTELD_STATE_DIR}`, 'shutdown'], { env });
     await sleep(300);
     fs.rmSync(dir, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   };

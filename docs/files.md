@@ -32,10 +32,10 @@ Tap **📁** in the session header to retrieve files the agent generated. The br
 For an FPGA floorplan:
 
 - **nextpnr**: add `--write routed.json --report timing.json`. The report in the same folder gives the slowest paths; one of another run is noticed and not used.
-- **Vivado**: with a placed or routed design open, `source <hearthbay>/scripts/vivado-floorplan.tcl`, then `hearthbay_floorplan`. It only reads the design and writes `<top>.floorplan` with the places and the 50 slowest paths. In a build script it goes after `route_design`. What is connected to a cell is not in that file.
-- **Quartus**: in the project's folder, after a compile, `quartus_sta -t <hearthbay>/scripts/quartus-floorplan.tcl <project>`. It writes `<revision>.floorplan` with the places and the 50 slowest paths, each step with its delay, under the slowest of the conditions Quartus checks. It is made and checked with MAX 10, whose chips show their full outline and their columns of memory and DSP. Other families are read the same way, untested, with an outline around the part in use.
+- **Vivado**: with a placed or routed design open, `source <uptelier>/scripts/vivado-floorplan.tcl`, then `uptelier_floorplan`. It only reads the design and writes `<top>.floorplan` with the places and the 50 slowest paths. In a build script it goes after `route_design`. What is connected to a cell is not in that file.
+- **Quartus**: in the project's folder, after a compile, `quartus_sta -t <uptelier>/scripts/quartus-floorplan.tcl <project>`. It writes `<revision>.floorplan` with the places and the 50 slowest paths, each step with its delay, under the slowest of the conditions Quartus checks. It is made and checked with MAX 10, whose chips show their full outline and their columns of memory and DSP. Other families are read the same way, untested, with an outline around the part in use.
 
-All of it is read and drawn **on the device**, by code that ships with Hearthbay. **Source** shows the text or a hex dump, **Download** hands the file to an app on the phone.
+All of it is read and drawn **on the device**, by code that ships with Uptelier. **Source** shows the text or a hex dump, **Download** hands the file to an app on the phone.
 
 **Wrap.** Wherever plain text is shown, **Wrap** switches between breaking long lines at the edge of the screen and scrolling sideways: text and source files (also those opened with Source or as a fallback), the full text of a log or report, and diffs. It is one setting for all of them, kept on this device. Until you choose, everything is wrapped except the text of tool reports (`.rpt` and the like), which is mostly tables. The line at the top stays there when you switch or turn the phone, and copied text has no added line breaks. There is no Wrap in Hex and in rendered views such as Markdown, notebooks and tables.
 
@@ -66,7 +66,7 @@ All of it is read and drawn **on the device**, by code that ships with Hearthbay
 
 **Git review.** If the selected root is a git repository, a **branch button** appears in the header with the number of changed files. Tap it for the changed-file list — status letter, path, `+`/`−` counts, renames showing their origin — and tap a file for its **colored diff**: added/removed lines tinted in the active theme, line numbers, sticky hunk headers, long lines wrapped until you switch **Wrap** off. Deleted, untracked and renamed files all diff correctly; a binary file says so; a diff over `FILEBROWSER_DIFF_MAX` comes back clipped on a line boundary rather than failing. Combined with the worktree switcher, this is the "review what the agent did on its branch, from the couch" path. There is no staging, committing, discarding or checkout — no endpoint exists that could mutate a repo, and every `git` call carries `--no-optional-locks` so even the index stat-cache isn't rewritten. Disable it with `FILEBROWSER_GIT=0`.
 
-It is strictly **read-only**. Because hearthbay has no auth (it relies on Tailscale), the browser is hardened against path traversal: every request is resolved with `realpath` and confined to the selected root's subtree (`..` and escaping symlinks are rejected; the one exception is a single file outside that you said "Open" to), and a deny-list hard-blocks secrets (`.env`, `.ssh`, `*.pem`/`*.key`, `~/.hearthbay`, …) regardless of how they're reached. See [file-browser.md](../file-browser.md) for the full design and security model. Tunable via the `FILEBROWSER_*` env vars in the [Configuration](configuration.md) table.
+It is strictly **read-only**. Because uptelier has no auth (it relies on Tailscale), the browser is hardened against path traversal: every request is resolved with `realpath` and confined to the selected root's subtree (`..` and escaping symlinks are rejected; the one exception is a single file outside that you said "Open" to), and a deny-list hard-blocks secrets (`.env`, `.ssh`, `*.pem`/`*.key`, `~/.uptelier`, …) regardless of how they're reached. See [file-browser.md](../file-browser.md) for the full design and security model. Tunable via the `FILEBROWSER_*` env vars in the [Configuration](configuration.md) table.
 
 ## Files an agent mentions
 
@@ -78,7 +78,7 @@ It is strictly **read-only**. Because hearthbay has no auth (it relies on Tailsc
 - **In the terminal view** too: a click on a computer, Ctrl+click (Cmd on a Mac) while a program there uses the mouse; on a touch screen links are underlined and a tap opens them. Links that programs print as such (OSC 8) work as well.
 - **Cards.** Under an agent's message that names something to look at (models, boards, drawings, waveforms, slides, documents, images; not source code) there is a row of them, with thumbnails for images.
 
-On Windows the terminal's folder is known when the shell reports it in its prompt; Hearthbay adds that to PowerShell, cmd and Git Bash without touching your profile. In a WSL window there it stays the folder the window was opened in.
+On Windows the terminal's folder is known when the shell reports it in its prompt; Uptelier adds that to PowerShell, cmd and Git Bash without touching your profile. In a WSL window there it stays the folder the window was opened in.
 
 ## Web links
 

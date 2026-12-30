@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// $BROWSER of the terminals Hearthbay opens, with HEARTHBAY_BROWSER_HOOK=1
+// $BROWSER of the terminals Uptelier opens, with UPTELIER_BROWSER_HOOK=1
 // (#199). A program that wants a page opened runs it with the address: exactly
 // the one it means, where the screen may show it in pieces or not at all.
 //
@@ -10,11 +10,11 @@
 //      other address is not written down: it may have a password in it.
 //   2. The browser this terminal would have had without us opens, always: from
 //      in here nobody can tell a desk from a phone. That is the old $BROWSER
-//      (HEARTHBAY_DESK_BROWSER; may be a list, "firefox:w3m %s"), and where that
+//      (UPTELIER_DESK_BROWSER; may be a list, "firefox:w3m %s"), and where that
 //      is empty or doesn't start, the system's opener, if there is a display.
 //
 // Contract: says nothing itself and ends within seconds, whatever happens and
-// whether or not Hearthbay runs. (Only a browser that lives in this terminal,
+// whether or not Uptelier runs. (Only a browser that lives in this terminal,
 // like w3m, is waited for, as it always was.) No shell command line is made of
 // the address.
 // It exits 0 only if a browser was started, and 1 if there was none, also when
@@ -23,7 +23,7 @@
 // in front of "Opened your browser" with nothing to open.
 //
 // It never starts itself. Whatever it starts gets the old $BROWSER back, without
-// us in it, and no HEARTHBAY_DESK_BROWSER; started without that, it does nothing.
+// us in it, and no UPTELIER_DESK_BROWSER; started without that, it does nothing.
 // It gets NODE_OPTIONS back as well, which the command put aside for us.
 //
 // Usage: browser-open.js [--dir=RECORDS --] ADDRESS   (lib/signin-records.js
@@ -33,8 +33,9 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
+const { adoptEnv, stateHome } = require('../../lib/old-names');
 
-const OURS = /^(?:hearthbay-browser-open|browser-open\.js)$/;
+const OURS = /^(?:(?:uptelier|hearthbay)-browser-open|browser-open\.js)$/; // also under its old name
 const IN_TERMINAL = /^(?:www-browser|lynx|links2?|elinks|w3m|browsh|carbonyl)$/;
 const STARTED_MS = 800;  // one that has not failed by then runs
 const LIMIT_MS = 3000;   // all of it
@@ -104,7 +105,7 @@ function find(cmd, env) {
 function openers(args, env, platform = process.platform) {
   const out = [];
   const add = (cmd, a) => { const f = find(cmd, env); if (f) out.push({ cmd: f, args: a, wait: IN_TERMINAL.test(path.basename(cmd)) }); };
-  for (const entry of withoutUs(env.HEARTHBAY_DESK_BROWSER).split(':')) {
+  for (const entry of withoutUs(env.UPTELIER_DESK_BROWSER).split(':')) {
     const e = entry.trim();
     if (!e) continue;
     // "/Applications/My Browser" is one program; "firefox --new-tab" isn't.
@@ -142,10 +143,12 @@ function start({ cmd, args, wait }, env) {
 async function passOn(args, env = process.env) {
   if (!args[0]) return false;
   const theirs = { ...env };
-  delete theirs.HEARTHBAY_DESK_BROWSER;
+  delete theirs.UPTELIER_DESK_BROWSER;
+  delete theirs.UPTELIER_NODE_OPTIONS;
+  delete theirs.HEARTHBAY_DESK_BROWSER; // (a terminal can have both names)
   delete theirs.HEARTHBAY_NODE_OPTIONS;
-  if (env.HEARTHBAY_NODE_OPTIONS !== undefined) theirs.NODE_OPTIONS = env.HEARTHBAY_NODE_OPTIONS;
-  const old = withoutUs(env.HEARTHBAY_DESK_BROWSER);
+  if (env.UPTELIER_NODE_OPTIONS !== undefined) theirs.NODE_OPTIONS = env.UPTELIER_NODE_OPTIONS;
+  const old = withoutUs(env.UPTELIER_DESK_BROWSER);
   if (old) theirs.BROWSER = old; else delete theirs.BROWSER;
   for (const o of openers(args, env)) if (await start(o, theirs)) return true;
   return false;
@@ -157,12 +160,13 @@ async function main() {
   const bye = (opened) => process.exit(opened === true ? 0 : 1);
   process.on('uncaughtException', () => bye());
   process.on('unhandledRejection', () => bye());
-  if (process.env.HEARTHBAY_DESK_BROWSER === undefined || process.platform === 'win32') return bye();
+  adoptEnv(); // a terminal opened before the new names: its command and variables are the old ones
+  if (process.env.UPTELIER_DESK_BROWSER === undefined || process.platform === 'win32') return bye();
   limit = setTimeout(bye, LIMIT_MS);
   let args = process.argv.slice(2);
   let dir = null;
   if (args[1] === '--' && args[0].startsWith('--dir=')) { dir = args[0].slice(6); args = args.slice(2); }
-  try { record(dir || process.env.HEARTHBAY_AGENT_SESSIONS_DIR || path.join(require('os').homedir(), '.hearthbay', 'agent-sessions'), args); } catch (_) { /* the browser matters more */ }
+  try { record(dir || process.env.UPTELIER_AGENT_SESSIONS_DIR || path.join(stateHome(), 'agent-sessions'), args); } catch (_) { /* the browser matters more */ }
   bye(await passOn(args));
 }
 

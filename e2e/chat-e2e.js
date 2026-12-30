@@ -1,7 +1,7 @@
 #!/usr/bin/env node
 // End-to-end checks of the phone chat view (#144) in an emulated iPhone, over
 // a link with added latency. Self-contained: its own server (on free ports, or
-// from E2E_PORT on; hearthd namespace e2e-<pid>), its own windows, a scripted
+// from E2E_PORT on; upteld namespace e2e-<pid>), its own windows, a scripted
 // fake agent (e2e/fake-agent.js) -- no model, nothing of the user's touched.
 //
 //   node e2e/chat-e2e.js [--only=name,name] [--delay=150] [--headed]
@@ -12,7 +12,7 @@
 // Windows can't tell (null), or not at all, as from an older server (none).
 //
 // Prints PASS/FAIL per check; screenshots of failures go to E2E_OUT (default
-// os.tmpdir()/hearthbay-e2e). Exit code 1 if anything failed.
+// os.tmpdir()/uptelier-e2e). Exit code 1 if anything failed.
 
 const path = require('path');
 const fs = require('fs');
@@ -40,12 +40,12 @@ const DELAY = +(args.delay || 150);
 const NS = `e2e-${process.pid}`;
 // --engine=tmux: the same checks on tmux, on a tmux server of the run's own.
 const ENGINE = args.engine || 'native';
-const OUT = process.env.E2E_OUT || path.join(os.tmpdir(), 'hearthbay-e2e');
+const OUT = process.env.E2E_OUT || path.join(os.tmpdir(), 'uptelier-e2e');
 // The daemon's token, log and staged copy stay with the run's other files,
-// not in ~/.hearthbay (a CI runner would collect one log per run).
-if (!process.env.HEARTHD_STATE_DIR) process.env.HEARTHD_STATE_DIR = path.join(OUT, 'hearthd');
+// not in ~/.uptelier (a CI runner would collect one log per run).
+if (!process.env.UPTELD_STATE_DIR) process.env.UPTELD_STATE_DIR = path.join(OUT, 'upteld');
 // On Windows the daemon is normally started outside this process's environment.
-process.env.HEARTHD_SPAWN = 'detached';
+process.env.UPTELD_SPAWN = 'detached';
 const ONLY = args.only ? String(args.only).split(',') : null;
 const BASE = `http://127.0.0.1:${PROXY_PORT}`;
 const DIRECT = `http://127.0.0.1:${PORT}`;
@@ -98,29 +98,29 @@ async function waitFor(fn, ms = 5000, step = 50) {
 
 async function startServer() {
   const env = { ...process.env };
-  for (const k of ['TMUX', 'TMUX_PANE', 'TERM_PROGRAM', 'HEARTHBAY_REQUIRE_TS_USER']) delete env[k];
+  for (const k of ['TMUX', 'TMUX_PANE', 'TERM_PROGRAM', 'UPTELIER_REQUIRE_TS_USER']) delete env[k];
   Object.assign(env, {
-    HEARTHBAY_PORT: String(PORT), HEARTHBAY_HOST: '127.0.0.1', HEARTHBAY_ENGINE: ENGINE,
-    HEARTHBAY_HEARTHD_NS: NS, HEARTHBAY_HEARTHD_SHELL: SHELL, PUSH_ENABLED: '0', HEARTHBAY_TMUX_MIRROR: '0', HEARTHBAY_USAGE: '0',
+    UPTELIER_PORT: String(PORT), UPTELIER_HOST: '127.0.0.1', UPTELIER_ENGINE: ENGINE,
+    UPTELIER_UPTELD_NS: NS, UPTELIER_UPTELD_SHELL: SHELL, PUSH_ENABLED: '0', UPTELIER_TMUX_MIRROR: '0', UPTELIER_USAGE: '0',
     // Never share the real servers' window records (#144). The hook
     // settings file goes next to this directory, also inside OUT.
-    HEARTHBAY_AGENT_SESSIONS_DIR: path.join(OUT, 'state', 'agent-sessions'),
+    UPTELIER_AGENT_SESSIONS_DIR: path.join(OUT, 'state', 'agent-sessions'),
     // E2E_SESSION_CWD: start windows elsewhere (a long path wraps the prompt).
-    HEARTHBAY_SESSION_CWD: process.env.E2E_SESSION_CWD || ROOT,
-    // Custom agents from this run's own file (never ~/.hearthbay/agents.json).
-    HEARTHBAY_AGENTS_FILE: path.join(OUT, 'agents.json'),
+    UPTELIER_SESSION_CWD: process.env.E2E_SESSION_CWD || ROOT,
+    // Custom agents from this run's own file (never ~/.uptelier/agents.json).
+    UPTELIER_AGENTS_FILE: path.join(OUT, 'agents.json'),
     UPLOAD_DIR: path.join(OUT, 'uploads'),
   });
-  delete env.HEARTHBAY_AGENTS;
+  delete env.UPTELIER_AGENTS;
   if (ENGINE === 'tmux') { env.TMUX_TMPDIR = path.join(OUT, `tmux-${process.pid}`); fs.mkdirSync(env.TMUX_TMPDIR, { recursive: true }); env.SHELL = SHELL; }
-  fs.writeFileSync(env.HEARTHBAY_AGENTS_FILE, JSON.stringify({
+  fs.writeFileSync(env.UPTELIER_AGENTS_FILE, JSON.stringify({
     fakerepl: {
       label: 'FakeREPL', cmd: 'node e2e/fake-repl-agent.js', process: '/fake-repl-agent/', prompt: '>', box: 'line', choice: 'enter',
       commands: ['/help  Show the commands', '/pick  Choose one', '/quit  Leave'],
     },
   }));
   // The fake agent has no transcript; only --real-claude maps one.
-  if (!REAL && !AGENTS.length) env.HEARTHBAY_CHAT_TRANSCRIPT = '0';
+  if (!REAL && !AGENTS.length) env.UPTELIER_CHAT_TRANSCRIPT = '0';
   if (AGENTS.includes('gemini')) {
     const gh = path.join(OUT, 'gemini-home');
     fs.mkdirSync(path.join(gh, '.gemini'), { recursive: true });
@@ -134,7 +134,7 @@ async function startServer() {
     fs.mkdirSync(path.join(home, 'config', 'opencode'), { recursive: true });
     fs.writeFileSync(path.join(home, 'config', 'opencode', 'opencode.json'), JSON.stringify(require('./fake-model').opencodeConfig(MODEL_PORT)));
     // --standalone: no background service left behind.
-    env.HEARTHBAY_TOOLS = JSON.stringify({ opencode: { label: 'OpenCode', cmd: OPENCODE } });
+    env.UPTELIER_TOOLS = JSON.stringify({ opencode: { label: 'OpenCode', cmd: OPENCODE } });
   }
   const log = fs.openSync(path.join(OUT, 'server.log'), 'w');
   const srv = spawn(process.execPath, ['server.js'], { cwd: ROOT, env, stdio: ['ignore', log, log] });
@@ -167,7 +167,7 @@ function helpers(page) {
     // The whole buffer, scrollback included.
     all: () => page.evaluate(() => { const b = nativeTerm.term.buffer.active, L = []; for (let y = 0; y < b.length; y++) L.push(b.getLine(y).translateToString(true)); return L.join('\n'); }),
     screen: () => page.evaluate(() => { const t = nativeTerm.term, b = t.buffer.active, L = []; for (let y = 0; y < t.rows; y++) L.push(b.getLine(b.baseY + y).translateToString(true)); return L.join('\n'); }),
-    agentBox: () => page.evaluate(() => { const r = HearthChat.readClaudeInput(nativeTerm.term.buffer.active, nativeTerm.term.rows); return r ? r.text : null; }),
+    agentBox: () => page.evaluate(() => { const r = UptelChat.readClaudeInput(nativeTerm.term.buffer.active, nativeTerm.term.rows); return r ? r.text : null; }),
     focused: () => page.evaluate(() => document.activeElement && document.activeElement.id),
     suggestLabels: () => page.$$eval('#chat-suggest:not([hidden]) .chat-suggest-label', (e) => e.map((x) => x.textContent)),
   };
@@ -180,7 +180,7 @@ async function programsOf(target) {
   if (ENGINE !== 'native' || WIN || !target) return null;
   let c = null;
   try {
-    c = await require('../lib/hearthd/client').connect({ ns: NS, autostart: false });
+    c = await require('../lib/upteld/client').connect({ ns: NS, autostart: false });
     const win = (await c.ls()).find((v) => v.target === target);
     if (!win) return 'no such window';
     const rows = execFileSync('ps', ['-A', '-o', 'pid=,ppid=,stat=,etime=,comm='], { encoding: 'utf8', timeout: 5000 })
@@ -265,7 +265,7 @@ scenarios.tables = async (page, h) => {
     const row = (n, f) => `|${Array.from({ length: n }, (_, i) => f(i)).join('|')}|`;
     const wide = [row(8, (i) => (i ? `Heading ${i}` : 'Board')), row(8, () => '---'), row(8, (i) => (i === 0 ? '`router_1054`' : i === 7 ? 'a note of several words that has to wrap onto more lines than one' : `stopped${i}`))];
     const two = ['| arm | what it has |', '|---|---|', '| `plain` | each signal net with a rank of how hard it will be, and the fullest cuts |'];
-    text.innerHTML = HearthClaude.renderMarkdown(`${two.join('\n')}\n\n${wide.join('\n')}`);
+    text.innerHTML = UptelClaude.renderMarkdown(`${two.join('\n')}\n\n${wide.join('\n')}`);
     list.append(text);
     const cut = [];
     for (const c of text.querySelectorAll('th, td')) {
@@ -1122,7 +1122,7 @@ scenarios.covered = async (page, h, w) => {
   if (ENGINE !== 'native') return;
   const P = 'covered:';
   const x = await freshWindow(page, h, w);
-  const { connect } = require('../lib/hearthd/client');
+  const { connect } = require('../lib/upteld/client');
   const desk = await connect({ ns: NS, autostart: false });
   const size = async () => { const v = (await desk.ls()).find((o) => o.target === `${S}:${x.i}`); return `${v.cols}x${v.rows}`; };
   const full = page.viewportSize();
@@ -2300,7 +2300,7 @@ scenarios.fonts_reopen = async (page, h, w) => {
     let r = await reopen();
     await check(page, `${P} another message font, then back into it`, still(r), JSON.stringify(r));
     if (ENGINE === 'native') {
-      desk = await require('../lib/hearthd/client').connect({ ns: NS, autostart: false });
+      desk = await require('../lib/upteld/client').connect({ ns: NS, autostart: false });
       const bad = [];
       for (const more of [0, 1, 2]) {
         await list();
@@ -2338,11 +2338,11 @@ scenarios.fonts_reopen = async (page, h, w) => {
 };
 
 // A second terminal on the same window (the tmux mirror pane, a desktop
-// `hearth attach`): wider than the phone, watching only. The agent keeps
+// `uptel attach`): wider than the phone, watching only. The agent keeps
 // asking its terminals questions and every terminal answers; those answers
 // must not hand the window's size to the wide one, or the phone draws a
 // 166-column screen in its own width (each box rule wrapped into four lines).
-// (hearthd's own client is the other screen here: native only.)
+// (upteld's own client is the other screen here: native only.)
 scenarios.sharedsize = async (page, h, w) => {
   if (ENGINE === 'tmux') return desktopTmux(page, h);
   if (ENGINE !== 'native') return;
@@ -2358,7 +2358,7 @@ scenarios.sharedsize = async (page, h, w) => {
   if (Date.now() - t0 > 3000) console.log(`  sharedsize: the shell took ${Date.now() - t0} ms more to show its prompt`);
   const pageSize = () => page.evaluate(() => ({ cols: nativeTerm.term.cols, rows: nativeTerm.term.rows }));
   const mine = await pageSize();
-  const { connect } = require('../lib/hearthd/client');
+  const { connect } = require('../lib/upteld/client');
   const other = await connect({ ns: NS, autostart: false });
   const winSize = async () => { const x = (await other.ls()).find((v) => v.target === target); return x && { cols: x.cols, rows: x.rows }; };
   const same = (a, b) => !!a && !!b && a.cols === b.cols && a.rows === b.rows;
@@ -2777,7 +2777,7 @@ scenarios.notch = async (page, h, w) => {
     // An app that slept through an update: the connection is made again, and
     // the server names another version.
     const p = await ctx.newPage();
-    let version = /name="hearthbay-page" content="(\w+)"/.exec(await (await fetch(BASE)).text())[1], loads = 0;
+    let version = /name="uptelier-page" content="(\w+)"/.exec(await (await fetch(BASE)).text())[1], loads = 0;
     p.on('load', () => { loads++; });
     await p.route('**/api/reload-events*', (r) => r.fulfill({ contentType: 'text/event-stream', body: `retry: 200\nevent: version\ndata: ${version}\n\n` }));
     await p.goto(BASE);
@@ -3690,7 +3690,7 @@ scenarios.signin = async (page, h, w) => {
   await page.route('**/api/signin/callback/**', (r) => {
     const b = r.request().postDataJSON();
     bodies.push(b);
-    return b.confirmPort && !(again && again--) ? r.fulfill({ json: { ok: true, status: 200 } }) : r.fulfill({ status: 409, json: { code: 'CONFIRM', port, error: `Hearthbay can't tell here which program listens on port ${port}. Pass it on if you started this sign-in in this terminal.` } });
+    return b.confirmPort && !(again && again--) ? r.fulfill({ json: { ok: true, status: 200 } }) : r.fulfill({ status: 409, json: { code: 'CONFIRM', port, error: `Uptelier can't tell here which program listens on port ${port}. Pass it on if you started this sign-in in this terminal.` } });
   });
   await pasteIn(page, backTo(log(2), SECRET));
   c = await cardIs(page, (v) => v && v.yes);
@@ -4208,7 +4208,7 @@ scenarios.signin_later = async (page, h, w) => {
   await page.evaluate(() => { delete document.visibilityState; delete document.hidden; });
 
   // In a wide terminal, then opened here. tmux gives a page only what is on the
-  // screen, so the address or the code is above it. On hearthd the page has all of
+  // screen, so the address or the code is above it. On upteld the page has all of
   // it, but the cursor's line is cut where the narrower screen ends: a question
   // there can't be read any more (docs/limitations.md), an address can.
   const asked = [], log = (k) => path.join(OUT, `signin-wide-${k}.jsonl`);
@@ -4346,7 +4346,7 @@ let curScenario = '';
     if (model) { model.close(); model.closeAllConnections(); }
     if (srv) srv.kill('SIGTERM');
     if (ENGINE === 'tmux') endTmux({ ...process.env, TMUX_TMPDIR: path.join(OUT, `tmux-${process.pid}`) });
-    try { execFileSync(process.execPath, [path.join(ROOT, 'bin/hearth'), `--ns=${NS}`, 'shutdown'], { stdio: 'ignore', timeout: 10000 }); } catch (_) {}
+    try { execFileSync(process.execPath, [path.join(ROOT, 'bin/uptel'), `--ns=${NS}`, 'shutdown'], { stdio: 'ignore', timeout: 10000 }); } catch (_) {}
   }
   let fails = 0;
   for (const r of results) {

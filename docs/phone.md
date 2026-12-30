@@ -55,11 +55,11 @@ While a program waits for a sign-in, a card shows the site's real address with *
 1. **Open page**, sign in and approve.
 2. The browser says that the page can't be reached. That is expected.
 3. Copy the **whole** address of that page. In Chrome on Android, tap the address bar, then the two squares next to the address. (The bar goes empty when you tap it; the address is not lost.) If the page opened in a window with an × at the top left, hold the address instead. Use the browser's own copy button: holding the text selects only a piece of it. On an iPhone this step has not been tried yet.
-4. Switch back to Hearthbay, paste it into the card, **Pass on**.
+4. Switch back to Uptelier, paste it into the card, **Pass on**.
 
-Hearthbay requests that address once, on the computer. "Passed on" means the program has it; whether you are signed in, the terminal says. These codes don't last long, so do it in one go. If the card says that the address is from an earlier attempt, open the page again from the card.
+Uptelier requests that address once, on the computer. "Passed on" means the program has it; whether you are signed in, the terminal says. These codes don't last long, so do it in one go. If the card says that the address is from an earlier attempt, open the page again from the card.
 
-Sometimes it asks before it sends anything. For a sign-in page Hearthbay doesn't know, or one that leads back to an unusual path, it names the program that would get the answer: "node listens on port 3987 in this terminal. Pass the answer on to /callback there?" (The name is often that of the language a tool is written in, such as `node` or `python3`.) Say yes only if you started this sign-in and that is the program you started: a text on the screen can also name another server of yours. The yes is for that program: if another one listens there by the time you tap it, nothing is sent and you are asked about that one. After about a minute the question is withdrawn. On macOS and Windows it always asks, and only names the port and the path, because it can't see there which program listens. What else it checks: [security.md](../security.md#passing-on-a-sign-in).
+Sometimes it asks before it sends anything. For a sign-in page Uptelier doesn't know, or one that leads back to an unusual path, it names the program that would get the answer: "node listens on port 3987 in this terminal. Pass the answer on to /callback there?" (The name is often that of the language a tool is written in, such as `node` or `python3`.) Say yes only if you started this sign-in and that is the program you started: a text on the screen can also name another server of yours. The yes is for that program: if another one listens there by the time you tap it, nothing is sent and you are asked about that one. After about a minute the question is withdrawn. On macOS and Windows it always asks, and only names the port and the path, because it can't see there which program listens. What else it checks: [security.md](../security.md#passing-on-a-sign-in).
 
 ### Commands that work from another device
 
@@ -127,7 +127,7 @@ Tap a macro to drop its text on the prompt. **Nothing auto-submits** — you rev
 
 ## Image upload (📎)
 
-Tap **📎** in the keybar (at the end of the row) to open the native file picker — on iOS and Android this includes a "Take photo" entry alongside the gallery. After selecting/capturing, the dashboard uploads the file to the server (`~/.hearthbay/uploads/<timestamp>-<hex>.<ext>` by default), then drops the **absolute path followed by a space** into the active pane via `tmux send-keys -l` (literal mode — no key interpretation, so a malicious filename can't inject `Enter` or `C-c`). Nothing auto-submits; you finish typing surrounding text and press `↵` yourself.
+Tap **📎** in the keybar (at the end of the row) to open the native file picker — on iOS and Android this includes a "Take photo" entry alongside the gallery. After selecting/capturing, the dashboard uploads the file to the server (`~/.uptelier/uploads/<timestamp>-<hex>.<ext>` by default), then drops the **absolute path followed by a space** into the active pane via `tmux send-keys -l` (literal mode — no key interpretation, so a malicious filename can't inject `Enter` or `C-c`). Nothing auto-submits; you finish typing surrounding text and press `↵` yourself.
 
 A toast at the top of the screen shows the uploaded path; **tap the toast to copy it** to the clipboard. Failures (size, MIME, disk) surface in the same place.
 
@@ -142,5 +142,5 @@ A bottom-sheet drawer for tailoring the bar to your hub. Hidden keys vanish from
 - **Hideable:** Esc, Tab, ↵ Enter, Esc² (rewind), Arrows (grouped), ^C, Home/End/Del, ⌃W/⌃U/⌃K
 - **Not hideable:** Ctrl, Shift, ⋯, /, ×, FAB — these are access points; hiding them would brick the UI
 - **Keyboard tracking:** a single checkbox to manually pin the keybar above the keyboard (320 px floor on `--kb-bottom`). Use it as an escape hatch when auto-tracking misbehaves on your device.
-- **Per-session storage:** preferences save to `hearthbay:hidden-keys:<session>`, `hearthbay:macros:<session>`, `hearthbay:pin-height:<session>`. Each hub keeps its own layout.
+- **Per-session storage:** preferences save to `uptelier:hidden-keys:<session>`, `uptelier:macros:<session>`, `uptelier:pin-height:<session>`. Each hub keeps its own layout.
 - **Reset to defaults** clears the current session's hide list back to "everything visible."

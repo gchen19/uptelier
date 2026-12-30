@@ -1,8 +1,8 @@
 #!/usr/bin/env node
-// Claude Code hook (Tier 3 of hearthbay's worktree file-browser feature).
+// Claude Code hook (Tier 3 of uptelier's worktree file-browser feature).
 //
 // Wire it to PostToolUse on EnterWorktree/ExitWorktree (and optionally
-// SessionStart). It tells the local hearthbay server which git worktree this
+// SessionStart). It tells the local uptelier server which git worktree this
 // agent's tmux pane is working in, so the file browser can label that worktree
 // "this agent" the instant it switches — more precise than the server's
 // best-effort /proc polling. See file-browser.md → "Worktree roots".
@@ -11,10 +11,12 @@
 // blocks, never fails the tool call (always exits 0), and does nothing useful
 // outside tmux. Pure Node, no dependencies (no jq).
 //
-// Config: HEARTHBAY_URL (default http://127.0.0.1:7682).
+// Config: UPTELIER_URL (default http://127.0.0.1:7682).
 
 const http = require('http');
 const path = require('path');
+
+require('../../lib/old-names').adoptEnv();
 
 let raw = '';
 process.stdin.setEncoding('utf8');
@@ -46,7 +48,7 @@ process.stdin.on('end', () => {
 
 function post(payload) {
   let url;
-  try { url = new URL((process.env.HEARTHBAY_URL || 'http://127.0.0.1:7682') + '/api/agent-cwd'); }
+  try { url = new URL((process.env.UPTELIER_URL || 'http://127.0.0.1:7682') + '/api/agent-cwd'); }
   catch (_) { process.exit(0); }
   const body = JSON.stringify(payload);
   const req = http.request({

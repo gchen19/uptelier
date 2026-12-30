@@ -1,4 +1,4 @@
-// Shared Playwright harness for hearthbay's frontend tests and screenshots.
+// Shared Playwright harness for uptelier's frontend tests and screenshots.
 //
 // Two jobs, both born from the native-terminal cutover (epic #49):
 //

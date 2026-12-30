@@ -1,14 +1,14 @@
 # Setup
 
-Install Hearthbay, reach it from your other devices, and start agents into it. On Windows, start with [windows.md](windows.md).
+Install Uptelier, reach it from your other devices, and start agents into it. On Windows, start with [windows.md](windows.md).
 
 ## Requirements
 
 - macOS, Linux (Ubuntu/Debian), or Windows — natively or via **WSL2** (see [Windows](windows.md))
 - [Node.js](https://nodejs.org/) 18+, or 22.13+ for the messages view of Antigravity CLI and OpenCode (plus `make`/`g++`/`python` so `npm ci` can build node-pty's native addon)
-- A terminal engine: [tmux](https://github.com/tmux/tmux) on macOS/Linux/WSL. Native Windows needs none — it runs Hearthbay's own `native` engine (see [Native Windows engines](windows.md#native-windows-engines))
+- A terminal engine: [tmux](https://github.com/tmux/tmux) on macOS/Linux/WSL. Native Windows needs none — it runs Uptelier's own `native` engine (see [Native Windows engines](windows.md#native-windows-engines))
 - [Tailscale](https://tailscale.com/) (for remote/phone access)
-- [ttyd](https://github.com/nicedining/ttyd) — **optional**, only for the `HEARTHBAY_TERM=ttyd` fallback backend
+- [ttyd](https://github.com/nicedining/ttyd) — **optional**, only for the `UPTELIER_TERM=ttyd` fallback backend
 
 ### Installing dependencies
 
@@ -28,7 +28,7 @@ sudo apt install ttyd   # optional — only for the ttyd fallback backend
 ```
 
 **Windows:** two supported paths — see [Windows](windows.md) for the full picture.
-- *Native* (what the reference Windows deployment runs): install Node (`winget install OpenJS.NodeJS.LTS`) and Git, set `HEARTHBAY_ENGINE=native` in the checkout's `.env`, and install the service with `scripts\install-service.ps1 -Native`.
+- *Native* (what the reference Windows deployment runs): install Node (`winget install OpenJS.NodeJS.LTS`) and Git, set `UPTELIER_ENGINE=native` in the checkout's `.env`, and install the service with `scripts\install-service.ps1 -Native`.
 - *WSL2*: run the whole app unchanged *inside* a WSL2 Linux distro (install WSL2 with `wsl --install` in an elevated PowerShell, then follow the **Ubuntu/Debian** steps above inside the distro) while Tailscale runs on the Windows host.
 
 ### Setting up Tailscale
@@ -49,7 +49,7 @@ Tailscale creates a private network between your devices so you can access the d
 
    Log in with the same account.
 
-4. **Let your devices in.** Hearthbay itself listens only on the computer it runs on. Once it is [set up](notifications.md#setup), run this there (without `sudo` on Windows):
+4. **Let your devices in.** Uptelier itself listens only on the computer it runs on. Once it is [set up](notifications.md#setup), run this there (without `sudo` on Windows):
    ```bash
    sudo tailscale serve --bg http://localhost:7682
    ```
@@ -57,7 +57,7 @@ Tailscale creates a private network between your devices so you can access the d
 
 Both devices must be signed into the same Tailscale account. No port forwarding or firewall rules needed, and the certificate is Tailscale's.
 
-**Another VPN** works too: set `HEARTHBAY_HOST` to this computer's address on it, and open `http://<that address>:7682`. Everyone on that VPN can then open your terminals, because the check of who you are (`HEARTHBAY_REQUIRE_TS_USER`) needs `tailscale serve`.
+**Another VPN** works too: set `UPTELIER_HOST` to this computer's address on it, and open `http://<that address>:7682`. Everyone on that VPN can then open your terminals, because the check of who you are (`UPTELIER_REQUIRE_TS_USER`) needs `tailscale serve`.
 
 ## Setup
 
@@ -98,28 +98,28 @@ Start-ScheduledTask -TaskName Hearthbay
 ## Usage
 
 ```bash
-hearth-start    # start the dashboard
-hearth-stop     # stop it
-hearth-restart  # restart
+uptelier-start    # start the dashboard
+uptelier-stop     # stop it
+uptelier-restart  # restart
 ```
 
 Then open `http://localhost:7682`, or the `tailscale serve` address from a phone (see [Setting up Tailscale](#setting-up-tailscale)).
 
 ### Bash helpers
 
-See [`bashrc.example`](../bashrc.example) for a complete set of shell functions that wrap `claude`, `agy`, `opencode`, `gemini`, and `copilot` to run inside tmux hub sessions, with `hearth-start`/`hearth-stop`/`hearth-restart` helpers for both macOS and Linux. Copy what you need into your `~/.bashrc`.
+See [`bashrc.example`](../bashrc.example) for a complete set of shell functions that wrap `claude`, `agy`, `opencode`, `gemini`, and `copilot` to run inside tmux hub sessions, with `uptelier-start`/`uptelier-stop`/`uptelier-restart` helpers for both macOS and Linux. Copy what you need into your `~/.bashrc`.
 
-On the `native` engine the terminals are not tmux's: set `HEARTHBAY_DIR` to your checkout before the last section of that file, and the same names go through [`hearth run`](#how-the-wrappers-work) instead, whichever engine Hearthbay uses.
+On the `native` engine the terminals are not tmux's: set `UPTELIER_DIR` to your checkout before the last section of that file, and the same names go through [`uptel run`](#how-the-wrappers-work) instead, whichever engine Uptelier uses.
 
 ### PowerShell (native Windows)
 
-[`profile.example.ps1`](../profile.example.ps1) does the same for `claude`, `agy`, `codex`, `copilot`, `opencode`, `gemini`, `qwen` and `crush`: started at your PowerShell prompt, an agent opens in a Hearthbay terminal, attached where you typed it, and is on your phone too. It also has `hearth`, `hearth-start`/`hearth-stop`/`hearth-restart` and `ai-code-ls`. Load it from your profile (`notepad $PROFILE`); the live checkout keeps it current:
+[`profile.example.ps1`](../profile.example.ps1) does the same for `claude`, `agy`, `codex`, `copilot`, `opencode`, `gemini`, `qwen` and `crush`: started at your PowerShell prompt, an agent opens in an Uptelier terminal, attached where you typed it, and is on your phone too. It also has `uptel`, `uptelier-start`/`uptelier-stop`/`uptelier-restart` and `ai-code-ls`. Load it from your profile (`notepad $PROFILE`); the live checkout keeps it current:
 
 ```powershell
 . "$HOME\hearthbay-live\profile.example.ps1"
 ```
 
-With `HEARTHBAY_ENGINE=tmux` set `HEARTHBAY_TMUX` to the same `tmux.exe` in your `$PROFILE` and the service's `.env`; the wrappers then drive that.
+With `UPTELIER_ENGINE=tmux` set `UPTELIER_TMUX` to the same `tmux.exe` in your `$PROFILE` and the service's `.env`; the wrappers then drive that.
 
 ### Command Prompt
 
@@ -131,9 +131,9 @@ cmd /k "%USERPROFILE%\hearthbay-live\profile.example.cmd"
 
 ### How the wrappers work
 
-They call `hearth run claude …`. It starts Hearthbay's terminal service (hearthd) if it isn't running, opens a window in the folder you are in, with the shell and the environment you typed it in, starts the agent there, and attaches. Ctrl-B d detaches and the agent keeps running; `hearth attach claude-hub:0` goes back to it. When the agent ends you are in that window's shell: `exit` closes it.
+They call `uptel run claude …`. It starts Uptelier's terminal service (upteld) if it isn't running, opens a window in the folder you are in, with the shell and the environment you typed it in, starts the agent there, and attaches. Ctrl-B d detaches and the agent keeps running; `uptel attach claude-hub:0` goes back to it. When the agent ends you are in that window's shell: `exit` closes it.
 
-An agent runs right where you typed it, as without a wrapper, when a terminal of its own makes no sense: it prints and ends (`claude -p "…"`, `claude mcp list`), something is piped in or out, you are in VS Code's terminal, in tmux or in a Hearthbay terminal already, or no window can be opened. `HEARTHBAY_RUN=0` turns the wrappers off for a shell.
+An agent runs right where you typed it, as without a wrapper, when a terminal of its own makes no sense: it prints and ends (`claude -p "…"`, `claude mcp list`), something is piped in or out, you are in VS Code's terminal, in tmux or in an Uptelier terminal already, or no window can be opened. `UPTELIER_RUN=0` turns the wrappers off for a shell.
 
 You don't need this for the dashboard itself — tapping **+** in the web app creates and launches agents server-side regardless. It only matters for surfacing agents you start from your own terminal.
 
@@ -141,35 +141,52 @@ You don't need this for the dashboard itself — tapping **+** in the web app cr
 
 Sessions and windows you create from the web app (the **+** button, or `POST /api/session/:session`) open in a configurable working directory instead of dropping you at the root of your home folder. `$HOME` is a cluttered, somewhat unsafe place to land an agent — a dedicated workspace is a friendlier, safer starting point.
 
-Set `HEARTHBAY_SESSION_CWD` to the directory new sessions should start in:
+Set `UPTELIER_SESSION_CWD` to the directory new sessions should start in:
 
 ```bash
 # .env
-HEARTHBAY_SESSION_CWD=/home/you/workspace
+UPTELIER_SESSION_CWD=/home/you/workspace
 ```
 
-Both `tmux new-session` and `tmux new-window` are launched with `-c "$HEARTHBAY_SESSION_CWD"`, so every fresh hub window begins there. It falls back to `$HOME`, then `/`, when unset — existing setups behave exactly as before until you opt in. This affects only **new** sessions started through hearthbay; attaching to an already-running tmux window leaves its directory untouched.
+Both `tmux new-session` and `tmux new-window` are launched with `-c "$UPTELIER_SESSION_CWD"`, so every fresh hub window begins there. It falls back to `$HOME`, then `/`, when unset — existing setups behave exactly as before until you opt in. This affects only **new** sessions started through uptelier; attaching to an already-running tmux window leaves its directory untouched.
+
+## Coming from Hearthbay
+
+Uptelier used to be called Hearthbay, with a `hearth` command and a `hearthd` daemon. An install from then needs no changes:
+
+| Before | Now | What happens to the old one |
+|---|---|---|
+| `hearth` | `uptel` | Still works |
+| `hearthd` | `upteld` | One that is running stays in use, with its terminals, until `uptel upgrade` |
+| `HEARTHBAY_*`, `HEARTHD_*`, `HEARTH_WINDOW` | `UPTELIER_*`, `UPTELD_*`, `UPTEL_WINDOW` | Still read, in `.env` and in the environment. If both are set, the new one wins |
+| `~/.hearthbay` | `~/.uptelier` | Used as long as it is there, also next to a `~/.uptelier`. Where the docs say `~/.uptelier`, read `~/.hearthbay` |
+| `hearth-start`, `-stop`, `-restart` | `uptelier-start`, `-stop`, `-restart` | PowerShell has both. In bash and zsh you keep the ones you copied until you copy the new [`bashrc.example`](../bashrc.example) |
+| `hearthbay_floorplan` | `uptelier_floorplan` | Still works, and files it wrote still open |
+
+Themes, macros and other choices saved in the browser are copied the first time the new page loads.
+
+The service names (`com.hearthbay`, `hearthbay.service`, the `Hearthbay` and `Hearthd` tasks), the runner labels, `~/hearthbay-live` and the repository have not been renamed yet.
 
 ## Install on iPhone as a PWA (optional)
 
-iOS Safari can install Hearthbay to your home screen as a standalone app — no URL bar, themed status bar, its own icon in the app switcher. It uses the manifest + service worker that ship with the dashboard; nothing extra to enable on the server side.
+iOS Safari can install Uptelier to your home screen as a standalone app — no URL bar, themed status bar, its own icon in the app switcher. It uses the manifest + service worker that ship with the dashboard; nothing extra to enable on the server side.
 
 The one prerequisite is **HTTPS**. iOS will not install a PWA served over plain HTTP, even on the LAN. The easiest path is `tailscale serve`, which fronts your local port with a valid Tailscale-issued TLS cert that iOS already trusts. No reverse proxy, no Let's Encrypt, no domain.
 
 1. **Enable HTTPS in your tailnet** (one-time): visit the [DNS page in the Tailscale admin](https://login.tailscale.com/admin/dns) and toggle *HTTPS Certificates* on if it isn't already.
 
-2. **Reverse-proxy Hearthbay over HTTPS:**
+2. **Reverse-proxy Uptelier over HTTPS:**
    ```bash
    sudo tailscale serve --bg http://localhost:7682
    ```
-   This binds 443 on your device and forwards to the local Hearthbay server. The resulting URL is your device's MagicDNS name on `*.ts.net` — e.g. `https://your-host.tailXXXX.ts.net`. Find it with `tailscale status --json | grep DNSName`. The site is only reachable from devices on your tailnet, not the public internet.
+   This binds 443 on your device and forwards to the local Uptelier server. The resulting URL is your device's MagicDNS name on `*.ts.net` — e.g. `https://your-host.tailXXXX.ts.net`. Find it with `tailscale status --json | grep DNSName`. The site is only reachable from devices on your tailnet, not the public internet.
 
 3. **Open in Safari on your iPhone** — **must be Safari**, not Brave or Chrome. Apple only exposes the install affordance through Safari; the others can browse PWAs but can't install them.
 
 4. **Add to Home Screen:**
    - Tap **Share** (square with up arrow, bottom toolbar)
    - Scroll past the contacts row → **Add to Home Screen**
-   - Confirm the name (Hearthbay) and tap **Add**
+   - Confirm the name (Uptelier) and tap **Add**
 
 5. **Launch from the home screen.** The icon opens in standalone mode.
 
@@ -180,12 +197,12 @@ sudo tailscale serve --https=443 off
 
 **Notes:**
 
-- iOS treats the installed PWA as a separate browser context from Safari — cookies and localStorage don't sync. (Hearthbay has no login flow today, so this doesn't affect anything yet.)
-- If the top of the installed app looks blurred, or there is an empty strip below it (iOS 26 and later), it was added while Hearthbay still drew under the status bar, and iOS keeps to that. Remove it from the home screen and add it again. That resets what the app remembers on the phone: appearance, drafts, notifications. Terminals are not affected.
+- iOS treats the installed PWA as a separate browser context from Safari — cookies and localStorage don't sync. (Uptelier has no login flow today, so this doesn't affect anything yet.)
+- If the top of the installed app looks blurred, or there is an empty strip below it (iOS 26 and later), it was added while Uptelier still drew under the status bar, and iOS keeps to that. Remove it from the home screen and add it again. That resets what the app remembers on the phone: appearance, drafts, notifications. Terminals are not affected.
 - After an update the installed app reloads when you come back to it. While you are writing something, a dialog is open or a picture is being sent, it waits until that is done.
 - **Settings** names the version at the top, and at the bottom the machine, folder, branch and port it runs from. An app that shows an older version than you expect, or none, is opened at the address of another copy.
 - iOS keyboard handling in standalone mode is subtly different from a Safari tab. If the keybar position regresses in standalone mode, that's the cause and it's solvable.
 - The service worker uses `skipWaiting` + `clients.claim`, so the installed app picks up a changed one on its next launch. It keeps no copy of the app: the page is checked with the server each time it is opened. No app-store updates.
 - Push notifications need iOS 16.4+ *and* require the PWA to be installed; once it is, the rest of the push pipeline is a separate piece of work. Design and architecture in [push.md](../push.md).
 
-The PWA scaffolding lives in `public/manifest.webmanifest`, `public/sw.js`, `public/offline.html`, and `public/icons/`. Regenerate icons via `node scripts/generate-icons.js`. Design rationale and trade-offs in [pwa.md](../pwa.md).
+The PWA scaffolding lives in `public/manifest.webmanifest`, `public/sw.js`, `public/offline.html`, and `public/icons/`. The icons are drawn from [`brand/`](../brand/README.md) by `node scripts/generate-icons.js`. Design rationale and trade-offs in [pwa.md](../pwa.md).

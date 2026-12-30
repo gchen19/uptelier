@@ -11,7 +11,7 @@
 (function (root, factory) {
   const api = factory();
   if (typeof module === 'object' && module.exports) module.exports = api;
-  else root.HearthClaude = api;
+  else root.UptelClaude = api;
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
@@ -28,7 +28,7 @@
   let finders = null;
   function links() {
     if (finders) return finders;
-    if (typeof self !== 'undefined' && self.HearthChat) finders = self.HearthChat.findPaths ? self.HearthChat : null;
+    if (typeof self !== 'undefined' && self.UptelChat) finders = self.UptelChat.findPaths ? self.UptelChat : null;
     else { try { finders = require('./chat-view.js'); } catch (_) { /* text without links */ } }
     return finders;
   }
@@ -36,7 +36,7 @@
   let fitter = null;
   function tables() {
     if (fitter) return fitter;
-    if (typeof self !== 'undefined' && self.HearthTables) fitter = self.HearthTables;
+    if (typeof self !== 'undefined' && self.UptelTables) fitter = self.UptelTables;
     else if (typeof require === 'function') { try { fitter = require('./table-fit.js'); } catch (_) { /* as wide as the words */ } }
     return fitter;
   }

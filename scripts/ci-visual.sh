@@ -2,7 +2,7 @@
 # Theme-matrix visual regression against a throwaway, isolated native server.
 # Same isolation guarantees as scripts/ci-e2e.sh (read its header): TMUX dropped,
 # private tmux socket + free port, identity-checked readiness, short /tmp paths.
-# The server runs HEARTHBAY_TERM=native — the chrome we shoot is backend-agnostic,
+# The server runs UPTELIER_TERM=native — the chrome we shoot is backend-agnostic,
 # but native is what the fleet runs.
 #
 # Usage:
@@ -21,12 +21,12 @@ WORK="$(mktemp -d /tmp/h.XXXXXX)"
 export TMUX_TMPDIR="$WORK/t"
 export TMUX_SESSIONS="claude-hub"
 export PUSH_ENABLED="0"
-export HEARTHBAY_USAGE="0"
-export HEARTHBAY_TERM="native"
+export UPTELIER_USAGE="0"
+export UPTELIER_TERM="native"
 mkdir -p "$TMUX_TMPDIR"
 
 free_port() { node -e 'const s=require("net").createServer();s.listen(0,"127.0.0.1",()=>{const p=s.address().port;s.close(()=>console.log(p))})'; }
-export HEARTHBAY_PORT="${HEARTHBAY_PORT:-$(free_port)}"
+export UPTELIER_PORT="${UPTELIER_PORT:-$(free_port)}"
 
 SOCK="$TMUX_TMPDIR/tmux-$(id -u)/default"
 mkdir -p "$(dirname "$SOCK")"
@@ -40,7 +40,7 @@ cleanup() {
 }
 trap cleanup EXIT
 
-echo "→ isolated visual test: port $HEARTHBAY_PORT, socket $SOCK"
+echo "→ isolated visual test: port $UPTELIER_PORT, socket $SOCK"
 
 # One bootstrap window so list-view has a stable, deterministic card to shoot.
 tmux -S "$SOCK" new-session -d -c "$HOME" -s claude-hub -n hbshell
@@ -58,19 +58,19 @@ SERVER_PID=$!
 ready=""
 for _ in $(seq 1 40); do
   if ! kill -0 "$SERVER_PID" 2>/dev/null; then
-    echo "✗ server exited before becoming ready (could not bind port $HEARTHBAY_PORT?)" >&2
+    echo "✗ server exited before becoming ready (could not bind port $UPTELIER_PORT?)" >&2
     exit 1
   fi
-  if curl -fs "http://localhost:$HEARTHBAY_PORT/api/windows" 2>/dev/null | grep -q '"hbshell"'; then
+  if curl -fs "http://localhost:$UPTELIER_PORT/api/windows" 2>/dev/null | grep -q '"hbshell"'; then
     ready=1; break
   fi
   sleep 0.5
 done
 
 if [ -z "$ready" ]; then
-  echo "✗ server did not become ready, or a foreign server holds port $HEARTHBAY_PORT" >&2
+  echo "✗ server did not become ready, or a foreign server holds port $UPTELIER_PORT" >&2
   exit 1
 fi
 
-URL="http://localhost:$HEARTHBAY_PORT" node "$REPO_DIR/scripts/visual.js" "$@"
+URL="http://localhost:$UPTELIER_PORT" node "$REPO_DIR/scripts/visual.js" "$@"
 exit $?

@@ -1,15 +1,15 @@
 # Security
 
-Hearthbay's security posture in one sentence: **anyone who can open a TCP
+Uptelier's security posture in one sentence: **anyone who can open a TCP
 connection to the dashboard port owns the account it runs as.** There is no
 login, no token, no session — the network is the only gate. This document
 explains why that is an acceptable design on a Tailscale tailnet, what the
 remaining gaps are even there, how to tighten them, and what it would take to
-expose Hearthbay on a network you don't control.
+expose Uptelier on a network you don't control.
 
 ## What a connection is worth
 
-Hearthbay is, by function, a remote shell. A client that can reach the port
+Uptelier is, by function, a remote shell. A client that can reach the port
 can:
 
 - attach to any monitored tmux window through the ttyd WebSocket proxy
@@ -35,7 +35,7 @@ reach the port."
 
 ## Administrator terminals (Windows)
 
-Opt-in (`hearth admin install`, from an elevated prompt). They change what a connection is worth: from "this user" to "this computer". What stands in between:
+Opt-in (`uptel admin install`, from an elevated prompt). They change what a connection is worth: from "this user" to "this computer". What stands in between:
 
 - A passphrase, stored as a scrypt hash where only administrators can write. Each browser has to give it; the answer is an HttpOnly, SameSite=Strict cookie, and every route and WebSocket that names the administrator session returns 423 without it. Wrong guesses are delayed progressively, and 15 idle minutes lock every device.
 - The elevated daemon runs from its own copy under `Program Files`, not from the checkout, so a program running as you can't swap its code. It starts with `NODE_OPTIONS` and `NODE_PATH` cleared, and agents' hook files (which you can write) are never handed to it.
@@ -46,19 +46,19 @@ Opt-in (`hearth admin install`, from an elevated prompt). They change what a con
 | Layer | State |
 |---|---|
 | Transport | App speaks plain HTTP; **TLS terminated at the edge by `tailscale serve`** (Let's Encrypt cert for the `*.ts.net` name) |
-| Bind address | `HEARTHBAY_HOST` picks the interface (default `127.0.0.1`). **Live + staging bind `127.0.0.1`** — loopback only, `tailscale serve` is the sole ingress |
-| Authentication | **`HEARTHBAY_REQUIRE_TS_USER` enabled (live + staging)** — every route and the WS upgrade must carry the `Tailscale-User-Login` header `tailscale serve` injects for the owner's tailnet login |
-| Origin / Host validation | **Host + Origin allowlist on every request and WS upgrade** — auto-built from this machine's names, self-healing; extend via `HEARTHBAY_ALLOWED_HOSTS` |
+| Bind address | `UPTELIER_HOST` picks the interface (default `127.0.0.1`). **Live + staging bind `127.0.0.1`** — loopback only, `tailscale serve` is the sole ingress |
+| Authentication | **`UPTELIER_REQUIRE_TS_USER` enabled (live + staging)** — every route and the WS upgrade must carry the `Tailscale-User-Login` header `tailscale serve` injects for the owner's tailnet login |
+| Origin / Host validation | **Host + Origin allowlist on every request and WS upgrade** — auto-built from this machine's names, self-healing; extend via `UPTELIER_ALLOWED_HOSTS` |
 | CSRF protection | Limited exposure (no cookies exist) and `Origin` is now validated |
 | Rate limiting | None |
 | Privilege | Unprivileged user via systemd user service; ttyd instances bind `127.0.0.1` only |
 | Input validation | Strong (allowlists, jails, caps — see per-feature docs) |
 
 **Deployed config (live + staging), as of 2026-06:** the network guard shipped —
-`HEARTHBAY_HOST=127.0.0.1` (loopback bind; `tailscale serve` the only door), and
+`UPTELIER_HOST=127.0.0.1` (loopback bind; `tailscale serve` the only door), and
 the Host/Origin allowlist is on by default (self-healing; staging also pins
-`HEARTHBAY_ALLOWED_HOSTS` against the boot race documented in §2). **Also enabled:**
-`HEARTHBAY_REQUIRE_TS_USER`, the identity gate (Tier 1 of the roadmap below) — so
+`UPTELIER_ALLOWED_HOSTS` against the boot race documented in §2). **Also enabled:**
+`UPTELIER_REQUIRE_TS_USER`, the identity gate (Tier 1 of the roadmap below) — so
 both instances now require the owner's tailnet identity on every route and the
 terminal WebSocket.
 
@@ -110,9 +110,9 @@ at them must not run them:
 - **A paste** loses its control characters, so text from a website or a transcript
   can't end the paste early and run what follows.
 - **Terminal output** can ask for "insert two billion lines". Such counts are cut to
-  the size of the screen (`public/term-limits.js`). A hearthd that was running
-  before an update keeps its old code until `hearth upgrade`, and administrator
-  terminals until `node bin\hearth admin install` is run again (elevated).
+  the size of the screen (`public/term-limits.js`). An upteld that was running
+  before an update keeps its old code until `uptel upgrade`, and administrator
+  terminals until `node bin\uptel admin install` is run again (elevated).
 - **A picture or drawing** can be made to repeat its parts without end. The usual
   ways are recognised and the text is shown instead; others can still make the page
   that shows it stand still, not the server or the terminals.
@@ -149,7 +149,7 @@ of that very window, and only under these conditions (`lib/signin-relay.js`):
   window's, looked up in `/proc` and once more after connecting. Otherwise it is
   refused, and no answer of the person changes that. Where this can't be told
   (macOS, Windows), the port is named and the person has to say yes to that port.
-- **A sign-in page Hearthbay doesn't know is asked about.** That a program listens
+- **A sign-in page Uptelier doesn't know is asked about.** That a program listens
   in the window doesn't mean that it waits for a sign-in: a README can print one
   that leads to a server of yours in there. So unless the page belongs to a service
   in the table in the code (AWS, Google, ...) and leads back to the path that
@@ -160,7 +160,7 @@ of that very window, and only under these conditions (`lib/signin-relay.js`):
   was asked about: if another program listens there by then, it is asked again, with
   the other name. (Where it can't be told who listens, the yes is for the port.)
 - **Loopback only**, by number: `localhost` means `127.0.0.1`, then `::1`. No name
-  is looked up, no proxy used. Hearthbay's own port and those of its ttyd terminals
+  is looked up, no proxy used. Uptelier's own port and those of its ttyd terminals
   are never asked.
 - **One plain `GET`, once.** A sign-in counts as used before the request goes out,
   also when two arrive at the same moment; it is free again only if nothing was
@@ -191,7 +191,7 @@ there for one terminal goes to no other. Where there is no room for all of it, i
 one line with the real host and **Show**: the code, the warning and the button that
 opens the page come only together, after a tap.
 
-**`$BROWSER`** (`HEARTHBAY_BROWSER_HOOK=1`, off by default) adds no route. The
+**`$BROWSER`** (`UPTELIER_BROWSER_HOOK=1`, off by default) adds no route. The
 script writes a file that only you can read, one per window, and only for an
 `https` address that is a sign-in; others may hold tokens. The server reads it as if
 anybody had written it: no links, your own file, small, at most 10 minutes old, and
@@ -218,7 +218,7 @@ What this does **not** protect against:
   have it take somebody else's answer, that is sign it in to another account.
 - **A text you believe.** A prompt can be faked, and a device code can come from
   somebody else's computer: then *they* are signed in with your account, on the
-  provider's real page, with the right host on the card. Hearthbay can't tell. If
+  provider's real page, with the right host on the card. Uptelier can't tell. If
   you didn't start it, don't approve it.
 - **An old text in front of a real sign-in.** A file you displayed can hold a page
   and a code of somebody else's. The card leaves out what stood there before the
@@ -264,28 +264,28 @@ session is end-to-end encrypted *and* authenticated per-connection (permanent
 password or interactive accept on the remote side). Tailscale gives you the
 same two properties, just at a different layer: encryption from WireGuard,
 authentication from node enrollment. What RustDesk has that bare
-hearthbay-over-Tailscale lacks is a **second, application-level factor** — if
+uptelier-over-Tailscale lacks is a **second, application-level factor** — if
 one of your enrolled devices is stolen or compromised, RustDesk would still
-ask for a password; hearthbay would not. On a single-user tailnet of devices
+ask for a password; uptelier would not. On a single-user tailnet of devices
 you physically hold, accepting that risk is reasonable. The moment the tailnet
 is shared (family members, work machines, a node you've shared with a friend),
 it is not — see ACLs below.
 
 What Tailscale does **not** protect against:
 
-1. **Non-Tailscale interfaces.** With `HEARTHBAY_HOST=0.0.0.0` (the default
-   before December 2026) Hearthbay also listens on your LAN/Wi-Fi address.
+1. **Non-Tailscale interfaces.** With `UPTELIER_HOST=0.0.0.0` (the default
+   before December 2026) Uptelier also listens on your LAN/Wi-Fi address.
    Anyone on the same home or coffee-shop network can then reach it directly,
    no tailnet membership required. The default now is loopback only.
 2. **Your own browser as a confused deputy.** A malicious website you visit
    on a tailnet device can attempt cross-origin requests, and via **DNS
    rebinding** can sometimes bypass same-origin protections entirely: the
-   attacker's page re-resolves its own hostname to your hearthbay IP and then
+   attacker's page re-resolves its own hostname to your uptelier IP and then
    issues same-origin reads/writes. Unauthenticated local HTTP services are
    the textbook target for this attack. Defense is cheap: validate the `Host`
    header and the `Origin` on WebSocket upgrades.
 3. **A compromised tailnet device.** Malware on any enrolled device has full
-   hearthbay access. Tailscale ACLs reduce which devices can reach the port at
+   uptelier access. Tailscale ACLs reduce which devices can reach the port at
    all.
 
 ## Hardening on a tailnet (ordered by value)
@@ -296,11 +296,11 @@ The one change that should be considered required. Options, best first:
 
 - **Bind to `127.0.0.1` and front it with `tailscale serve`** — then nothing is
   reachable except through Tailscale itself. **This is the default**, and what
-  live + staging do (`HEARTHBAY_HOST=127.0.0.1` in each `.env`, which is
+  live + staging do (`UPTELIER_HOST=127.0.0.1` in each `.env`, which is
   gitignored so it survives CI deploys). `tailscale serve` already proxies to
   `localhost`, so the loopback bind needs no other change; the LAN/Wi-Fi address
   refuses the port.
-- **Bind to the Tailscale IP** (`HEARTHBAY_HOST=tailscale`, resolved from
+- **Bind to the Tailscale IP** (`UPTELIER_HOST=tailscale`, resolved from
   `tailscale ip -4` at startup, surviving IP reassignment). Use this only when
   *not* fronting with `tailscale serve` — it would break a `serve → localhost`
   proxy and leaves the port directly reachable on the tailnet, bypassing serve's
@@ -322,15 +322,15 @@ network) has come up — freezing the list without the MagicDNS FQDN and 403'ing
 every request until a restart — it **self-heals**: a miss on a plausibly-legit
 host (a `*.ts.net` name or a CGNAT IP, never an attacker's arbitrary `Host`)
 triggers a rate-limited re-detection until the Tailscale identity resolves once,
-then stops. `HEARTHBAY_ALLOWED_HOSTS` pins extra names belt-and-suspenders.
+then stops. `UPTELIER_ALLOWED_HOSTS` pins extra names belt-and-suspenders.
 
 An `Origin` must be the address the request was sent to, port included: a page
 served from another port of the same machine (a dev server an agent started) is
 refused, both for HTTP and for the terminal WebSocket. `tailscale serve` passes
 `Host` on unchanged, so it needs nothing. A reverse proxy that rewrites `Host`
-does: name the address people open in `HEARTHBAY_ALLOWED_HOSTS`, as
+does: name the address people open in `UPTELIER_ALLOWED_HOSTS`, as
 `proxy.example` (ports 443 and 80), `proxy.example:8443` or
-`https://proxy.example:8443`, or set `HEARTHBAY_PUBLIC_URL`.
+`https://proxy.example:8443`, or set `UPTELIER_PUBLIC_URL`.
 
 Where the browser sends `Sec-Fetch-Site` (https and localhost), requests from
 other sites are refused too, except the user following a link here. All app
@@ -345,8 +345,8 @@ responses carry `frame-ancestors 'self'`, so no other site can frame the app.
   (service worker, push) without `localhost` exceptions, and it encrypts the
   hop even on the LAN if you keep a LAN bind.
 - **Identity headers**: Tailscale injects `Tailscale-User-Login` on each
-  proxied request. Hearthbay checks it against an allowed user when
-  `HEARTHBAY_REQUIRE_TS_USER` is set — an application-level auth factor that
+  proxied request. Uptelier checks it against an allowed user when
+  `UPTELIER_REQUIRE_TS_USER` is set — an application-level auth factor that
   costs no UX, because Tailscale already did the authentication. **Enabled on
   live + staging.** It is only sound behind a `127.0.0.1` bind (so the proxy is
   the sole path and a direct client can't forge the header) — that prerequisite
@@ -355,7 +355,7 @@ responses carry `frame-ancestors 'self'`, so no other site can frame the app.
 ### 4. Tailscale ACLs — least privilege on the tailnet
 
 By default every tailnet device can reach every port on every node. Pin
-hearthbay down in the tailnet policy file so only your client devices reach
+uptelier down in the tailnet policy file so only your client devices reach
 it:
 
 ```jsonc
@@ -363,7 +363,7 @@ it:
   "acls": [
     { "action": "accept",
       "src":    ["george@github"],            // or a device tag
-      "dst":    ["hearthbay-host:7682,7883"] }
+      "dst":    ["uptelier-host:7682,7883"] }
   ]
 }
 ```
@@ -384,9 +384,9 @@ even a compromised Tailscale account can't silently add a node.
 Worth doing, lower urgency:
 
 - **systemd sandboxing** in the unit file: `NoNewPrivileges=yes`,
-  `ProtectSystem=strict` + `ReadWritePaths=` for `~/.hearthbay` and the
+  `ProtectSystem=strict` + `ReadWritePaths=` for `~/.uptelier` and the
   upload dir, `PrivateTmp=yes`. Limited benefit — the service's *job* is
-  shell access as this user — but it contains bugs in hearthbay itself.
+  shell access as this user — but it contains bugs in uptelier itself.
 - **Run agent sessions as a dedicated user** (`hearthbay-agents`) if you want
   the blast radius of a hijacked terminal to be smaller than your main
   account. High friction; only worth it if the tailnet has other users.
@@ -415,7 +415,7 @@ Pins access to *you*, not "any device or process on the tailnet". Done with the
 mechanism already built into the network guard:
 
 1. Bind `127.0.0.1` so `tailscale serve` is the only ingress. ✅ done (§1).
-2. `HEARTHBAY_REQUIRE_TS_USER=<owner's tailnet login>` in each `.env`. The guard
+2. `UPTELIER_REQUIRE_TS_USER=<owner's tailnet login>` in each `.env`. The guard
    rejects any request whose `Tailscale-User-Login` header (set by serve) doesn't
    match — on every route **and** the WebSocket upgrade.
 3. Verified on both: a request through serve carries the header and 200s; a
@@ -449,7 +449,7 @@ optional (see below).
 Sketch:
 
 - Platform authenticator, resident key; register on first visit and store the
-  credential id + public key under `~/.hearthbay/` (shared by live + staging).
+  credential id + public key under `~/.uptelier/` (shared by live + staging).
 - On assertion, verify it, then set a `SameSite=Strict`, `HttpOnly`, `Secure`
   session cookie. Gate **every route and the `server.on('upgrade')` handler** on
   that cookie — the WS upgrade is the crown jewel and the easiest to forget.
@@ -471,9 +471,9 @@ can't run Tailscale," prefer one of:
   gives you public HTTPS without opening your firewall, but it removes the
   device-identity gate, so the application *must* authenticate.
 - A **jump box**: SSH (key-only) into the tailnet from outside, then reach
-  hearthbay normally.
+  uptelier normally.
 
-If hearthbay must be directly reachable from arbitrary networks, the model to
+If uptelier must be directly reachable from arbitrary networks, the model to
 copy is exactly the one remote-desktop tools like RustDesk use in p2p mode:
 **assume a hostile network; encrypt and authenticate every connection at the
 application layer.** Concretely, all of the following become mandatory, not
@@ -486,7 +486,7 @@ optional:
    (`server.on('upgrade')`) is the crown jewel and is the easiest path to
    forget. Options, in increasing implementation cost:
    - **Authenticating reverse proxy** (recommended): Cloudflare Access,
-     oauth2-proxy, Authelia, or Pomerium in front; hearthbay binds
+     oauth2-proxy, Authelia, or Pomerium in front; uptelier binds
      `127.0.0.1` and trusts only the proxy. You inherit MFA, session expiry,
      lockout, and audit logs without writing auth code. Verify the proxy
      authenticates *upgrade* requests too (all of the above do).
@@ -496,7 +496,7 @@ optional:
    - **Built-in token auth**: a long random bearer token (cookie after first
      visit, checked by middleware on every route *and* the upgrade handler),
      constant-time comparison, plus rate limiting/lockout on failures. Least
-     moving parts, but now hearthbay owns session management, CSRF (cookies
+     moving parts, but now uptelier owns session management, CSRF (cookies
      now exist — require `SameSite=Strict` and re-check `Origin` on
      state-changing routes), token rotation, and brute-force defense.
 3. **Host/Origin validation and security headers** (items from the tailnet
@@ -510,7 +510,7 @@ optional:
 
 Even with all of that, the honest comparison with RustDesk lands here:
 RustDesk exposes a narrow, purpose-built protocol with per-session consent
-prompts; hearthbay exposes a general HTTP app whose purpose is arbitrary
+prompts; uptelier exposes a general HTTP app whose purpose is arbitrary
 command execution. The richer surface means the proxy-with-MFA option (or
 staying Tailscale-only) is worth more than any amount of in-app hardening.
 
@@ -518,11 +518,11 @@ staying Tailscale-only) is worth more than any amount of in-app hardening.
 
 Tailnet deployment (current model):
 
-- [x] Bind to `127.0.0.1` — not `0.0.0.0` (the default, `HEARTHBAY_HOST`)
+- [x] Bind to `127.0.0.1` — not `0.0.0.0` (the default, `UPTELIER_HOST`)
 - [x] Validate `Host` header; validate `Origin` on WebSocket upgrades (network guard, self-healing)
 - [x] Front with `tailscale serve` for HTTPS
-- [x] **`HEARTHBAY_REQUIRE_TS_USER` enabled** (live + staging) — Tailscale identity gate (Tier 1)
-- [ ] Tailnet ACL restricting the hearthbay ports to your devices
+- [x] **`UPTELIER_REQUIRE_TS_USER` enabled** (live + staging) — Tailscale identity gate (Tier 1)
+- [ ] Tailnet ACL restricting the uptelier ports to your devices
 - [ ] MFA on the Tailscale identity provider; device approval on
 - [ ] systemd sandboxing on the service units
 - [ ] Passkeys / WebAuthn second factor (Tier 2 / Phase 2)
@@ -533,7 +533,7 @@ Any-network deployment (only if unavoidable):
 - [ ] TLS termination (reverse proxy or Funnel)
 - [ ] Authentication on every route **and** the WebSocket upgrade —
       preferably an authenticating reverse proxy with MFA
-- [ ] hearthbay bound to `127.0.0.1`, proxy as sole ingress
+- [ ] uptelier bound to `127.0.0.1`, proxy as sole ingress
 - [ ] Rate limiting + lockout on auth
 - [ ] CSRF defenses if cookie sessions are introduced
 - [ ] Access logging with identity attribution

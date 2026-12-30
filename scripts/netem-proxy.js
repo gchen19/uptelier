@@ -1,6 +1,6 @@
 #!/usr/bin/env node
 // netem-proxy: a TCP proxy that makes a fast local link behave like a slow,
-// lossy mobile one, for testing hearthbay under the conditions a phone abroad
+// lossy mobile one, for testing uptelier under the conditions a phone abroad
 // sees over Tailscale (#146). Windows has no tc/netem, so this does it in
 // userland: every byte crossing the proxy is delayed, rate-limited and
 // occasionally stalled, in order, per direction.

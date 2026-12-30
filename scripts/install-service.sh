@@ -5,7 +5,7 @@ SCRIPT_DIR=$(cd "$(dirname "$0")" && pwd)
 
 # Preflight: warn (don't block) if the terminal stack is broken — e.g. the
 # ttyd/libwebsockets skew that renders terminals blank. Non-fatal because the
-# rest of hearthbay (file browser, push) still works without ttyd.
+# rest of uptelier (file browser, push) still works without ttyd.
 if ! bash "$SCRIPT_DIR/doctor.sh"; then
   echo
   echo "WARNING: doctor.sh reported a problem (see above). Terminals may not work"

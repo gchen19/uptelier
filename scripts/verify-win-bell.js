@@ -10,14 +10,14 @@
 // This can't run in Linux CI (it needs native tmux-windows on ConPTY); the
 // parsing/branch logic it exercises is unit-tested in lib/bell-sniffer.test.js.
 //
-// Run:  HEARTHBAY_TMUX=<path\to\tmux.exe> node scripts/verify-win-bell.js
+// Run:  UPTELIER_TMUX=<path\to\tmux.exe> node scripts/verify-win-bell.js
 const os = require('os');
 const { execFile } = require('child_process');
 const { getBackend } = require('../lib/terminal-backend');
 
-const TMUX = process.env.HEARTHBAY_TMUX || 'tmux';
+const TMUX = process.env.UPTELIER_TMUX || 'tmux';
 const SESSION = 'hbwin';
-const CWD = process.env.HEARTHBAY_SESSION_CWD || os.homedir() || process.cwd();
+const CWD = process.env.UPTELIER_SESSION_CWD || os.homedir() || process.cwd();
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const tmux = (args) => new Promise((res) => execFile(TMUX, args, (e, o) => res(e ? null : o)));
 

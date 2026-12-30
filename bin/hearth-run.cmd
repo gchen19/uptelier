@@ -1,11 +1,3 @@
 @echo off
-rem hearth-run claude [arguments]: the agent in a Hearthbay terminal, attached
-rem here, or right here where that is no place for one (exit code 97, see
-rem lib/hearthd/run-agent.js). For the macros of profile.example.cmd.
-if defined HEARTH_WINDOW goto here
-node "%~dp0hearth" run --shell "%ComSpec%" %*
-if %errorlevel%==97 goto here
-if %errorlevel%==9009 goto here
-exit /b %errorlevel%
-:here
-%*
+rem uptel-run.cmd under its name from before Uptelier.
+"%~dp0uptel-run.cmd" %*

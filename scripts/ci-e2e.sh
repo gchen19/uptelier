@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
-# Runs the hearthbay e2e smoke test against a throwaway server instance that is
-# fully isolated from any live hearthbay/tmux on this machine.
+# Runs the uptelier e2e smoke test against a throwaway server instance that is
+# fully isolated from any live uptelier/tmux on this machine.
 #
 # Isolation, belt-and-suspenders:
 #   - `unset TMUX TMUX_PANE` so that, even when this script runs from *inside* a
@@ -12,9 +12,9 @@
 #     `tmux` calls a dedicated server; SOCK is that exact socket path, used
 #     explicitly (`tmux -S "$SOCK"`) for every tmux command this script issues
 #     so they can never resolve anywhere else.
-#   - HEARTHBAY_PORT / TTYD_PORT_RANGE_START default to free ephemeral ports
+#   - UPTELIER_PORT / TTYD_PORT_RANGE_START default to free ephemeral ports
 #     the OS hands out (still env-overridable). This is deliberate: the old fixed
-#     7782/7790 could collide with a stray hearthbay (e.g. a staging instance),
+#     7782/7790 could collide with a stray uptelier (e.g. a staging instance),
 #     and a collision let the readiness curl silently hit that foreign server and
 #     run the WHOLE suite against it. Free ports avoid the collision; readiness is
 #     also identity-checked (see below) so a hijack can never pass unnoticed.
@@ -54,16 +54,16 @@ export TMUX_TMPDIR="$WORK/t"
 export UPLOAD_DIR="$WORK/u"
 # Window records, names and the launch-settings file stay in the sandbox too:
 # the default folder is the one a live server on this machine reads.
-export HEARTHBAY_AGENT_SESSIONS_DIR="$WORK/s"
+export UPTELIER_AGENT_SESSIONS_DIR="$WORK/s"
 # No tmux sessions on the machine running the suite (tmux mirror).
-export HEARTHBAY_TMUX_MIRROR=0
+export UPTELIER_TMUX_MIRROR=0
 # Ask the OS for free ports (bind :0, read the assigned port, release) so a stray
-# hearthbay on the old fixed 7782/7790 can never collide with — and silently
+# uptelier on the old fixed 7782/7790 can never collide with — and silently
 # hijack — this run. Still overridable via env for debugging.
 free_port() { node -e 'const s=require("net").createServer();s.listen(0,"127.0.0.1",()=>{const p=s.address().port;s.close(()=>console.log(p))})'; }
 export TMUX_SESSIONS="claude-hub"
 export PUSH_ENABLED="0"
-export HEARTHBAY_USAGE="0"
+export UPTELIER_USAGE="0"
 mkdir -p "$TMUX_TMPDIR" "$UPLOAD_DIR"
 
 # The exact socket the server's bare `tmux` calls resolve to under TMUX_TMPDIR.
@@ -106,7 +106,7 @@ BACKENDS="${BACKENDS:-native ttyd}"
 
 # Start the throwaway server for one backend on a fresh free port, wait until it
 # is ready (identity-checked: only our private-socket server reports `hbshell`,
-# so a foreign hearthbay on the port can't silently hijack the run), then run the
+# so a foreign uptelier on the port can't silently hijack the run), then run the
 # e2e smoke from $HOME (short prompt — see header). Returns the test's status.
 run_suite() {
   local backend="$1"
@@ -116,8 +116,8 @@ run_suite() {
   fi
 
   local port; port="$(free_port)"
-  export HEARTHBAY_PORT="$port"
-  export HEARTHBAY_TERM="$backend"
+  export UPTELIER_PORT="$port"
+  export UPTELIER_TERM="$backend"
   if [ "$backend" = "ttyd" ]; then
     export TTYD_PORT_RANGE_START="$(free_port)"
   else

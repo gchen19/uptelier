@@ -24,8 +24,8 @@ const os = require('os');
 const path = require('path');
 const { spawn, spawnSync } = require('child_process');
 const { chromium, devices } = require('playwright');
-const { hashPassphrase } = require('../lib/hearthd/guard');
-const { adminPaths } = require('../lib/hearthd/admin');
+const { hashPassphrase } = require('../lib/upteld/guard');
+const { adminPaths } = require('../lib/upteld/admin');
 const { makeFiles, FOLDERS } = require('./monkey-files');
 const { endTmux } = require('../scripts/lib/end-tmux');
 
@@ -44,7 +44,7 @@ if (!['native', 'tmux'].includes(ENGINE) || !['phone', 'desk'].includes(PROFILE)
   process.exit(2);
 }
 const TAG = `${ENGINE}-${PROFILE}-${SEED}`;
-const OUT = path.resolve(args.out || path.join(os.tmpdir(), 'hearthbay-monkey', TAG));
+const OUT = path.resolve(args.out || path.join(os.tmpdir(), 'uptelier-monkey', TAG));
 const DIR = fs.mkdtempSync(path.join(os.tmpdir(), 'hb-mk-'));
 const NS = `mk-${process.pid}`;
 const S = 'claude-hub';
@@ -110,19 +110,19 @@ const bin = path.join(DIR, 'bin');
 const safeShell = path.join(DIR, 'safe-shell');
 const env = { ...process.env };
 // Nothing of the person running this: not their settings, not their terminals.
-for (const k of Object.keys(env)) if (/^(HEARTHBAY_|HEARTHD_|HEARTH_|TMUX|TTYD_|PUSH_|FILEBROWSER_|NODE_OPTIONS$|NODE_PATH$)/.test(k)) delete env[k];
+for (const k of Object.keys(env)) if (/^(UPTELIER_|UPTELD_|UPTEL_|TMUX|TTYD_|PUSH_|FILEBROWSER_|NODE_OPTIONS$|NODE_PATH$)/.test(k)) delete env[k];
 Object.assign(env, {
-  HEARTHBAY_ENGINE: ENGINE, HEARTHBAY_HOST: '127.0.0.1', HEARTHBAY_HEARTHD_NS: NS, HEARTHBAY_TMUX_MIRROR: '0', PUSH_ENABLED: '0', HEARTHBAY_USAGE: '0',
-  HEARTHD_STATE_DIR: path.join(DIR, 'state'), TMUX_TMPDIR: DIR, UPLOAD_DIR: path.join(DIR, 'up'), HOME: path.join(DIR, 'home'), USERPROFILE: path.join(DIR, 'home'),
+  UPTELIER_ENGINE: ENGINE, UPTELIER_HOST: '127.0.0.1', UPTELIER_UPTELD_NS: NS, UPTELIER_TMUX_MIRROR: '0', PUSH_ENABLED: '0', UPTELIER_USAGE: '0',
+  UPTELD_STATE_DIR: path.join(DIR, 'state'), TMUX_TMPDIR: DIR, UPLOAD_DIR: path.join(DIR, 'up'), HOME: path.join(DIR, 'home'), USERPROFILE: path.join(DIR, 'home'),
   // On Windows the daemon is normally started outside this process's environment.
-  HEARTHD_SPAWN: 'detached',
-  HEARTHBAY_AGENT_SESSIONS_DIR: path.join(DIR, 'records'), HEARTHBAY_SESSION_CWD: files, HEARTHBAY_ADMIN_DIR: path.join(DIR, 'admin'),
-  CLAUDE_CONFIG_DIR: path.join(DIR, 'claude'), HEARTHBAY_AGENTS_FILE: path.join(DIR, 'agents.json'),
-  HEARTHBAY_PUBLIC_URL: 'https://workstation.example.ts.net',
-  SHELL: safeShell, HEARTHBAY_HEARTHD_SHELL: safeShell,
+  UPTELD_SPAWN: 'detached',
+  UPTELIER_AGENT_SESSIONS_DIR: path.join(DIR, 'records'), UPTELIER_SESSION_CWD: files, UPTELIER_ADMIN_DIR: path.join(DIR, 'admin'),
+  CLAUDE_CONFIG_DIR: path.join(DIR, 'claude'), UPTELIER_AGENTS_FILE: path.join(DIR, 'agents.json'),
+  UPTELIER_PUBLIC_URL: 'https://workstation.example.ts.net',
+  SHELL: safeShell, UPTELIER_UPTELD_SHELL: safeShell,
   // The New terminal sheet offers every shell it finds. The real ones are taken
   // off the list: the monkey picks from it and then types.
-  HEARTHBAY_SHELLS: j({
+  UPTELIER_SHELLS: j({
     ...Object.fromEntries(['bash', 'zsh', 'fish', 'nu', 'pwsh', 'sh', 'ksh', 'dash'].map((id) => [id, null])),
     other: { label: 'Other shell', cmd: safeShell },
   }),
@@ -143,7 +143,7 @@ function makeMachine() {
     `#!${process.execPath}\nObject.assign(process.env, ${j(settings)});\nrequire(${j(path.join(__dirname, file))});\n`, { mode: 0o755 });
   program('claude', 'fake-agent.js', { FAKE_WORK_MS: '1200', FAKE_FILES: 'board.kicad_pcb,part.stl:3,page.html,notes.md' });
   program('fake-repl-agent', 'fake-repl-agent.js', { FAKE_WORK_MS: '1200' });
-  fs.writeFileSync(env.HEARTHBAY_AGENTS_FILE, j({
+  fs.writeFileSync(env.UPTELIER_AGENTS_FILE, j({
     fakerepl: { label: 'FakeREPL', cmd: 'fake-repl-agent', process: '/fake-repl-agent/', prompt: '>', box: 'line', choice: 'enter', commands: ['/help  Show', '/pick  Choose', '/quit  Leave'] },
   }));
   // Conversations to continue: one here, one whose folder is gone.
@@ -165,7 +165,7 @@ async function startAdmin() {
   const p = adminPaths({ ns: NS, env });
   fs.mkdirSync(path.dirname(p.passphrase), { recursive: true });
   fs.writeFileSync(p.passphrase, await hashPassphrase(PASS));
-  adminDaemon = spawn(process.execPath, [path.join(ROOT, 'lib', 'hearthd', 'hearthd.js'), `--ns=${p.ns}`, `--state-dir=${p.stateDir}`, `--guard=${p.passphrase}`, `--parent-pid=${process.pid}`],
+  adminDaemon = spawn(process.execPath, [path.join(ROOT, 'lib', 'upteld', 'upteld.js'), `--ns=${p.ns}`, `--state-dir=${p.stateDir}`, `--guard=${p.passphrase}`, `--parent-pid=${process.pid}`],
     { cwd: ROOT, env, stdio: 'ignore' });
   for (let i = 0; i < 100 && !fs.existsSync(p.token); i++) await sleep(100);
 }
@@ -180,7 +180,7 @@ const serverLog = () => path.join(OUT, 'server.log');
 async function startServer() {
   const log = fs.openSync(serverLog(), 'a');
   stopping = false;
-  const me = spawn(process.execPath, [path.join(ROOT, 'server.js')], { cwd: ROOT, env: { ...env, HEARTHBAY_PORT: String(port) }, stdio: ['ignore', log, log] });
+  const me = spawn(process.execPath, [path.join(ROOT, 'server.js')], { cwd: ROOT, env: { ...env, UPTELIER_PORT: String(port) }, stdio: ['ignore', log, log] });
   fs.closeSync(log);
   server = me;
   me.on('exit', (code, signal) => { if (me === server && serverUp && !stopping) { serverUp = false; violation('server-died', `exit ${code} ${signal}`); fatal = true; } });
@@ -921,7 +921,7 @@ function cleanUp() {
     if (browser) await Promise.race([browser.close().catch(() => {}), sleep(5000)]);
     await stopServer('SIGTERM');
     if (ENGINE === 'tmux') endTmux(env);
-    else spawnSync(process.execPath, [path.join(ROOT, 'bin', 'hearth'), `--ns=${NS}`, `--state-dir=${env.HEARTHD_STATE_DIR}`, 'shutdown'], { env, timeout: 10000, stdio: 'ignore' });
+    else spawnSync(process.execPath, [path.join(ROOT, 'bin', 'uptel'), `--ns=${NS}`, `--state-dir=${env.UPTELD_STATE_DIR}`, 'shutdown'], { env, timeout: 10000, stdio: 'ignore' });
     if (adminDaemon) adminDaemon.kill();
     await sleep(300);
     fs.rmSync(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 100 });

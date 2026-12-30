@@ -213,13 +213,13 @@ function headerFaults([HEADS, inset]) {
 // ---- running it --------------------------------------------------------------
 
 const env = {
-  ...process.env, HEARTHBAY_ENGINE: ENGINE, HEARTHBAY_HOST: '127.0.0.1', HEARTHBAY_HEARTHD_NS: NS, HEARTHBAY_TMUX_MIRROR: '0', HEARTHD_STATE_DIR: path.join(DIR, 'state'), TMUX_TMPDIR: DIR,
-  UPLOAD_DIR: path.join(DIR, 'up'), PUSH_ENABLED: '0', HEARTHBAY_USAGE: '0', HEARTHBAY_AGENT_SESSIONS_DIR: path.join(DIR, 'rec'), HEARTHBAY_SESSION_CWD: PROJ, HOME: DIR, USERPROFILE: DIR, HEARTHBAY_STATUS_POLL_MS: '500',
+  ...process.env, UPTELIER_ENGINE: ENGINE, UPTELIER_HOST: '127.0.0.1', UPTELIER_UPTELD_NS: NS, UPTELIER_TMUX_MIRROR: '0', UPTELD_STATE_DIR: path.join(DIR, 'state'), TMUX_TMPDIR: DIR,
+  UPLOAD_DIR: path.join(DIR, 'up'), PUSH_ENABLED: '0', UPTELIER_USAGE: '0', UPTELIER_AGENT_SESSIONS_DIR: path.join(DIR, 'rec'), UPTELIER_SESSION_CWD: PROJ, HOME: DIR, USERPROFILE: DIR, UPTELIER_STATUS_POLL_MS: '500',
   // On Windows the daemon is normally started outside this process's environment.
-  HEARTHD_SPAWN: 'detached',
-  SHELL: '/bin/bash', TMUX_SESSIONS: S, HEARTHBAY_PUBLIC_URL: '', HEARTHBAY_REQUIRE_TS_USER: '',
+  UPTELD_SPAWN: 'detached',
+  SHELL: '/bin/bash', TMUX_SESSIONS: S, UPTELIER_PUBLIC_URL: '', UPTELIER_REQUIRE_TS_USER: '',
 };
-for (const k of ['TMUX', 'TMUX_PANE', 'HEARTH_WINDOW', 'HEARTHD_NS']) delete env[k];
+for (const k of ['TMUX', 'TMUX_PANE', 'UPTEL_WINDOW', 'HEARTH_WINDOW', 'UPTELD_NS', 'HEARTHD_NS']) delete env[k];
 
 const results = [];
 let pg;
@@ -257,7 +257,7 @@ async function main() {
   const port = +args.port || await new Promise((r) => { const s = net.createServer().listen(0, '127.0.0.1', () => { const n = s.address().port; s.close(() => r(n)); }); });
   // Or the checks would talk to whatever server is there.
   if (await fetch(`http://127.0.0.1:${port}/`).then(() => true, () => false)) throw new Error(`port ${port} is taken`);
-  const srv = spawn(process.execPath, [path.join(ROOT, 'server.js')], { cwd: ROOT, env: { ...env, HEARTHBAY_PORT: String(port) }, stdio: ['ignore', 'pipe', 'pipe'] });
+  const srv = spawn(process.execPath, [path.join(ROOT, 'server.js')], { cwd: ROOT, env: { ...env, UPTELIER_PORT: String(port) }, stdio: ['ignore', 'pipe', 'pipe'] });
   let log = '';
   for (const s of [srv.stdout, srv.stderr]) s.on('data', (d) => { log += d; });
   let browser = null;
@@ -1344,7 +1344,7 @@ async function main() {
       await run(([s, i]) => pickWindow(s, i), [S, shell]);
       await until(() => run((i) => currentIndex === i, shell));
     };
-    const limit = (ms) => run((n) => { if (window.HearthFetch) Object.assign(HearthFetch.LIMITS, { answer: n, stall: n }); }, ms);
+    const limit = (ms) => run((n) => { if (window.UptelFetch) Object.assign(UptelFetch.LIMITS, { answer: n, stall: n }); }, ms);
     const reset = async () => { held.on = null; await limit(30000); await run(() => { closeOverlays((n) => n === 'session'); document.querySelectorAll('.toast').forEach((t) => t.remove()); }); };
     const KIND = { txt: ['text', ''], csv: ['view', 'table'], png: ['image', ''], wav: ['view', 'media'] };
     const openIt = async (rel, as) => {
@@ -1523,7 +1523,7 @@ async function main() {
     });
     if (ENGINE === 'native' && process.platform === 'linux') {
       await ends('what runs the terminals is stuck: the server says so instead of waiting with it', async () => {
-        const daemon = fs.readdirSync('/proc').filter((d) => /^\d+$/.test(d)).find((d) => { try { const c = fs.readFileSync(`/proc/${d}/cmdline`, 'utf8'); return c.includes('hearthd.js') && c.includes(`--ns=${NS}\0`); } catch (_) { return false; } });
+        const daemon = fs.readdirSync('/proc').filter((d) => /^\d+$/.test(d)).find((d) => { try { const c = fs.readFileSync(`/proc/${d}/cmdline`, 'utf8'); return c.includes('upteld.js') && c.includes(`--ns=${NS}\0`); } catch (_) { return false; } });
         ok(daemon, 'no daemon found');
         process.kill(+daemon, 'SIGSTOP');
         try {
@@ -1673,7 +1673,7 @@ async function main() {
     if (browser) await browser.close().catch(() => {});
     srv.kill('SIGTERM');
     if (ENGINE === 'tmux') endTmux(env);
-    else spawnSync(process.execPath, [path.join(ROOT, 'bin', 'hearth'), `--ns=${NS}`, `--state-dir=${path.join(DIR, 'state')}`, 'shutdown'], { env });
+    else spawnSync(process.execPath, [path.join(ROOT, 'bin', 'uptel'), `--ns=${NS}`, `--state-dir=${path.join(DIR, 'state')}`, 'shutdown'], { env });
     await sleep(300);
     await fs.promises.rm(DIR, { recursive: true, force: true, maxRetries: 5, retryDelay: 200 });
   }

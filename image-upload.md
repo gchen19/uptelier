@@ -6,13 +6,13 @@ Status: draft. Not started.
 
 Mobile users frequently want to share a screenshot, photo, or diagram with
 the agent running in their tmux session. The Claude app's remote control
-exposes this through a paperclip-style attachment picker; hearthbay
+exposes this through a paperclip-style attachment picker; uptelier
 currently has no equivalent. Without it, a user on their phone has to
 SSH/SCP the file to the host or paste a URL, both of which are friction
 heavy on mobile.
 
 Claude Code, Gemini CLI, and Copilot CLI all accept a local file path in
-the prompt (e.g. `analyze /tmp/foo.png`), so the only thing hearthbay
+the prompt (e.g. `analyze /tmp/foo.png`), so the only thing uptelier
 needs to do is land the file on the host and put the path on the prompt
 line — no image-protocol support (sixel/iTerm2) and no xterm.js changes
 required.
@@ -24,7 +24,7 @@ required.
    `<input type="file" accept="image/*">`).
 3. User selects/captures an image. The dashboard uploads it to the server
    over the existing same-origin connection.
-4. Server saves the file to `~/.hearthbay/uploads/<timestamp>-<hash>.<ext>`
+4. Server saves the file to `~/.uptelier/uploads/<timestamp>-<hash>.<ext>`
    and `tmux send-keys`-es the absolute path **followed by a trailing space**
    into the active pane *without* pressing Enter — leaves the cursor one space
    past the path so the user can type surrounding text ("review this:" +
@@ -62,7 +62,7 @@ machinery; not worth the maintenance for v1.
 OS temp dir) with multer's default `.tmp`-style filename. On `fileFilter`
 rejection or write error, multer cleans up the partial file. This avoids
 an `EXDEV` failure mode that bites in practice: on most Linux distros
-`/tmp` is tmpfs and `~/.hearthbay` is on disk, so `fs.rename` between
+`/tmp` is tmpfs and `~/.uptelier` is on disk, so `fs.rename` between
 them throws `EXDEV` and silently breaks the rename-after-validate pattern.
 Keeping everything on one filesystem sidesteps it.
 
@@ -80,7 +80,7 @@ Config knobs (env):
 
 | Variable | Default | Description |
 |---|---|---|
-| `UPLOAD_DIR` | `~/.hearthbay/uploads` | Where images land |
+| `UPLOAD_DIR` | `~/.uptelier/uploads` | Where images land |
 | `UPLOAD_MAX_BYTES` | `10485760` (10 MB) | Reject larger files at 413 |
 | `UPLOAD_RETENTION_DAYS` | `7` | Cleanup threshold |
 | `UPLOAD_ALLOWED_TYPES` | `image/png,image/jpeg,image/webp,image/gif,image/heic,image/heif` | MIME allowlist |
@@ -160,7 +160,7 @@ of the buffer. Mitigations:
    (`fileFilter` callback). Magic-byte sniffing is overkill for v1 —
    we're not executing the files, just handing the path to the agent.
 4. **Size cap** at 10 MB default to avoid disk exhaustion. Configurable.
-5. **Auth** — hearthbay today has no auth (relies on Tailscale for
+5. **Auth** — uptelier today has no auth (relies on Tailscale for
    network-level access control). Upload inherits that posture; if/when
    we add auth, the upload endpoint goes behind the same middleware.
 

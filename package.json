@@ -1,9 +1,10 @@
 {
-  "name": "hearthbay",
+  "name": "uptelier",
   "version": "1.0.0",
   "description": "Self-hosted dashboard for tending multiple AI coding sessions in tmux",
   "main": "server.js",
   "bin": {
+    "uptel": "bin/uptel",
     "hearth": "bin/hearth",
     "handoff": "bin/handoff"
   },
@@ -19,7 +20,7 @@
     "e2e:viewers": "node e2e/viewers-e2e.js",
     "monkey": "node e2e/monkey.js",
     "stress": "node scripts/stress-terminals.js",
-    "soak:hearthd": "node scripts/hearthd-soak.js",
+    "soak:upteld": "node scripts/upteld-soak.js",
     "visual": "bash scripts/ci-visual.sh",
     "visual:update": "bash scripts/ci-visual.sh --update",
     "install-launchagent": "bash scripts/install-launchagent.sh",

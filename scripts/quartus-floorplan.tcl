@@ -1,5 +1,5 @@
 # Writes where Quartus placed the cells of a compiled project, and its slowest
-# paths, to a small text file that Hearthbay shows as a floorplan.
+# paths, to a small text file that Uptelier shows as a floorplan.
 #
 # In the folder of the project, after a compile (or after the Fitter):
 #
@@ -9,7 +9,7 @@
 #
 # "top" is the name of the project; without it, the one project in this folder.
 # Where a script or the Timing Analyzer's console has the project open already,
-# source this file there, then: hearthbay_floorplan ?file? ?paths?
+# source this file there, then: uptelier_floorplan ?file? ?paths?
 #
 # It changes nothing but Quartus's own notes in the project's db folder. The
 # file has the form vivado-floorplan.tcl describes, with these differences:
@@ -20,7 +20,7 @@
 #   path  ... levels  from-clock
 #   hop   cell  pin  delay  wire|cell          the delay up to that pin
 
-namespace eval ::hearthbay {
+namespace eval ::uptelier {
   proc record {out args} {
     set fields {}
     foreach a $args { lappend fields [string map [list \t { } \n { } \r { }] $a] }
@@ -33,7 +33,7 @@ namespace eval ::hearthbay {
   }
 }
 
-proc hearthbay_floorplan {{file ""} {paths 50}} {
+proc uptelier_floorplan {{file ""} {paths 50}} {
   if {![is_project_open]} { error "Open a compiled project first." }
   if {$file eq ""} { set file "[get_current_revision].floorplan" }
   if {[catch {timing_netlist_exist} there]} { set there 0 }
@@ -48,7 +48,7 @@ proc hearthbay_floorplan {{file ""} {paths 50}} {
   set failed [catch {
     set out [open $part w]
     fconfigure $out -encoding utf-8 -translation lf
-    ::hearthbay::write $out $paths
+    ::uptelier::write $out $paths
   } message options]
   catch {close $out}
   if {!$there} { delete_timing_netlist }
@@ -57,14 +57,17 @@ proc hearthbay_floorplan {{file ""} {paths 50}} {
     return -options $options $message
   }
   file rename -force $part $file
-  puts "Hearthbay: $message to [file normalize $file]"
+  puts "Uptelier: $message to [file normalize $file]"
   return $file
 }
 
-proc ::hearthbay::write {out paths} {
+# Its name from before Uptelier.
+proc hearthbay_floorplan {args} { uplevel 1 [list uptelier_floorplan {*}$args] }
+
+proc ::uptelier::write {out paths} {
   set version ""
   regexp {Version (\S+)} $::quartus(version) - version
-  record $out hearthbay-floorplan 1
+  record $out uptelier-floorplan 1
   record $out info tool "Quartus $version"
   record $out info design [get_current_revision]
   record $out info part [get_global_assignment -name DEVICE]
@@ -149,7 +152,7 @@ proc ::hearthbay::write {out paths} {
   return "$count cells and $found paths"
 }
 # On the way to a pin, the wires that enter and leave such a place say where it is.
-proc ::hearthbay::around {pin places} {
+proc ::uptelier::around {pin places} {
   upvar 1 $places at
   foreach_in_collection p [get_path -to [get_pins -compatibility_mode $pin] -npaths 1 -show_routing] {
     set wire ""
@@ -174,7 +177,7 @@ proc ::hearthbay::around {pin places} {
     }
   }
 }
-proc ::hearthbay::clock {path option} {
+proc ::uptelier::clock {path option} {
   return [ask get_clock_info [ask get_path_info $path $option] -name]
 }
 
@@ -192,11 +195,11 @@ if {![is_project_open]} {
       set project [lindex $all 0]
     }
     project_open -current_revision $project
-    hearthbay_floorplan $file $paths
+    uptelier_floorplan $file $paths
     project_close
   } message]} {
     regsub {^ERROR: *} $message {} message
-    post_message -type error "Hearthbay: $message"
+    post_message -type error "Uptelier: $message"
     qexit -error
   }
 }

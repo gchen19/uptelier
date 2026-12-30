@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Smoke test for hearthbay. Verifies: list renders, hostname is loaded,
+// Smoke test for uptelier. Verifies: list renders, hostname is loaded,
 // the + button opens the new-session modal and POSTs to create a tmux
 // window, the kill flow (swipe → Kill → confirm modal → DELETE) tears
 // it down, PWA install criteria are met (manifest parseable, service
@@ -272,7 +272,7 @@ async function main() {
       `manifest content-type is application/manifest+json (got "${manifestResp.contentType}")`,
     );
     const manifest = JSON.parse(manifestResp.body);
-    assert(manifest.name === 'Hearthbay', `manifest.name === "Hearthbay" (got "${manifest.name}")`);
+    assert(manifest.name === 'Uptelier', `manifest.name === "Uptelier" (got "${manifest.name}")`);
     assert(manifest.start_url === '/', `manifest.start_url === "/"`);
     assert(manifest.display === 'standalone', `manifest.display === "standalone"`);
     // "any", not "portrait" (#124): the manifest field is a hard lock Android
@@ -485,7 +485,7 @@ async function main() {
   // --- session view ---
   // Backend-aware: the server reports its terminal backend via /api/hostname,
   // which the client exposes as the `termBackend` page global. The native path
-  // (HEARTHBAY_TERM=native) renders xterm.js first-party into #terminal-native
+  // (UPTELIER_TERM=native) renders xterm.js first-party into #terminal-native
   // over a PTY WebSocket; the legacy ttyd path renders an iframe proxied at
   // /term/PORT. CI exercises both (scripts/ci-e2e.sh loops the backends).
   console.log('\nsession-view');
@@ -1505,11 +1505,11 @@ async function runPolishTests(page) {
   try {
     const dbg = await page.context().newPage();
     await dbg.addInitScript(() => {
-      try { localStorage.setItem('hearthbay:debug', '1'); } catch (_) {}
+      try { localStorage.setItem('uptelier:debug', '1'); } catch (_) {}
     });
     await dbg.goto(URL, { waitUntil: 'load' });
     await dbg.waitForSelector('#kb-hud', { timeout: 5000 });
-    assert(true, 'hearthbay:debug=1 mounts #kb-hud');
+    assert(true, 'uptelier:debug=1 mounts #kb-hud');
     const offBtn = dbg.locator('#kb-hud .hud-off');
     assert(await offBtn.count() === 1, 'the HUD carries an off switch');
 
@@ -1519,12 +1519,12 @@ async function runPolishTests(page) {
     const after = await dbg.evaluate(() => ({
       hud: !!document.getElementById('kb-hud'),
       grab: !!document.getElementById('grab-diag-hud'),
-      ls: (() => { try { return localStorage.getItem('hearthbay:debug'); } catch (_) { return 'err'; } })(),
+      ls: (() => { try { return localStorage.getItem('uptelier:debug'); } catch (_) { return 'err'; } })(),
       flag: typeof debugEnabled !== 'undefined' ? debugEnabled : null,
     }));
     assert(!after.hud, 'the × unmounts #kb-hud and it stays unmounted');
     assert(!after.grab, 'the × unmounts #grab-diag-hud too');
-    assert(after.ls === null, `the × clears hearthbay:debug (got ${JSON.stringify(after.ls)})`);
+    assert(after.ls === null, `the × clears uptelier:debug (got ${JSON.stringify(after.ls)})`);
     assert(after.flag === false, 'debugEnabled is false after the off switch');
     await dbg.close();
   } catch (err) {
@@ -2381,7 +2381,7 @@ function buildAsciiStl() {
 // Wavefront OBJ, carrying `mtllib` + `usemtl` deliberately: the viewer does not
 // fetch the .mtl, and the note it raises about that is asserted.
 function buildObj() {
-  let out = '# hearthbay e2e fixture: unit cube\nmtllib cube.mtl\no cube\n';
+  let out = '# uptelier e2e fixture: unit cube\nmtllib cube.mtl\no cube\n';
   for (const v of CUBE_VERTS) out += `v ${v.join(' ')}\n`;
   out += 'usemtl grey\n';
   for (const tri of CUBE_TRIS) out += `f ${tri.map((i) => i + 1).join(' ')}\n`; // OBJ is 1-based
@@ -2391,7 +2391,7 @@ function buildObj() {
 function plyHeader(format) {
   return 'ply\n'
     + `format ${format} 1.0\n`
-    + 'comment hearthbay e2e fixture: unit cube\n'
+    + 'comment uptelier e2e fixture: unit cube\n'
     + `element vertex ${CUBE_VERTS.length}\n`
     + 'property float x\nproperty float y\nproperty float z\n'
     + `element face ${CUBE_TRIS.length}\n`
@@ -2545,7 +2545,7 @@ function gltfBuffer() {
 function gltfJson(bufferUri, extra) {
   const { buffer, positionsLength, indicesLength } = gltfBuffer();
   const json = {
-    asset: { version: '2.0', generator: 'hearthbay-e2e' },
+    asset: { version: '2.0', generator: 'uptelier-e2e' },
     scene: 0,
     scenes: [{ nodes: [0] }],
     nodes: [{ mesh: 0, name: 'cube' }],
@@ -2687,7 +2687,7 @@ async function runFileBrowserTests() {
     // stream inline for it to fetch. Real (if tiny) s-expressions rather than
     // stubs, so the classification test can't drift away from parseable input.
     const KICAD_PCB_BYTES = Buffer.from(
-      '(kicad_pcb (version 20221018) (generator hearthbay-e2e)\n'
+      '(kicad_pcb (version 20221018) (generator uptelier-e2e)\n'
       + '  (general (thickness 1.6))\n'
       + '  (paper "A4")\n'
       + '  (layers (0 "F.Cu" signal) (31 "B.Cu" signal) (44 "Edge.Cuts" user))\n'
@@ -2696,7 +2696,7 @@ async function runFileBrowserTests() {
       + ')\n',
     );
     const KICAD_SCH_BYTES = Buffer.from(
-      '(kicad_sch (version 20230121) (generator hearthbay-e2e)\n'
+      '(kicad_sch (version 20230121) (generator uptelier-e2e)\n'
       + '  (paper "A4")\n'
       + '  (lib_symbols)\n'
       + ')\n',

@@ -50,10 +50,10 @@ The keybar lives in the **parent**. Its position is driven entirely by two CSS c
 Five signals can write `--kb-bottom` + `kb-open`, in rough order of authority:
 
 1. **Parent `visualViewport`** (the IIFE at the `visualViewport: detect soft keyboard` comment). Computes `gap = window.innerHeight - vv.height - vv.offsetTop`; `kbOpen = gap > 100`. Unreliable on iOS Safari when focus is **inside** the iframe (parent vv may not fire).
-2. **Iframe `visualViewport`**, reported up via `postMessage({type:'hearthbay:kb', open, height})` from `touch-scroll.js`. When fresh it sets `iframeReporting=true` for 2s and is treated as authoritative *except* it's cross-checked against parent vv on `open:false`.
-3. **Keystroke** (`hearthbay:keydown`) from `touch-scroll.js` — hooked off `keydown/beforeinput/input/compositionend` (capture) **and** `term.onData`. This is the only iOS signal that *correlates with the keyboard actually being up* (tap and focus both fire before/without the keyboard). Calls `triggerProvisionalKbOpen('keydown')`.
+2. **Iframe `visualViewport`**, reported up via `postMessage({type:'uptelier:kb', open, height})` from `touch-scroll.js`. When fresh it sets `iframeReporting=true` for 2s and is treated as authoritative *except* it's cross-checked against parent vv on `open:false`.
+3. **Keystroke** (`uptelier:keydown`) from `touch-scroll.js` — hooked off `keydown/beforeinput/input/compositionend` (capture) **and** `term.onData`. This is the only iOS signal that *correlates with the keyboard actually being up* (tap and focus both fire before/without the keyboard). Calls `triggerProvisionalKbOpen('keydown')`.
 4. **Provisional fallback floor** `KB_FALLBACK_HEIGHT = 400`. When a keystroke/tap signal fires but parent vv hasn't caught up (`liveGap <= 100`), the bar is pinned at 400px and tagged `keybar.dataset.kbFallback`. Cleared by `clearProvisionalKbOpen()` on iframe `focusout` (100ms grace) — *only if no real signal upgraded it first* (`hasObservedRealKbSignal`).
-5. **Manual pin** (`manualPinHeight`, default 320, per-session localStorage `hearthbay:pin-height:<session>`). Acts as a `max()` floor — the user's escape hatch from the Keyboard-tracking settings drawer.
+5. **Manual pin** (`manualPinHeight`, default 320, per-session localStorage `uptelier:pin-height:<session>`). Acts as a `max()` floor — the user's escape hatch from the Keyboard-tracking settings drawer.
 
 ### Key invariant the system is trying to maintain
 > `kb-open` ⇔ a real OS keyboard is on screen, and `--kb-bottom` ≈ its height.
@@ -95,19 +95,19 @@ iOS only raises the soft keyboard for a focused editable element **as a direct r
 **Confirm:** HUD `activeEl` is **not** `textarea.xterm-helper-textarea` at the moment the bar is wrong; tapping into the terminal body (not a button) fixes it.
 
 ### H3 — Sticky / stale provisional fallback (`kbFallback` never cleared)
-`triggerProvisionalKbOpen` pins at 400px and sets `keybar.dataset.kbFallback`. The cleanup path is: an iframe `hearthbay:blur` (focusout) schedules `clearProvisionalKbOpen()` after a 100ms grace; `clearProvisionalKbOpen` then **only actually collapses the bar when `manualPinHeight === 0`** (index.html:3113 — the guard is the manual pin, *not* `hasObservedRealKbSignal`, which despite the comments gates only the 400px floor inside `triggerProvisionalKbOpen`, never the clear). Two ways it sticks → shape A: (a) the `hearthbay:blur` message never arrives (iframe focus model differs per engine), so the timer never fires; or (b) it fires but `manualPinHeight > 0`, so the clear is a no-op. Note case (b) makes H3 and **H4 the same failure** — a non-zero pin both forces the open state *and* blocks the fallback clear; if `pin > 0`, diagnose as H4. This is the same class of bug as the *removed* `window.blur` fallback noted in the code comments.
+`triggerProvisionalKbOpen` pins at 400px and sets `keybar.dataset.kbFallback`. The cleanup path is: an iframe `uptelier:blur` (focusout) schedules `clearProvisionalKbOpen()` after a 100ms grace; `clearProvisionalKbOpen` then **only actually collapses the bar when `manualPinHeight === 0`** (index.html:3113 — the guard is the manual pin, *not* `hasObservedRealKbSignal`, which despite the comments gates only the 400px floor inside `triggerProvisionalKbOpen`, never the clear). Two ways it sticks → shape A: (a) the `uptelier:blur` message never arrives (iframe focus model differs per engine), so the timer never fires; or (b) it fires but `manualPinHeight > 0`, so the clear is a no-op. Note case (b) makes H3 and **H4 the same failure** — a non-zero pin both forces the open state *and* blocks the fallback clear; if `pin > 0`, diagnose as H4. This is the same class of bug as the *removed* `window.blur` fallback noted in the code comments.
 
 **Confirm:** HUD shows `kbFallback = keydown|tap|focus` persisting for seconds with `parentGap ≈ 0` and no keystrokes; `lastMsg` is old.
 
 ### H4 — Manual pin floor masquerading as a keyboard
-`manualPinHeight` (default 320) is a `max()` floor that forces `kb-open` + `--kb-bottom ≥ 320` *regardless of any real keyboard* (`refreshKbState`: `if (baseGap > 100 || manualPinHeight > 0)`). If a per-session pin was set (intentionally or via the legacy global key) and then the keyboard is dismissed, the bar stays floated over a 320px blank band — a textbook shape A. Per-session storage (`hearthbay:pin-height:<session>`) makes this easy to set on one hub and forget.
+`manualPinHeight` (default 320) is a `max()` floor that forces `kb-open` + `--kb-bottom ≥ 320` *regardless of any real keyboard* (`refreshKbState`: `if (baseGap > 100 || manualPinHeight > 0)`). If a per-session pin was set (intentionally or via the legacy global key) and then the keyboard is dismissed, the bar stays floated over a 320px blank band — a textbook shape A. Per-session storage (`uptelier:pin-height:<session>`) makes this easy to set on one hub and forget.
 
 **Confirm:** HUD `manualPin` > 0 while `parentGap ≈ 0` and no keystrokes.
 
 ### H5 — `iframeReporting` latch hiding the truth for 2s
-A single `hearthbay:kb` message latches `iframeReporting=true` for 2000ms, during which the parent vv handler **early-returns on `!kbOpen`** (`if (iframeReporting && !kbOpen) return;`). If the iframe's last word was `open:true` (stale) and the keyboard then closes, the parent can be blocked from collapsing for up to 2s — and if the iframe goes silent (no more vv events), the latch's own expiry is the only recovery. Visible as a lag/stick, especially on fast open→type→dismiss sequences.
+A single `uptelier:kb` message latches `iframeReporting=true` for 2000ms, during which the parent vv handler **early-returns on `!kbOpen`** (`if (iframeReporting && !kbOpen) return;`). If the iframe's last word was `open:true` (stale) and the keyboard then closes, the parent can be blocked from collapsing for up to 2s — and if the iframe goes silent (no more vv events), the latch's own expiry is the only recovery. Visible as a lag/stick, especially on fast open→type→dismiss sequences.
 
-**Confirm:** HUD `iframeReporting=true` with `lastMsg(hearthbay:kb)` older than ~500ms and `parentGap` having since dropped to ~0 while `kb-open` is still set.
+**Confirm:** HUD `iframeReporting=true` with `lastMsg(uptelier:kb)` older than ~500ms and `parentGap` having since dropped to ~0 while `kb-open` is still set.
 
 ### H6 — PWA-standalone vs Safari-tab vs in-app-webview divergence
 The three screenshots are three shells (in-app/PWA, Safari tab, a third browser). `visualViewport`, `env(safe-area-inset-*)`, and `interactive-widget` support differ across these. A fix that assumes Safari-tab behavior can regress the PWA. This is a *cross-cutting modifier* on H1–H5, not an independent cause.
@@ -121,10 +121,10 @@ The three screenshots are three shells (in-app/PWA, Safari tab, a third browser)
 Three fixtures, **now wired into the code** (not paste-in proposals). All are gated so they cost nothing in production — same pattern as the terminal-open profiler. The code blocks below document what was added; the §5 matrix and §7 protocol are what you run.
 
 **Gating — note the asymmetry:**
-- **Fixtures 1 & 3 (parent HUD + snapshot)** are gated by the parent's `debugEnabled` flag — enabled by `?debug=1`, `localStorage 'hearthbay:debug'='1'`, **or** `HEARTHBAY_DEBUG=1` on the server.
-- **Fixture 2 (iframe viewport echo)** runs inside the ttyd iframe, which has no `debugEnabled`. It is gated by `window.__hbDebug`, a flag `server.js` injects ahead of `touch-scroll.js` from the server-side `DEBUG` (`HEARTHBAY_DEBUG`). **Consequence:** `?debug=1`/localStorage light up the HUD but leave `iframeGap=-` (no echo). To get the `iframeGap` line you must set **`HEARTHBAY_DEBUG=1` on the server** — which is the staging path anyway. The HUD works fine without it; the primary H1 test (`dH`) doesn't need the iframe echo at all.
+- **Fixtures 1 & 3 (parent HUD + snapshot)** are gated by the parent's `debugEnabled` flag — enabled by `?debug=1`, `localStorage 'uptelier:debug'='1'`, **or** `UPTELIER_DEBUG=1` on the server.
+- **Fixture 2 (iframe viewport echo)** runs inside the ttyd iframe, which has no `debugEnabled`. It is gated by `window.__hbDebug`, a flag `server.js` injects ahead of `touch-scroll.js` from the server-side `DEBUG` (`UPTELIER_DEBUG`). **Consequence:** `?debug=1`/localStorage light up the HUD but leave `iframeGap=-` (no echo). To get the `iframeGap` line you must set **`UPTELIER_DEBUG=1` on the server** — which is the staging path anyway. The HUD works fine without it; the primary H1 test (`dH`) doesn't need the iframe echo at all.
 
-> **Enable on a phone:** for the full HUD including `iframeGap`, set `HEARTHBAY_DEBUG=1` on staging (see the deploy-staging skill) and open the dashboard there. For a quick HUD-only check against any origin, append `?debug=1` to the URL or run `localStorage.setItem('hearthbay:debug','1')` once in a desktop devtools session against the same origin. The keybar HUD appears top-left; the profiler overlay you already use stays top-right.
+> **Enable on a phone:** for the full HUD including `iframeGap`, set `UPTELIER_DEBUG=1` on staging (see the deploy-staging skill) and open the dashboard there. For a quick HUD-only check against any origin, append `?debug=1` to the URL or run `localStorage.setItem('uptelier:debug','1')` once in a desktop devtools session against the same origin. The keybar HUD appears top-left; the profiler overlay you already use stays top-right.
 
 ### Fixture 1 — Keybar state HUD (parent)
 
@@ -209,15 +209,15 @@ A 5-line live overlay that prints every variable that decides keybar position, s
 The **event log** also captures postMessage signals, via one line at the top of the `message` handler in `index.html`, right after `const data = e.data; if (!data) return;`:
 
 ```js
-  if (window.__kbNote && typeof data.type === 'string' && data.type.startsWith('hearthbay:'))
-    window.__kbNote(data.type.replace('hearthbay:', '') + (('open' in data) ? `(${data.open ? 'O' : 'x'}${Math.round(data.height||0)})` : ''));
+  if (window.__kbNote && typeof data.type === 'string' && data.type.startsWith('uptelier:'))
+    window.__kbNote(data.type.replace('uptelier:', '') + (('open' in data) ? `(${data.open ? 'O' : 'x'}${Math.round(data.height||0)})` : ''));
 ```
 
 ### Fixture 2 — Iframe viewport echo (ttyd side)
 
-The parent can't see the iframe's `visualViewport` numbers — only the boolean-ish `hearthbay:kb` summary. To compare the two documents' views of the *same* keyboard (corroborates **H1** and **H5**), the iframe echoes its raw numbers + its own `activeElement`.
+The parent can't see the iframe's `visualViewport` numbers — only the boolean-ish `uptelier:kb` summary. To compare the two documents' views of the *same* keyboard (corroborates **H1** and **H5**), the iframe echoes its raw numbers + its own `activeElement`.
 
-**As built — gating:** `touch-scroll.js` has no `debugEnabled`, so the echo is gated by `window.__hbDebug`, which `server.js` injects ahead of the script from the server-side `DEBUG` (`HEARTHBAY_DEBUG`). It is therefore only live when **`HEARTHBAY_DEBUG=1` is set on the server** (the staging path) — `?debug=1`/localStorage do *not* turn it on. Added inside `reportKbState()`'s `send()`, after the existing `hearthbay:kb` post:
+**As built — gating:** `touch-scroll.js` has no `debugEnabled`, so the echo is gated by `window.__hbDebug`, which `server.js` injects ahead of the script from the server-side `DEBUG` (`UPTELIER_DEBUG`). It is therefore only live when **`UPTELIER_DEBUG=1` is set on the server** (the staging path) — `?debug=1`/localStorage do *not* turn it on. Added inside `reportKbState()`'s `send()`, after the existing `uptelier:kb` post:
 
 ```js
   // server.js: const DEBUG_FLAG_SCRIPT = `<script>window.__hbDebug=${DEBUG...};</script>`
@@ -225,7 +225,7 @@ The parent can't see the iframe's `visualViewport` numbers — only the boolean-
   if (window.__hbDebug) {
     var ae = document.activeElement;
     window.parent.postMessage({
-      type: 'hearthbay:kbdebug',
+      type: 'uptelier:kbdebug',
       gap: Math.round(gap),
       innerH: window.innerHeight,
       vvH: Math.round(vv.height),
@@ -236,10 +236,10 @@ The parent can't see the iframe's `visualViewport` numbers — only the boolean-
   }
 ```
 
-The stash branch in `index.html`'s `message` handler **must sit before the `if (data.type !== 'hearthbay:kb') return;` line** (it's placed right after the `hearthbay:keydown` block) or it's dead code:
+The stash branch in `index.html`'s `message` handler **must sit before the `if (data.type !== 'uptelier:kb') return;` line** (it's placed right after the `uptelier:keydown` block) or it's dead code:
 
 ```js
-  if (data.type === 'hearthbay:kbdebug') {
+  if (data.type === 'uptelier:kbdebug') {
     window.__kbIframe = {
       gap: data.gap, innerH: data.innerH, vvH: data.vvH,
       active: data.active, at: performance.now(),

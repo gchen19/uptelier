@@ -19,7 +19,7 @@ Why this is forced rather than preferred: on **iOS Safari the on-screen keyboard
 
 ## 1. The problem, restated from first principles
 
-Hearthbay today is two documents:
+Uptelier today is two documents:
 
 1. **Parent** (`public/index.html`) — the dashboard: session list, keybar, file browser, gesture overlays.
 2. **Child iframe** — ttyd's page, into which `server.js` injects `touch-scroll.js` + `terminal-theme.js` before `</body>`. ttyd renders `xterm.js`.
@@ -51,14 +51,14 @@ These are the load-bearing facts. Citations in §8.
 
 ### 2.3 `visualViewport` (JS) is the only cross-engine signal — and the iframe breaks it
 - `window.visualViewport` `resize`/`scroll` events are the **only mechanism that reports keyboard height on both engines.** This is what the current code already leans on.
-- **The catch:** when the focused editable element is inside a *cross-document* iframe, the **parent's** `visualViewport` events are unreliable/absent — the parent can't see the keyboard the child raised. That is the precise failure `touch-scroll.js` works around by relaying `hearthbay:kb` over `postMessage`. The relay is fragile (latching, staleness, 5-signal arbitration; see `soft-keyboard-debug.md` §3 H1–H6).
+- **The catch:** when the focused editable element is inside a *cross-document* iframe, the **parent's** `visualViewport` events are unreliable/absent — the parent can't see the keyboard the child raised. That is the precise failure `touch-scroll.js` works around by relaying `uptelier:kb` over `postMessage`. The relay is fragile (latching, staleness, 5-signal arbitration; see `soft-keyboard-debug.md` §3 H1–H6).
 - iOS 26 additionally has a live `visualViewport.offsetTop`-doesn't-reset-on-dismiss bug — even first-party code must defensively clamp, but first-party at least *receives* the events.
 
 **Consequence:** The single hardest requirement (know the iOS keyboard height) is solvable **only** with `visualViewport`, and `visualViewport` is reliable **only** when the focused terminal is first-party. Owning the document is therefore not an optimization — it is the prerequisite that makes the one viable API work.
 
 ### 2.4 xterm.js on mobile is a known weak spot — and that's independent of ttyd
 - xterm.js has **no dedicated touch handling**; touch scroll, selection-without-focus, the hidden helper-textarea focus that raises the keyboard, and Android predictive-text all have long-standing open issues. On iOS, starting a scroll *on text* mis-selects instead of scrolling.
-- Mature mobile web terminals **patch xterm.js** to cope: **sshx ships a forked xterm.js** (`ekzhang/sshx-xterm.js`, a `PATCHES.md` of mobile/selection fixes) rendered **first-party** (React + WebGL, no iframe), with its own PTY-over-WebSocket tunnel. That is essentially the target architecture for Hearthbay.
+- Mature mobile web terminals **patch xterm.js** to cope: **sshx ships a forked xterm.js** (`ekzhang/sshx-xterm.js`, a `PATCHES.md` of mobile/selection fixes) rendered **first-party** (React + WebGL, no iframe), with its own PTY-over-WebSocket tunnel. That is essentially the target architecture for Uptelier.
 - Takeaway: going first-party doesn't *eliminate* xterm mobile quirks, but it lets us apply the same well-trodden patches **in our own document** instead of fighting them across an iframe boundary with private APIs.
 
 ### 2.5 The web-terminal field all converges on "xterm.js + PTY backend"
@@ -162,7 +162,7 @@ A full visual + interaction audit ran alongside this strategy. The high-severity
 Each phase is independently shippable and reversible. (a) keeps production stable throughout.
 
 - **Phase 0 — Decide & spike (this doc + a throwaway branch).** Stand up xterm.js first-party against one tmux window over a `ws`+`node-pty` bridge on staging. Goal: prove the keyboard tracks via first-party `visualViewport` with zero `postMessage`. Exit criteria: keybar pins correctly on iOS Safari tab **and** installed PWA, and on Android Chrome, across the `soft-keyboard-debug.md` §7 repro sequence.
-- **Phase 1 — Backend bridge.** Productionize the PTY/WS endpoint beside the existing proxy (don't remove ttyd yet). Reuse `TtydManager`'s lifecycle/port bookkeeping for PTY processes; keep auth/netguard untouched. Feature-flag: `HEARTHBAY_TERM=native|ttyd`.
+- **Phase 1 — Backend bridge.** Productionize the PTY/WS endpoint beside the existing proxy (don't remove ttyd yet). Reuse `TtydManager`'s lifecycle/port bookkeeping for PTY processes; keep auth/netguard untouched. Feature-flag: `UPTELIER_TERM=native|ttyd`.
 - **Phase 2 — First-party terminal UI.** Render xterm.js in the dashboard document; port theming (`terminal-theme.js`) and the keybar to talk to the terminal directly. Apply the mobile playbook (§4). Land the sshx-style xterm patches as needed.
 - **Phase 3 — Cut over & delete.** Flip the flag default to `native` on staging, soak, then production. Remove the iframe, the script-injection in `server.js` `proxyRes`, the viewport-meta rewrite, the 5-signal keyboard arbitration, and the synthetic-SGR scroll. Keep ttyd behind the flag for one release as a rollback, then remove.
 - **Phase 4 — Regression fence.** Add a `scripts/e2e.js` assertion that fakes a keyboard and checks `kb-open ⇔ keybar pinned` in both `display-mode: standalone` and tab (closes the gap `soft-keyboard-debug.md` §6 calls for).

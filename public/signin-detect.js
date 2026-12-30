@@ -15,10 +15,10 @@
 (function (root, factory) {
   const api = factory(root);
   if (typeof module === 'object' && module.exports) module.exports = api;
-  else root.HearthSignin = api;
+  else root.UptelSignin = api;
 })(typeof self !== 'undefined' ? self : this, function (root) {
   'use strict';
-  const links = () => (typeof module === 'object' && module.exports ? require('./chat-view.js') : root.HearthChat);
+  const links = () => (typeof module === 'object' && module.exports ? require('./chat-view.js') : root.UptelChat);
 
   const MAX_URL = 8192;     // a sign-in URL, or an address pasted for one
   const MAX_STATE = 2048;

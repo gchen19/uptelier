@@ -1,5 +1,5 @@
 #!/usr/bin/env node
-// Theme-matrix visual regression for hearthbay's app chrome.
+// Theme-matrix visual regression for uptelier's app chrome.
 //
 // Captures deterministic, terminal-free chrome views across all 6 themes and
 // pixel-compares them against committed baselines. This is the "test the colour
@@ -122,7 +122,7 @@ async function waitListLoaded(page) {
 }
 
 async function setTheme(page, themeId) {
-  await page.evaluate((id) => localStorage.setItem('hearthbay:theme', id), themeId);
+  await page.evaluate((id) => localStorage.setItem('uptelier:theme', id), themeId);
   await page.reload({ waitUntil: 'load' });
   await waitListLoaded(page);
   // Let the pre-paint theme apply and the list settle.

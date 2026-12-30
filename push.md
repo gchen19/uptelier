@@ -4,7 +4,7 @@ Status: draft. Not started.
 
 ## Why
 
-The whole reason hearthbay's PWA work happened ([pwa.md](pwa.md)) was to
+The whole reason uptelier's PWA work happened ([pwa.md](pwa.md)) was to
 unlock this. The dashboard already detects when an agent is waiting on the
 user — windows with `window_bell_flag` set pulse red, and the
 [BellWatcher](lib/bell-watcher.js) keeps tmux's flag-tracking alive on
@@ -16,7 +16,7 @@ input, your phone buzzes with a small banner, you tap, and you're inside
 that exact session. No keeping the dashboard in a foreground tab, no
 checking back periodically, no missed prompts.
 
-This is also the *only* way hearthbay can notify on iOS at all, today.
+This is also the *only* way uptelier can notify on iOS at all, today.
 Tab-level mechanisms (`Notification.requestPermission()` from a Safari tab,
 audio cues from a backgrounded tab) don't reach the OS notification center
 on iOS. The Web Push standard does — but only for PWAs that have been
@@ -25,7 +25,7 @@ added to the home screen, on iOS 16.4+. The PWA scaffolding landed in
 
 ## UX flow
 
-1. User opens hearthbay in the installed PWA for the first time.
+1. User opens uptelier in the installed PWA for the first time.
 2. A small "Get notified when an agent needs you" banner appears at the
    top of the list view — only when display-mode is `standalone` AND
    `'PushManager' in window` AND `Notification.permission === 'default'`.
@@ -42,11 +42,11 @@ added to the home screen, on iOS 16.4+. The PWA scaffolding landed in
    registered subscription.
 7. Phone's notification center shows:
    ```
-   ▶ Hearthbay
+   ▶ Uptelier
      claude-hub:3 — my-project
      2s ago
    ```
-8. User taps the notification. Hearthbay opens in standalone mode,
+8. User taps the notification. Uptelier opens in standalone mode,
    already navigated into the `claude-hub:3` session view.
 
 ## Architecture
@@ -62,7 +62,7 @@ first start, store on disk, reuse forever.
 
 ```js
 // On startup:
-const VAPID_PATH = path.join(os.homedir(), '.hearthbay', 'vapid.json');
+const VAPID_PATH = path.join(os.homedir(), '.uptelier', 'vapid.json');
 let vapid;
 if (fs.existsSync(VAPID_PATH)) {
   vapid = JSON.parse(fs.readFileSync(VAPID_PATH, 'utf8'));
@@ -71,7 +71,7 @@ if (fs.existsSync(VAPID_PATH)) {
   fs.writeFileSync(VAPID_PATH, JSON.stringify(vapid, null, 2), { mode: 0o600 });
 }
 webpush.setVapidDetails(
-  process.env.VAPID_SUBJECT || 'mailto:hearthbay@example.com',
+  process.env.VAPID_SUBJECT || 'mailto:uptelier@example.com',
   vapid.publicKey,
   vapid.privateKey,
 );
@@ -84,7 +84,7 @@ dashboard via a new endpoint:
 GET /api/push/key → { key: "<base64url-encoded VAPID public key>" }
 ```
 
-If the user rotates `~/.hearthbay/vapid.json` (file deleted), all existing
+If the user rotates `~/.uptelier/vapid.json` (file deleted), all existing
 subscriptions become invalid — push service rejects messages signed with a
 new key for subscriptions registered under the old one. The server should
 drop those subs when the push service says the keys don't match (same cleanup
@@ -94,8 +94,8 @@ return it from `POST /api/push/test`.
 
 #### Subscription store
 
-Match the rest of hearthbay: file-based, no DB. Single JSON file:
-`~/.hearthbay/push-subscriptions.json`. Loaded into memory on startup,
+Match the rest of uptelier: file-based, no DB. Single JSON file:
+`~/.uptelier/push-subscriptions.json`. Loaded into memory on startup,
 written back atomically (write to `.tmp`, rename) on changes.
 
 ```json
@@ -216,7 +216,7 @@ the notification is no longer relevant; better to drop than queue.
 
 `titleFor(session)` picks a human title from the session name:
 `claude-hub` → "Claude is waiting", `gemini-hub` → "Gemini needs attention",
-`copilot-hub` → "Copilot needs attention", anything else → "Hearthbay".
+`copilot-hub` → "Copilot needs attention", anything else → "Uptelier".
 
 #### Dependencies
 
@@ -256,7 +256,7 @@ intended UX. v1 ships PWA-only.
 </div>
 ```
 
-Dismissals set `localStorage['hearthbay:push-banner-dismissed'] = '1'` so
+Dismissals set `localStorage['uptelier:push-banner-dismissed'] = '1'` so
 the banner doesn't keep nagging — re-shown only if the user explicitly
 opens a "Notification settings" entry in the existing settings drawer.
 
@@ -277,7 +277,7 @@ async function enablePush() {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(sub.toJSON()),
   });
-  localStorage.setItem('hearthbay:push-sub-id', /* response.id */);
+  localStorage.setItem('uptelier:push-sub-id', /* response.id */);
   // ... swap banner for "enabled" state
 }
 ```
@@ -299,7 +299,7 @@ Two new event handlers in `public/sw.js`:
 self.addEventListener('push', (event) => {
   let data = {};
   try { data = event.data ? event.data.json() : {}; } catch (_) {}
-  const title = data.title || 'Hearthbay';
+  const title = data.title || 'Uptelier';
   const options = {
     body: data.body || '',
     icon: data.icon || '/icons/icon-192.png',
@@ -342,12 +342,12 @@ later (out of scope here — see [pwa.md](pwa.md)).
 
 | Env var | Default | Description |
 |---|---|---|
-| `VAPID_SUBJECT` | `mailto:hearthbay@example.com` | The `mailto:` or `https:` URL push services use to contact the operator if there's an abuse issue. Per spec, must be set; the default is fine for self-host. Not a `localhost` address: Apple refuses those, and iPhones get nothing. |
+| `VAPID_SUBJECT` | `mailto:uptelier@example.com` | The `mailto:` or `https:` URL push services use to contact the operator if there's an abuse issue. Per spec, must be set; the default is fine for self-host. Not a `localhost` address: Apple refuses those, and iPhones get nothing. |
 | `PUSH_POLL_MS` | `5000` | Server-side bell-transition poll interval. Below ~2000 stresses tmux for no benefit. |
 | `PUSH_ENABLED` | `1` | Master kill-switch — set to `0` to disable push entirely (no poll loop, no endpoints registered). Useful if `web-push` ever has a critical CVE and you want to disable without uninstalling. |
 
-The VAPID keys live in `~/.hearthbay/vapid.json` (file mode 0600).
-Subscription store: `~/.hearthbay/push-subscriptions.json`. Both paths
+The VAPID keys live in `~/.uptelier/vapid.json` (file mode 0600).
+Subscription store: `~/.uptelier/push-subscriptions.json`. Both paths
 overridable via env if needed, but the defaults match `image-upload.md`
 and don't need to be tuned in practice.
 
@@ -363,7 +363,7 @@ and don't need to be tuned in practice.
    private key, not just the endpoint. So endpoint exposure on its own is
    inert. Still, mode `0600` is the right default.
 
-3. **No multi-user authorization.** Hearthbay is single-user; anyone who
+3. **No multi-user authorization.** Uptelier is single-user; anyone who
    can reach the dashboard can register a push subscription. If you later
    add auth, the subscribe endpoints need the same gate.
 
@@ -456,7 +456,7 @@ Automated coverage (`scripts/e2e.js`):
 
 - `GET /api/push/key` returns a base64url-encoded value.
 - `POST /api/push/subscribe` with a synthetic subscription stores it
-  (check `~/.hearthbay/push-subscriptions.json`).
+  (check `~/.uptelier/push-subscriptions.json`).
 - `DELETE /api/push/subscribe/:id` removes it.
 - Force a bell on a throwaway window (`tmux send-keys -t target $'\\a'`),
   wait one poll tick, verify the SW received a `push` event by stubbing
@@ -470,14 +470,14 @@ Manual checklist:
 
 - Install PWA on iOS Safari → enable notifications → ring a bell from
   a different device → notification appears on lock screen.
-- Tap notification → hearthbay opens to the right session.
+- Tap notification → uptelier opens to the right session.
 - Lock the phone, ring two bells on different windows → both
   notifications stack.
 - Ring the same bell twice (after ack) → second notification replaces
   the first (same `tag`).
 - Uninstall PWA → server's next push to that sub gets 410 → sub
   removed from store.
-- Rotate `~/.hearthbay/vapid.json` → next push is refused for a key mismatch → sub
+- Rotate `~/.uptelier/vapid.json` → next push is refused for a key mismatch → sub
   removed from store.
 
 ## File layout summary
@@ -491,7 +491,7 @@ public/
   index.html                    # +push banner, +enablePush()/disablePush(),
                                 #   +deep-link routing for ?s=…&i=…
 package.json                    # +web-push dep
-~/.hearthbay/
+~/.uptelier/
   vapid.json                    # new, mode 0600
   push-subscriptions.json       # new, mode 0600
 ```

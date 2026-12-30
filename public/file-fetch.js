@@ -12,7 +12,7 @@
 (function (root, factory) {
   const api = factory();
   if (typeof module === 'object' && module.exports) module.exports = api;
-  else root.HearthFetch = api;
+  else root.UptelFetch = api;
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
@@ -31,7 +31,7 @@
     'Outside working directory': 'This is outside the folders this terminal shows.',
     'Invalid root': 'This folder is not one this terminal shows any more.',
     'Access denied': 'Not shown: a file of this name may hold keys or logins.',
-    'Permission denied': 'The system does not let Hearthbay read this.',
+    'Permission denied': 'The system does not let Uptelier read this.',
     'Not a file': 'This is not a file with contents to show.',
     'Working directory not found': 'The folder of this terminal is not known. The terminal may be closed.',
     'Too large to preview': 'Too large to preview. Use Download.',

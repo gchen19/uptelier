@@ -1,31 +1,31 @@
 <#
 .SYNOPSIS
-  Install (or remove) Hearthbay auto-start on a Windows host - WSL2 or native.
+  Install (or remove) Uptelier auto-start on a Windows host - WSL2 or native.
 
 .DESCRIPTION
-  Registers a per-user *logon* Scheduled Task that starts Hearthbay and keeps it
+  Registers a per-user *logon* Scheduled Task that starts Uptelier and keeps it
   running, so the dashboard is up whenever you log in. It is the Windows sibling
   of install-systemd.sh (Linux) and install-launchagent.sh (macOS).
 
   Two backends, selected by -Native:
 
-  * default (WSL2, #84) - Hearthbay's runtime (tmux, node-pty, node) lives inside
+  * default (WSL2, #84) - Uptelier's runtime (tmux, node-pty, node) lives inside
     your WSL distro and the task launches `npm start` in there.
-  * -Native (#90) - Hearthbay runs directly on Windows via the first-party
-    terminal backend and its own session daemon (hearthd). No WSL, no tmux. This is what the `deploy-win` CI job restarts.
+  * -Native (#90) - Uptelier runs directly on Windows via the first-party
+    terminal backend and its own session daemon (upteld). No WSL, no tmux. This is what the `deploy-win` CI job restarts.
 
   Either way the launch command is written once as a real script under
-  ~/.hearthbay (run.sh inside WSL, run.cmd on Windows) and the Scheduled Task just
+  ~/.uptelier (run.sh inside WSL, run.cmd on Windows) and the Scheduled Task just
   executes that file. The task action therefore carries no nested quotes, and the
   launcher stays inspectable and runnable by hand when debugging.
 
-  Both modes register the *same* task name, so a host runs one Hearthbay service -
+  Both modes register the *same* task name, so a host runs one Uptelier service -
   installing one replaces the other.
 
 .PARAMETER Native
-  Run Hearthbay natively on Windows instead of inside WSL2. Requires node only:
-  the default engine there is Hearthbay's own hearthd. HEARTHBAY_ENGINE=tmux
-  additionally needs tmux.exe (on PATH, or named by HEARTHBAY_TMUX).
+  Run Uptelier natively on Windows instead of inside WSL2. Requires node only:
+  the default engine there is Uptelier's own upteld. UPTELIER_ENGINE=tmux
+  additionally needs tmux.exe (on PATH, or named by UPTELIER_TMUX).
 
 .PARAMETER Distro
   WSL distro name (e.g. Ubuntu). Default: the system default distro (wsl -l -v).
@@ -36,7 +36,7 @@
   Ignored with -Native.
 
 .PARAMETER RepoPath
-  Path to the hearthbay checkout. Inside WSL by default (~/hearthbay); keep it in
+  Path to the uptelier checkout. Inside WSL by default (~/hearthbay); keep it in
   the WSL filesystem (not /mnt/c/...) so node-pty's native addon and file I/O are
   fast. With -Native this is a Windows path and defaults to the checkout this
   script lives in - so `cd ~\hearthbay-live; ...\install-service.ps1 -Native`
@@ -84,7 +84,7 @@ if ($Uninstall) {
   if ($existing) {
     try { Stop-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue } catch {}
     Unregister-ScheduledTask -TaskName $TaskName -Confirm:$false
-    Write-Host "Removed Scheduled Task '$TaskName'. (The generated launcher under ~/.hearthbay was left in place.)"
+    Write-Host "Removed Scheduled Task '$TaskName'. (The generated launcher under ~/.uptelier was left in place.)"
   } else {
     Write-Host "No Scheduled Task named '$TaskName' found; nothing to remove."
   }
@@ -94,7 +94,7 @@ if ($Uninstall) {
 # --- shared: Scheduled Task registration --------------------------------------
 # Restart-on-failure parity with systemd (Restart=on-failure) and launchd
 # (KeepAlive): retry every minute, effectively unbounded, no run-time limit.
-function Register-HearthbayTask {
+function Register-UptelierTask {
   param([string]$Execute, [string]$Argument)
 
   $action  = New-ScheduledTaskAction -Execute $Execute -Argument $Argument
@@ -117,14 +117,14 @@ function Register-HearthbayTask {
   Write-Host "Registered Scheduled Task: $TaskName (trigger: at logon of $env:USERNAME)"
 }
 
-function Write-HearthbayControlHints {
+function Write-UptelierControlHints {
   param([string]$LogPath, [string]$Extra)
 
   # Restart goes through restart-service.ps1, not a bare stop/start: stopping the
   # task reaps cmd.exe but orphans the node it spawned, which then holds both the
   # port and the log file and silently blocks the relaunch. See that script.
   Write-Host ""
-  Write-Host "Hearthbay will auto-start at logon. Control it with:"
+  Write-Host "Uptelier will auto-start at logon. Control it with:"
   Write-Host "  Start:    Start-ScheduledTask   -TaskName $TaskName"
   Write-Host "  Stop:     Stop-ScheduledTask    -TaskName $TaskName"
   Write-Host "  Restart:  scripts\restart-service.ps1"
@@ -134,10 +134,10 @@ function Write-HearthbayControlHints {
   Write-Host "Then open http://localhost:$Port$Extra"
   Write-Host "For phone access, run Tailscale on the *Windows host* and: tailscale serve --bg http://localhost:$Port"
   Write-Host ""
-  Write-Host "Optional - add hearth-* helpers to your PowerShell `$PROFILE:"
-  Write-Host "  function hearth-start   { Start-ScheduledTask -TaskName $TaskName }"
-  Write-Host "  function hearth-stop    { Stop-ScheduledTask  -TaskName $TaskName }"
-  Write-Host "  function hearth-restart { & '$PSScriptRoot\restart-service.ps1' }"
+  Write-Host "Optional - add uptel-* helpers to your PowerShell `$PROFILE:"
+  Write-Host "  function uptelier-start   { Start-ScheduledTask -TaskName $TaskName }"
+  Write-Host "  function uptelier-stop    { Stop-ScheduledTask  -TaskName $TaskName }"
+  Write-Host "  function uptelier-restart { & '$PSScriptRoot\restart-service.ps1' }"
 }
 
 # --- native (Windows) backend -------------------------------------------------
@@ -150,7 +150,7 @@ if ($Native) {
   $repoAbs = (Resolve-Path -LiteralPath $RepoPath -ErrorAction SilentlyContinue).Path
   if (-not $repoAbs) { throw "Repo not found at '$RepoPath'. Pass -RepoPath <path>." }
   if (-not (Test-Path -LiteralPath (Join-Path $repoAbs 'server.js'))) {
-    throw "'$repoAbs' does not look like a hearthbay checkout (no server.js)."
+    throw "'$repoAbs' does not look like an uptelier checkout (no server.js)."
   }
   Write-Host "Repo:        $repoAbs"
 
@@ -166,22 +166,29 @@ if ($Native) {
   # Resolve the multiplexer the server will drive, following the engine the
   # server itself will pick (lib/terminal-backend.js getBackend): explicit
   # env var first, then the checkout's .env, then the engine's binary on PATH.
-  #   native (default) -> none (hearthd ships in the checkout, runs on node)
-  #   tmux             -> HEARTHBAY_TMUX / .env / `tmux` on PATH
+  #   native (default) -> none (upteld ships in the checkout, runs on node)
+  #   tmux             -> UPTELIER_TMUX / .env / `tmux` on PATH
   #   wsl              -> wsl.exe (ships with Windows; tmux lives in the distro)
   # Whichever wins, its directory is pinned onto run.cmd's PATH below, so the
   # task does not depend on the ambient logon environment.
+  foreach ($name in 'ENGINE', 'TMUX') {
+    $before = [Environment]::GetEnvironmentVariable("HEARTHBAY_$name")
+    if ($before -and -not [Environment]::GetEnvironmentVariable("UPTELIER_$name")) { Set-Item "env:UPTELIER_$name" $before }
+  }
   $envFile = Join-Path $repoAbs '.env'
-  function Read-HearthbayDotEnv([string]$key) {
+  function Read-UptelierDotEnv([string]$key) {
     if (-not (Test-Path -LiteralPath $envFile)) { return $null }
-    $m = Select-String -LiteralPath $envFile -Pattern "^\s*$key\s*=\s*(.+?)\s*$" |
-      Select-Object -First 1
-    if ($m) { return $m.Matches[0].Groups[1].Value.Trim('"').Trim("'") }
+    # Also under its name from before Uptelier (HEARTHBAY_ENGINE).
+    foreach ($name in $key, ($key -replace '^UPTELIER_', 'HEARTHBAY_')) {
+      $m = Select-String -LiteralPath $envFile -Pattern "^\s*$name\s*=\s*(.+?)\s*$" |
+        Select-Object -First 1
+      if ($m) { return $m.Matches[0].Groups[1].Value.Trim('"').Trim("'") }
+    }
     return $null
   }
-  function Resolve-HearthbayMux([string]$envKey, [string]$binName, [string]$installHint) {
+  function Resolve-UptelierMux([string]$envKey, [string]$binName, [string]$installHint) {
     $p = [Environment]::GetEnvironmentVariable($envKey)
-    if (-not $p) { $p = Read-HearthbayDotEnv $envKey }
+    if (-not $p) { $p = Read-UptelierDotEnv $envKey }
     if ($p) {
       if (-not (Test-Path -LiteralPath $p)) {
         throw "$envKey points at '$p', which does not exist."
@@ -196,11 +203,11 @@ if ($Native) {
     return $c.Source
   }
 
-  $engine = $env:HEARTHBAY_ENGINE
-  if (-not $engine) { $engine = Read-HearthbayDotEnv 'HEARTHBAY_ENGINE' }
+  $engine = $env:UPTELIER_ENGINE
+  if (-not $engine) { $engine = Read-UptelierDotEnv 'UPTELIER_ENGINE' }
   if (-not $engine) {
     # The server's own default (lib/terminal-backend.js defaultEngine).
-    $engine = if ($env:HEARTHBAY_TMUX -or (Read-HearthbayDotEnv 'HEARTHBAY_TMUX')) { 'tmux' } else { 'native' }
+    $engine = if ($env:UPTELIER_TMUX -or (Read-UptelierDotEnv 'UPTELIER_TMUX')) { 'tmux' } else { 'native' }
   }
   $engine = $engine.ToLower()
 
@@ -208,21 +215,21 @@ if ($Native) {
     'zellij' {
       # Removed engine: the server refuses to start with it, so do not
       # register a task that would only crash-loop.
-      throw 'HEARTHBAY_ENGINE=zellij: Zellij support was removed; set HEARTHBAY_ENGINE=native in the checkout''s .env.'
+      throw 'UPTELIER_ENGINE=zellij: Zellij support was removed; set UPTELIER_ENGINE=native in the checkout''s .env.'
     }
-    { $_ -in 'native', 'hearthd' } {
-      # hearthd (#134) ships in this checkout and runs on node; there is no
+    { $_ -in 'native', 'upteld', 'hearthd' } {
+      # upteld (#134) ships in this checkout and runs on node; there is no
       # multiplexer binary to resolve. node's dir stands in for PATH below.
       $muxExe = $nodeExe
     }
     { $_ -in 'wsl', 'wsl-tmux' } {
       $muxExe = Join-Path $env:WINDIR 'System32\wsl.exe'
       if (-not (Test-Path -LiteralPath $muxExe)) {
-        throw 'wsl.exe not found; HEARTHBAY_ENGINE=wsl needs WSL2 installed (wsl --install).'
+        throw 'wsl.exe not found; UPTELIER_ENGINE=wsl needs WSL2 installed (wsl --install).'
       }
     }
     default {
-      $muxExe = Resolve-HearthbayMux 'HEARTHBAY_TMUX' 'tmux' `
+      $muxExe = Resolve-UptelierMux 'UPTELIER_TMUX' 'tmux' `
         'The tmux engine drives tmux-windows; install it (winget install arndawg.tmux-windows)'
     }
   }
@@ -232,15 +239,18 @@ if ($Native) {
   # --- write run.cmd ----------------------------------------------------------
   # Absolute, quoted paths throughout so it is space-safe, and PATH is pinned so
   # the task does not depend on the ambient logon environment. Logs append to the
-  # same ~/.hearthbay/logs/hearthbay.log the WSL path uses.
-  $hbDir   = Join-Path $env:USERPROFILE '.hearthbay'
+  # same ~/.uptelier/logs/hearthbay.log the WSL path uses.
+  # (~/.hearthbay on a machine from before the new name: lib/old-names.js.)
+  $hbDir   = Join-Path $env:USERPROFILE '.uptelier'
+  $before  = Join-Path $env:USERPROFILE '.hearthbay'
+  if (Test-Path -LiteralPath $before) { $hbDir = $before }
   $logDir  = Join-Path $hbDir 'logs'
   $logPath = Join-Path $logDir 'hearthbay.log'
   $runCmdPath = Join-Path $hbDir 'run.cmd'
   $runCmdContent = @"
 @echo off
 REM Auto-generated by scripts\install-service.ps1 -Native - do not edit; re-run the installer.
-REM Launches the Hearthbay server natively on Windows and keeps it in the
+REM Launches the Uptelier server natively on Windows and keeps it in the
 REM foreground so the Scheduled Task treats it as a live service.
 set "PATH=$tmuxDir;$(Split-Path -Parent $nodeExe);%PATH%"
 cd /d "$repoAbs" || exit /b 1
@@ -257,7 +267,7 @@ if not exist "$logDir" mkdir "$logDir"
   # cmd.exe /c keeps the quoting in one place (the launcher). Note node is a
   # *grandchild* of the task (task -> cmd.exe -> node), so Stop-ScheduledTask
   # does NOT take node down with it - restart-service.ps1 reaps the orphan.
-  Register-HearthbayTask -Execute "$env:WINDIR\System32\cmd.exe" -Argument "/c `"$runCmdPath`""
+  Register-UptelierTask -Execute "$env:WINDIR\System32\cmd.exe" -Argument "/c `"$runCmdPath`""
 
   if (-not $NoStart) {
     Start-ScheduledTask -TaskName $TaskName
@@ -268,7 +278,7 @@ if not exist "$logDir" mkdir "$logDir"
   # console window at logon. Swap -Execute for conhost.exe with
   # "--headless cmd.exe /c <run.cmd>" to suppress it entirely on Windows 11.
 
-  Write-HearthbayControlHints -LogPath $logPath -Extra '.'
+  Write-UptelierControlHints -LogPath $logPath -Extra '.'
   return
 }
 
@@ -304,7 +314,7 @@ if (-not $repoAbs) {
 }
 $hasServer = (& $wsl -d $Distro -u $User -- bash -lc "test -f '$repoAbs/server.js' && echo ok").Trim()
 if ($hasServer -ne 'ok') {
-  throw "'$repoAbs' does not look like a hearthbay checkout (no server.js)."
+  throw "'$repoAbs' does not look like an uptelier checkout (no server.js)."
 }
 Write-Host "Repo (WSL):  $repoAbs"
 
@@ -321,13 +331,15 @@ if (-not (Test-Path $uncHome)) {
 # --- write run.sh into WSL (LF endings, no BOM) -------------------------------
 # Absolute, double-quoted paths inside so run.sh is space-safe and needs no shell
 # expansion of ~. `exec` replaces the shell with node so the task tracks the real
-# server process; output is appended to a log under ~/.hearthbay/logs.
-$logDir = "$wslHome/.hearthbay/logs"
-$runShAbs = "$wslHome/.hearthbay/run.sh"
+# server process; output is appended to a log under ~/.uptelier/logs.
+# (~/.hearthbay on a machine from before the new name: lib/old-names.js.)
+$stateName = if (Test-Path -LiteralPath (Join-Path $uncHome '.hearthbay')) { '.hearthbay' } else { '.uptelier' }
+$logDir = "$wslHome/$stateName/logs"
+$runShAbs = "$wslHome/$stateName/run.sh"
 $runShContent = (@"
 #!/bin/bash
 # Auto-generated by scripts/install-service.ps1 - do not edit; re-run the installer.
-# Launches the Hearthbay server inside WSL and keeps it in the foreground so the
+# Launches the Uptelier server inside WSL and keeps it in the foreground so the
 # Windows Scheduled Task treats it as a live service.
 set -e
 cd "$repoAbs"
@@ -335,7 +347,7 @@ mkdir -p "$logDir"
 exec npm start >> "$logDir/hearthbay.log" 2>&1
 "@) -replace "`r`n", "`n"
 
-$hbDirWin = Join-Path $uncHome '.hearthbay'
+$hbDirWin = Join-Path $uncHome $stateName
 New-Item -ItemType Directory -Force -Path $hbDirWin | Out-Null
 $runShWin = Join-Path $hbDirWin 'run.sh'
 [System.IO.File]::WriteAllText($runShWin, $runShContent, (New-Object System.Text.UTF8Encoding($false)))
@@ -343,7 +355,7 @@ $runShWin = Join-Path $hbDirWin 'run.sh'
 Write-Host "Wrote launcher: $runShAbs"
 
 # --- register the logon Scheduled Task ----------------------------------------
-Register-HearthbayTask -Execute $wsl -Argument "-d $Distro -u $User -- $runShAbs"
+Register-UptelierTask -Execute $wsl -Argument "-d $Distro -u $User -- $runShAbs"
 
 # --- register the Tier 3 worktree-notify Claude hook (idempotent, non-fatal) --
 try {
@@ -363,5 +375,5 @@ if (-not $NoStart) {
 # conhost.exe with args "--headless $wsl -d $Distro -u $User -- $runShAbs", or wrap
 # the launch in a hidden shim. Left plain here for transparency/debuggability.
 
-Write-HearthbayControlHints -LogPath "$uncHome\.hearthbay\logs\hearthbay.log" `
+Write-UptelierControlHints -LogPath "$uncHome\$stateName\logs\hearthbay.log" `
   -Extra ' (WSL2 forwards localhost to the host).'

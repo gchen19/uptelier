@@ -6,7 +6,7 @@ Appearance theme system in the same branch (see `public/style.css`
 
 ## Why
 
-The Appearance feature themes the hearthbay *chrome* (list view, headers,
+The Appearance feature themes the uptelier *chrome* (list view, headers,
 keybar, file browser, sheets) but stops at the terminal. The embedded ttyd /
 xterm.js surface keeps its stock palette — a stark black rectangle that clashes
 badly under the light themes (Paper, Solarized) and ignores the user's choice
@@ -47,7 +47,7 @@ Out of scope (deliberately):
 | Layer | What | Owner | This doc |
 |---|---|---|---|
 | ① Browser URL footer | mobile browser chrome | browser (`theme-color`) | already done |
-| ② Session header / chrome | hearthbay HTML/CSS | `feat/theme-switcher` | done |
+| ② Session header / chrome | uptelier HTML/CSS | `feat/theme-switcher` | done |
 | ③ Terminal surface (bg/fg/ANSI) | ttyd / xterm.js | **this doc** | planned |
 | ④ tmux status bar + prompt | tmux / shell content | server-side, shared | out of scope |
 
@@ -150,13 +150,13 @@ Each terminal resolves its palette by precedence (highest first):
 
 | Priority | Source | Stored as |
 |---|---|---|
-| 1 | **Custom per-window** override | `hearthbay:term-theme:<session>:<index>` = theme id \| `'agent'` \| `'global'` \| custom accent |
+| 1 | **Custom per-window** override | `uptelier:term-theme:<session>:<index>` = theme id \| `'agent'` \| `'global'` \| custom accent |
 | 2 | **Agent-type** colour (only when global mode = `agent`) | derived from the window's `hub` |
 | 3 | **Global** = active dashboard theme's `TERM_PALETTES` entry | — (default) |
 
 One global mode switch:
 
-- `hearthbay:term-accent-mode` = `'match'` (default) | `'agent'`
+- `uptelier:term-accent-mode` = `'match'` (default) | `'agent'`
   - **`match`** — terminals just follow the dashboard theme; **no** accent strip
     unless a window has an explicit custom override. *(default — decision #2)*
   - **`agent`** — every terminal also shows its agent-type accent strip by
@@ -167,11 +167,11 @@ a different agent/working-dir and deserves its own identity. *(decision #3)*
 
 ```js
 function resolveTermAccent(session, index, hub) {
-  const custom = lsGet(`hearthbay:term-theme:${session}:${index}`);
+  const custom = lsGet(`uptelier:term-theme:${session}:${index}`);
   if (custom && custom !== 'global') {
     return custom === 'agent' ? accentForHub(hub) : custom; // theme id or colour
   }
-  if (lsGet('hearthbay:term-accent-mode') === 'agent') return accentForHub(hub);
+  if (lsGet('uptelier:term-accent-mode') === 'agent') return accentForHub(hub);
   return null; // no local accent; pure global theme
 }
 ```
@@ -215,7 +215,7 @@ strip and the chrome uses its normal theme accent.
 - **Per-window override:** in the session view — a small swatch row added to the
   existing keybar settings drawer (long-press `×` to open), reading e.g.
   *"This terminal: Global · By agent · \<theme swatches\> · Custom…"*. Writes
-  `hearthbay:term-theme:<session>:<index>` and re-posts the palette immediately.
+  `uptelier:term-theme:<session>:<index>` and re-posts the palette immediately.
 - **Global accent mode:** a new "Terminal" section in the main-screen Appearance
   sheet with the `match` / `agent` toggle.
 
@@ -243,7 +243,7 @@ strip and the chrome uses its normal theme accent.
    the Appearance sheet. Accent is theme-derived, so it tracks theme switches.
 3. **Phase 3 — done.** Per-window override in the session settings drawer:
    Default (follow global) / By agent / a preset accent colour, stored at
-   `hearthbay:term-theme:<session>:<index>`. Precedence: override > global agent
+   `uptelier:term-theme:<session>:<index>`. Precedence: override > global agent
    mode > none. The override drives the recognition accent only (the xterm
    palette still follows the dashboard theme, per decision #1); "custom" is a
    preset colour rather than a free palette swap, resolving the open question
@@ -273,8 +273,8 @@ terminal you're looking at.
 Resolution for a session's terminal palette (`resolveTermThemeId`):
 **per-window override > per-agent > global default > match (follow chrome)**.
 
-Storage: `hearthbay:term-palette` (global), `hearthbay:term-palette:<agent>`
-(per agent), `hearthbay:term-palette-win:<session>:<index>` (per window). The
+Storage: `uptelier:term-palette` (global), `uptelier:term-palette:<agent>`
+(per agent), `uptelier:term-palette-win:<session>:<index>` (per window). The
 palette is pushed to the live terminal on change, on open (handshake), and on
 theme switch — `currentTermPalette()` is session-aware.
 

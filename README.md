@@ -1,22 +1,29 @@
-# Hearthbay
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="brand/logo-on-dark.svg">
+    <img src="brand/logo-on-light.svg" alt="Uptelier" height="96">
+  </picture>
+</p>
+
+# Uptelier
 
 **See and steer your AI coding agents from any screen, including the parts, boards and files they make.**
 
 [![CI/CD](https://github.com/gchen19/hearthbay/actions/workflows/ci-cd.yml/badge.svg?branch=main)](https://github.com/gchen19/hearthbay/actions/workflows/ci-cd.yml)
 
-Hearthbay runs on your own computer and puts every agent working there on one page: Claude Code, Codex, Antigravity CLI, OpenCode, Copilot CLI and others, on macOS, Linux and Windows. Open it on your phone and you are in the same live terminals. You can read, answer, type, and look at what was just made.
+Uptelier runs on your own computer and puts every agent working there on one page: Claude Code, Codex, Antigravity CLI, OpenCode, Copilot CLI and others, on macOS, Linux and Windows. Open it on your phone and you are in the same live terminals. You can read, answer, type, and look at what was just made.
 
 [![A STEP model opened from an agent's message, marked up on the phone, and updated in place when the agent rewrites it](docs/demos/part-review.gif)](docs/demos/part-review.mp4)
 
 ## Who it is for
 
-One person with several agents running, who is often away from the desk. It fits best if your agents make **physical things**: a mechanical part, a circuit board, a toolpath, a chip layout. A chat window can't show you those. Hearthbay opens them on the phone, lets you draw on what you see, and sends that back to the agent.
+One person with several agents running, who is often away from the desk. It fits best if your agents make **physical things**: a mechanical part, a circuit board, a toolpath, a chip layout. A chat window can't show you those. Uptelier opens them on the phone, lets you draw on what you see, and sends that back to the agent.
 
 Three ideas shape it:
 
-- **The real terminal is the source of truth.** Your agents run in ordinary terminals on your machine. Hearthbay attaches to them; it doesn't wrap the agent or replace it. Close the page and nothing stops.
+- **The real terminal is the source of truth.** Your agents run in ordinary terminals on your machine. Uptelier attaches to them; it doesn't wrap the agent or replace it. Close the page and nothing stops.
 - **Look at the work, not just the words.** STEP, KiCad, Gerber, G-code, DXF, GDS, waveforms and [many more](docs/files.md#what-opens) are drawn on your device. Nothing is uploaded to a viewing service.
-- **You decide.** Hearthbay shows and relays. It doesn't re-prompt, schedule or approve anything for you.
+- **You decide.** Uptelier shows and relays. It doesn't re-prompt, schedule or approve anything for you.
 
 ## What people use it for
 
@@ -44,7 +51,7 @@ One terminal can be open on several devices at once. Ask at the computer, reply 
 
 [Codeman](https://github.com/Ark0N/Codeman) and [CloudCLI](https://github.com/siteboon/claudecodeui) are good projects in the same space, with different aims. From their documentation and source in December 2026:
 
-| | Hearthbay | Codeman | CloudCLI |
+| | Uptelier | Codeman | CloudCLI |
 |---|---|---|---|
 | Built for | Watching and steering, by hand | Keeping agents busy unattended | A web IDE and chat, self-hosted or as a paid cloud |
 | Claude runs in | A real terminal, shared live | A real terminal, shared live | The Agent SDK for chat, or a shell beside it |
@@ -94,12 +101,12 @@ The full list is in [docs/features.md](docs/features.md).
 
 ## Security
 
-Hearthbay is, by function, a **remote shell**: anyone who can reach the port owns the account it runs as. There is no app-level login — the network is the gate. So by default it listens only on the computer it runs on, and `tailscale serve` is the way in from your other devices. Two settings in `.env` decide who gets that far:
+Uptelier is, by function, a **remote shell**: anyone who can reach the port owns the account it runs as. There is no app-level login — the network is the gate. So by default it listens only on the computer it runs on, and `tailscale serve` is the way in from your other devices. Two settings in `.env` decide who gets that far:
 
 | Setting | What it does |
 |---|---|
-| `HEARTHBAY_HOST` (default `127.0.0.1`) | Bind loopback only, so the dashboard is reachable **only** through `tailscale serve` — not on your LAN/Wi-Fi address. `0.0.0.0` opens it to both: anyone there gets a terminal, without a password. |
-| `HEARTHBAY_REQUIRE_TS_USER=<your-tailnet-login>` | Require the `Tailscale-User-Login` header `tailscale serve` injects, on every route **and** the terminal WebSocket — pinning access to *you*, not any device on the tailnet. Only sound behind the `127.0.0.1` bind (so serve is the sole path in and the header can't be forged). Find your login with `tailscale status`. |
+| `UPTELIER_HOST` (default `127.0.0.1`) | Bind loopback only, so the dashboard is reachable **only** through `tailscale serve` — not on your LAN/Wi-Fi address. `0.0.0.0` opens it to both: anyone there gets a terminal, without a password. |
+| `UPTELIER_REQUIRE_TS_USER=<your-tailnet-login>` | Require the `Tailscale-User-Login` header `tailscale serve` injects, on every route **and** the terminal WebSocket — pinning access to *you*, not any device on the tailnet. Only sound behind the `127.0.0.1` bind (so serve is the sole path in and the header can't be forged). Find your login with `tailscale status`. |
 
 A Host/Origin allowlist on every request is on by default. The threat model and what is still open are in [security.md](security.md).
 
@@ -123,7 +130,9 @@ A Host/Origin allowlist on every request is on by default. The threat model and 
 
 ## The name
 
-In a smithy, a hearth is a single fire-containing work area — focused, hot, productive. A master smith working a busy shop doesn't stand at one hearth; they walk a *bay*, the operational space from which several hearths can be tended at once. Each session you start is a hearth. Hearthbay is where you stand to watch them.
+**Up**link + **tel**net + a**telier**. An uplink, because you reach your computer from wherever you are. Telnet, for the old idea of sitting at a terminal that runs somewhere else (the idea only: nothing here uses the telnet protocol). And an atelier, the workshop where many people work side by side on the same piece: here, your agents around one design.
+
+It was called Hearthbay before. The repository and the service names still carry that name, and an installed copy keeps working as it is: the old settings, folder and `hearth` command are still understood. See [Coming from Hearthbay](docs/setup.md#coming-from-hearthbay).
 
 It is not an AI assistant and is not affiliated with any model provider.
 

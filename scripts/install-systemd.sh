@@ -1,5 +1,5 @@
 #!/bin/bash
-# Generates and installs a systemd user service for hearthbay.
+# Generates and installs a systemd user service for uptelier.
 # Run this after cloning the repo on a Linux system.
 
 set -e
@@ -13,7 +13,7 @@ mkdir -p "$SERVICE_DIR"
 
 cat > "$SERVICE_FILE" <<EOF
 [Unit]
-Description=Hearthbay — tmux dashboard for AI coding sessions
+Description=Uptelier — tmux dashboard for AI coding sessions
 After=network.target
 
 [Service]
@@ -23,7 +23,7 @@ WorkingDirectory=${SCRIPT_DIR}
 Restart=on-failure
 RestartSec=5
 # Stop only the server itself. The terminals live in processes it may have
-# started (hearthd, a tmux server); systemd would otherwise kill them with it.
+# started (upteld, a tmux server); systemd would otherwise kill them with it.
 KillMode=process
 # One of them killed for want of memory is no reason to stop the server.
 OOMPolicy=continue

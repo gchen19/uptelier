@@ -554,9 +554,38 @@ button, input, select, textarea { font-family: inherit; }
   border-bottom: 1px solid var(--border);
 }
 
+.header-name {
+  display: flex;
+  align-items: center;
+  gap: var(--space-10);
+  min-width: 0;
+}
+
+/* The U is the theme's text color, softened; the T in its bowl is the accent,
+   and the dots around it are the theme's agent colors. */
+.header-mark { flex: none; }
+.mark-u { fill: color-mix(in srgb, var(--text) 74%, var(--bg)); }
+[data-theme="daylight"] .mark-u { fill: #7a6e5f; } /* as on the app icon */
+.mark-bowl { fill: var(--bg); }
+.mark-t { fill: var(--accent-hub); }
+.mark-1 { fill: var(--accent-yolo); }
+.mark-2 { fill: var(--accent-gemini); }
+.mark-3 { fill: var(--accent-copilot); }
+
 .header h1 {
   font-size: var(--fs-2xl);
   font-weight: 600;
+  min-width: 0;
+  overflow-wrap: anywhere; /* never under the buttons */
+}
+
+.header h1.long {
+  font-size: var(--fs-md);
+  line-height: 1.25;
+}
+
+@media (max-width: 359.98px) {
+  .header-mark { display: none; }
 }
 
 .header-actions {
@@ -1043,7 +1072,7 @@ button, input, select, textarea { font-family: inherit; }
   .touch-overlay { pointer-events: none; }
 }
 
-/* First-party xterm.js mount (HEARTHBAY_TERM=native). Fills the wrapper the
+/* First-party xterm.js mount (UPTELIER_TERM=native). Fills the wrapper the
  * same way the iframe does; xterm's FitAddon sizes the grid to this box.
  * overscroll-behavior:contain kills pull-to-refresh / scroll chaining (§4.2). */
 .terminal-native {

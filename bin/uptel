@@ -1,0 +1,5 @@
+#!/usr/bin/env node
+// `uptel`: Uptelier's terminals from a terminal.
+// See lib/upteld/cli.js for commands.
+require('../lib/old-names').adoptEnv();
+require('../lib/upteld/cli').run();

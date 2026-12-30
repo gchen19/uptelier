@@ -18,11 +18,11 @@
 (function (root, factory) {
   const api = factory(root);
   if (typeof module === 'object' && module.exports) module.exports = api;
-  else root.HearthTui = api;
+  else root.UptelTui = api;
 })(typeof self !== 'undefined' ? self : this, function (root) {
   'use strict';
 
-  const startApi = () => (root && root.HearthStart) || (typeof module === 'object' && module.exports ? require('./agent-start.js') : null);
+  const startApi = () => (root && root.UptelStart) || (typeof module === 'object' && module.exports ? require('./agent-start.js') : null);
 
   // ---- agent commands ------------------------------------------------------
   // CLI names that start a chat-style agent -> adapter id ('generic' when
@@ -61,7 +61,7 @@
 
   // The agent a typed command starts, or null: also for one that only prints
   // (claude -p). extra: more names -> ids (custom agents from
-  // ~/.hearthbay/agents.json).
+  // ~/.uptelier/agents.json).
   function agentFromCommand(cmd, extra) {
     const l = launchFromCommand(cmd, extra);
     return l && l.agent;

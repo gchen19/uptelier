@@ -38,13 +38,13 @@
 (function (root, factory) {
   const api = factory(root);
   if (typeof module === 'object' && module.exports) module.exports = api;
-  else root.HearthAgents = api;
+  else root.UptelAgents = api;
 })(typeof self !== 'undefined' ? self : this, function (root) {
   'use strict';
 
   const isNode = typeof module === 'object' && module.exports;
-  const chatApi = () => (root && root.HearthChat) || (isNode ? require('./chat-view.js') : null);
-  const claudeApi = () => (root && root.HearthClaude) || (isNode ? require('./claude-chat.js') : null);
+  const chatApi = () => (root && root.UptelChat) || (isNode ? require('./chat-view.js') : null);
+  const claudeApi = () => (root && root.UptelClaude) || (isNode ? require('./claude-chat.js') : null);
 
   // ---- screen primitives ---------------------------------------------------
 
@@ -784,7 +784,7 @@
   const ADAPTERS = BUILTIN.slice();
   const byId = (id) => ADAPTERS.find((a) => a.id === id) || null;
 
-  // Custom agents (server lib/agents/custom.js, from ~/.hearthbay/agents.json):
+  // Custom agents (server lib/agents/custom.js, from ~/.uptelier/agents.json):
   // { id, label, prompt, box, screen, working, mode, footer } -> an adapter.
   // Without a `screen` pattern one is only picked when the server names it
   // (launch record or process list): a bare prompt row looks like too many
@@ -830,7 +830,7 @@
     ADAPTERS.push(...extra, ...BUILTIN);
     return extra.map((a) => a.id);
   }
-  if (root && Array.isArray(root.HEARTHBAY_AGENTS)) configure(root.HEARTHBAY_AGENTS);
+  if (root && Array.isArray(root.UPTELIER_AGENTS)) configure(root.UPTELIER_AGENTS);
 
   function screenLines(buf, rows) {
     const out = [];

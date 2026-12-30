@@ -4,10 +4,10 @@ name: CI/CD
 # - test:         every push and PR — isolated e2e smoke test (both terminal
 #                 backends) plus the theme-matrix visual regression, on the Linux
 #                 runner (label: hearthbay); see scripts/ci-e2e.sh + ci-visual.sh.
-# - test-win:     every push and PR — the hearthd daemon / `hearth` CLI suites
+# - test-win:     every push and PR — the upteld daemon / `uptel` CLI suites
 #                 and the server's Windows parts, isolated, on the Windows
 #                 runner (label: hearthbay-win). Includes the deploy-win guard
-#                 (npm ci with a staged hearthd running).
+#                 (npm ci with a staged upteld running).
 # - deploy:       pushes to main only — refresh the Linux live checkout and
 #                 restart its systemd --user service (label: hearthbay).
 # - deploy-macos: pushes to main only — refresh the Mac live checkout
@@ -62,7 +62,7 @@ jobs:
 
       - name: Shared terminal size (phone + a second terminal on one window)
         # The chat-view suite's sharedsize scenario: its own server and
-        # hearthd namespace, a scripted stand-in agent, nothing else touched.
+        # upteld namespace, a scripted stand-in agent, nothing else touched.
         # With tmux: a second tmux client. notch: what the header may cover.
         # setup: the first start of an agent, all of it on the phone.
         run: |
@@ -120,7 +120,7 @@ jobs:
 
   test-win:
     # The same machine deploy-win deploys to. Every suite keeps to itself there:
-    # its own hearthd namespace, temp state folder and free ports, its daemon
+    # its own upteld namespace, temp state folder and free ports, its daemon
     # shut down at the end. Nothing here installs, elevates, starts WSL or
     # touches the live checkout, its Scheduled Task or its terminals.
     runs-on: [self-hosted, hearthbay-win]
@@ -140,21 +140,21 @@ jobs:
           npm ci
           if ($LASTEXITCODE -ne 0) { throw "npm ci failed ($LASTEXITCODE)" }
 
-      - name: hearthd suites (unit, auth, integration, autostart, #106 regression)
+      - name: upteld suites (unit, auth, integration, autostart, #106 regression)
         # Serial (--test-concurrency=1): the integration suites are timing-
         # sensitive and this machine has other work. The Claude TUI suite
-        # (HEARTHD_TEST_CLAUDE=1), the Scheduled Task suite
-        # (HEARTHD_TEST_SCHTASK=1) and the administrator install
-        # (HEARTHD_TEST_ADMIN=1) stay opt-in and are skipped here.
-        run: node --test --test-concurrency=1 "lib/hearthd/*.test.js"
+        # (UPTELD_TEST_CLAUDE=1), the Scheduled Task suite
+        # (UPTELD_TEST_SCHTASK=1) and the administrator install
+        # (UPTELD_TEST_ADMIN=1) stay opt-in and are skipped here.
+        run: node --test --test-concurrency=1 "lib/upteld/*.test.js"
 
       - name: Server, engines and shells on Windows
-        run: node --test --test-concurrency=1 lib/admin.test.js lib/settings.test.js lib/version.test.js lib/restart-service.test.js lib/deploy-check.test.js lib/shells.test.js lib/handoff.test.js lib/file-handoff.test.js lib/agent-usage.test.js lib/speech.test.js lib/win-procs.test.js lib/terminal-backend.test.js lib/hearthd-backend.test.js lib/hearthd-backend.integration.test.js lib/shell-cwd.integration.test.js
+        run: node --test --test-concurrency=1 lib/admin.test.js lib/settings.test.js lib/version.test.js lib/restart-service.test.js lib/deploy-check.test.js lib/shells.test.js lib/handoff.test.js lib/file-handoff.test.js lib/agent-usage.test.js lib/speech.test.js lib/win-procs.test.js lib/terminal-backend.test.js lib/upteld-backend.test.js lib/upteld-backend.integration.test.js lib/shell-cwd.integration.test.js
 
-      - name: deploy-win guard (npm ci succeeds while a staged hearthd runs)
+      - name: deploy-win guard (npm ci succeeds while a staged upteld runs)
         env:
-          HEARTHD_TEST_DEPLOY: '1'
-        run: node --test lib/hearthd/deploy-guard.test.js
+          UPTELD_TEST_DEPLOY: '1'
+        run: node --test lib/upteld/deploy-guard.test.js
 
   test-win-admin:
     # By hand only (Actions -> CI/CD -> Run workflow): this really installs
@@ -173,8 +173,8 @@ jobs:
       - run: npm ci
       - name: Administrator terminals
         env:
-          HEARTHD_TEST_ADMIN: '1'
-        run: node --test lib/hearthd/admin-install.test.js
+          UPTELD_TEST_ADMIN: '1'
+        run: node --test lib/upteld/admin-install.test.js
 
   deploy:
     needs: test
@@ -319,7 +319,7 @@ jobs:
           Set-Location -LiteralPath $env:DEPLOY_DIR
           git fetch --prune origin
           if ($LASTEXITCODE -ne 0) { throw "git fetch failed ($LASTEXITCODE)" }
-          $new = Join-Path $env:RUNNER_TEMP "hearthbay-check-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
+          $new = Join-Path $env:RUNNER_TEMP "uptelier-check-$env:GITHUB_RUN_ID-$env:GITHUB_RUN_ATTEMPT"
           git archive --format=zip -o "$new.zip" origin/main lib scripts
           if ($LASTEXITCODE -ne 0) { throw "git archive failed ($LASTEXITCODE)" }
           # (Expand-Archive is a script module, which does not load everywhere.)
@@ -372,7 +372,7 @@ jobs:
         # task orphans the server. The orphan keeps the port — which would make an
         # inline health check pass against the stale process — and keeps the log
         # file open, so the relaunched instance dies on its own redirect. The
-        # script reaps it in between. Sharing the file with `hearth-restart` also
+        # script reaps it in between. Sharing the file with `uptelier-restart` also
         # keeps the interactive and CI paths from drifting.
         run: |
           & "$env:DEPLOY_DIR\scripts\restart-service.ps1" -RepoPath $env:DEPLOY_DIR

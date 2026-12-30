@@ -1,12 +1,12 @@
 # Writes where Vivado placed the cells of the open design, and its slowest
-# paths, to a small text file that Hearthbay shows as a floorplan.
+# paths, to a small text file that Uptelier shows as a floorplan.
 #
 # In Vivado, with a placed or routed design open:
 #
 #   source /path/to/hearthbay/scripts/vivado-floorplan.tcl
-#   hearthbay_floorplan                      ;# <top>.floorplan in this folder
-#   hearthbay_floorplan build/chip.floorplan ;# or another place
-#   hearthbay_floorplan "" 100               ;# with the 100 slowest paths (50)
+#   uptelier_floorplan                      ;# <top>.floorplan in this folder
+#   uptelier_floorplan build/chip.floorplan ;# or another place
+#   uptelier_floorplan "" 100               ;# with the 100 slowest paths (50)
 #
 # or at the end of a build script, after place_design or route_design. It only
 # reads the design. The file holds names of cells and places, one record a line,
@@ -21,7 +21,7 @@
 #   hop     cell  pin                          the cells along the path above it
 #   end
 
-namespace eval ::hearthbay {
+namespace eval ::uptelier {
   # The property of many objects as a list. For one object Vivado gives the
   # bare value, which is no list when a name has a space or a bracket in it.
   proc props {name objects} {
@@ -36,7 +36,7 @@ namespace eval ::hearthbay {
   }
 }
 
-proc hearthbay_floorplan {{file ""} {paths 50}} {
+proc uptelier_floorplan {{file ""} {paths 50}} {
   if {[catch {current_design} design] || $design eq ""} { error "Open a placed design first (open_run impl_1, or open_checkpoint)." }
   set top [get_property -quiet TOP $design]
   if {$top eq ""} { set top [get_property NAME $design] }
@@ -51,19 +51,22 @@ proc hearthbay_floorplan {{file ""} {paths 50}} {
   set part "$file.part"
   set out [open $part w]
   fconfigure $out -encoding utf-8 -translation lf
-  if {[catch {::hearthbay::write $out $design $top $cells $paths} message options]} {
+  if {[catch {::uptelier::write $out $design $top $cells $paths} message options]} {
     close $out
     file delete $part
     return -options $options $message
   }
   close $out
   file rename -force $part $file
-  puts "Hearthbay: $message to [file normalize $file]"
+  puts "Uptelier: $message to [file normalize $file]"
   return $file
 }
 
-proc ::hearthbay::write {out design top cells paths} {
-  record $out hearthbay-floorplan 1
+# Its name from before Uptelier.
+proc hearthbay_floorplan {args} { uplevel 1 [list uptelier_floorplan {*}$args] }
+
+proc ::uptelier::write {out design top cells paths} {
+  record $out uptelier-floorplan 1
   record $out info tool "Vivado [version -short]"
   record $out info design $top
   record $out info part [get_property -quiet PART $design]

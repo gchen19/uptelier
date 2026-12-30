@@ -41,7 +41,7 @@ The files are one commit on a branch of its own, `claude/handoff-<code>`, withou
 
 ## Which session?
 
-In Hearthbay, tap a terminal's title (or ⋯ on its row) for **Name and details**. An agent's **Session ID** is there with a Copy button.
+In Uptelier, tap a terminal's title (or ⋯ on its row) for **Name and details**. An agent's **Session ID** is there with a Copy button.
 
 Claude Code has two:
 
@@ -54,9 +54,9 @@ Claude Code has two:
 
 `send` and `receive` are plain commands, so any agent with a shell can use them, also with Claude on the other side. [AGENTS.md](../AGENTS.md) tells them how. What differs is how the other session hears of it:
 
-| | Session ID in Hearthbay | `handoff id` | Told by a message |
+| | Session ID in Uptelier | `handoff id` | Told by a message |
 |---|---|---|---|
 | Claude Code | yes | yes | yes, with the ID for messages |
 | Codex | yes, once found | yes, in recent versions | no: paste the code |
 | OpenCode 2 | yes | yes, in recent versions | no: paste the code |
-| Copilot, Antigravity, Gemini | yes, if Hearthbay knows the conversation | in a Hearthbay terminal | no: paste the code |
+| Copilot, Antigravity, Gemini | yes, if Uptelier knows the conversation | in an Uptelier terminal | no: paste the code |

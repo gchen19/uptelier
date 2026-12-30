@@ -173,5 +173,5 @@
     };
   }
 
-  window.HearthSessions = { create };
+  window.UptelSessions = { create };
 })();

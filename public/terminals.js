@@ -5,10 +5,10 @@
 //     phone or browser
 //
 // Loaded after the page's own script and uses its helpers (sheets, toasts, the
-// back stack). index.html calls the functions on window.HearthTerminals.
+// back stack). index.html calls the functions on window.UptelTerminals.
 (() => {
   'use strict';
-  const SHELL_KEY = 'hearthbay:new-shell';
+  const SHELL_KEY = 'uptelier:new-shell';
   const $ = (id) => document.getElementById(id);
   const el = (tag, props, ...kids) => {
     const n = document.createElement(tag);
@@ -373,7 +373,7 @@
       el('h3', null, 'On another phone, tablet or browser'),
       ...(url
         ? [qr, copyRow(url, 'the link'), el('p', { class: 'ht-note' }, 'The other device must be on the same private network.')]
-        : [el('p', { class: 'ht-note' }, 'This page is open as localhost, which only works on this computer. Open Hearthbay by its network name to get a link for other devices.')]),
+        : [el('p', { class: 'ht-note' }, 'This page is open as localhost, which only works on this computer. Open Uptelier by its network name to get a link for other devices.')]),
     );
     if (url) loadQr().then((make) => { qr.append(qrSvg(make, url)); qr.hidden = false; }).catch(() => { /* the link is enough */ });
   }
@@ -405,5 +405,5 @@
   }
 
   learn();
-  window.HearthTerminals = { onNew, drawUsage, newOptions, openMade, onWindowSheet, unlock, relock, openRecent, openHandoff, defaultSession, shareUrl };
+  window.UptelTerminals = { onNew, drawUsage, newOptions, openMade, onWindowSheet, unlock, relock, openRecent, openHandoff, defaultSession, shareUrl };
 })();

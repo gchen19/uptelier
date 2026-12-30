@@ -1,5 +1,5 @@
 #!/bin/bash
-# Generates and installs the hearthbay LaunchAgent plist.
+# Generates and installs the uptelier LaunchAgent plist.
 # Run this after cloning the repo to set up auto-start on login.
 
 set -e

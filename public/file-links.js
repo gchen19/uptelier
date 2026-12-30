@@ -13,7 +13,7 @@
 (function (root, factory) {
   const api = factory();
   if (typeof module === 'object' && module.exports) module.exports = api;
-  else root.HearthLinks = api;
+  else root.UptelLinks = api;
 })(typeof self !== 'undefined' ? self : this, function () {
   'use strict';
 
@@ -23,7 +23,7 @@
   const MAX_STATES = 5000;
   const MAX_ASK = 100;      // paths in one request
   const MAX_ASK_CHARS = 40000; // the server takes 256 KB, and "基" is three bytes
-  const finder = () => (typeof self !== 'undefined' && self.HearthChat) || null;
+  const finder = () => (typeof self !== 'undefined' && self.UptelChat) || null;
 
   // --- which of them exist ---------------------------------------------------
   // ask(window, groups) -> Promise of the server's groups, or null when it did

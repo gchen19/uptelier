@@ -7,7 +7,7 @@
 // Starts its own server and engine (own namespace, temp state, own port; your
 // terminals are not touched), opens terminals through the app's API in growing
 // steps, and at each step measures:
-//   memory   server, engine (hearthd or tmux) and the shells, separately
+//   memory   server, engine (upteld or tmux) and the shells, separately
 //   list     GET /api/windows, which every open page asks for every 3 s
 //   echo     keystroke -> echo through the terminal WebSocket (p50/p95)
 //   page     with Playwright: a phone-sized page with a terminal open, CPU
@@ -52,11 +52,11 @@ const pct = (a, p) => { const s = [...a].sort((x, y) => x - y); return s.length 
 const MB = 1048576;
 
 const env = {
-  ...process.env, HEARTHBAY_ENGINE: ENGINE, HEARTHBAY_PORT: String(PORT), HEARTHBAY_HOST: '127.0.0.1', HEARTHBAY_TMUX_MIRROR: '0',
-  HEARTHBAY_HEARTHD_NS: NS, HEARTHD_STATE_DIR: path.join(DIR, 'h'), TMUX_TMPDIR: DIR, UPLOAD_DIR: path.join(DIR, 'u'),
-  HEARTHBAY_AGENT_SESSIONS_DIR: path.join(DIR, 'a'), HEARTHBAY_SESSION_CWD: DIR, HEARTHBAY_ADMIN: '0', PUSH_ENABLED: '0', HEARTHBAY_USAGE: '0', HEARTHBAY_TERM: 'native',
+  ...process.env, UPTELIER_ENGINE: ENGINE, UPTELIER_PORT: String(PORT), UPTELIER_HOST: '127.0.0.1', UPTELIER_TMUX_MIRROR: '0',
+  UPTELIER_UPTELD_NS: NS, UPTELD_STATE_DIR: path.join(DIR, 'h'), TMUX_TMPDIR: DIR, UPLOAD_DIR: path.join(DIR, 'u'),
+  UPTELIER_AGENT_SESSIONS_DIR: path.join(DIR, 'a'), UPTELIER_SESSION_CWD: DIR, UPTELIER_ADMIN: '0', PUSH_ENABLED: '0', UPTELIER_USAGE: '0', UPTELIER_TERM: 'native',
 };
-for (const k of ['TMUX', 'TMUX_PANE', 'HEARTH_WINDOW']) delete env[k];
+for (const k of ['TMUX', 'TMUX_PANE', 'UPTEL_WINDOW', 'HEARTH_WINDOW']) delete env[k];
 
 // Lines typed into each terminal.
 const LINE = 'compiling module and checking every file it needs before the next step of the build';
@@ -103,10 +103,10 @@ function descendants(root, all) {
   while (todo.length) for (const k of kids.get(todo.pop()) || []) { out.push(k); todo.push(k); }
   return out;
 }
-const hearth = (...a) => spawnSync(process.execPath, [path.join(REPO, 'bin', 'hearth'), `--ns=${NS}`, `--state-dir=${env.HEARTHD_STATE_DIR}`, ...a], { env, encoding: 'utf8', timeout: 30000 });
+const uptel = (...a) => spawnSync(process.execPath, [path.join(REPO, 'bin', 'uptel'), `--ns=${NS}`, `--state-dir=${env.UPTELD_STATE_DIR}`, ...a], { env, encoding: 'utf8', timeout: 30000 });
 function enginePid() {
   if (ENGINE === 'tmux') return Number(execFileSync('tmux', ['display-message', '-p', '#{pid}'], { env, encoding: 'utf8' }));
-  return Number(/"?pid"?\D+(\d+)/.exec(hearth('stats').stdout)[1]);
+  return Number(/"?pid"?\D+(\d+)/.exec(uptel('stats').stdout)[1]);
 }
 function freeMb() {
   try { return Number(/^MemAvailable:\s+(\d+)/m.exec(fs.readFileSync('/proc/meminfo', 'utf8'))[1]) / 1024; } catch (_) { return os.freemem() / MB; }
@@ -185,7 +185,7 @@ async function main() {
   const bye = async () => {
     if (page) await page.close().catch(() => {});
     try { probe.ws.terminate(); } catch (_) { /* never opened */ }
-    if (ENGINE === 'tmux') endTmux(env); else hearth('shutdown');
+    if (ENGINE === 'tmux') endTmux(env); else uptel('shutdown');
     server.kill();
     await sleep(500);
     await fs.promises.rm(DIR, { recursive: true, force: true, maxRetries: 10, retryDelay: 300 }).catch((e) => console.error(`left behind: ${DIR} (${e.code})`));

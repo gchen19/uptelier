@@ -13,7 +13,7 @@
 //
 // Windows: node-pty 1.1.0 waits for each terminal's end on a thread of its own,
 // and those threads change one list without a lock. When terminals end at the same
-// moment hearthd can crash (0xC0000005), and every terminal in it is gone. Or an
+// moment upteld can crash (0xC0000005), and every terminal in it is gone. Or an
 // assert() fails, which without a console is an error box ("Microsoft Visual C++
 // Runtime Library") that holds up the thread: that terminal never goes away.
 // Measured with scripts/probe-exit.js --together, 60 times 8 terminals: 5 crashes
@@ -60,7 +60,7 @@ if (require.main === module) {
   else {
     try { replaceConsoleModule(MODULES); } catch (e) {
       // Terminals work without it, but for the fault above.
-      console.warn(`postinstall: node-pty keeps its console module (${e.message}). Terminals that end at the same moment can crash hearthd.`);
+      console.warn(`postinstall: node-pty keeps its console module (${e.message}). Terminals that end at the same moment can crash upteld.`);
     }
   }
 }
