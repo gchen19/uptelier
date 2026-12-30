@@ -209,6 +209,8 @@ async function main() {
 
   // Different for every commit and machine: without it Settings leaves it out.
   await page.route('**/api/version', (r) => r.fulfill({ status: 404, body: '' }));
+  // A speech model installed on this computer would put a microphone in the pictures.
+  await page.route('**/api/speech/ready', (r) => r.fulfill({ json: { ready: false } }));
 
   console.log(`→ ${URL}  (TARGET=${TARGET}${UPDATE ? ', --update' : ''})`);
   await page.goto(URL, { waitUntil: 'load' });

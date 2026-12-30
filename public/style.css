@@ -1273,7 +1273,8 @@ body.chat-on .keybar { display: none; }
   cursor: pointer;
 }
 .chat-send:active { opacity: .7; }
-/* Speaking a message: public/speech.js. Only an agent is spoken to. */
+/* Speaking a message: public/speech.js. In the message box, only an agent is
+   spoken to. Other fields with a microphone are in a .mic-row (below). */
 .chat-mic {
   flex: none;
   width: var(--btn-tap);
@@ -1342,6 +1343,15 @@ body.chat-on .keybar { display: none; }
   touch-action: manipulation;
 }
 .chat-rec-done { background: var(--accent-hub); color: #fff; font-weight: 700; }
+.mic-row { position: relative; display: flex; align-items: flex-end; gap: var(--space-8); }
+.mic-row > input, .mic-row > textarea { flex: 1; min-width: 0; }
+.mic-row > input ~ .chat-mic { height: auto; align-self: stretch; }
+.mic-row > .chat-rec { left: 0; right: 0; bottom: 0; }
+.mic-row > input ~ .chat-rec, #window-sheet .mic-row > .chat-rec { top: 0; }
+/* As square as the fields they are beside, and lie over. */
+.mic-row > .chat-mic, .mic-row > .chat-rec, .mic-row .chat-rec-btn { border-radius: var(--radius-lg); }
+.mic-row .chat-rec-btn { height: auto; align-self: stretch; }
+.mic-row:has(> .chat-rec:not([hidden])) > :is(input, textarea) { outline: none; }
 /* Where the text goes: a line of its own over the field, on screen while
  * typing too. Also a button (what is the running program?), as tall as the
  * strip allows; it never takes focus from the composer. */
@@ -2076,6 +2086,8 @@ body.chat-on .keybar { display: none; }
 /* Pointer/programmatic focus gets the accent border only; a keyboard focus also
    keeps the global :focus-visible ring (#55 — this rule used to kill the outline
    unconditionally, and it is the id-specificity one, so it would have won). */
+.mic-row > #new-session-name-input { margin-bottom: 0; }
+.mic-row:has(> #new-session-name-input) { margin-bottom: var(--space-14); }
 #new-session-name-input:focus:not(:focus-visible),
 #input-modal-input:focus:not(:focus-visible) {
   outline: none;

@@ -5,6 +5,7 @@ An optional microphone beside Send. You speak, the computer Uptelier runs on wri
 The recording goes to that computer and nowhere else, and is not kept.
 
 - [Setting it up](#setting-it-up)
+- [Where the microphone is](#where-the-microphone-is)
 - [Which model](#which-model)
 - [Is the computer fast enough?](#is-the-computer-fast-enough)
 - [Names it should know](#names-it-should-know)
@@ -22,6 +23,14 @@ The recording goes to that computer and nowhere else, and is not kept.
 The browser asks once whether Uptelier may use the microphone. It only does so at the https address (see [Setup](setup.md)). An app on an iPhone's home screen asks again each time it is started.
 
 Nothing is downloaded until you ask for it. The models are kept in `~/.uptelier/speech`, and **Remove** deletes them. While nobody has spoken for ten minutes, the model takes no memory. `UPTELIER_SPEECH=0` in `.env` takes the whole feature away.
+
+## Where the microphone is
+
+- Beside **Send**, when an agent is in the terminal. Not for a shell: a sentence there would be a command.
+- In **Ask**, beside its Send. Close it while you speak and the text goes into the draft for that file.
+- Beside the name of a terminal and what it is for, and the name of a new one. **Save**, or the button that starts the terminal, waits until what you said is written.
+
+Fields where every character counts, or that are secret, have none: folders, macros, sign-in codes, passwords, and the searches.
 
 ## Which model
 

@@ -1,7 +1,7 @@
 #!/usr/bin/env node
-// Browser checks of speaking a message (public/speech.js): the microphone
-// button on an emulated phone, with Chromium's stand-in for a microphone, and
-// its part of Settings. The speech model is a stand-in as well
+// Browser checks of speaking (public/speech.js): the microphone button on an
+// emulated phone, beside Send and beside the other fields that have one, with
+// Chromium's stand-in for a microphone, and its part of Settings. The speech model is a stand-in as well
 // (scripts/lib/speech-standin.js); --speech-dir=DIR takes a real one, as
 // Uptelier keeps it in ~/.uptelier/speech.
 //
@@ -178,6 +178,201 @@ const shot = async (name) => { if (args.shots) { await sleep(300); await page.sc
       eq(lost, 3);
       await page.unroute('**/api/speech/transcribe*');
       await page.fill('#chat-input', '');
+    });
+    // The other fields: the same button and bar, in the field's own row.
+    const rowOf = (input) => `.mic-row:has(> ${input})`;
+    const at = (input) => page.evaluate((q) => { const r = document.querySelector(`${q} .chat-rec`); return !r ? 'gone' : r.hidden ? '' : r.dataset.stage; }, rowOf(input));
+    const speakTo = async (input, ms = 1000) => { await page.tap(`${rowOf(input)} .chat-mic`); ok(await until(async () => (await at(input)) === 'recording'), `not recording: ${await at(input)}`); await sleep(ms); };
+    const doneAt = async (input) => { await page.tap(`${rowOf(input)} .chat-rec-done`); ok(await until(async () => (await at(input)) === '', 60000), 'never written'); };
+    const heldBack = async () => { let go; const held = new Promise((r) => { go = r; }); await page.route('**/api/speech/transcribe*', async (r) => { await held; await r.continue().catch(() => {}); }); return async () => { go(); await page.unroute('**/api/speech/transcribe*'); }; };
+    const toasts = () => page.evaluate(() => document.getElementById('toast-container').textContent);
+    const ask = async (name = 'README.md') => {
+      await page.evaluate((n) => {
+        const c = Object.assign(document.createElement('canvas'), { width: 600, height: 400 });
+        const g = c.getContext('2d'); g.fillStyle = '#7ab'; g.fillRect(0, 0, 600, 400);
+        fbSession = currentSession; fbIndex = currentIndex;
+        fbAsk(n, n, 'the whole image, 600 × 400 px', () => new Promise((r) => c.toBlob(r)));
+      }, name);
+      await page.waitForSelector('.ask-text');
+      ok(await until(() => page.isVisible('.ask-pic canvas')), 'no picture');
+    };
+    const closeAsk = async () => { await page.tap('.ask-head [aria-label="Close"]'); await page.waitForSelector('.ask', { state: 'detached' }); };
+
+    await check('Ask: what is said comes into its field, and is not sent', async () => {
+      await ask();
+      ok(await until(() => page.isVisible('.ask-row .chat-mic')), 'no microphone');
+      const box = await page.evaluate(() => ['.ask-text', '.chat-mic', '.ask-send'].map((q) => { const r = document.querySelector(`.ask-row ${q}`).getBoundingClientRect(); return [r.left, r.right, r.height]; }));
+      ok(box[0][0] >= 0 && box[0][1] <= box[1][0] && box[1][1] <= box[2][0] && box[2][1] <= 390 && box[1][2] >= 44, JSON.stringify(box));
+      await shot('ask-1-mic');
+      // On its side, and on a narrow phone: nothing is pushed out, and there is room to type.
+      const was = page.viewportSize();
+      for (const [width, height] of [[844, 390], [320, 568]]) {
+        await page.setViewportSize({ width, height });
+        await sleep(200);
+        const [t, m, s] = await page.evaluate(() => ['.ask-text', '.chat-mic', '.ask-send'].map((q) => { const r = document.querySelector('.ask-row').querySelector(q).getBoundingClientRect(); return { l: r.left, r: r.right, w: r.width }; }));
+        ok(t.w >= 90 && t.r <= m.l && m.r <= s.l && s.r <= width, `${width}: ${JSON.stringify([t, m, s])}`);
+        await shot(`ask-1-mic-${width}`);
+      }
+      await page.setViewportSize(was);
+      await page.fill('.ask-text', 'before');
+      let asked = null;
+      const see = (r) => { if (/\/transcribe/.test(r.url())) asked = new URL(r.url()).searchParams.get('hint'); };
+      page.on('request', see);
+      await speakTo('.ask-text');
+      ok(!await page.isVisible('#chat-rec'), 'the bar of the message box shows');
+      await shot('ask-2-recording');
+      await page.focus('.ask-text'); await page.keyboard.press('Control+Enter'); // what is said is not read yet
+      eq(await at('.ask-text'), 'recording');
+      await doneAt('.ask-text');
+      page.off('request', see);
+      const t = await page.inputValue('.ask-text');
+      ok(/^before \S/.test(t) && HEARD.test(t.slice(7)), t);
+      ok(asked, 'the project was not named to the model');
+      ok(await page.isEnabled('.ask-send'), 'cannot be sent');
+      eq(await val(), '', 'in the message box');
+      await shot('ask-3-written');
+    });
+    await check('Ask: Escape ends the recording, not the sheet', async () => {
+      await page.fill('.ask-text', '');
+      await speakTo('.ask-text', 400);
+      await page.keyboard.press('Escape');
+      eq(await at('.ask-text'), '');
+      await sleep(300);
+      eq([await page.isVisible('.ask-card'), await page.inputValue('.ask-text')], [true, '']);
+    });
+    await check('Ask closed while speaking: it is in the draft, also when opened again before it is written', async () => {
+      await page.fill('.ask-text', 'first');
+      await speakTo('.ask-text');
+      await closeAsk();
+      ok(await until(async () => /Written into your draft/.test(await toasts()), 60000), 'no word of it');
+      await ask();
+      ok(await until(async () => /^first \S/.test(await page.inputValue('.ask-text'))), await page.inputValue('.ask-text'));
+      await page.fill('.ask-text', 'second');
+      await speakTo('.ask-text');
+      const go = await heldBack();
+      await closeAsk();
+      await ask('LICENSE'); // another file's sheet gets none of it
+      await go();
+      await sleep(1500);
+      eq(await page.inputValue('.ask-text'), '');
+      await closeAsk();
+      await ask();
+      const kept = await page.inputValue('.ask-text');
+      ok(/^second \S/.test(kept) && HEARD.test(kept.slice(7)), kept);
+      await page.fill('.ask-text', 'third');
+      await speakTo('.ask-text');
+      const go2 = await heldBack();
+      await closeAsk();
+      await ask();
+      eq(await page.inputValue('.ask-text'), 'third');
+      await go2();
+      ok(await until(async () => /^third \S/.test(await page.inputValue('.ask-text')), 60000), await page.inputValue('.ask-text'));
+      await page.fill('.ask-text', '');
+      await closeAsk();
+    });
+    await check('Escape after Ask was closed is for what is on screen, not for the words on their way', async () => {
+      await ask();
+      await page.fill('.ask-text', 'fourth');
+      await speakTo('.ask-text');
+      const go = await heldBack();
+      await closeAsk();
+      await page.evaluate(() => { window.escaped = 0; document.addEventListener('keydown', (e) => { if (e.key === 'Escape') escaped++; }, { capture: true, once: true }); });
+      await page.keyboard.press('Escape');
+      eq(await page.evaluate(() => escaped), 1, 'the key was taken');
+      await go();
+      ok(await until(async () => /^fourth \S/.test(await page.evaluate(() => sessionStorage.getItem(`uptelier:ask:${fbAbs('README.md')}`) || '')), 60000), 'not in the draft');
+    });
+    await check('Ask sent before the words of the closed one arrive: they are kept, not lost', async () => {
+      const agent = (w) => (w.index === wins[0] ? { ...w, kind: 'agent', agent: 'claude', status: 'idle' } : w);
+      await page.route('**/api/windows', async (r) => { const x = await r.fetch(); await r.fulfill({ response: x, json: (await x.json()).map(agent) }); });
+      await page.route('**/api/capture/**', (r) => r.fulfill({ contentType: 'text/plain', body: `${'─'.repeat(40)}\n❯ \n${'─'.repeat(40)}\n  ? for shortcuts\n` }));
+      let sent = null, answer; const answered = new Promise((r) => { answer = r; });
+      await page.route('**/api/paste/**', async (r) => { sent = r.request().postDataJSON(); await answered; await r.fulfill({ json: { ok: true } }); });
+      await ask();
+      await page.fill('.ask-text', 'fifth');
+      await speakTo('.ask-text');
+      const go = await heldBack();
+      await closeAsk();
+      await ask();
+      ok(await until(() => page.isEnabled('.ask-send')), 'cannot be sent');
+      await page.tap('.ask-send');
+      ok(await until(() => sent, 15000), await page.evaluate(() => document.querySelector('.ask-note').textContent));
+      await go();
+      ok(await until(async () => /^fifth \S/.test(await page.inputValue('.ask-text'))), 'never written');
+      answer();
+      await page.waitForSelector('.ask', { state: 'detached' });
+      ok(/fifth/.test(sent.text) && !/hello country/.test(sent.text), sent.text);
+      for (const u of ['**/api/windows', '**/api/capture/**', '**/api/paste/**']) await page.unroute(u);
+      await ask();
+      const kept = await page.inputValue('.ask-text');
+      ok(HEARD.test(kept), `kept: ${JSON.stringify(kept)}`);
+      await page.fill('.ask-text', '');
+      await closeAsk();
+    });
+    await check('Done by keyboard leaves the focus beside the field', async () => {
+      await page.evaluate(() => openWindowSheet());
+      await sleep(100);
+      await page.focus(`${rowOf('#ws-desc')} .chat-mic`);
+      await page.keyboard.press('Enter');
+      ok(await until(async () => (await at('#ws-desc')) === 'recording'), 'not recording');
+      await sleep(600);
+      await page.focus(`${rowOf('#ws-desc')} .chat-rec-done`);
+      await page.keyboard.press('Enter');
+      ok(await until(async () => (await at('#ws-desc')) === '', 60000), 'never written');
+      ok(await page.evaluate((q) => document.activeElement === document.querySelector(`${q} .chat-mic`), rowOf('#ws-desc')), 'the focus is gone');
+      await page.evaluate(() => closeWindowSheet());
+    });
+    await check('a terminal’s name and what it is for; Save waits for what is being said', async () => {
+      await page.evaluate(() => openWindowSheet());
+      ok(await until(() => page.isVisible(`${rowOf('#ws-desc')} .chat-mic`)), 'no microphone');
+      await shot('sheet-1');
+      await page.route('**/api/speech/transcribe*', (r) => r.fulfill({ json: { text: 'Motor controller.' } }));
+      await page.fill('#ws-title', '');
+      await speakTo('#ws-title', 600); await doneAt('#ws-title');
+      eq(await page.inputValue('#ws-title'), 'Motor controller', 'a full stop in a name');
+      await page.fill('#ws-desc', 'x'.repeat(230));
+      await speakTo('#ws-desc', 600); await doneAt('#ws-desc');
+      eq(await page.inputValue('#ws-desc'), `${'x'.repeat(230)} Motor con`, 'longer than fits');
+      await page.fill('#ws-desc', '');
+      await speakTo('#ws-desc', 600);
+      await shot('sheet-2-recording');
+      await page.tap('[data-ws="save"]');
+      await page.waitForSelector('#window-sheet:not(.open)', { state: 'attached' });
+      await page.unroute('**/api/speech/transcribe*');
+      const saved = () => fetch(`${base}/api/windows`).then((r) => r.json()).then((l) => (l.windows || l).find((w) => w.index === wins[0]));
+      ok(await until(async () => (await saved()).description === 'Motor controller.'), JSON.stringify(await saved()));
+      eq((await saved()).title, 'Motor controller');
+    });
+    await check('a sheet that is cancelled takes what is being said with it; nothing comes later', async () => {
+      await page.evaluate(() => openNewSessionModal(currentSession));
+      ok(await until(() => page.isVisible(`${rowOf('#new-session-name-input')} .chat-mic`)), 'no microphone');
+      await shot('new-1');
+      await page.evaluate(() => { taken.length = 0; });
+      await speakTo('#new-session-name-input', 600);
+      await page.tap('#new-session-modal .btn-close');
+      await sleep(600);
+      eq([await at('#new-session-name-input'), await page.inputValue('#new-session-name-input'), await val()], ['', '', '']);
+      eq(await page.evaluate(() => taken.map((t) => t.readyState)), ['ended']);
+    });
+    await check('Save when nothing was heard, or it does not fit, stays open', async () => {
+      await page.route('**/api/speech/transcribe*', (r) => r.fulfill({ json: { text: 'One more thing.' } }));
+      await page.evaluate(() => openWindowSheet());
+      await page.fill('#ws-desc', 'x'.repeat(240));
+      await speakTo('#ws-desc', 600);
+      await page.tap('[data-ws="save"]');
+      ok(await until(async () => (await at('#ws-desc')) === ''), 'never ended');
+      await sleep(200);
+      ok(await page.isVisible('#ws-desc'), 'closed with nothing written');
+      await page.unroute('**/api/speech/transcribe*');
+      await page.evaluate(() => closeWindowSheet());
+      await page.route('**/api/speech/transcribe*', (r) => r.fulfill({ json: { text: '' } }));
+      await page.evaluate(() => openWindowSheet());
+      await speakTo('#ws-desc', 600);
+      await page.tap('[data-ws="save"]');
+      ok(await until(async () => /Nothing was heard/.test(await toasts())), await toasts());
+      ok(await page.isVisible('#ws-desc'), 'closed');
+      await page.unroute('**/api/speech/transcribe*');
+      await page.evaluate(() => closeWindowSheet());
     });
     await check('a microphone that is not allowed is said', async () => {
       await page.evaluate(() => { navigator.mediaDevices.getUserMedia = async () => { throw new DOMException('no', 'NotAllowedError'); }; });

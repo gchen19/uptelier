@@ -96,6 +96,7 @@ async function decode(blob) {
 }
 
 let open = null; // the sheet on screen, if any
+const sending = new Map(); // path -> the sheet whose message is on its way
 
 export async function openAsk({ deps, name, rel, context = '', snapshot = null }) {
   if (open) return;
@@ -225,7 +226,11 @@ class Sheet {
     this.sendBtn = button('ask-send', 'Send', 'send', () => (this.canCopyOnly() ? this.copy() : this.send()));
     this.sendLabel = el('span', '', 'Send');
     this.sendBtn.append(this.sendLabel);
+    row.classList.add('mic-row');
     row.append(this.text, this.sendBtn);
+    if (this.deps.mic) {
+      this.mic = this.deps.mic(this.text, { label: 'Speak the message', hint: () => this.deps.projectName(this.chosen || this.openIn()), keep: (said) => this.keepSaid(said) });
+    }
     form.append(this.addBtn, this.note, to, row);
 
     card.append(head, pic, tools, form);
@@ -369,6 +374,8 @@ class Sheet {
     this.fillSelect(agents);
     this.update();
   }
+  // The window whose files are open.
+  openIn() { return (this.windows || []).find((w) => windowKey(w) === windowKey(this.here)); }
   fillSelect(agents) {
     const items = agents.map((w) => {
       const st = isAsking(w) ? ' · needs an answer' : w.status === 'working' ? ' · working' : '';
@@ -509,7 +516,10 @@ class Sheet {
 
   async send() {
     if (this.phase !== 'edit' || this.sendBtn.disabled || !this.chosen) return;
+    if (this.mic && this.mic.busy()) return; // (Ctrl+Enter) said, but not read yet
     this.phase = 'sending';
+    this.late = '';
+    sending.set(this.path, this);
     this.refused = false;
     this.say('');
     this.update();
@@ -542,7 +552,8 @@ class Sheet {
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ text: message, submit: true, requireAgent: w.agent, uid: w.uid }),
       }, 15000);
-      saveDraft(this.path, null);
+      saveDraft(this.path, this.late ? { text: this.late, strokes: [], blob: null } : null);
+      if (this.late) this.deps.showToast(`What you said last was not sent. It is in your draft about ${this.name}`);
       this.done = true;
       this.deps.showToast(`Sent to ${agentLabel(w.agent)} · ${windowName(w)}`, { ttl: 4000 });
       this.close();
@@ -557,7 +568,20 @@ class Sheet {
       if (this.refused) this.setWindows(this.windows);
       this.say(why, 'error');
       this.update();
-    }
+    } finally { if (sending.get(this.path) === this) sending.delete(this.path); }
+  }
+
+  // Said to this sheet, written down after it was closed: into the draft, or
+  // into the sheet that is open for the same file by now.
+  keepSaid(said) {
+    const out = sending.get(this.path); // too late for that message
+    if (out) out.late = window.UptelSpeech.join(out.late, said);
+    const again = open && open.path === this.path ? open : null;
+    const had = again ? again.text.value : (loadDraft(this.path) || { text: '' }).text;
+    const text = window.UptelSpeech.join(had, said);
+    if (again) { again.text.value = text; again.autosize(); again.update(); return; }
+    saveDraft(this.path, { strokes: [], blob: null, ...loadDraft(this.path), text });
+    this.deps.showToast(`Written into your draft about ${this.name}`);
   }
 
   close() {
@@ -578,6 +602,7 @@ class Sheet {
     this.deps.popOverlay('ask');
     this.root.classList.remove('open');
     this.deps.closeDialog(this.root);
+    if (this.mic) this.mic.remove();
     this.sketch.dispose();
     if (this.sketch.img && this.sketch.img.close) this.sketch.img.close();
     this.root.remove();

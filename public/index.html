@@ -211,7 +211,7 @@
         <h3>Speaking</h3>
         <details class="speech-details">
           <summary id="speech-summary">Speak messages instead of typing them</summary>
-          <p class="settings-hint">Optional. Adds a microphone beside Send. What you say is written down by the computer Uptelier runs on, and goes nowhere else. You check the text before it is sent. It needs a speech model on that computer: choose one.</p>
+          <p class="settings-hint">Optional. Adds a microphone beside Send, and beside the other fields where you write sentences or names. What you say is written down by the computer Uptelier runs on, and goes nowhere else. You check the text before it is sent. It needs a speech model on that computer: choose one.</p>
           <p class="settings-hint speech-unfit" id="speech-note" hidden></p>
           <div id="speech-check"></div>
           <div id="speech-models"></div>
@@ -728,11 +728,11 @@
         <button type="button" class="btn-close new-session-close-btn" data-ws="cancel" aria-label="Close">&times;</button>
       </div>
       <label class="ws-label" for="ws-title">Name</label>
-      <input id="ws-title" type="text" maxlength="60" autocomplete="off" autocorrect="off" spellcheck="false">
+      <div class="mic-row"><input id="ws-title" type="text" maxlength="60" autocomplete="off" autocorrect="off" spellcheck="false"></div>
       <p class="ws-hint" id="ws-follow" hidden>Leave it empty and the name follows the topic.</p>
       <div class="ws-suggest" id="ws-suggest"></div>
       <label class="ws-label" for="ws-desc">What it's for</label>
-      <textarea id="ws-desc" rows="2" maxlength="240" placeholder="Optional. Shown here, to remind you later."></textarea>
+      <div class="mic-row"><textarea id="ws-desc" rows="2" maxlength="240" placeholder="Optional. Shown here, to remind you later."></textarea></div>
       <button type="button" class="new-session-btn ws-watch" data-ws="watch" aria-pressed="false" hidden>Tell me when it goes quiet</button>
       <dl class="ws-facts" id="ws-facts"></dl>
       <div class="new-session-actions">
@@ -751,7 +751,7 @@
         <h2 id="new-session-title">New terminal</h2>
         <button type="button" class="btn-close new-session-close-btn" aria-label="Cancel">&times;</button>
       </div>
-      <input id="new-session-name-input" type="text" placeholder="Name (optional)" maxlength="60" autocomplete="off" autocorrect="off" spellcheck="false">
+      <div class="mic-row"><input id="new-session-name-input" type="text" placeholder="Name (optional)" maxlength="60" autocomplete="off" autocorrect="off" spellcheck="false"></div>
       <!-- Where it starts. Collapsed to one line; "Change" opens a picker:
            type a path, tap a folder you've used, or walk the tree. -->
       <div class="ns-folder">
@@ -1108,6 +1108,7 @@
       if (!overlay || overlay.dataset.dialogOpen !== '1') return;
       const i = openDialogs.findIndex((d) => d.overlay === overlay);
       const rec = i >= 0 ? openDialogs.splice(i, 1)[0] : null;
+      if (window.UptelSpeech) UptelSpeech.closing(overlay); // it may be listening
       delete overlay.dataset.dialogOpen;
       for (const f of overlay.querySelectorAll('input, textarea')) usedFields.delete(f);
       overlay.setAttribute('aria-hidden', 'true');
@@ -3045,6 +3046,7 @@
     }
     async function saveWindowSheet() {
       const sheet = document.getElementById('window-sheet');
+      if (window.UptelSpeech && !await UptelSpeech.settle(sheet)) return;
       const { session, index } = sheet.dataset;
       const body = { title: document.getElementById('ws-title').value, description: document.getElementById('ws-desc').value };
       closeWindowSheet();
@@ -3286,6 +3288,7 @@
       const modal = document.getElementById('new-session-modal');
       const input = document.getElementById('new-session-name-input');
       if (!modal || !input) return;
+      if (window.UptelSpeech && !await UptelSpeech.settle(modal)) return;
       const session = modal.dataset.targetSession;
       if (!session) return;
       const name = input.value.trim();
@@ -6424,17 +6427,15 @@
     // field of the terminal it was said to, also when another is open by then.
     function insertSpoken(t, text) {
       const input = chatEl('chat-input');
-      const join = (a, b) => a + (a && !/\s$/.test(a) ? ' ' : '') + b;
       if (chat.windowKey !== t.key) {
         const had = recGet(t.key) || {};
-        recPut(t.key, { queue: [], prompt: '', line: '', ...had, for: had.for || t.for, text: join(had.text || '', text) });
+        recPut(t.key, { queue: [], prompt: '', line: '', ...had, for: had.for || t.for, text: UptelSpeech.join(had.text || '', text) });
         showToast(`Written into the message field of ${t.name || 'that terminal'}`);
         return;
       }
-      const v = input.value, at = input.selectionStart, end = input.selectionEnd;
-      const before = join(v.slice(0, at), text), after = v.slice(end);
-      setComposerText(before + (after && !/^\s/.test(after) ? ' ' : '') + after);
-      input.setSelectionRange(before.length, before.length);
+      const put = UptelSpeech.putIn(input, text);
+      setComposerText(put.value);
+      input.setSelectionRange(put.at, put.at);
       onComposerInput();
     }
     function setupSpeech() {
@@ -6454,7 +6455,12 @@
         },
         insert: insertSpoken,
         toast: (m, bad) => showToast(m, bad ? { type: 'error' } : undefined),
+        taps: keepFocusTaps,
+        icon: icon('mic'),
       });
+      S.field(document.getElementById('ws-title'), { label: 'Speak the name', name: true });
+      S.field(document.getElementById('ws-desc'), { label: 'Speak what it’s for' });
+      S.field(document.getElementById('new-session-name-input'), { label: 'Speak the name', name: true });
     }
 
     function keepFocusTaps(container, selector, onTap) {
@@ -10533,6 +10539,9 @@
         target: () => ({ session: fbSession, index: fbIndex }),
         windows: () => fetchWindows(),
         absPath: (rel) => fbAbs(rel),
+        // A microphone beside a field (speech.js), and a name that may be said there.
+        mic: (input, opt) => (window.UptelSpeech ? UptelSpeech.field(input, opt) : null),
+        projectName: (w) => { const p = w && projectOf(w); return (p && p.name) || ''; },
       };
     }
     function loadViewerHost() {
