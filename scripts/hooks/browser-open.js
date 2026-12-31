@@ -33,9 +33,9 @@ const fs = require('fs');
 const path = require('path');
 const crypto = require('crypto');
 const { spawn } = require('child_process');
-const { adoptEnv, stateHome } = require('../../lib/old-names');
+const { stateHome } = require('../../lib/state-home');
 
-const OURS = /^(?:(?:uptelier|hearthbay)-browser-open|browser-open\.js)$/; // also under its old name
+const OURS = /^(?:uptelier-browser-open|browser-open\.js)$/;
 const IN_TERMINAL = /^(?:www-browser|lynx|links2?|elinks|w3m|browsh|carbonyl)$/;
 const STARTED_MS = 800;  // one that has not failed by then runs
 const LIMIT_MS = 3000;   // all of it
@@ -145,8 +145,6 @@ async function passOn(args, env = process.env) {
   const theirs = { ...env };
   delete theirs.UPTELIER_DESK_BROWSER;
   delete theirs.UPTELIER_NODE_OPTIONS;
-  delete theirs.HEARTHBAY_DESK_BROWSER; // (a terminal can have both names)
-  delete theirs.HEARTHBAY_NODE_OPTIONS;
   if (env.UPTELIER_NODE_OPTIONS !== undefined) theirs.NODE_OPTIONS = env.UPTELIER_NODE_OPTIONS;
   const old = withoutUs(env.UPTELIER_DESK_BROWSER);
   if (old) theirs.BROWSER = old; else delete theirs.BROWSER;
@@ -160,7 +158,6 @@ async function main() {
   const bye = (opened) => process.exit(opened === true ? 0 : 1);
   process.on('uncaughtException', () => bye());
   process.on('unhandledRejection', () => bye());
-  adoptEnv(); // a terminal opened before the new names: its command and variables are the old ones
   if (process.env.UPTELIER_DESK_BROWSER === undefined || process.platform === 'win32') return bye();
   limit = setTimeout(bye, LIMIT_MS);
   let args = process.argv.slice(2);

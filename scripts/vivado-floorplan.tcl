@@ -62,9 +62,6 @@ proc uptelier_floorplan {{file ""} {paths 50}} {
   return $file
 }
 
-# Its name from before Uptelier.
-proc hearthbay_floorplan {args} { uplevel 1 [list uptelier_floorplan {*}$args] }
-
 proc ::uptelier::write {out design top cells paths} {
   record $out uptelier-floorplan 1
   record $out info tool "Vivado [version -short]"

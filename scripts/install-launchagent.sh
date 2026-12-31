@@ -7,7 +7,6 @@ set -e
 NODE_PATH=$(which node)
 SCRIPT_DIR=$(cd "$(dirname "$0")/.." && pwd)
 PLIST_DEST="$HOME/Library/LaunchAgents/com.uptelier.plist"
-PLIST_BEFORE="$HOME/Library/LaunchAgents/com.hearthbay.plist" # from before the new name
 
 cat > "$PLIST_DEST" <<EOF
 <?xml version="1.0" encoding="UTF-8"?>
@@ -48,14 +47,6 @@ echo ""
 # Register the Tier 3 worktree-notify Claude Code hook (idempotent, non-fatal).
 bash "$SCRIPT_DIR/scripts/install-claude-hook.sh" || true
 echo ""
-
-# The service under its old name has the same port: only one of them can stay.
-if [ -f "$PLIST_BEFORE" ]; then
-  launchctl unload "$PLIST_BEFORE" 2>/dev/null || true
-  rm -f "$PLIST_BEFORE"
-  launchctl load "$PLIST_DEST"
-  echo "Replaced the service com.hearthbay with com.uptelier, and started it."
-fi
 
 echo "To start now:  launchctl load $PLIST_DEST"
 echo "To stop:       launchctl unload $PLIST_DEST"

@@ -40,7 +40,7 @@ Off until you set it up. From an **elevated** PowerShell in the checkout:
 node bin\uptel admin install
 ```
 
-It asks for a new passphrase (at least 8 characters), copies the terminal service to `C:\Program Files\Hearthbay\Admin\<user>`, where an ordinary program can't change it, and registers a Scheduled Task that runs it elevated at logon. Then restart Uptelier with `scripts\restart-service.ps1`, because it looks for the administrator service only when it starts. After that:
+It asks for a new passphrase (at least 8 characters), copies the terminal service to `C:\Program Files\Uptelier\Admin\<user>`, where an ordinary program can't change it, and registers a Scheduled Task that runs it elevated at logon. Then restart Uptelier with `scripts\restart-service.ps1`, because it looks for the administrator service only when it starts. After that:
 
 - **+**, then tick **Run as administrator**, opens an elevated terminal. The first time on a device it asks for the passphrase; after 15 minutes without typing it locks again everywhere. **Lock administrator terminals**, in **Name and details** of one, locks them at once. After three wrong guesses each further one has to wait longer, up to 5 minutes.
 - A device that hasn't unlocked them sees that such terminals exist, not what is in them. The header carries an orange bar while one is open.

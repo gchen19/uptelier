@@ -54,18 +54,13 @@ param(
   [int]$TimeoutSec = 30,
   [switch]$StopOnly,
   # A second instance (e.g. a staging server) runs under its own Scheduled
-  # Task; point this at it. Default is the production task
-  # (Hearthbay where it was installed before the new name).
+  # Task; point this at it. Default is the production task.
   [string]$TaskName
 )
 
 $ErrorActionPreference = 'Stop'
 
-if (-not $TaskName) {
-  $TaskName = 'Uptelier'
-  if (-not (Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue) -and
-      (Get-ScheduledTask -TaskName 'Hearthbay' -ErrorAction SilentlyContinue)) { $TaskName = 'Hearthbay' }
-}
+if (-not $TaskName) { $TaskName = 'Uptelier' }
 if (-not $RepoPath) { $RepoPath = Split-Path -Parent $PSScriptRoot }
 
 # --- resolve the port ---------------------------------------------------------
@@ -74,8 +69,8 @@ if (-not $Port) {
   $Port = 7682
   $envFile = Join-Path $RepoPath '.env'
   if (Test-Path -LiteralPath $envFile) {
-    $m = Select-String -LiteralPath $envFile -Pattern '^\s*(?:UPTELIER|HEARTHBAY)_PORT\s*=\s*(\d+)' |
-      Sort-Object { $_.Line -match 'HEARTHBAY_' } | Select-Object -First 1
+    $m = Select-String -LiteralPath $envFile -Pattern '^\s*UPTELIER_PORT\s*=\s*(\d+)' |
+      Select-Object -First 1
     if ($m) { $Port = [int]$m.Matches[0].Groups[1].Value }
   }
 }

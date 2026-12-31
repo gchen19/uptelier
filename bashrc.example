@@ -4,9 +4,6 @@
 # independent terminal sizing. The window index is captured so you
 # always attach to the window you just created.
 
-# In a terminal opened by a daemon from before Uptelier's new names.
-[ -n "$UPTEL_WINDOW" ] || UPTEL_WINDOW="$HEARTH_WINDOW"
-
 claude() {
   # In an Uptelier (upteld) window, run claude right here -- otherwise the
   # pane would bounce it out into tmux -- with the chat view's hook settings
@@ -28,7 +25,7 @@ claude() {
   fi
 
   # Start dashboard if not running
-  pgrep -f "(uptelier|hearthbay)[^ /]*/server.js" > /dev/null 2>&1 || uptelier-start
+  pgrep -f "uptelier[^ /]*/server.js" > /dev/null 2>&1 || uptelier-start
 
   local dir_name=$(basename "$PWD")
   local session="claude-hub"
@@ -43,9 +40,7 @@ claude() {
   fi
   # With the chat view's hook settings, when the server has written them, the
   # phone shows this conversation as messages. %q keeps arguments intact.
-  local state="$HOME/.uptelier"
-  [ ! -d "$HOME/.hearthbay" ] || state="$HOME/.hearthbay" # from before the new name
-  local settings="${UPTELIER_AGENT_SESSIONS_DIR:-$state}/claude-chat-settings.json"
+  local settings="${UPTELIER_AGENT_SESSIONS_DIR:-$HOME/.uptelier}/claude-chat-settings.json"
   local line="command claude"
   [ -f "$settings" ] && line="$line --settings $(printf '%q' "$settings")"
   [ $# -gt 0 ] && line="$line$(printf ' %q' "$@")"

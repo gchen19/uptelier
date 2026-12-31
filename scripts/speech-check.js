@@ -100,15 +100,9 @@ async function check(speech, ids, recordings, say) {
   return bad;
 }
 
-// The downloads of before the new name are as good.
-function cacheDir() {
-  const [now, before] = ['uptelier', 'hearthbay'].map((n) => path.join(os.homedir(), '.cache', `${n}-speech-check`));
-  return !fs.existsSync(now) && fs.existsSync(before) ? before : now;
-}
-
 async function main() {
   const arg = (name) => (process.argv.find((a) => a.startsWith(`--${name}=`)) || '').slice(name.length + 3);
-  const dir = path.resolve(arg('dir') || cacheDir());
+  const dir = path.resolve(arg('dir') || path.join(os.homedir(), '.cache', 'uptelier-speech-check'));
   const small = [...MODELS].sort((a, b) => a.memory - b.memory)[0].id;
   const ids = arg('model') === 'all' ? MODELS.map((m) => m.id) : (arg('model') || small).split(',');
   fs.mkdirSync(dir, { recursive: true });

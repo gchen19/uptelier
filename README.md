@@ -177,8 +177,6 @@ A Host/Origin allowlist on every request is on by default. The threat model and 
 
 **Up**link + **tel**net + a**telier**. An uplink, because you reach your computer from wherever you are. Telnet, for the old idea of sitting at a terminal that runs somewhere else (the idea only: nothing here uses the telnet protocol). And an atelier, the workshop where many people work side by side on the same piece: here, your agents around one design.
 
-It was called Hearthbay before. An installed copy keeps working as it is: the old settings, folder and `hearth` command are still understood. See [Coming from Hearthbay](docs/setup.md#coming-from-hearthbay).
-
 It is not an AI assistant and is not affiliated with any model provider.
 
 ## Contributing

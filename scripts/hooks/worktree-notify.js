@@ -16,8 +16,6 @@
 const http = require('http');
 const path = require('path');
 
-require('../../lib/old-names').adoptEnv();
-
 let raw = '';
 process.stdin.setEncoding('utf8');
 process.stdin.on('data', (c) => { raw += c; if (raw.length > 1 << 20) process.exit(0); });

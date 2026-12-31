@@ -53,9 +53,7 @@ installed" are said there too, and the button still opens the agent.
 The phone chat view knows Claude Code, Antigravity CLI, Gemini CLI, Copilot CLI,
 Codex, OpenCode, Qwen Code and Crush. What it can't turn into buttons (a help page, a settings
 list) is shown as it is, with large keys to drive it. Any other terminal AI
-coding CLI can be added in `~/.uptelier/agents.json` (`~/.hearthbay/agents.json`
-if [that folder](setup.md#coming-from-hearthbay) has not been moved), with
-no code changes and no restart (the file is re-read when it changes). The
+coding CLI can be added in `~/.uptelier/agents.json`, with no code changes and no restart (the file is re-read when it changes). The
 CLI then gets the linked composer (your typing goes into its input line),
 its slash commands as suggestions, its numbered choices as tap-to-answer
 cards, its busy line as status, and a button in the New terminal sheet.

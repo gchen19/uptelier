@@ -5,7 +5,6 @@
   "main": "server.js",
   "bin": {
     "uptel": "bin/uptel",
-    "hearth": "bin/hearth",
     "handoff": "bin/handoff"
   },
   "scripts": {

@@ -160,32 +160,6 @@ UPTELIER_SESSION_CWD=/home/you/workspace
 
 New terminals begin there, on every engine. The New terminal sheet lets you pick another folder, and starts with the one that device used last; the default is the first of its suggestions. Without `UPTELIER_SESSION_CWD` that is your home folder (`/` if there is none) — existing setups behave exactly as before until you opt in. This affects only **new** sessions started through uptelier; attaching to an already-running window leaves its directory untouched.
 
-## Coming from Hearthbay
-
-Uptelier used to be called Hearthbay, with a `hearth` command and a `hearthd` daemon. An install from then needs no changes:
-
-| Before | Now | What happens to the old one |
-|---|---|---|
-| `hearth` | `uptel` | Still works |
-| `hearthd` | `upteld` | One that is running stays in use, with its terminals, until `uptel upgrade` |
-| `HEARTHBAY_*`, `HEARTHD_*`, `HEARTH_WINDOW` | `UPTELIER_*`, `UPTELD_*`, `UPTEL_WINDOW` | Still read, in `.env` and in the environment. If both are set, the new one wins |
-| `~/.hearthbay` | `~/.uptelier` | Used as long as it is there, also next to a `~/.uptelier`, unless it is a link to that. Where the docs say `~/.uptelier`, read `~/.hearthbay` |
-| `hearth-start`, `-stop`, `-restart` | `uptelier-start`, `-stop`, `-restart` | PowerShell has both. In bash and zsh you keep the ones you copied until you copy the new [`bashrc.example`](../bashrc.example) |
-| `hearthbay_floorplan` | `uptelier_floorplan` | Still works, and files it wrote still open |
-
-Themes, macros and other choices saved in the browser are copied the first time the new page loads.
-
-The folders and the service keep their old names on a machine that has them, and deploys find them there. To move a machine over:
-
-1. Stop Uptelier and, on the native engine, its daemon: `uptel stop` ends the terminals in it.
-2. Rename the folders: `~/hearthbay-live` to `~/uptelier-live`, `~/.hearthbay` to `~/.uptelier`, and your own checkout. A checkout with worktrees needs `git worktree repair <each worktree>` afterwards. Whatever still asks for an old path, such as an agent that is running, can have a link there: `ln -s uptelier-live ~/hearthbay-live`.
-3. Run the installer of [your system](#starting-the-service) from the renamed folder. It replaces the old service (`hearthbay.service`, `com.hearthbay` or the `Hearthbay` task) with `uptelier.service`, `com.uptelier` or `Uptelier`.
-4. In `.env`, `HEARTHBAY_` can become `UPTELIER_`. Do this only where nothing from before the rename will run: an older version does not know the new names, and without `HEARTHBAY_REQUIRE_TS_USER` and `HEARTHBAY_HOST` it lets everybody in.
-
-A linked `~/.hearthbay` has the same catch: a version from before the rename hides only the old name in its file browser. Give it `FILEBROWSER_DENY=.uptelier`.
-
-Still under their old names: the `Hearthd` task, `%ProgramFiles%\Hearthbay` (administrator terminals), and the names in the daemon's protocol and record files.
-
 ## Install on iPhone as a PWA (optional)
 
 iOS Safari can install Uptelier to your home screen as a standalone app — no URL bar, themed status bar, its own icon in the app switcher. It uses the manifest + service worker that ship with the dashboard; nothing extra to enable on the server side.

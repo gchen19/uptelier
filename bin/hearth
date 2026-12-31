@@ -1,4 +1,0 @@
-#!/usr/bin/env node
-// `uptel` under its name from before Uptelier: logon tasks, shell profiles and
-// other checkouts still call it.
-require('./uptel');

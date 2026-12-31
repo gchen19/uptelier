@@ -76,13 +76,10 @@ $ErrorActionPreference = 'Stop'
 $env:WSL_UTF8 = '1'   # make `wsl -l -v` emit UTF-8 instead of UTF-16LE
 
 $TaskName = 'Uptelier'
-$OldTaskName = 'Hearthbay' # its name before Uptelier
 
 # --- uninstall short-circuit --------------------------------------------------
 # Backend-agnostic: both modes register the same task name.
 if ($Uninstall) {
-  if (-not (Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue) -and
-      (Get-ScheduledTask -TaskName $OldTaskName -ErrorAction SilentlyContinue)) { $TaskName = $OldTaskName }
   $existing = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
   if ($existing) {
     try { Stop-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue } catch {}
@@ -118,15 +115,6 @@ function Register-UptelierTask {
           "If this is a permissions error, re-run from an elevated PowerShell."
   }
   Write-Host "Registered Scheduled Task: $TaskName (trigger: at logon of $env:USERNAME)"
-
-  # The one from before the new name would fight it over the port. The server is
-  # a grandchild of its task and outlives it: restart-service.ps1 reaps it.
-  if (Get-ScheduledTask -TaskName $OldTaskName -ErrorAction SilentlyContinue) {
-    Stop-ScheduledTask -TaskName $OldTaskName -ErrorAction SilentlyContinue
-    Unregister-ScheduledTask -TaskName $OldTaskName -Confirm:$false
-    $script:Replaced = $true
-    Write-Host "Removed Scheduled Task '$OldTaskName': it is called '$TaskName' now."
-  }
 }
 
 function Write-UptelierControlHints {
@@ -183,19 +171,12 @@ if ($Native) {
   #   wsl              -> wsl.exe (ships with Windows; tmux lives in the distro)
   # Whichever wins, its directory is pinned onto run.cmd's PATH below, so the
   # task does not depend on the ambient logon environment.
-  foreach ($name in 'ENGINE', 'TMUX') {
-    $before = [Environment]::GetEnvironmentVariable("HEARTHBAY_$name")
-    if ($before -and -not [Environment]::GetEnvironmentVariable("UPTELIER_$name")) { Set-Item "env:UPTELIER_$name" $before }
-  }
   $envFile = Join-Path $repoAbs '.env'
   function Read-UptelierDotEnv([string]$key) {
     if (-not (Test-Path -LiteralPath $envFile)) { return $null }
-    # Also under its name from before Uptelier (HEARTHBAY_ENGINE).
-    foreach ($name in $key, ($key -replace '^UPTELIER_', 'HEARTHBAY_')) {
-      $m = Select-String -LiteralPath $envFile -Pattern "^\s*$name\s*=\s*(.+?)\s*$" |
-        Select-Object -First 1
-      if ($m) { return $m.Matches[0].Groups[1].Value.Trim('"').Trim("'") }
-    }
+    $m = Select-String -LiteralPath $envFile -Pattern "^\s*$key\s*=\s*(.+?)\s*$" |
+      Select-Object -First 1
+    if ($m) { return $m.Matches[0].Groups[1].Value.Trim('"').Trim("'") }
     return $null
   }
   function Resolve-UptelierMux([string]$envKey, [string]$binName, [string]$installHint) {
@@ -229,7 +210,7 @@ if ($Native) {
       # register a task that would only crash-loop.
       throw 'UPTELIER_ENGINE=zellij: Zellij support was removed; set UPTELIER_ENGINE=native in the checkout''s .env.'
     }
-    { $_ -in 'native', 'upteld', 'hearthd' } {
+    { $_ -in 'native', 'upteld' } {
       # upteld (#134) ships in this checkout and runs on node; there is no
       # multiplexer binary to resolve. node's dir stands in for PATH below.
       $muxExe = $nodeExe
@@ -252,10 +233,7 @@ if ($Native) {
   # Absolute, quoted paths throughout so it is space-safe, and PATH is pinned so
   # the task does not depend on the ambient logon environment. Logs append to the
   # same ~/.uptelier/logs/uptelier.log the WSL path uses.
-  # (~/.hearthbay on a machine from before the new name: lib/old-names.js.)
   $hbDir   = Join-Path $env:USERPROFILE '.uptelier'
-  $before  = Join-Path $env:USERPROFILE '.hearthbay'
-  if (Test-Path -LiteralPath $before) { $hbDir = $before }
   $logDir  = Join-Path $hbDir 'logs'
   $logPath = Join-Path $logDir 'uptelier.log'
   $runCmdPath = Join-Path $hbDir 'run.cmd'
@@ -282,8 +260,7 @@ if not exist "$logDir" mkdir "$logDir"
   Register-UptelierTask -Execute "$env:WINDIR\System32\cmd.exe" -Argument "/c `"$runCmdPath`""
 
   if (-not $NoStart) {
-    if ($script:Replaced) { & (Join-Path $PSScriptRoot 'restart-service.ps1') -RepoPath $repoAbs -TaskName $TaskName }
-    else { Start-ScheduledTask -TaskName $TaskName }
+    Start-ScheduledTask -TaskName $TaskName
     Write-Host "Started now."
   }
 
@@ -322,10 +299,6 @@ Write-Host "WSL user:    $User"
 
 # --- validate the repo & get its absolute path (~ expansion happens in bash) --
 $repoAbs = ([string](& $wsl -d $Distro -u $User -- bash -lc "cd $RepoPath 2>/dev/null && pwd")).Trim()
-if (-not $repoAbs -and -not $PSBoundParameters.ContainsKey('RepoPath')) {
-  # Cloned before the new name.
-  $repoAbs = ([string](& $wsl -d $Distro -u $User -- bash -lc 'cd ~/hearthbay 2>/dev/null && pwd')).Trim()
-}
 if (-not $repoAbs) {
   throw "Repo not found at '$RepoPath' inside WSL ($Distro). Clone it there, or pass -RepoPath."
 }
@@ -349,8 +322,7 @@ if (-not (Test-Path $uncHome)) {
 # Absolute, double-quoted paths inside so run.sh is space-safe and needs no shell
 # expansion of ~. `exec` replaces the shell with node so the task tracks the real
 # server process; output is appended to a log under ~/.uptelier/logs.
-# (~/.hearthbay on a machine from before the new name: lib/old-names.js.)
-$stateName = if (Test-Path -LiteralPath (Join-Path $uncHome '.hearthbay')) { '.hearthbay' } else { '.uptelier' }
+$stateName = '.uptelier'
 $logDir = "$wslHome/$stateName/logs"
 $runShAbs = "$wslHome/$stateName/run.sh"
 $runShContent = (@"

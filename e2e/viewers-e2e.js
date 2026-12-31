@@ -219,7 +219,7 @@ const env = {
   UPTELD_SPAWN: 'detached',
   SHELL: '/bin/bash', TMUX_SESSIONS: S, UPTELIER_PUBLIC_URL: '', UPTELIER_REQUIRE_TS_USER: '',
 };
-for (const k of ['TMUX', 'TMUX_PANE', 'UPTEL_WINDOW', 'HEARTH_WINDOW', 'UPTELD_NS', 'HEARTHD_NS']) delete env[k];
+for (const k of ['TMUX', 'TMUX_PANE', 'UPTEL_WINDOW', 'UPTELD_NS']) delete env[k];
 
 const results = [];
 let pg;

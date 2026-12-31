@@ -1,5 +1,4 @@
 #!/usr/bin/env node
 // `handoff`: files for an agent session on another machine.
 // See lib/file-handoff.js and docs/handoff.md.
-require('../lib/old-names').adoptEnv();
 require('../lib/file-handoff').run();

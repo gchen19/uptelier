@@ -25,7 +25,7 @@ const fs = require('fs');
 const os = require('os');
 const path = require('path');
 const { spawnSync } = require('child_process');
-const { stateHome } = require('../lib/old-names');
+const { stateHome } = require('../lib/state-home');
 
 const CHANNELS = ['stable', 'edge'];
 const TRIES = 3; // of a version whose packages can't be installed: that may be the network
@@ -60,7 +60,7 @@ function updater({ dir, channel = 'stable', service = '', platform = process.pla
 
   // --- the service -----------------------------------------------------------
   const same = (a) => { try { return fs.realpathSync(a) === fs.realpathSync(dir); } catch (_) { return false; } };
-  const names = service ? [service] : { darwin: ['com.uptelier', 'com.hearthbay'], win32: ['Uptelier', 'Hearthbay'] }[platform] || ['uptelier', 'hearthbay']; // the second: from before the new name
+  const names = service ? [service] : [{ darwin: 'com.uptelier', win32: 'Uptelier' }[platform] || 'uptelier'];
   const domain = () => `gui/${os.userInfo().uid}`;
   const kinds = {
     linux: {

@@ -16,7 +16,6 @@
 // reported as the .env's.
 
 const path = require('path');
-require('../lib/old-names').adoptEnv();
 const { readDotEnv, settingsProblems } = require('../lib/settings');
 
 const dir = path.resolve(process.argv[2] || path.join(__dirname, '..'));

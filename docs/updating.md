@@ -40,7 +40,7 @@ What it did:
 |---|---|
 | Linux | `journalctl --user -u uptelier-update` |
 | macOS | `/tmp/uptelier-update.log` |
-| Windows | `%USERPROFILE%\.uptelier\logs\uptelier-update.log` (`.hearthbay` on a computer from before the new name) |
+| Windows | `%USERPROFILE%\.uptelier\logs\uptelier-update.log` |
 
 An update does not take back what a new version has written in `~/.uptelier`. The native engine keeps its old code until `uptel upgrade`.
 

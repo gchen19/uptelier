@@ -1,5 +1,5 @@
 // The HTML preview e2e (#144): a module script, a fetch of a sibling file,
-// and attempts to reach Hearthbay itself, which must fail.
+// and attempts to reach Uptelier itself, which must fail.
 import { msg } from './lib.js';
 const $ = (id) => document.getElementById(id);
 $('t').textContent = msg;

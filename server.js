@@ -15,8 +15,7 @@ const fs = require('fs');
 // loader placed after those lines makes every engine/binary variable in .env
 // silently inert (the live-service bug: UPTELIER_ENGINE in .env was ignored
 // and the tmux engine booted instead).
-const { adoptEnv, stateHome, withOldNames } = require('./lib/old-names');
-adoptEnv();
+const { stateHome } = require('./lib/state-home');
 const { loadDotEnv, settingsProblems } = require('./lib/settings');
 loadDotEnv(path.join(__dirname, '.env'));
 
@@ -1450,7 +1449,7 @@ app.post('/api/session/:session', async (req, res) => {
   const launch = l ? l.line : null;
   const opts = { name, cwd: startDir };
   if (shell && shell.cmd) opts.shell = shell;
-  if (!elevated && backend.localScrollback && Object.keys(PANE_ENV).length) opts.env = withOldNames(PANE_ENV); // (a daemon from before the new names adds none itself)
+  if (!elevated && backend.localScrollback && Object.keys(PANE_ENV).length) opts.env = { ...PANE_ENV };
   try {
     if (!elevated && browserHook) opts.env = { ...opts.env, ...signinRecords.envFor(browserHook, await signinRecords.oldBrowser((name) => backend.inheritedEnv(session, name))) };
     const fresh = !(await backend.hasSession(session));

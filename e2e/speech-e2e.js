@@ -34,7 +34,7 @@ const env = {
   UPTELIER_AGENT_SESSIONS_DIR: path.join(DIR, 'hb', 'agent-sessions'), UPTELIER_SESSION_CWD: ROOT, UPTELIER_CHAT_TRANSCRIPT: '0',
   HOME: DIR, USERPROFILE: DIR, UPTELD_SPAWN: 'detached', SHELL: '/bin/bash',
 };
-for (const k of ['TMUX', 'TMUX_PANE', 'UPTEL_WINDOW', 'HEARTH_WINDOW', 'UPTELD_NS', 'HEARTHD_NS', 'UPTELIER_SPEECH']) delete env[k];
+for (const k of ['TMUX', 'TMUX_PANE', 'UPTEL_WINDOW', 'UPTELD_NS', 'UPTELIER_SPEECH']) delete env[k];
 
 // What an install leaves behind, with the stand-in in it. Not the first model:
 // that one is there to be downloaded.

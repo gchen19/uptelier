@@ -70,7 +70,7 @@ const env = {
   PUSH_ENABLED: '1', UPTELIER_STATUS_POLL_MS: '200', UPTELIER_NOTIFY_HOLD_MS: String(HOLD), UPTELIER_NOTIFY_REMIND_MS: String(REMIND), UPTELIER_NOTIFY_SETTLE_MS: String(SETTLE),
   NODE_EXTRA_CA_CERTS: path.join(DIR, 'cert.pem'), STANDIN_DIR: path.join(DIR, 'ctl'),
 };
-for (const k of ['TMUX', 'TMUX_PANE', 'UPTEL_WINDOW', 'HEARTH_WINDOW', 'UPTELD_NS', 'HEARTHD_NS']) delete env[k];
+for (const k of ['TMUX', 'TMUX_PANE', 'UPTEL_WINDOW', 'UPTELD_NS']) delete env[k];
 
 // Claude Code as far as the server can tell: its process name, its note of what
 // it is doing, its transcript, its screen. Does what <ctl>/<name>.json says.

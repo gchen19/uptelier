@@ -23,20 +23,6 @@
        no flash of the default theme. The full controller lives in the body
        script; this is the minimal pre-paint half. Keys mirror those constants. -->
   <script>
-    // Settings saved while the app was called Hearthbay: copied once. The old ones
-    // stay, for a server that goes back to the version before.
-    (function () {
-      try {
-        if (localStorage.getItem('uptelier:moved')) return;
-        var old = [];
-        for (var i = 0; i < localStorage.length; i++) if (/^hearthbay:/.test(localStorage.key(i))) old.push(localStorage.key(i));
-        old.forEach(function (k) {
-          var n = 'uptelier:' + k.slice('hearthbay:'.length);
-          if (localStorage.getItem(n) === null) localStorage.setItem(n, localStorage.getItem(k));
-        });
-        localStorage.setItem('uptelier:moved', '1');
-      } catch (e) {}
-    })();
     (function () {
       try {
         // Mode (auto|light|dark) picks between a light and a dark scheme, each

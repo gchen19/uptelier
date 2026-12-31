@@ -22,22 +22,13 @@
 
 $script:UptelierRoot = $PSScriptRoot
 
-# Settings under their names from before Uptelier (HEARTHBAY_RUN) still count.
-foreach ($v in @(Get-ChildItem Env:)) {
-  $n = $v.Name -creplace '^HEARTHBAY_HEARTHD_', 'UPTELIER_UPTELD_' -creplace '^HEARTHBAY_', 'UPTELIER_' -creplace '^HEARTHD_', 'UPTELD_' -creplace '^HEARTH_', 'UPTEL_'
-  if ($n -cne $v.Name -and -not (Test-Path "Env:$n")) { Set-Item "Env:$n" $v.Value }
-}
-
 function uptel { & node (Join-Path $script:UptelierRoot 'bin\uptel') @args }
 
 $script:UptelierTmux = if ($env:UPTELIER_TMUX) { $env:UPTELIER_TMUX } else { 'tmux' }
 
 # --- Uptelier service controls (Windows equivalents of the bashrc helpers) ---
 function Get-UptelierTask {
-  foreach ($n in 'Uptelier', 'Hearthbay') { # the second where it was installed before the new name
-    $t = Get-ScheduledTask -TaskName $n -ErrorAction SilentlyContinue
-    if ($t) { return $t }
-  }
+  Get-ScheduledTask -TaskName 'Uptelier' -ErrorAction SilentlyContinue
 }
 function Start-Uptelier {
   # Idempotent: only start the logon Scheduled Task if it isn't already running.
@@ -53,12 +44,6 @@ function Restart-Uptelier { & (Join-Path $script:UptelierRoot 'scripts\restart-s
 Set-Alias uptelier-start   Start-Uptelier
 Set-Alias uptelier-stop    Stop-Uptelier
 Set-Alias uptelier-restart Restart-Uptelier
-# The names from before Uptelier.
-Set-Alias hearth          uptel
-Set-Alias hearth-start    Start-Uptelier
-Set-Alias hearth-stop     Stop-Uptelier
-Set-Alias hearth-restart  Restart-Uptelier
-Set-Alias hearthbay-attach uptelier-attach
 
 # The program itself, not the wrapper of the same name (as bash's `command claude`).
 function Invoke-RealAgent([string]$Exe, [object[]]$AgentArgs = @()) {

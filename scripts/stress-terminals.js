@@ -56,7 +56,7 @@ const env = {
   UPTELIER_UPTELD_NS: NS, UPTELD_STATE_DIR: path.join(DIR, 'h'), TMUX_TMPDIR: DIR, UPLOAD_DIR: path.join(DIR, 'u'),
   UPTELIER_AGENT_SESSIONS_DIR: path.join(DIR, 'a'), UPTELIER_SESSION_CWD: DIR, UPTELIER_ADMIN: '0', PUSH_ENABLED: '0', UPTELIER_USAGE: '0', UPTELIER_TERM: 'native',
 };
-for (const k of ['TMUX', 'TMUX_PANE', 'UPTEL_WINDOW', 'HEARTH_WINDOW']) delete env[k];
+for (const k of ['TMUX', 'TMUX_PANE', 'UPTEL_WINDOW']) delete env[k];
 
 // Lines typed into each terminal.
 const LINE = 'compiling module and checking every file it needs before the next step of the build';

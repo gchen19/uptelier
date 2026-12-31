@@ -27,10 +27,8 @@
 
 const fs = require('fs');
 const path = require('path');
-const { adoptEnv, stateHome } = require('../../lib/old-names');
+const { stateHome } = require('../../lib/state-home');
 const { questionIn } = require('../../lib/reply-question');
-
-adoptEnv(); // a terminal opened by a daemon from before the new names
 
 function dir() {
   return process.env.UPTELIER_AGENT_SESSIONS_DIR
@@ -38,16 +36,16 @@ function dir() {
 }
 
 // Filename for a window key: upteld "claude-hub:3" in namespace "dev" ->
-// "hearthd~dev~claude-hub~3" (window indices repeat across namespaces, so the
+// "upteld~dev~claude-hub~3" (window indices repeat across namespaces, so the
 // namespace is part of the key; "~" can't occur in any of the three parts);
-// without a namespace the older "hearthd_claude-hub_3". tmux "%12" ->
+// without a namespace the older "upteld_claude-hub_3". tmux "%12" ->
 // "tmux_12". Mirrors windowKeyFiles() in lib/claude-transcript.js.
 function keyFile(env) {
   const hw = env.UPTEL_WINDOW || '';
   const m = /^([A-Za-z0-9_.-]{1,64}):(\d{1,5})$/.exec(hw);
   const ns = /^[A-Za-z0-9_.-]{1,64}$/.test(env.UPTELD_NS || '') ? env.UPTELD_NS : '';
-  if (m && ns) return `hearthd~${ns}~${m[1]}~${m[2]}.json`;
-  if (m) return `hearthd_${m[1]}_${m[2]}.json`;
+  if (m && ns) return `upteld~${ns}~${m[1]}~${m[2]}.json`;
+  if (m) return `upteld_${m[1]}_${m[2]}.json`;
   const pane = env.TMUX_PANE || '';
   const p = /^%(\d{1,6})$/.exec(pane);
   if (p) return `tmux_${p[1]}.json`;

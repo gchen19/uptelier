@@ -10,5 +10,3 @@ rem Macros exist only for lines typed at a prompt: scripts and pipes get the
 rem program itself. PowerShell: profile.example.ps1.
 for %%a in (claude agy codex copilot opencode gemini qwen crush) do doskey %%a="%~dp0bin\uptel-run.cmd" %%a $*
 doskey uptel=node "%~dp0bin\uptel" $*
-rem Its name from before Uptelier.
-doskey hearth=node "%~dp0bin\uptel" $*

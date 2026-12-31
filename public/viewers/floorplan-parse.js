@@ -210,7 +210,7 @@ function quartusChip(d) {
 }
 
 // ---- The text file of the Vivado and Quartus scripts ----
-const HEAD = /^(?:uptelier|hearthbay)-floorplan/; // files from before the new name
+const HEAD = /^uptelier-floorplan/;
 export const looksLikeFloorplan = (text) => String(text).slice(0, 200).replace(/^\ufeff/, '').match(HEAD) !== null;
 export function parseExport(text) {
   if (!looksLikeFloorplan(text)) throw new Error('This is not a floorplan written by Uptelier\u2019s script.');

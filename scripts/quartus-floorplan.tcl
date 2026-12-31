@@ -61,9 +61,6 @@ proc uptelier_floorplan {{file ""} {paths 50}} {
   return $file
 }
 
-# Its name from before Uptelier.
-proc hearthbay_floorplan {args} { uplevel 1 [list uptelier_floorplan {*}$args] }
-
 proc ::uptelier::write {out paths} {
   set version ""
   regexp {Version (\S+)} $::quartus(version) - version

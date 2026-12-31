@@ -44,7 +44,7 @@ const env = {
   UPTELIER_TOOLS: JSON.stringify({ codex: { label: 'Codex', cmd: 'codex' }, agy: { label: 'Antigravity', cmd: 'agy' } }),
   STANDIN_USAGE: JSON.stringify({ claude: { session: 37, week: 64 }, codex: { primary: 97, secondary: 81 }, copilot: 'signedout', agy: { gemini: 1 } }), UPTELIER_AGY_DIR: path.join(DIR, 'agy'),
 };
-for (const k of ['TMUX', 'TMUX_PANE', 'UPTEL_WINDOW', 'HEARTH_WINDOW', 'UPTELD_NS', 'HEARTHD_NS']) delete env[k];
+for (const k of ['TMUX', 'TMUX_PANE', 'UPTEL_WINDOW', 'UPTELD_NS']) delete env[k];
 
 const kids = [];
 const start = (a, extra) => { const p = spawn(process.execPath, a, { cwd: ROOT, env: { ...env, ...extra }, stdio: ['ignore', 'pipe', 'pipe'] }); p.log = ''; for (const s of [p.stdout, p.stderr]) s.on('data', (d) => { p.log += d; }); kids.push(p); return p; };
