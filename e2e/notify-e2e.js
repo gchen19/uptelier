@@ -580,6 +580,8 @@ async function browserChecks() {
       const shown = () => page.evaluate(async () => (await (await navigator.serviceWorker.ready).getNotifications()).map((x) => x.tag).sort());
       const kept = () => page.evaluate(async () => (await (await caches.match('/sw-needs')).json()).count);
       await page.evaluate(async () => { for (const x of await (await navigator.serviceWorker.ready).getNotifications()) x.close(); });
+      ok(await until(async () => !(await shown()).length), 'the ones from before close');
+      await sleep(300);
       const T = Date.now();
       const ask = (i, at, needs) => ({ title: `t${i}`, body: 'Needs permission', tag: `ask-${S}-${i}`, renotify: true, needs, data: { session: S, index: i, kind: 'permission', tier: 'high', at } });
       const quiet = (at, needs) => ({ title: 'x', tag: 'settled', silent: true, needs, data: { list: true, kind: 'settled', tier: 'quiet', at } });
@@ -598,9 +600,9 @@ async function browserChecks() {
       await sleep(300);
       await becomes([], 'the late one goes');
       eq(await kept(), 0, 'and does not bring its number back');
-      await page.goto(base);
-      await page.waitForFunction(() => deviceLevel);
     });
+    await page.goto(base); // whatever became of that: the next ones need the app
+    await page.waitForFunction(() => deviceLevel);
 
     await check('the open app sets the number itself, tells the server, and clears answered notifications', async () => {
       const w = await win('docs');

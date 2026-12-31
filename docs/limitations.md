@@ -38,6 +38,7 @@ The threat model and accepted risks are in [security.md](../security.md).
 - In a program that takes the mouse (a full-screen agent, vim, htop), hold Shift to select text, or Option on a Mac.
 - A name you give a terminal stays in Uptelier. It does not rename the conversation in Claude Code; use `/rename` there.
 - History ends where the engine stops keeping it: 5,000 lines on the native engine, tmux's own `history-limit` on tmux.
+- **PowerShell on Linux or a Mac:** the folder shown for the terminal stays the one it was opened in, because PowerShell does not tell the system where `cd` went. Files and git review open there.
 - **tmux:** when a terminal gets wider and its prompt was long enough to wrap, bash redraws the prompt over the last lines of output. A short prompt avoids it, and so does the native engine.
 - **tmux older than 3.2:** a shared terminal has the size of the smallest device, and colors are rounded to 256. Clickable links that programs print need 3.4.
 - **Web addresses broken over rows** are put together, but not when the site's name itself is cut, or in a drawn box. If one ends exactly at the edge, a single word right under it can be taken for its end, or its last piece be left out.
