@@ -54,7 +54,7 @@ if (!args.part) {
   })();
   return;
 }
-const HOLD = 2000, REMIND = 3000;
+const HOLD = 2000, REMIND = 3000, SETTLE = 1000;
 const DIR = fs.realpathSync.native(fs.mkdtempSync(path.join(os.tmpdir(), 'hb-ne-')));
 const NS = `ne-${process.pid}`;
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
@@ -67,7 +67,7 @@ const env = {
   UPTELIER_AGENT_SESSIONS_DIR: path.join(DIR, 'rec'), UPTELIER_SESSION_CWD: DIR, CLAUDE_CONFIG_DIR: path.join(DIR, 'claude'), HOME: DIR,
   UPTELD_SPAWN: 'detached', SHELL: '/bin/sh', PS1: '$ ', TMUX_SESSIONS: S,
   UPTELIER_ALLOWED_HOSTS: '', UPTELIER_PUBLIC_URL: '', UPTELIER_REQUIRE_TS_USER: '',
-  PUSH_ENABLED: '1', UPTELIER_STATUS_POLL_MS: '200', UPTELIER_NOTIFY_HOLD_MS: String(HOLD), UPTELIER_NOTIFY_REMIND_MS: String(REMIND),
+  PUSH_ENABLED: '1', UPTELIER_STATUS_POLL_MS: '200', UPTELIER_NOTIFY_HOLD_MS: String(HOLD), UPTELIER_NOTIFY_REMIND_MS: String(REMIND), UPTELIER_NOTIFY_SETTLE_MS: String(SETTLE),
   NODE_EXTRA_CA_CERTS: path.join(DIR, 'cert.pem'), STANDIN_DIR: path.join(DIR, 'ctl'),
 };
 for (const k of ['TMUX', 'TMUX_PANE', 'UPTEL_WINDOW', 'HEARTH_WINDOW', 'UPTELD_NS', 'HEARTHD_NS']) delete env[k];
@@ -189,7 +189,7 @@ const ok = (v, m) => { if (!v) throw new Error(m || 'expected something truthy')
 const LEVELS = { phone: 'finished', tablet: 'needs', desk: 'all' };
 const totals = {};
 // what(): who got what since `from`: { phone: ['title | body', ...], ... }
-const since = (from) => Object.fromEntries(Object.keys(LEVELS).map((d) => [d, got.slice(from).filter((g) => g.dev === d)]));
+const since = (from) => Object.fromEntries(Object.keys(LEVELS).map((d) => [d, got.slice(from).filter((g) => g.dev === d && g.data.kind !== 'settled')]));
 const words = (list) => list.map((g) => `${g.title} | ${g.body}`);
 
 async function example(name, fn) {
@@ -257,6 +257,29 @@ async function examples(part) {
     await sleep(REMIND + 700);
     ok(news().phone.length === 1 && /^Still waiting · Needs permission/.test(news().phone[0].body), JSON.stringify(words(news().phone)));
     await fw.works();
+  });
+
+  await example('answered on another computer: the number on the closed phone goes down', async (news) => {
+    for (const w of [fw, docs]) await w.works();
+    const bad = await fetch(`${base}/api/push/badge`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ endpoint: devices.phone.endpoint, count: -1 }) });
+    eq(bad.status, 400);
+    eq(await api('/api/push/badge', { endpoint: devices.phone.endpoint, count: 0 }), { ok: true });
+    const quiet = () => got.filter((g) => g.data.kind === 'settled');
+    const before = quiet().length;
+    await fw.asks('bash');
+    await docs.asks('curl');
+    eq(news().phone.map((g) => g.needs.count), [1, 2]);
+    // Looked at on the computer, and not answered. (Nor repeated: that brings the number too.)
+    const pages = [await open(fw), await open(docs)];
+    await sleep(SETTLE + 500);
+    eq(quiet().length, before);
+    await fw.works();
+    await sleep(SETTLE + 700);
+    eq(quiet().slice(before).map((g) => [g.dev, g.title, g.silent, g.needs]), [['phone', '1 terminal needs you', true, { count: 1, over: [fw.key] }]], 'only where a number is known');
+    await docs.works();
+    await sleep(SETTLE + 700);
+    eq(quiet().slice(before + 1).map((g) => [g.dev, g.title, g.needs.count]), [['phone', 'Nothing needs you now', 0]]);
+    for (const p of pages) await p.close();
   });
   }
   if (part === 'finished') {
@@ -405,6 +428,8 @@ async function browserChecks() {
       PushManager.prototype.getSubscription = async () => (on ? it : null);
       PushManager.prototype.subscribe = async () => { on = true; return it; };
       localStorage.setItem('uptelier:open-last', '0');
+      navigator.setAppBadge = async (c) => { window.iconNumber = c; };
+      navigator.clearAppBadge = async () => { window.iconNumber = 0; };
     }, d.sub);
     const page = await ctx.newPage();
     page.setDefaultTimeout(8000);
@@ -542,6 +567,64 @@ async function browserChecks() {
       ok((await shown()).includes(`${ask2}: docs`), 'the request stays');
       await deliver({ title: 'no tag', renotify: true });
       ok(await until(async () => (await shown()).some((x) => /no tag/.test(x))), 'renotify without a tag is no error');
+    });
+
+    await check('the service worker: a quiet message takes what was answered away, and itself', async () => {
+      const cdp = await ctx.newCDPSession(page);
+      let reg = null;
+      cdp.on('ServiceWorker.workerRegistrationUpdated', (e) => { for (const r of e.registrations) if (!r.isDeleted) reg = r.registrationId; });
+      await cdp.send('ServiceWorker.enable');
+      ok(await until(() => reg), 'no service worker');
+      const deliver = (m) => cdp.send('ServiceWorker.deliverPushMessage', { origin: base, registrationId: reg, data: JSON.stringify(m) });
+      await page.goto(`${base}/offline.html`); // (the app is closed)
+      const shown = () => page.evaluate(async () => (await (await navigator.serviceWorker.ready).getNotifications()).map((x) => x.tag).sort());
+      const kept = () => page.evaluate(async () => (await (await caches.match('/sw-needs')).json()).count);
+      await page.evaluate(async () => { for (const x of await (await navigator.serviceWorker.ready).getNotifications()) x.close(); });
+      const T = Date.now();
+      const ask = (i, at, needs) => ({ title: `t${i}`, body: 'Needs permission', tag: `ask-${S}-${i}`, renotify: true, needs, data: { session: S, index: i, kind: 'permission', tier: 'high', at } });
+      const quiet = (at, needs) => ({ title: 'x', tag: 'settled', silent: true, needs, data: { list: true, kind: 'settled', tier: 'quiet', at } });
+      const becomes = async (want, m) => { await until(async () => JSON.stringify(await shown()) === JSON.stringify(want), 4000); await sleep(200); eq(await shown(), want, m); };
+      await deliver(ask(81, T, { count: 1, over: [] }));
+      await becomes([`ask-${S}-81`]); // (this browser drops the second of two at once)
+      await deliver(ask(82, T + 1, { count: 2, over: [] }));
+      await becomes([`ask-${S}-81`, `ask-${S}-82`]);
+      await deliver(quiet(T + 10, { count: 1, over: [`${S}:81`] }));
+      await becomes([`ask-${S}-82`]);
+      eq(await kept(), 1);
+      await deliver(quiet(T + 20, { count: 0, over: [`${S}:81`, `${S}:82`] }));
+      await becomes([]);
+      // A phone back in reach gets the request after the news that it is over.
+      await deliver(ask(82, T + 5, { count: 2, over: [] }));
+      await sleep(300);
+      await becomes([], 'the late one goes');
+      eq(await kept(), 0, 'and does not bring its number back');
+      await page.goto(base);
+      await page.waitForFunction(() => deviceLevel);
+    });
+
+    await check('the open app sets the number itself, tells the server, and clears answered notifications', async () => {
+      const w = await win('docs');
+      await w.works();
+      await page.waitForFunction(() => window.iconNumber !== undefined);
+      const was = await page.evaluate(() => refresh().then(() => window.iconNumber));
+      const told = [];
+      const listen = (r) => { if (/push\/badge/.test(r.url())) told.push(r.postDataJSON().count); };
+      page.on('request', listen);
+      await w.asks('bash');
+      await page.evaluate(() => refresh());
+      await page.waitForFunction((x) => window.iconNumber === x, was + 1);
+      await page.evaluate(async ([s, i]) => (await navigator.serviceWorker.ready).showNotification('docs', { tag: 'mine', data: { session: s, index: i, tier: 'high', at: Date.now() - 60000 } }), [S, w.index]);
+      const there = () => page.evaluate(async () => (await (await navigator.serviceWorker.ready).getNotifications()).some((x) => x.tag === 'mine'));
+      await page.evaluate(() => refresh());
+      await sleep(300);
+      ok(await there(), 'unanswered, it stays');
+      await w.works();
+      await page.evaluate(() => refresh());
+      await page.waitForFunction((x) => window.iconNumber === x, was);
+      ok(await until(async () => !(await there())), 'answered, it goes');
+      ok(await until(() => told.length === 2), JSON.stringify(told));
+      eq(told, [was + 1, was]);
+      page.off('request', listen);
     });
 
     await check('a tap on "3 terminals finished" shows the list', async () => {

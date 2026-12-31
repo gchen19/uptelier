@@ -32,6 +32,21 @@ What they say at the end of a turn is [below](#what-they-say-when-a-turn-ends).
 
 **A plain shell** can tell you as well: open **Name and details** (⋯ on its row) and tap **Tell me when it goes quiet**. You get one notification when its output stops, unless you are looking at it, and then it is off again. A restart of the server forgets it.
 
+## The number on the icon
+
+The installed app's icon shows how many terminals need you now: a permission, a choice, a question at the end of a reply, a failed turn, an agent's bell. A plain "Done" is not in it, and neither is a muted terminal on a device where muted means silent.
+
+It goes down when the request is dealt with, wherever that was: in the app, in a browser on another computer, or in tmux. Looking at a permission without answering it changes nothing.
+
+- **The app is open:** within a few seconds. The answered requests also leave the notification center.
+- **The app is closed:** about 10 seconds after the answer, the server sends that device a silent notification that corrects the number, takes the answered request away and closes itself. Browsers don't allow a message that shows nothing, so it can be seen for a moment. It is only sent to a device whose number is too high.
+
+| Device | What it shows |
+|---|---|
+| iPhone, iPad | The number, in the app on the Home Screen, with notifications on. **Badges** has to be on for it in the system's settings. |
+| Windows, macOS | The number, in the installed app (Chrome, Edge, or Safari's *Add to Dock*), with notifications on |
+| Android | A dot while there is an unread notification; Android has no number |
+
 ## What each device gets
 
 Under **Settings → Notifications**, for each device on its own:
@@ -61,7 +76,7 @@ A question Claude writes in its reply while a workflow is still running is not a
 
 The server's log has a line for each: `Notify: claude-hub:3 permission; to 2 device(s)`, and `dropped (went on)` or `dropped (opened)` for what was held and never sent. On Linux: `journalctl --user -u uptelier | grep Notify:`.
 
-`npm run e2e:notify` runs a set of examples against a server, a stand-in for Claude and a push service of its own, and prints what each of three devices would get. `UPTELIER_NOTIFY_HOLD_MS` and `UPTELIER_NOTIFY_REMIND_MS` change the 2 and the 10 minutes.
+`npm run e2e:notify` runs a set of examples against a server, a stand-in for Claude and a push service of its own, and prints what each of three devices would get. `UPTELIER_NOTIFY_HOLD_MS` and `UPTELIER_NOTIFY_REMIND_MS` change the 2 and the 10 minutes, `UPTELIER_NOTIFY_SETTLE_MS` the 10 seconds. `settled` in the log is the message that corrects the number on the icon.
 
 ## The terminal bell
 

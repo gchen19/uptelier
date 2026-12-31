@@ -371,6 +371,7 @@ const notifier = new Notifier({
   log: (m) => console.log(m),
   holdMs: msFrom('UPTELIER_NOTIFY_HOLD_MS'),
   remindMs: msFrom('UPTELIER_NOTIFY_REMIND_MS'),
+  settleMs: msFrom('UPTELIER_NOTIFY_SETTLE_MS'),
 });
 
 // A session started by hand has no hook to bring its reply: it is read from the
@@ -505,6 +506,7 @@ async function statusTick() {
         const where = w.path ? ` · ${path.basename(w.path)}` : '';
         notifier.observe(w, {
           state, entered, viewed, now: Date.now(),
+          ringing: w.hasBell && windowStatus.bellCounts(state),
           text: () => windowStatus.notification(name, state),
           bell: rang ? {
             title: windowMeta.tidy(name, 60) || 'Uptelier',
@@ -1136,6 +1138,19 @@ app.patch('/api/push/mutes', (req, res) => {
   const result = pushManager.setMutes(body.endpoint, patch);
   if (!result) return res.status(404).json({ error: 'No subscription for that endpoint' });
   res.json(result);
+});
+
+// The app on this device has put this number on its icon. The server lowers it
+// when that is over while the app is closed (lib/notifier.js).
+app.post('/api/push/badge', (req, res) => {
+  if (!PUSH_ENABLED) return pushDisabled(res);
+  const { endpoint, count } = req.body || {};
+  if (typeof endpoint !== 'string' || !endpoint.startsWith('https://')) {
+    return res.status(400).json({ error: 'endpoint required in body (https URL)' });
+  }
+  if (!Number.isInteger(count) || count < 0 || count > 9999) return res.status(400).json({ error: 'count: a whole number' });
+  if (!pushManager.setBadge(endpoint, count)) return res.status(404).json({ error: 'No subscription for that endpoint' });
+  res.json({ ok: true });
 });
 
 // Test endpoint — fan out a hand-crafted payload to every subscription.

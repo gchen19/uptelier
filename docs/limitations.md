@@ -210,7 +210,8 @@ Other limits:
 - On an iPhone or iPad they need iOS 16.4 and the app added to the home screen from Safari.
 - One that can't be delivered within 60 seconds is dropped; one that needs you is kept for an hour.
 - That a reply ends with a question is a guess from its text, and only made for Claude.
-- A request you answered elsewhere stays on the phone until that terminal has other news.
+- The number on the icon, and its correction from another computer, have not been tried on an iPhone yet. There the silent notification that brings it may be seen or stay.
+- If the server restarts while a question at the end of a reply or an error waits, it no longer counts in the number on the icon.
 - If the server restarts while a request waits, its repeat after 10 minutes is lost.
 - A device can stop getting them without a warning when its subscription expires. Opening the app normally renews it; if not, turn notifications off and on in Settings.
 - They name the terminal by what its agent works on, and that can show on a lock screen.

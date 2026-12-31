@@ -2333,13 +2333,53 @@
     const rang = (w) => !!w.hasBell && (w.status === 'shell' || w.status === 'idle' || (w.status === 'working' && !!w.detail));
     const needsYou = (w) => w.status === 'asking' || w.status === 'stopped' || w.status === 'done' || rang(w);
     const needSig = (w) => (needsYou(w) ? `${w.status}|${(w.ask && `${w.ask.question}|${w.ask.summary || ''}`) || w.question || ''}|${rang(w)}` : '');
+    // Not just news: it waits for the user. As needsNow() in lib/notifier.js.
+    const needsNow = (w) => w.status === 'asking' || w.status === 'stopped'
+      || (w.status === 'done' ? w.kind === 'shell' || !!w.question : rang(w) && w.kind !== 'shell');
+    // The number on the app's icon: how many wait. Only on a device that has
+    // notifications on, which keep it right while the app is closed; the server
+    // is told what is shown, to lower it then (lib/notifier.js, public/sw.js).
+    let iconTold = null; // `${endpoint} ${count}` the server has
+    async function syncIcon() {
+      if (!deviceEndpoint) return;
+      const list = lastWindows;
+      const count = list.filter((w) => needsNow(w) && wantsNews(w)).length;
+      setIconNumber(count);
+      const say = `${deviceEndpoint} ${count}`;
+      if (say !== iconTold) {
+        iconTold = say;
+        try {
+          const r = await fetch('/api/push/badge', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ endpoint: deviceEndpoint, count }),
+          });
+          if (!r.ok) throw new Error(`HTTP ${r.status}`);
+        } catch (_) { if (iconTold === say) iconTold = null; } // with the next list
+      }
+      // What has been answered needs no notification any more. (An engine that
+      // did not answer in time also says "no windows".)
+      if (!list.length) return;
+      try {
+        const reg = await navigator.serviceWorker.ready;
+        for (const n of await reg.getNotifications()) {
+          const d = n.data || {};
+          if (d.tier !== 'high') continue;
+          const w = list.find((x) => x.session === d.session && x.index === d.index);
+          // (One that came after this list was asked for is not in it.)
+          if (!(w && (needsNow(w) || w.locked)) && (d.at || 0) < Date.now() - 10000) n.close();
+        }
+      } catch (_) { /* can't look them up here: they stay */ }
+    }
+    function setIconNumber(count) {
+      if (!navigator.setAppBadge) return;
+      (count ? navigator.setAppBadge(count) : navigator.clearAppBadge()).catch(() => {});
+    }
     // Does this device want to be told? The banner in the app goes by the same
     // choice as the notifications. As tierOf() and wants() in lib/notifier.js.
     function wantsNews(w) {
       if (!deviceLevel) return true;
-      const shell = w.kind === 'shell';
-      const high = w.status === 'asking' || w.status === 'stopped'
-        || (w.status === 'done' ? shell || !!w.question : !shell);
+      const high = needsNow(w);
       if (isMuted(w.session, w.index) && (!high || deviceMuteAll)) return false;
       return high || deviceLevel === 'all' || (deviceLevel === 'finished' && w.status === 'done' && !w.commandRunning);
     }
@@ -3167,6 +3207,7 @@
       listDown = !windows;
       if (windows) checkSession(windows, seq);
       renderWindows(windows || lastWindows);
+      if (windows) syncIcon();
       if (windows && launchWant) launchOpen(windows);
       else if (!launchWant) syncHistory(); // a Back that crossed a switch can leave the old address
     }
@@ -3189,7 +3230,11 @@
         pollTimer = null;
       }
     }
-    document.addEventListener('visibilitychange', () => { if (!document.hidden && pollTimer) refresh(); });
+    document.addEventListener('visibilitychange', () => {
+      if (document.hidden) return;
+      iconTold = null; // notifications may have changed the number meanwhile
+      if (pollTimer) refresh();
+    });
 
     function createSession(session) {
       // Prefer an explicit arg, then a session inferred from an existing window,
@@ -12791,6 +12836,8 @@
         }
         try { localStorage.setItem(PUSH_OFF_KEY, '1'); } catch (_) {}
         deviceEndpoint = null; // no subscription: nothing to mute
+        iconTold = null;
+        setIconNumber(0);
         deviceLevel = null;
         levelSaved = null;
         renderWindows(lastWindows);

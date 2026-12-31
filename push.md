@@ -17,6 +17,7 @@ How to use it: [Notifications](docs/notifications.md). On an iPhone, first
 | **What it says** | "Claude is waiting", session and window | the terminal's name, and for example "Needs permission", "Needs a choice" or "Done" with the details |
 | **Per terminal** | tag `bell-…` | tag `win-<session>-<index>`, and `ask-<session>-<index>` for what needs you: a newer one takes the older away |
 | **Which ones** | all | a level for each device: "Needs me", "+ Finished" or "Everything" |
+| **On the icon** | not mentioned | the number of terminals that need you, also lowered from afar: [The number on the icon](docs/notifications.md#the-number-on-the-icon) |
 | **Turning it on** | a banner in the installed app | the same banner, and **Settings → Notifications**, which also works in a browser tab and has **Turn off** and **Send a test** (`POST /api/push/test`) |
 | **Muting** | out of scope | swipe a row right. Tap mutes the terminal, hold mutes its session; what needs you still comes through, unless the device says otherwise. Kept per device (`GET`/`PATCH /api/push/mutes`) |
 

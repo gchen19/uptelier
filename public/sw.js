@@ -63,13 +63,45 @@ self.addEventListener('fetch', (event) => {
 
 // Web Push: server signs payloads with the VAPID private key; push service
 // (FCM/APNs/Mozilla) delivers them; this handler renders the notification.
-// Payload schema: { title, body, icon, badge, tag, renotify, replaces,
-//   data: { session?, index?, list?, kind, tier, at } }
+// Payload schema: { title, body, icon, badge, tag, renotify, silent, replaces,
+//   needs: { count, over }, data: { session?, index?, list?, kind, tier, at } }
 // renotify: sound again although one with this tag is still unread. replaces:
 // tags of older ones that this one makes pointless. data.list: about several
 // terminals; only the newest of those stays. data.at: when it was sent. Several
 // can arrive at once, in any order, and only an older one is taken away.
+// needs.count: the number for the app's icon. needs.over: terminals
+// ("session:index") that no longer need the user; a request of theirs is taken
+// away. data.kind 'settled': only there to bring that. It has to be shown, or the
+// browser ends the subscription, and is closed right after.
 // (lib/notifier.js)
+
+// The number and the list of the newest message are kept: an older one that
+// comes later must not bring its own back.
+const NEEDS_URL = '/sw-needs';
+async function newestNeeds(needs, at) {
+  const cache = await caches.open(VERSION);
+  const kept = await cache.match(NEEDS_URL).then((r) => r && r.json()).catch(() => null);
+  if (kept && kept.at > at) return { ...kept, late: true };
+  const it = { count: needs.count, over: Array.isArray(needs.over) ? needs.over : [], at };
+  await cache.put(NEEDS_URL, new Response(JSON.stringify(it)));
+  return it;
+}
+async function applyNeeds(data) {
+  if (!data.needs || !Number.isInteger(data.needs.count)) return;
+  const at = (data.data && data.data.at) || 0;
+  const it = await newestNeeds(data.needs, at).catch(() => ({ ...data.needs, at }));
+  if (self.navigator.setAppBadge) {
+    await (it.count ? self.navigator.setAppBadge(it.count) : self.navigator.clearAppBadge()).catch(() => {});
+  }
+  for (const n of await self.registration.getNotifications()) {
+    const its = n.data || {};
+    if (its.kind === 'settled') { n.close(); continue; }
+    if (its.tier !== 'high' || (its.at || 0) > it.at) continue;
+    // (This very message is news, unless a newer one has said that it is over.)
+    if (n.tag === data.tag && !it.late) continue;
+    if ((it.over || []).includes(`${its.session}:${its.index}`)) n.close();
+  }
+}
 self.addEventListener('push', (event) => {
   let data = {};
   try {
@@ -85,6 +117,7 @@ self.addEventListener('push', (event) => {
     tag: data.tag,
     data: data.data || {},
     renotify: !!(data.renotify && data.tag), // (without a tag it is an error)
+    silent: data.silent === true,
   };
   const replaces = Array.isArray(data.replaces) ? data.replaces : [];
   event.waitUntil((async () => {
@@ -96,6 +129,7 @@ self.addEventListener('push', (event) => {
         if (replaces.includes(n.tag) || (options.data.list && its.list)) n.close();
       }
     } catch (_) { /* can't look them up here: they stay */ }
+    try { await applyNeeds(data); } catch (_) { /* no number here */ }
   })());
 });
 
