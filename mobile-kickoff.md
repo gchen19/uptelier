@@ -29,7 +29,7 @@ For how it works now, see [mobile-strategy.md](mobile-strategy.md#what-was-built
 
 ## Load first (context)
 
-- **Epic / tracker:** [#49](https://github.com/gchen19/uptelier/issues/49) — the phased plan; this session executes the Phase 0 spike folded into Phase 1–2.
+- **Epic / tracker:** [#2](https://github.com/gchen19/uptelier/issues/2) — the phased plan; this session executes the Phase 0 spike folded into Phase 1–2.
 - **Strategy:** `mobile-strategy.md` — §3 (why option (c)), §4 (the first-party keyboard/scroll/perf playbook — *this is the spec*), §4.4 (responsive/device decision), §6 (phases).
 - **Tactical fallback (still live for the ttyd path):** `soft-keyboard-debug.md` — §7 is the **on-device repro sequence** to validate against.
 - **Deploy:** the `deploy-staging` skill. Staging runs `UPTELIER_DEBUG=1` already (HUD available).
