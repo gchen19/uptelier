@@ -1,11 +1,9 @@
 name: Speech
 
 # Speaking (docs/speech.md) with the real engine and a real model, on the three
-# computers Uptelier runs on. The suites of ci-cd.yml use a stand-in for both.
-# Only when that code changes, or by hand (there with any model). It holds up no
-# deploy, installs nothing, and leaves the live copy and its models alone. The
-# downloads (200 MB with the small model) stay in the runner's
-# ~/.cache/uptelier-speech-check for the next time.
+# systems Uptelier runs on. The suites of ci.yml use a stand-in for both.
+# Only when that code changes, or by hand (there with any model). The
+# downloads are 200 MB with the small model.
 on:
   pull_request:
     paths:
@@ -31,25 +29,34 @@ env:
 
 jobs:
   speech:
-    runs-on: [self-hosted, uptelier]
+    runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
       - run: node scripts/speech-check.js "--model=$MODEL"
 
   speech-mac:
-    runs-on: [self-hosted, uptelier-mac]
+    runs-on: macos-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v5
-      - run: PATH="/opt/homebrew/bin:$PATH" node scripts/speech-check.js "--model=$MODEL"
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - run: node scripts/speech-check.js "--model=$MODEL"
 
   speech-win:
-    runs-on: [self-hosted, uptelier-win]
+    runs-on: windows-latest
     timeout-minutes: 20
     defaults:
       run:
         shell: powershell
     steps:
       - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
       - run: node scripts/speech-check.js "--model=$env:MODEL"

@@ -24,7 +24,7 @@
     "stress": "node scripts/stress-terminals.js",
     "soak:upteld": "node scripts/upteld-soak.js",
     "visual": "bash scripts/ci-visual.sh",
-    "visual:update": "bash scripts/ci-visual.sh --update",
+    "visual:docker": "bash scripts/visual-docker.sh",
     "install-launchagent": "bash scripts/install-launchagent.sh",
     "install-systemd": "bash scripts/install-systemd.sh",
     "install-claude-hook": "bash scripts/install-claude-hook.sh",

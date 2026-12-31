@@ -15,7 +15,7 @@ node scripts/update.js --install --channel=edge   # follow main
 node scripts/update.js --uninstall                # stop that
 ```
 
-The computer then looks every 5 minutes (a systemd user timer, a LaunchAgent or a Scheduled Task). It asks GitHub; nothing connects to it, and it needs no account or token once the repository is public.
+The computer then looks every 5 minutes (a systemd user timer, a LaunchAgent or a Scheduled Task). It asks GitHub; nothing connects to it, and it needs no account or token.
 
 | Channel | What it is |
 |---|---|
@@ -44,14 +44,8 @@ What it did:
 
 An update does not take back what a new version has written in `~/.uptelier`. The native engine keeps its old code until `uptel upgrade`.
 
-## Coming from a deploy runner
+## Your settings
 
-A computer that a [runner](deployment.md) updates can change over, one at a time:
+`.env` is not part of the repository and stays as it is. **Coming from a version before December 2026:** the server now listens only on the computer itself (`UPTELIER_HOST` was `0.0.0.0`). If you open Uptelier by the computer's IP address or its name with `:7682`, run [`tailscale serve`](setup.md#setting-up-tailscale) or set `UPTELIER_HOST=tailscale`.
 
-1. Add it to the repository variable `SELF_UPDATING` (Settings → Secrets and variables → Actions → Variables), for example `linux` or `linux,mac,windows`. Its deploy job is skipped from then on. **Do this first**: two updates at once in one folder would break it.
-2. In the live folder, once `edge` exists: `node scripts/update.js --install --channel=edge`
-3. After the next merge, look whether it arrived.
-
-If `origin` is an SSH address, the key must work without a passphrase. For a public repository, `git remote set-url origin https://github.com/gchen19/uptelier.git` needs no key.
-
-To go back, run `--uninstall` and take the computer out of the variable.
+If `origin` is an SSH address, the key must work without a passphrase. `git remote set-url origin https://github.com/gchen19/uptelier.git` needs no key.

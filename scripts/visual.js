@@ -21,9 +21,8 @@
 //
 // Baselines: tests/visual/baseline/<view>.<theme>.png (committed). On a mismatch
 // the diff image is written to tests/visual/diff/ (gitignored). Baselines are
-// renderer-specific —
-// (re)generate them on the same box that runs the comparison. Here CI *is* the
-// self-hosted runner, so a baseline captured locally is valid in CI.
+// renderer-specific: CI compares in Playwright's Docker image, and
+// scripts/visual-docker.sh makes them in the same one.
 
 const fs = require('fs');
 const path = require('path');
@@ -207,6 +206,12 @@ async function main() {
     await r.fulfill({ response: res, json: Array.isArray(list) ? list.map((w) => ({ ...w, isRunning: false, hasBell: false })) : list });
   });
 
+  // The page shows the computer's name: not one that is somebody's, in pictures
+  // that everybody can see.
+  await page.route('**/api/hostname', async (r) => {
+    const res = await r.fetch();
+    await r.fulfill({ response: res, json: { ...(await res.json()), hostname: 'workshop' } });
+  });
   // Different for every commit and machine: without it Settings leaves it out.
   await page.route('**/api/version', (r) => r.fulfill({ status: 404, body: '' }));
   // A speech model installed on this computer would put a microphone in the pictures.

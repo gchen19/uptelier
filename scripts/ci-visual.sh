@@ -26,7 +26,8 @@ export UPTELIER_TERM="native"
 # The icon's color and other choices are kept in a folder. By default that is the
 # one of the live server on this machine, and the pictures would change with it.
 export UPTELIER_AGENT_SESSIONS_DIR="$WORK/s"
-mkdir -p "$TMUX_TMPDIR"
+# The list says which folder a terminal is in: not the name of somebody's home.
+mkdir -p "$TMUX_TMPDIR" "$WORK/project"
 
 free_port() { node -e 'const s=require("net").createServer();s.listen(0,"127.0.0.1",()=>{const p=s.address().port;s.close(()=>console.log(p))})'; }
 export UPTELIER_PORT="${UPTELIER_PORT:-$(free_port)}"
@@ -46,7 +47,7 @@ trap cleanup EXIT
 echo "→ isolated visual test: port $UPTELIER_PORT, socket $SOCK"
 
 # One bootstrap window so list-view has a stable, deterministic card to shoot.
-tmux -S "$SOCK" new-session -d -c "$HOME" -s claude-hub -n hbshell
+tmux -S "$SOCK" new-session -d -c "$WORK/project" -s claude-hub -n hbshell
 
 windows="$(tmux -S "$SOCK" list-windows -a -F '#S:#W' 2>/dev/null)"
 if [ "$windows" != "claude-hub:hbshell" ]; then

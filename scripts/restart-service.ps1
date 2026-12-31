@@ -20,7 +20,7 @@
   Before anything is stopped, the settings are checked (check-settings.js): a
   server that runs is not given up for one that would refuse to start.
 
-  Used by the `deploy-win` CI job and by `uptelier-restart`; keeping it in one file
+  Used by scripts/update.js and by `uptelier-restart`; keeping it in one file
   means the interactive and automated paths cannot drift.
 
 .PARAMETER RepoPath
@@ -36,7 +36,7 @@
   macOS services.
 
 .PARAMETER StopOnly
-  Stop the task and reap the orphan, then exit without restarting. deploy-win
+  Stop the task and reap the orphan, then exit without restarting. An update
   runs this BEFORE `npm ci`: a running server has node-pty's conpty.node
   loaded once any terminal has attached, and Windows refuses to unlink a
   loaded DLL — so installing over a live server fails with EPERM. Stop first,
@@ -45,7 +45,7 @@
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File scripts\restart-service.ps1
 .EXAMPLE
-  powershell -ExecutionPolicy Bypass -File scripts\restart-service.ps1 -RepoPath $env:DEPLOY_DIR
+  powershell -ExecutionPolicy Bypass -File scripts\restart-service.ps1 -RepoPath C:\path\to\uptelier
 #>
 
 param(

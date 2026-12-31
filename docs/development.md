@@ -11,14 +11,14 @@ node e2e/speech-e2e.js # speaking a message, with a stand-in microphone and mode
 npm run e2e:viewers    # every file viewer: open, change the file, Ask the agent
 npm run monkey -- --seed=7 --profile=desk   # random taps, typing and outages, everything checked after each step (options: e2e/monkey.js; not on Windows)
 npm run visual         # compare pictures of the app in six themes with the kept ones
-npm run visual:update  # make those pictures anew
+npm run visual:docker  # the same in Docker, exactly as CI does (-- --update makes the pictures anew)
 npm run stress         # how many terminals this computer can take
 npm run soak:upteld    # upteld under load for 20 minutes (--minutes=)
 ```
 
 The browser suites need Playwright's Chromium: `npx playwright install chromium`.
 
-`screenshot` and `e2e` use a server that is already running (`URL`, default `http://localhost:7682`), and `e2e` opens and closes windows in its `claude-hub`. `bash scripts/ci-e2e.sh` runs `e2e` against servers of its own instead, once for each terminal backend, as CI does. The other suites start their own server and leave yours alone. The kept pictures (`tests/visual/baseline/`) were drawn on the CI runner; another machine's fonts can differ from them.
+`screenshot` and `e2e` use a server that is already running (`URL`, default `http://localhost:7682`), and `e2e` opens and closes windows in its `claude-hub`. `bash scripts/ci-e2e.sh` runs `e2e` against servers of its own instead, once for each terminal backend, as CI does. The other suites start their own server and leave yours alone. The kept pictures (`tests/visual/baseline/`) were drawn in Playwright's Docker image; your own fonts can differ from them, so make new ones with `npm run visual:docker -- --update`.
 
 What the tests don't cover, and what nobody has tried yet, is in [limitations.md](limitations.md). A change that adds to it or takes from it updates that page.
 
@@ -31,6 +31,22 @@ When the server is running, a save of `public/index.html`, or of a script or sty
 In the ttyd fallback backend, `touch-scroll.js` is injected into ttyd's HTML at runtime by the proxy (no build step). Edits apply on server restart. (The native backend renders its own xterm.js client and doesn't use this injection.)
 
 The full design history — the four phases the keybar shipped in (essentials → modifiers → editing → polish) and what shipped in the Phase 4 backlog (iframe bootstrap, snippet macros, custom user macros, settings drawer, per-session prefs, manual pin-high, hold-to-repeat tuning) — lives in [phases.md](../phases.md).
+
+## CI
+
+`.github/workflows/ci.yml` runs for every pull request and every push to `main`, on GitHub's machines: the unit and integration tests on Linux, macOS and Windows, the browser suites on Linux, and the pictures. When all of it has passed on `main`, the branch `edge` moves there, and [copies that follow it](updating.md) update themselves. Where a picture differs, the new one is kept with the run for a week, as `visual-diff`.
+
+`.github/workflows/speech.yml` tries [speaking](speech.md) with the real engine and a real model on all three systems. It runs only for pull requests that change that code, or by hand.
+
+**Never register a runner of your own on a public repository.** A pull request would run its author's programs on your computer.
+
+The test that installs administrator terminals for real (`test-win-admin`) is started by hand. On your own computer it uses a folder of its own beside a real install. From an elevated PowerShell in a checkout, after `npm ci`:
+
+```powershell
+$env:UPTELD_TEST_ADMIN = '1'; node --test lib/upteld/admin-install.test.js
+```
+
+It says at the start what stays behind if it is cut off: end the `node.exe` that runs from that folder, then remove the task and the folder. Don't use `uptel admin uninstall` for it.
 
 ## Releasing
 

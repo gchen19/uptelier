@@ -1,0 +1,169 @@
+name: CI
+
+# Everything runs on GitHub's own machines, a new one for every job.
+# - unit, browser, visual: Linux. Unit and integration tests; the suites in a
+#                 browser, side by side; pictures of the app in every theme.
+# - test-mac, test-win: the unit and integration tests there.
+# - test-win-admin: by hand only, see there.
+# - edge:         pushes to main only. The branch `edge` moves to what passed all of
+#                 it, for copies that update themselves (docs/updating.md).
+# No job has a secret or reaches a computer of somebody's: a pull request can put
+# any program in here. Keep it that way, and never register a runner of your own.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+concurrency:
+  group: ci-${{ github.ref }}
+  # A newer push to a pull request replaces its run; on main each one finishes.
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+
+permissions:
+  contents: read
+
+jobs:
+  unit:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq tmux zsh && touch ~/.zshrc # without one, zsh opens with questions
+      - run: npm ci
+      - run: node --test --test-concurrency=2
+
+  browser:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - suite: smoke # both terminal backends
+            run: bash scripts/ci-e2e.sh
+          - suite: terminals # new ones, administrator unlock, moving between devices
+            run: node e2e/terminals-e2e.js --engine=native && node e2e/terminals-e2e.js --engine=tmux
+          - suite: speech and notifications # stand-ins for microphone, model and push service
+            run: node e2e/speech-e2e.js && node e2e/notify-e2e.js
+          - suite: viewers # every kind of file, live reload, Ask the agent
+            run: node e2e/viewers-e2e.js
+          - suite: chat # one window on two screens, the notch, an agent's first start
+            run: node e2e/chat-e2e.js --only=sharedsize,notch,setup && node e2e/chat-e2e.js --engine=tmux --only=sharedsize
+    name: browser (${{ matrix.suite }})
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+      - run: sudo apt-get update -qq && sudo apt-get install -y -qq tmux zsh ttyd fonts-noto-core && touch ~/.zshrc
+      - run: npm ci
+      - run: npx playwright install --with-deps chromium
+      - run: ${{ matrix.run }}
+
+  visual:
+    # In Playwright's own image: the pictures in tests/visual/baseline/ are made in
+    # the same one (npm run visual:docker), so fonts and drawing are the same on
+    # every computer. Its version is the one of playwright in package-lock.json.
+    runs-on: ubuntu-latest
+    container: mcr.microsoft.com/playwright:v1.62.0-noble
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v5
+      - run: apt-get update -qq && apt-get install -y -qq tmux make g++ fonts-noto-core # (make and g++ build node-pty)
+      - run: npm ci
+      - run: bash scripts/ci-visual.sh
+      # What was drawn where it differs: looked at, and wanted, these are the new
+      # pictures (<view>.<theme>.actual.png).
+      - name: Keep the new pictures
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: visual-diff
+          path: tests/visual/diff/
+          if-no-files-found: ignore
+          retention-days: 7
+
+  test-mac:
+    runs-on: macos-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+      - run: brew install tmux
+      - run: npm ci
+      - name: Unit and integration tests
+        # A home of their own: the shells they open read a profile, git its config.
+        # (In /tmp: a socket's path is short.)
+        run: |
+          t="$(mktemp -d /tmp/up-test.XXXXXX)"
+          mkdir "$t/home" "$t/tmux"
+          touch "$t/home/.zshrc" "$t/home/.bash_profile"
+          HOME="$t/home" ZDOTDIR="$t/home" TMUX_TMPDIR="$t/tmux" node --test --test-concurrency=1
+
+  test-win:
+    runs-on: windows-latest
+    timeout-minutes: 30
+    defaults:
+      run:
+        # Windows PowerShell 5.1, which every Windows has.
+        shell: powershell
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: upteld suites
+        # One at a time: they are about timing. What needs a real Claude, a
+        # Scheduled Task or an administrator's install stays out (UPTELD_TEST_*).
+        run: node --test --test-concurrency=1 "lib/upteld/*.test.js"
+      - name: Server, engines and shells on Windows
+        run: node --test --test-concurrency=1 lib/admin.test.js lib/settings.test.js lib/version.test.js lib/restart-service.test.js lib/shells.test.js lib/handoff.test.js lib/file-handoff.test.js lib/agent-usage.test.js lib/speech.test.js lib/win-procs.test.js lib/terminal-backend.test.js lib/upteld-backend.test.js lib/upteld-backend.integration.test.js lib/shell-cwd.integration.test.js
+      - name: An update's npm ci succeeds while upteld runs
+        env:
+          UPTELD_TEST_DEPLOY: '1'
+        run: node --test lib/upteld/deploy-guard.test.js
+
+  test-win-admin:
+    # By hand only (Actions -> CI -> Run workflow): this really installs
+    # administrator terminals (Program Files, ACLs, a Scheduled Task), uses one,
+    # and removes them again. On a computer of your own: docs/development.md.
+    if: github.event_name == 'workflow_dispatch'
+    runs-on: windows-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+          cache: npm
+      - run: npm ci
+      - name: Administrator terminals
+        env:
+          UPTELD_TEST_ADMIN: '1'
+        run: node --test lib/upteld/admin-install.test.js
+
+  edge:
+    # Installed copies that follow `edge` fetch it within minutes, by themselves
+    # (scripts/update.js).
+    needs: [unit, browser, visual, test-mac, test-win]
+    if: github.ref == 'refs/heads/main' && github.event_name != 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - run: node scripts/channel.js move edge "$GITHUB_SHA"

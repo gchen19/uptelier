@@ -228,7 +228,7 @@ are queued for future passes.
   the parent's own vv listener and the blur fallback. The server puts
   `touch-scroll.js` into ttyd's page as it passes it on (`proxyRes` in
   `server.js`). The first version needed `TTYD_CUSTOM_INDEX` and a rebuilt
-  `ttyd-touch.html`; nothing reads either of them now.
+  page of ttyd's; nothing reads them now.
 - **[shipped] focusin fallback (real-device fix, later partially
   superseded).** First real-device pass surfaced: on iOS Safari, the
   first soft-keyboard appearance often doesn't fire

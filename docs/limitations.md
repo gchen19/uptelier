@@ -228,7 +228,6 @@ Other limits:
 - After an update, the native engine keeps its old code until `uptel upgrade`. That waits until every terminal is closed; `--now` ends them.
 - A Linux service installed before December 2026 can end its terminals when it restarts. Run `npm run install-systemd` once.
 - [Updates by themselves](updating.md) go back to the old version if the new one doesn't start, not if it starts and has a fault. They don't take back what it wrote in `~/.uptelier`.
-- Updates through your own GitHub Actions runner never go back by themselves.
 - `scripts/update.js` has not run on a real macOS or Windows computer, nor from its schedule on any: its tests use stand-ins for the service manager and npm, on Linux.
 
 # Not tested yet
@@ -239,7 +238,7 @@ Other limits:
 |---|---|---|---|
 | Linux | every change | every change, Chromium | in use |
 | Windows 11 | part, every change | by hand | by hand, one build |
-| macOS | by hand | terminals, by hand | in use; Safari on a computer not tried |
+| macOS | every change | terminals, by hand | in use; Safari on a computer not tried |
 | WSL2 | with Linux tmux in its place | none | last in July 2026 |
 | iPhone | | Chromium at its size | by hand |
 | Android | | none | emulator, June 2026 |
@@ -257,8 +256,8 @@ Other limits:
 ## Systems
 
 - **CI runs part of the chat tests.** Only `sharedsize`, `notch` and `setup`; the rest (message box, questions, passwords, delivery, two phones) is started by hand. So are the random-tap test (`npm run monkey`) and the load test (`npm run stress`).
-- **macOS:** the CI job is started by hand and has no browser tests. It passed on 2026-12-28 (Apple silicon, Node 25.9, tmux 3.6a). There are no capacity figures.
-- **Windows:** CI runs the session daemon and 15 other test files, no browser tests, and none for the file browser, git review, links, notifications or agents. The sign-in scenarios of the chat tests and 18 others skip themselves there. Not tried: any other Windows version, PowerShell 7 at phone width, prompts such as oh-my-posh, a stopped WSL distribution, an ordinary network share.
+- **macOS:** CI has no browser tests there, and there are no capacity figures.
+- **Windows:** CI runs the session daemon and 14 other test files, no browser tests, and none for the file browser, git review, links, notifications or agents. The sign-in scenarios of the chat tests and 18 others skip themselves there. Not tried: any other Windows version, PowerShell 7 at phone width, prompts such as oh-my-posh, a stopped WSL distribution, an ordinary network share.
 - **Administrator terminals:** the install test is started by hand, from an elevated prompt, and has never been run in CI. It passed on one PC on 2026-12-28.
 - `uptel install-task` has a test that no CI job turns on.
 - **ttyd:** tested only where it is installed, otherwise skipped without failing. Never with the on-screen keyboard.

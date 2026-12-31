@@ -62,7 +62,7 @@ Both devices must be signed into the same Tailscale account. No port forwarding 
 ## Setup
 
 ```bash
-git clone git@github.com:gchen19/uptelier.git
+git clone https://github.com/gchen19/uptelier.git
 cd uptelier
 npm run setup
 ```
@@ -97,7 +97,7 @@ Restarting the service leaves your terminals running. If you installed it before
 Start-ScheduledTask -TaskName Uptelier
 ```
 
-If something doesn't start, `npm run doctor` (macOS, Linux, WSL) checks for tmux, node, node-pty and the rest, and says what is missing. For the log on Windows see [Windows runner](deployment.md#windows-runner-deploy-win).
+If something doesn't start, `npm run doctor` (macOS, Linux, WSL) checks for tmux, node, node-pty and the rest, and says what is missing. On Windows, see [When it doesn't start](windows.md#when-it-doesnt-start).
 
 After an update on the `native` engine, `uptel upgrade` moves the terminal service (upteld) to the new version. It waits until every terminal is closed; `--now` ends them.
 

@@ -2,10 +2,10 @@
 
 Windows has two supported paths; both end with Tailscale serving the dashboard from the host:
 
-- **Native** — `node server.js` runs directly on Windows, driving sessions on Uptelier's own `native` engine (the upteld session daemon). No WSL distro to keep alive and no multiplexer to install; agents run as ordinary Windows processes in PowerShell panes. This is what the `deploy-win` CI job deploys and what the reference Windows deployment runs. See [Native Windows engines](#native-windows-engines) below and [Windows runner (`deploy-win`)](deployment.md#windows-runner-deploy-win) for a full walkthrough; the short version:
+- **Native** — `node server.js` runs directly on Windows, driving sessions on Uptelier's own `native` engine (the upteld session daemon). No WSL distro to keep alive and no multiplexer to install; agents run as ordinary Windows processes in PowerShell panes. See [Native Windows engines](#native-windows-engines) below. To install it:
   ```powershell
   winget install OpenJS.NodeJS.LTS Git.Git
-  git clone git@github.com:gchen19/uptelier.git $env:USERPROFILE\uptelier
+  git clone https://github.com/gchen19/uptelier.git $env:USERPROFILE\uptelier
   cd $env:USERPROFILE\uptelier; npm ci
   Copy-Item .env.example .env                    # then port/host/gate, see Configuration
   powershell -ExecutionPolicy Bypass -File scripts\install-service.ps1 -Native
@@ -21,6 +21,12 @@ The server's whole terminal layer sits behind one seam (`UPTELIER_ENGINE`), so a
 - **`native`** (alias `upteld`; the default on Windows) — Uptelier's own session daemon, `upteld` (`lib/upteld/`): one ConPTY plus a headless xterm per window, behind a per-user named pipe. It **passes the application's byte stream straight through**, so the browser terminal sees the agent's real alternate screen, mouse reporting and bracketed paste, keeps its own scrollback (swipes in a plain shell scroll the browser's buffer; in an agent TUI they become mouse-wheel events the agent handles itself), and bells latch in the daemon while nobody is attached. Windows survive server restarts — they live in the daemon (run from a staged copy outside the checkout), which the server autostarts through WMI on first window creation (or run `uptel install-task`). The same windows are reachable from any terminal with the [`uptel` command](terminals.md#the-uptel-command) (`uptel ls`, `uptel attach hub:0`, Ctrl-B d to detach). Panes run `UPTELIER_UPTELD_SHELL` (default: PowerShell). The file browser and relative paths follow `cd`: on Windows the shell says where it is in its prompt (PowerShell, Command Prompt and Git Bash; a WSL shell keeps the folder it was opened in). Requires `UPTELIER_TERM=native` (the default).
 - **`wsl`** — the server stays native on Windows, but every tmux command runs inside your WSL2 distro (`wsl -e tmux …`), i.e. a real Linux tmux. Claude runs on the Linux side; paths are translated at the boundary (`C:\…` ↔ `/mnt/c/…`, distro paths surface as `\\wsl.localhost\…`), so the file browser and worktree attribution keep working. Needs tmux + your agents installed in the distro (`UPTELIER_WSL_DISTRO` picks one; `UPTELIER_WSL` and `UPTELIER_WSL_TMUX` name another `wsl.exe` or tmux). A middle ground when you want a native server but tmux semantics.
 - **`tmux`** — tmux-windows over ConPTY, used only when you ask for it (`UPTELIER_ENGINE=tmux`, or an existing `UPTELIER_TMUX`). Fine for plain shells; **crashes on Claude's TUI** (#102), so don't pick it for agent work.
+
+## When it doesn't start
+
+The server writes to `%USERPROFILE%\.uptelier\logs\uptelier.log`. What starts it, `%USERPROFILE%\.uptelier\run.cmd`, is plain batch: run it by hand to see what is wrong.
+
+**Restart with `scripts\restart-service.ps1`, not with `Stop-ScheduledTask` alone.** The task's process is `cmd.exe` and the server is its child, so stopping the task leaves the server running. It keeps the port and the log file, and the next one ends at once with nothing in the log (`LastTaskResult: 1`). The script ends what is left, starts the task and waits for an answer.
 
 ## Shells
 
@@ -53,7 +59,7 @@ It asks for a new passphrase (at least 8 characters), copies the terminal servic
    ```
 2. **Inside WSL**, install the [Ubuntu/Debian dependencies](setup.md#installing-dependencies), clone the repo into the Linux home, and run setup — this installs the in-distro systemd user service (which runs while a WSL session is alive):
    ```bash
-   git clone git@github.com:gchen19/uptelier.git ~/uptelier
+   git clone https://github.com/gchen19/uptelier.git ~/uptelier
    cd ~/uptelier
    npm run setup
    ```

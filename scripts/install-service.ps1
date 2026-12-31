@@ -12,7 +12,7 @@
   * default (WSL2, #84) - Uptelier's runtime (tmux, node-pty, node) lives inside
     your WSL distro and the task launches `npm start` in there.
   * -Native (#90) - Uptelier runs directly on Windows via the first-party
-    terminal backend and its own session daemon (upteld). No WSL, no tmux. This is what the `deploy-win` CI job restarts.
+    terminal backend and its own session daemon (upteld). No WSL, no tmux. This is what scripts/update.js restarts.
 
   Either way the launch command is written once as a real script under
   ~/.uptelier (run.sh inside WSL, run.cmd on Windows) and the Scheduled Task just

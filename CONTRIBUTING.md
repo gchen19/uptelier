@@ -54,10 +54,10 @@ The suites start servers, terminals and temp folders of their own, and leave a r
 | Notifications | `npm run e2e:notify` |
 | A file viewer | `npm run e2e:viewers` |
 | Speaking | `node e2e/speech-e2e.js` |
-| Colors or layout | `npm run visual` |
+| Colors or layout | `npm run visual:docker` (needs Docker) |
 
 - `npm run e2e` alone tests a server that is already running, the one you use included. Use `scripts/ci-e2e.sh`, which starts its own.
-- The visual test compares pixels with pictures made on the CI machine, so it can differ on yours without anything being wrong. Don't commit new baselines from your own computer; say in the pull request that the look changed on purpose.
+- The visual test compares pixels with pictures made in a Docker image, the one CI uses. If the look changed on purpose, `npm run visual:docker -- --update` makes new ones: look at them, and commit them with the change. Without Docker, say so in the pull request.
 - A fix comes with a test that fails without it, where that is possible.
 - Say what you tried by hand, with the device and versions. "Not tried on an iPhone" is useful too.
 

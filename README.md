@@ -9,7 +9,7 @@
 
 **See and steer your AI coding agents from any screen, including the parts, boards and files they make.**
 
-[![CI/CD](https://github.com/gchen19/uptelier/actions/workflows/ci-cd.yml/badge.svg?branch=main)](https://github.com/gchen19/uptelier/actions/workflows/ci-cd.yml)
+[![CI](https://github.com/gchen19/uptelier/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/gchen19/uptelier/actions/workflows/ci.yml)
 
 Uptelier runs on your own computer and puts every agent working there on one page: Claude Code, Codex, Antigravity CLI, OpenCode, Copilot CLI and others, on macOS, Linux and Windows. Open it on your phone and you are in the same live terminals. You can read, answer, type, and look at what was just made.
 
@@ -92,7 +92,7 @@ If you want agents that keep going overnight, use Codeman. If you want an IDE in
 On macOS or Linux you need [Node.js](https://nodejs.org/) 18+, [tmux](https://github.com/tmux/tmux), and [Tailscale](https://tailscale.com/) on the computer and the phone.
 
 ```bash
-git clone git@github.com:gchen19/uptelier.git
+git clone https://github.com/gchen19/uptelier.git
 cd uptelier
 npm run setup                                       # installs it, to start at every login
 sudo tailscale serve --bg http://localhost:7682     # lets your own devices in
@@ -150,7 +150,6 @@ A Host/Origin allowlist on every request is on by default. The threat model and 
 | [Custom agents](docs/agents.md) | Adding another CLI |
 | [Configuration](docs/configuration.md) | Every setting |
 | [Updating](docs/updating.md) | By hand or by itself, and back if it fails |
-| [Deployment](docs/deployment.md) | Updating your machines with your own GitHub runners |
 | [Development](docs/development.md) | Tests, live reload, demos |
 | [Known limitations](docs/limitations.md) | What it does not do, and what has not been tested |
 
