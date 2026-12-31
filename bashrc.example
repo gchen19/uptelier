@@ -237,7 +237,7 @@ ai-code-ls() {
 # instead of through the tmux functions above. upteld is started when it isn't
 # running; Ctrl-B d detaches. Exit code 97: this one belongs right here
 # (`claude -p "..."`, a pipe, VS Code).
-# UPTELIER_DIR="$HOME/hearthbay"
+# UPTELIER_DIR="$HOME/uptelier"
 if [ -n "$UPTELIER_DIR" ]; then
   _uptel_run() {
     if [ -z "$UPTEL_WINDOW$TMUX" ]; then
@@ -262,8 +262,8 @@ fi
 
 # --- Uptelier controls ---
 # macOS:
-uptelier-start() { launchctl load ~/Library/LaunchAgents/com.hearthbay.plist 2>/dev/null && echo "uptelier started on port 7682"; }
-uptelier-stop() { launchctl unload ~/Library/LaunchAgents/com.hearthbay.plist 2>/dev/null && echo "uptelier stopped"; }
+uptelier-start() { launchctl load ~/Library/LaunchAgents/com.uptelier.plist 2>/dev/null && echo "uptelier started on port 7682"; }
+uptelier-stop() { launchctl unload ~/Library/LaunchAgents/com.uptelier.plist 2>/dev/null && echo "uptelier stopped"; }
 uptelier-restart() { uptelier-stop; sleep 1; uptelier-start; }
 
 # Linux (uncomment and remove macOS lines above):

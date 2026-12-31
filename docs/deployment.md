@@ -34,17 +34,17 @@ To run your own: register a self-hosted runner with the label `hearthbay`, creat
 
 ## macOS runner (`deploy-macos`)
 
-macOS has no `systemctl`, so the Mac gets its own job on a runner labeled `hearthbay-mac`. It refreshes `$HOME/hearthbay-live` and restarts the LaunchAgent with `launchctl kickstart -k gui/$(id -u)/com.hearthbay`. The deploy dir is resolved `$HOME`-relative **on the runner**, and the `DEPLOY_DIR` / `SERVICE_NAME` variables above are intentionally ignored — they target the Linux box, and a single repo variable can't send two machines to different paths.
+macOS has no `systemctl`, so the Mac gets its own job on a runner labeled `hearthbay-mac`. It refreshes `$HOME/uptelier-live` and restarts the LaunchAgent with `launchctl kickstart -k gui/$(id -u)/com.uptelier`. The deploy dir is resolved `$HOME`-relative **on the runner**, and the `DEPLOY_DIR` / `SERVICE_NAME` variables above are intentionally ignored — they target the Linux box, and a single repo variable can't send two machines to different paths. A Mac that still has `~/hearthbay-live` or `com.hearthbay` is deployed to under those names.
 
-The Mac serves a **single** instance. Rather than running a second copy alongside your dev tree (which would double up terminal backends and push notifications against the same tmux), point the existing `com.hearthbay` LaunchAgent at the live checkout. Edits then live in your dev clone while the service runs from `~/hearthbay-live`, and each deploy `git reset --hard`s the live checkout without touching dev work. VAPID keys and push subscriptions live in `~/.uptelier/`, so the cutover doesn't disturb them.
+The Mac serves a **single** instance. Rather than running a second copy alongside your dev tree (which would double up terminal backends and push notifications against the same tmux), point the existing `com.uptelier` LaunchAgent at the live checkout. Edits then live in your dev clone while the service runs from `~/uptelier-live`, and each deploy `git reset --hard`s the live checkout without touching dev work. VAPID keys and push subscriptions live in `~/.uptelier/`, so the cutover doesn't disturb them.
 
 To run your own:
 
 1. Register a self-hosted runner labeled `hearthbay-mac` and install it as a service: `./svc.sh install && ./svc.sh start`.
-2. Create `~/hearthbay-live` — a clone with its own `.env`; copy any untracked assets it references (e.g. a custom ttyd index, if you run the ttyd fallback).
-3. Repoint the LaunchAgent at it: run `scripts/install-launchagent.sh` from inside `~/hearthbay-live`, then `launchctl unload`/`load` `~/Library/LaunchAgents/com.hearthbay.plist`.
+2. Create `~/uptelier-live` — a clone with its own `.env`; copy any untracked assets it references (e.g. a custom ttyd index, if you run the ttyd fallback).
+3. Repoint the LaunchAgent at it: run `scripts/install-launchagent.sh` from inside `~/uptelier-live`, then `launchctl unload`/`load` `~/Library/LaunchAgents/com.uptelier.plist`.
 
-> **The macOS runner is a LaunchAgent**, so it only picks up jobs while you're logged into the GUI session — which is also what lets it `kickstart` the GUI-domain `com.hearthbay`. If a merge doesn't deploy to the Mac, confirm you're logged in and the runner is up: `cd ~/actions-runner && ./svc.sh status`.
+> **The macOS runner is a LaunchAgent**, so it only picks up jobs while you're logged into the GUI session — which is also what lets it `kickstart` the GUI-domain `com.uptelier`. If a merge doesn't deploy to the Mac, confirm you're logged in and the runner is up: `cd ~/actions-runner && ./svc.sh status`.
 
 ## Windows runner (`deploy-win`)
 
@@ -59,8 +59,8 @@ To run your own:
 1. Install the prereqs on the host: Git and Node.js 20+. `UPTELIER_ENGINE=native` (recommended, see [Native Windows engines](windows.md#native-windows-engines)) needs nothing else; the tmux engine also needs `winget install arndawg.tmux-windows`. The installer resolves the engine from `UPTELIER_ENGINE` (env or the checkout's `.env`); for the tmux engine it needs the binary either **on PATH** or named by `UPTELIER_TMUX`, and refuses to register the task if neither resolves. If you rely on PATH, note winget adds it to your user PATH but **already-open shells keep their old environment** — start a fresh terminal first, or the check fails even though the binary is installed.
 2. Register a self-hosted runner labeled `hearthbay-win` — **without** `--runasservice` (see the caveat below). Grab a token from Settings → Actions → Runners, or straight from the CLI so it never touches your clipboard:
    ```powershell
-   $tok = gh api -X POST repos/<owner>/hearthbay/actions/runners/registration-token --jq .token
-   .\config.cmd --url https://github.com/<owner>/hearthbay --token $tok `
+   $tok = gh api -X POST repos/<owner>/uptelier/actions/runners/registration-token --jq .token
+   .\config.cmd --url https://github.com/<owner>/uptelier --token $tok `
      --name hearthbay-win --labels hearthbay-win --work _work --unattended
    ```
 3. Start the runner from your logon session with a Scheduled Task, so it returns at every login. This is the runner-side mirror of the `Hearthbay` task itself, and needs no stored password:

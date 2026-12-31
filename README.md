@@ -9,7 +9,7 @@
 
 **See and steer your AI coding agents from any screen, including the parts, boards and files they make.**
 
-[![CI/CD](https://github.com/gchen19/hearthbay/actions/workflows/ci-cd.yml/badge.svg?branch=main)](https://github.com/gchen19/hearthbay/actions/workflows/ci-cd.yml)
+[![CI/CD](https://github.com/gchen19/uptelier/actions/workflows/ci-cd.yml/badge.svg?branch=main)](https://github.com/gchen19/uptelier/actions/workflows/ci-cd.yml)
 
 Uptelier runs on your own computer and puts every agent working there on one page: Claude Code, Codex, Antigravity CLI, OpenCode, Copilot CLI and others, on macOS, Linux and Windows. Open it on your phone and you are in the same live terminals. You can read, answer, type, and look at what was just made.
 
@@ -92,8 +92,8 @@ If you want agents that keep going overnight, use Codeman. If you want an IDE in
 On macOS or Linux you need [Node.js](https://nodejs.org/) 18+, [tmux](https://github.com/tmux/tmux), and [Tailscale](https://tailscale.com/) on the computer and the phone.
 
 ```bash
-git clone git@github.com:gchen19/hearthbay.git
-cd hearthbay
+git clone git@github.com:gchen19/uptelier.git
+cd uptelier
 npm run setup                                       # installs it, to start at every login
 sudo tailscale serve --bg http://localhost:7682     # lets your own devices in
 ```
@@ -101,7 +101,7 @@ sudo tailscale serve --bg http://localhost:7682     # lets your own devices in
 Start it now, without logging in again:
 
 ```bash
-launchctl load ~/Library/LaunchAgents/com.hearthbay.plist     # macOS
+launchctl load ~/Library/LaunchAgents/com.uptelier.plist      # macOS
 systemctl --user start hearthbay                              # Linux
 ```
 
@@ -156,7 +156,7 @@ A Host/Origin allowlist on every request is on by default. The threat model and 
 
 **Up**link + **tel**net + a**telier**. An uplink, because you reach your computer from wherever you are. Telnet, for the old idea of sitting at a terminal that runs somewhere else (the idea only: nothing here uses the telnet protocol). And an atelier, the workshop where many people work side by side on the same piece: here, your agents around one design.
 
-It was called Hearthbay before. The repository and the service names still carry that name, and an installed copy keeps working as it is: the old settings, folder and `hearth` command are still understood. See [Coming from Hearthbay](docs/setup.md#coming-from-hearthbay).
+It was called Hearthbay before. The services on Linux and Windows still carry that name, and an installed copy keeps working as it is: the old settings, folder and `hearth` command are still understood. See [Coming from Hearthbay](docs/setup.md#coming-from-hearthbay).
 
 It is not an AI assistant and is not affiliated with any model provider.
 

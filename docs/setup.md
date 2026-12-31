@@ -62,8 +62,8 @@ Both devices must be signed into the same Tailscale account. No port forwarding 
 ## Setup
 
 ```bash
-git clone git@github.com:gchen19/hearthbay.git
-cd hearthbay
+git clone git@github.com:gchen19/uptelier.git
+cd uptelier
 npm run setup
 ```
 
@@ -80,7 +80,7 @@ bash scripts/install-service.sh  # auto-detects macOS vs Linux
 
 **macOS:**
 ```bash
-launchctl load ~/Library/LaunchAgents/com.hearthbay.plist
+launchctl load ~/Library/LaunchAgents/com.uptelier.plist
 ```
 
 **Linux:**
@@ -165,7 +165,9 @@ Uptelier used to be called Hearthbay, with a `hearth` command and a `hearthd` da
 
 Themes, macros and other choices saved in the browser are copied the first time the new page loads.
 
-The service names (`com.hearthbay`, `hearthbay.service`, the `Hearthbay` and `Hearthd` tasks), the runner labels, `~/hearthbay-live` and the repository have not been renamed yet.
+On a Mac the service is now `com.uptelier`. `npm run install-launchagent`, from the folder it runs from, replaces `com.hearthbay` with it and restarts the dashboard; your terminals stay open.
+
+The service names on Linux and Windows (`hearthbay.service`, the `Hearthbay` and `Hearthd` tasks), the runner labels and `~/hearthbay-live` there have not been renamed yet.
 
 ## Install on iPhone as a PWA (optional)
 

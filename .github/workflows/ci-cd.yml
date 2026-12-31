@@ -11,7 +11,7 @@ name: CI/CD
 # - deploy:       pushes to main only — refresh the Linux live checkout and
 #                 restart its systemd --user service (label: hearthbay).
 # - deploy-macos: pushes to main only — refresh the Mac live checkout
-#                 ($HOME/hearthbay-live) and restart the com.hearthbay
+#                 ($HOME/uptelier-live) and restart the com.uptelier
 #                 LaunchAgent (label: hearthbay-mac).
 # - deploy-win:   pushes to main only — refresh the Windows live checkout
 #                 (%USERPROFILE%\hearthbay-live) and restart the Hearthbay
@@ -250,8 +250,15 @@ jobs:
       - name: Resolve deploy dir
         # Deliberately ignores vars.DEPLOY_DIR (that targets the Linux box) and
         # resolves a $HOME-relative path on the Mac runner, so the operator's
-        # home never appears in this committed file or the logs.
-        run: echo "DEPLOY_DIR=$HOME/hearthbay-live" >> "$GITHUB_ENV"
+        # home never appears in this committed file or the logs. A Mac from
+        # before the new name still has hearthbay-live and com.hearthbay.
+        run: |
+          dir="$HOME/uptelier-live"
+          [ -d "$dir" ] || dir="$HOME/hearthbay-live"
+          name=uptelier
+          launchctl print "gui/$(id -u)/com.$name" > /dev/null 2>&1 || name=hearthbay
+          echo "DEPLOY_DIR=$dir" >> "$GITHUB_ENV"
+          echo "SERVICE=$name" >> "$GITHUB_ENV"
 
       - name: Check the live settings against the new version
         # Before anything changes: a setting the new version refuses (a removed
@@ -279,9 +286,9 @@ jobs:
 
       - name: Restart service
         # macOS has no systemctl; `kickstart -k` kills and relaunches the
-        # com.hearthbay LaunchAgent in the user GUI domain. This is the single
+        # com.uptelier LaunchAgent in the user GUI domain. This is the single
         # served instance — its plist is repointed at $DEPLOY_DIR at setup time.
-        run: launchctl kickstart -k "gui/$(id -u)/com.hearthbay"
+        run: launchctl kickstart -k "gui/$(id -u)/com.$SERVICE"
 
       - name: Verify the new version is serving
         run: |
@@ -290,7 +297,7 @@ jobs:
           if node "$DEPLOY_DIR/scripts/check-serving.js" "$DEPLOY_DIR"; then exit 0; fi
           echo "the service's last lines:" >&2
           # Where scripts/install-launchagent.sh sends them.
-          tail -n 15 /tmp/hearthbay.err >&2 || true
+          tail -n 15 "/tmp/$SERVICE.err" >&2 || true
           exit 1
 
   deploy-win:
