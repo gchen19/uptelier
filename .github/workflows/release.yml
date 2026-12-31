@@ -1,0 +1,49 @@
+name: Release
+
+# A pushed tag v1.2.3 becomes a GitHub release, and installed copies that follow
+# `stable` get it (docs/updating.md, docs/development.md#releasing). The tests
+# don't run again: the commit has to be on `edge`, where only what passed them
+# on main gets. A tag like v1.2.3-rc.1 becomes a pre-release and leaves `stable`
+# where it is.
+on:
+  push:
+    tags: ['v*']
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+jobs:
+  release:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    env:
+      TAG: ${{ github.ref_name }}
+      GH_TOKEN: ${{ github.token }}
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+
+      - name: May it be released?
+        id: check
+        run: node scripts/channel.js check-release "$TAG"
+
+      - name: Publish the release
+        # Started again after a failure below, it is there already.
+        env:
+          PRERELEASE: ${{ steps.check.outputs.prerelease }}
+        run: |
+          gh release view "$TAG" > /dev/null 2>&1 ||
+            gh release create "$TAG" --verify-tag --generate-notes --prerelease="$PRERELEASE"
+
+      - name: Installed copies on stable get it
+        if: steps.check.outputs.prerelease == 'false'
+        env:
+          COMMIT: ${{ steps.check.outputs.commit }}
+        run: node scripts/channel.js move stable "$COMMIT"

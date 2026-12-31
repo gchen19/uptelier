@@ -149,7 +149,8 @@ A Host/Origin allowlist on every request is on by default. The threat model and 
 | [Handing files over](docs/handoff.md) | Files from one agent session to another, on another machine; session IDs |
 | [Custom agents](docs/agents.md) | Adding another CLI |
 | [Configuration](docs/configuration.md) | Every setting |
-| [Deployment](docs/deployment.md) | Updating your machines from `main` |
+| [Updating](docs/updating.md) | By hand or by itself, and back if it fails |
+| [Deployment](docs/deployment.md) | Updating your machines with your own GitHub runners |
 | [Development](docs/development.md) | Tests, live reload, demos |
 | [Known limitations](docs/limitations.md) | What it does not do, and what has not been tested |
 
@@ -160,6 +161,10 @@ A Host/Origin allowlist on every request is on by default. The threat model and 
 It was called Hearthbay before. An installed copy keeps working as it is: the old settings, folder and `hearth` command are still understood. See [Coming from Hearthbay](docs/setup.md#coming-from-hearthbay).
 
 It is not an AI assistant and is not affiliated with any model provider.
+
+## Contributing
+
+Bug reports, fixes, file viewers and more agents are welcome: [CONTRIBUTING.md](CONTRIBUTING.md). Please report security problems [privately](.github/SECURITY.md).
 
 ## License
 

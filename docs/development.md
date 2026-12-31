@@ -32,6 +32,24 @@ In the ttyd fallback backend, `touch-scroll.js` is injected into ttyd's HTML at 
 
 The full design history — the four phases the keybar shipped in (essentials → modifiers → editing → polish) and what shipped in the Phase 4 backlog (iframe bootstrap, snippet macros, custom user macros, settings drawer, per-session prefs, manual pin-high, hold-to-repeat tuning) — lives in [phases.md](../phases.md).
 
+## Releasing
+
+A release is a tag. Installed copies are git checkouts, so there are no packages to build.
+
+1. In a pull request: `npm version 1.2.3 --no-git-tag-version`. Merge it.
+2. Wait until its run on `main` has passed. That moves the branch `edge` to it.
+3. Tag that commit and push the tag:
+
+```bash
+git fetch origin
+git tag v1.2.3 origin/edge
+git push origin v1.2.3
+```
+
+`.github/workflows/release.yml` checks that the tag is the version in `package.json` and that the commit is on `edge`, publishes a GitHub release with notes made from the merged pull requests, and moves `stable`, which [installed copies](updating.md) follow. A tag like `v1.2.3-rc.1` becomes a pre-release and leaves `stable` alone.
+
+`edge` and `stable` only move forward. To take a release back, revert the change on `main` and release that.
+
 ## Recording the demos
 
 ```bash

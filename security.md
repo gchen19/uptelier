@@ -378,7 +378,7 @@ it:
 {
   "acls": [
     { "action": "accept",
-      "src":    ["george@github"],            // or a device tag
+      "src":    ["you@github"],               // or a device tag
       "dst":    ["uptelier-host:7682,7883"] }
   ]
 }

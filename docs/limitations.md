@@ -223,7 +223,9 @@ Other limits:
 - There is no uninstall command on macOS and Linux.
 - After an update, the native engine keeps its old code until `uptel upgrade`. That waits until every terminal is closed; `--now` ends them.
 - A Linux service installed before December 2026 can end its terminals when it restarts. Run `npm run install-systemd` once.
-- Automatic updates need your own GitHub Actions runner on each computer, and never go back to the old version by themselves.
+- [Updates by themselves](updating.md) go back to the old version if the new one doesn't start, not if it starts and has a fault. They don't take back what it wrote in `~/.uptelier`.
+- Updates through your own GitHub Actions runner never go back by themselves.
+- `scripts/update.js` has not run on a real macOS or Windows computer, nor from its schedule on any: its tests use stand-ins for the service manager and npm, on Linux.
 
 # Not tested yet
 

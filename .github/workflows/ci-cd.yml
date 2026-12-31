@@ -16,6 +16,11 @@ name: CI/CD
 # - deploy-win:   pushes to main only — refresh the Windows live checkout
 #                 (%USERPROFILE%\uptelier-live) and restart the Uptelier
 #                 logon Scheduled Task (label: uptelier-win).
+# - edge:         pushes to main only — the branch `edge` moves to what passed, for
+#                 copies that update themselves (docs/updating.md). A machine that
+#                 does is named in the repository variable SELF_UPDATING (linux,
+#                 mac, windows), and its deploy job is skipped: two updates at once
+#                 in one folder would break it.
 # A machine set up before the project was called Uptelier has hearthbay in place of
 # uptelier in these names. Each deploy looks for the new one, then for that.
 # All deploy jobs are gated on `test` passing (deploy-win also on `test-win`)
@@ -31,6 +36,9 @@ on:
 concurrency:
   group: cicd-${{ github.ref }}
   cancel-in-progress: false
+
+permissions:
+  contents: read
 
 jobs:
   test:
@@ -178,9 +186,24 @@ jobs:
           UPTELD_TEST_ADMIN: '1'
         run: node --test lib/upteld/admin-install.test.js
 
+  edge:
+    # What passed on main: installed copies that follow `edge` fetch it within
+    # minutes, by themselves (scripts/update.js, docs/updating.md).
+    needs: [test, test-win]
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0
+      - run: node scripts/channel.js move edge "$GITHUB_SHA"
+
   deploy:
     needs: test
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && !contains(vars.SELF_UPDATING, 'linux')
     runs-on: [self-hosted, uptelier]
     # Configure per-deployer via repository variables (Settings → Secrets and
     # variables → Actions → Variables) — no absolute path is hardcoded here:
@@ -251,7 +274,7 @@ jobs:
 
   deploy-macos:
     needs: test
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && !contains(vars.SELF_UPDATING, 'mac')
     runs-on: [self-hosted, uptelier-mac]
     # Fail fast if the Mac runner is offline rather than hanging the run.
     timeout-minutes: 15
@@ -311,7 +334,7 @@ jobs:
 
   deploy-win:
     needs: [test, test-win]
-    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch') && !contains(vars.SELF_UPDATING, 'windows')
     runs-on: [self-hosted, uptelier-win]
     # Fail fast if the Windows runner is offline rather than hanging the run.
     timeout-minutes: 15

@@ -1,5 +1,7 @@
 # Continuous deployment
 
+> A computer can also [update itself](updating.md), without a runner. Never register your own runner on a **public** repository that runs pull requests on it: that lets strangers run programs on your computer.
+
 `.github/workflows/ci-cd.yml` runs the tests on every pull request and every push to `main`, and — on pushes to `main` — deploys to one or more [self-hosted runners](https://docs.github.com/en/actions/hosting-your-own-runners). Each deploy job refreshes a live checkout to `origin/main`, installs production dependencies, and restarts the service. All deploy jobs are gated on `test` passing and run in parallel, so a Linux box, a Mac, and a Windows host stay in sync from the same merge. The Windows one also waits for the Windows suites. The workflow can be started by hand too; on `main` that deploys as well.
 
 The `test` job runs the e2e smoke test on both terminal backends, the unit and integration tests, the suites for terminals (on both engines), speaking, file viewers and a shared terminal, and compares pictures of the app with the kept ones. Where a picture differs, the new one is kept with the run for three days, as `visual-diff`.

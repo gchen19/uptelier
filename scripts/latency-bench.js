@@ -21,7 +21,7 @@ const { createProxy } = require('./netem-proxy');
 
 const PROFILES = {
   local: { rtt: 0, jitter: 0, kbps: 0, stall: '0:0', setupRtts: 0 },
-  // What George's phone saw on 2026-12-04: ~300ms RTT direct over Tailscale,
+  // What a phone saw on 2026-12-04: ~300ms RTT direct over Tailscale,
   // occasional loss. 1 Mbit/s is a congested mobile link.
   phone: { rtt: 300, jitter: 40, kbps: 1000, stall: '0.02:600', setupRtts: 3 },
   // A bad day: 3G-ish bandwidth, more loss.

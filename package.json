@@ -13,6 +13,7 @@
     "postinstall": "node scripts/postinstall.js",
     "test": "node --test",
     "doctor": "bash scripts/doctor.sh",
+    "update": "node scripts/update.js",
     "screenshot": "node scripts/screenshot.js",
     "e2e": "node scripts/e2e.js",
     "e2e:chat": "node e2e/chat-e2e.js",

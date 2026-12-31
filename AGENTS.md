@@ -4,7 +4,7 @@
 
 When the user asks to hand off, send or share a file with another agent session, use `bin/handoff`. It needs no `npm install`. Details: [docs/handoff.md](docs/handoff.md).
 
-**Sending.** `node bin/handoff send <file>...` prints a code. It pushes a temporary branch, `claude/handoff-<code>`; being asked to hand off a file includes that one branch, nothing else. Never send keys or passwords.
+**Sending.** `node bin/handoff send <file>...` prints a code. It pushes a temporary branch, `claude/handoff-<code>`; being asked to hand off a file includes that one branch, nothing else. Never send keys or passwords. Anyone can read what is sent through a public repository: if `origin` is public, or you can't tell, ask the user first, or name a private one with `--remote`.
 
 Then tell the other session. If you have a tool that messages other sessions, send the code, the command to receive it, and what the user wants done with it, in the user's words. If you don't, or it fails, give the user that text to paste.
 

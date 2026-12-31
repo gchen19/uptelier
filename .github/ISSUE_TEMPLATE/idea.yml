@@ -1,0 +1,15 @@
+name: Idea
+description: A feature, a file format or an agent you miss
+labels: [enhancement]
+body:
+  - type: textarea
+    id: problem
+    attributes:
+      label: What are you trying to do, and what is in the way?
+    validations:
+      required: true
+  - type: textarea
+    id: idea
+    attributes:
+      label: What would help?
+      description: For a file format, a small example file that may be shared helps most. For an agent, its name and how to install it.
