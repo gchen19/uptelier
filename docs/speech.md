@@ -97,6 +97,6 @@ What these recordings don't have is people talking about code. Say how it does w
 node scripts/speech-check.js
 ```
 
-Downloads the engine and the smallest model (200 MB with the check's), and lets it write down recordings whose words are known: a short one, a long one, one of telephone quality, one that has to be cut in pieces, and silence. It ends with an error if more than 5 words of 100 are wrong or if it is too slow. `--model=parakeet-v3` tests another one, `--model=all` every one (2 GB). The downloads stay in `~/.cache/hearthbay-speech-check`; the models you use are not touched.
+Downloads the engine and the smallest model (200 MB with the check's), and lets it write down recordings whose words are known: a short one, a long one, one of telephone quality, one that has to be cut in pieces, and silence. It ends with an error if more than 5 words of 100 are wrong or if it is too slow. `--model=parakeet-v3` tests another one, `--model=all` every one (2 GB). The downloads stay in `~/.cache/uptelier-speech-check`; the models you use are not touched.
 
 The *Speech* workflow runs it on Linux, macOS and Windows whenever this code changes.

@@ -387,7 +387,7 @@ Worth doing, lower urgency:
   `ProtectSystem=strict` + `ReadWritePaths=` for `~/.uptelier` and the
   upload dir, `PrivateTmp=yes`. Limited benefit — the service's *job* is
   shell access as this user — but it contains bugs in uptelier itself.
-- **Run agent sessions as a dedicated user** (`hearthbay-agents`) if you want
+- **Run agent sessions as a dedicated user** (`uptelier-agents`) if you want
   the blast radius of a hijacked terminal to be smaller than your main
   account. High friction; only worth it if the tailnet has other users.
 - **Rate limiting** on push (`/api/push/test`) and session-creation routes —

@@ -9,7 +9,7 @@
 # you start from your OWN PowerShell prompt.
 #
 # Install: dot-source it from your $PROFILE (run `notepad $PROFILE` to edit):
-#     . "$HOME\hearthbay-live\profile.example.ps1"
+#     . "$HOME\uptelier-live\profile.example.ps1"
 #
 # On the native engine (the default) they use `uptel run` of the checkout this
 # file is in, which starts upteld if it isn't running; Ctrl-B d detaches and the
@@ -33,17 +33,23 @@ function uptel { & node (Join-Path $script:UptelierRoot 'bin\uptel') @args }
 $script:UptelierTmux = if ($env:UPTELIER_TMUX) { $env:UPTELIER_TMUX } else { 'tmux' }
 
 # --- Uptelier service controls (Windows equivalents of the bashrc helpers) ---
+function Get-UptelierTask {
+  foreach ($n in 'Uptelier', 'Hearthbay') { # the second where it was installed before the new name
+    $t = Get-ScheduledTask -TaskName $n -ErrorAction SilentlyContinue
+    if ($t) { return $t }
+  }
+}
 function Start-Uptelier {
   # Idempotent: only start the logon Scheduled Task if it isn't already running.
-  $t = Get-ScheduledTask -TaskName Hearthbay -ErrorAction SilentlyContinue
-  if (-not $t) { Write-Warning 'Hearthbay task not found. Install: scripts\install-service.ps1 -Native'; return }
+  $t = Get-UptelierTask
+  if (-not $t) { Write-Warning 'Uptelier task not found. Install: scripts\install-service.ps1 -Native'; return }
   if ($t.State -ne 'Running') {
-    Start-ScheduledTask -TaskName Hearthbay
+    Start-ScheduledTask -TaskName $t.TaskName
     Write-Host 'uptelier started on port 7682'
   }
 }
-function Stop-Uptelier    { Stop-ScheduledTask -TaskName Hearthbay; Write-Host 'uptelier stopped' }
-function Restart-Uptelier { & "$HOME\hearthbay-live\scripts\restart-service.ps1" }
+function Stop-Uptelier    { $t = Get-UptelierTask; if ($t) { Stop-ScheduledTask -TaskName $t.TaskName; Write-Host 'uptelier stopped' } }
+function Restart-Uptelier { & (Join-Path $script:UptelierRoot 'scripts\restart-service.ps1') }
 Set-Alias uptelier-start   Start-Uptelier
 Set-Alias uptelier-stop    Stop-Uptelier
 Set-Alias uptelier-restart Restart-Uptelier

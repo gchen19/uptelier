@@ -85,14 +85,14 @@ launchctl load ~/Library/LaunchAgents/com.uptelier.plist
 
 **Linux:**
 ```bash
-systemctl --user start hearthbay
+systemctl --user start uptelier
 ```
 
 Restarting the service leaves your terminals running. If you installed it before that was so, run `npm run install-systemd` once more before the next restart.
 
 **Windows (native or WSL2):** from PowerShell on the host —
 ```powershell
-Start-ScheduledTask -TaskName Hearthbay
+Start-ScheduledTask -TaskName Uptelier
 ```
 
 ## Usage
@@ -116,7 +116,7 @@ On the `native` engine the terminals are not tmux's: set `UPTELIER_DIR` to your 
 [`profile.example.ps1`](../profile.example.ps1) does the same for `claude`, `agy`, `codex`, `copilot`, `opencode`, `gemini`, `qwen` and `crush`: started at your PowerShell prompt, an agent opens in an Uptelier terminal, attached where you typed it, and is on your phone too. It also has `uptel`, `uptelier-start`/`uptelier-stop`/`uptelier-restart` and `ai-code-ls`. Load it from your profile (`notepad $PROFILE`); the live checkout keeps it current:
 
 ```powershell
-. "$HOME\hearthbay-live\profile.example.ps1"
+. "$HOME\uptelier-live\profile.example.ps1"
 ```
 
 With `UPTELIER_ENGINE=tmux` set `UPTELIER_TMUX` to the same `tmux.exe` in your `$PROFILE` and the service's `.env`; the wrappers then drive that.
@@ -126,7 +126,7 @@ With `UPTELIER_ENGINE=tmux` set `UPTELIER_TMUX` to the same `tmux.exe` in your `
 [`profile.example.cmd`](../profile.example.cmd) does it for `cmd.exe`, with macros. Run it in an open Command Prompt, or start one with it, for example as the command line of a Windows Terminal profile:
 
 ```bat
-cmd /k "%USERPROFILE%\hearthbay-live\profile.example.cmd"
+cmd /k "%USERPROFILE%\uptelier-live\profile.example.cmd"
 ```
 
 ### How the wrappers work
@@ -159,15 +159,22 @@ Uptelier used to be called Hearthbay, with a `hearth` command and a `hearthd` da
 | `hearth` | `uptel` | Still works |
 | `hearthd` | `upteld` | One that is running stays in use, with its terminals, until `uptel upgrade` |
 | `HEARTHBAY_*`, `HEARTHD_*`, `HEARTH_WINDOW` | `UPTELIER_*`, `UPTELD_*`, `UPTEL_WINDOW` | Still read, in `.env` and in the environment. If both are set, the new one wins |
-| `~/.hearthbay` | `~/.uptelier` | Used as long as it is there, also next to a `~/.uptelier`. Where the docs say `~/.uptelier`, read `~/.hearthbay` |
+| `~/.hearthbay` | `~/.uptelier` | Used as long as it is there, also next to a `~/.uptelier`, unless it is a link to that. Where the docs say `~/.uptelier`, read `~/.hearthbay` |
 | `hearth-start`, `-stop`, `-restart` | `uptelier-start`, `-stop`, `-restart` | PowerShell has both. In bash and zsh you keep the ones you copied until you copy the new [`bashrc.example`](../bashrc.example) |
 | `hearthbay_floorplan` | `uptelier_floorplan` | Still works, and files it wrote still open |
 
 Themes, macros and other choices saved in the browser are copied the first time the new page loads.
 
-On a Mac the service is now `com.uptelier`. `npm run install-launchagent`, from the folder it runs from, replaces `com.hearthbay` with it and restarts the dashboard; your terminals stay open.
+The folders and the service keep their old names on a machine that has them, and deploys find them there. To move a machine over:
 
-The service names on Linux and Windows (`hearthbay.service`, the `Hearthbay` and `Hearthd` tasks), the runner labels and `~/hearthbay-live` there have not been renamed yet.
+1. Stop Uptelier and, on the native engine, its daemon: `uptel stop` ends the terminals in it.
+2. Rename the folders: `~/hearthbay-live` to `~/uptelier-live`, `~/.hearthbay` to `~/.uptelier`, and your own checkout. A checkout with worktrees needs `git worktree repair <each worktree>` afterwards. Whatever still asks for an old path, such as an agent that is running, can have a link there: `ln -s uptelier-live ~/hearthbay-live`.
+3. Run the installer of [your system](#starting-the-service) from the renamed folder. It replaces the old service (`hearthbay.service`, `com.hearthbay` or the `Hearthbay` task) with `uptelier.service`, `com.uptelier` or `Uptelier`.
+4. In `.env`, `HEARTHBAY_` can become `UPTELIER_`. Do this only where nothing from before the rename will run: an older version does not know the new names, and without `HEARTHBAY_REQUIRE_TS_USER` and `HEARTHBAY_HOST` it lets everybody in.
+
+A linked `~/.hearthbay` has the same catch: a version from before the rename hides only the old name in its file browser. Give it `FILEBROWSER_DENY=.uptelier`.
+
+Still under their old names: the `Hearthd` task, `%ProgramFiles%\Hearthbay` (administrator terminals), and the names in the daemon's protocol and record files.
 
 ## Install on iPhone as a PWA (optional)
 

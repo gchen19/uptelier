@@ -31,7 +31,7 @@ function loadKicanvas() {
 //
 // Files are passed as INLINE <kicanvas-source> content rather than as src URLs
 // on purpose. KiCanvas derives a file's name from `basename(url.pathname)`, and
-// hearthbay's raw route puts the filename in a query parameter
+// uptelier's raw route puts the filename in a query parameter
 // (/api/files/:s/:i/raw?path=…), so every URL would come back named "raw",
 // fail the is_kicad_file() extension check, and silently render an empty
 // canvas. Inline sources take an explicit `name`, which sidesteps that entirely

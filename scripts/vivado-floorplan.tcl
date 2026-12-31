@@ -3,7 +3,7 @@
 #
 # In Vivado, with a placed or routed design open:
 #
-#   source /path/to/hearthbay/scripts/vivado-floorplan.tcl
+#   source /path/to/uptelier/scripts/vivado-floorplan.tcl
 #   uptelier_floorplan                      ;# <top>.floorplan in this folder
 #   uptelier_floorplan build/chip.floorplan ;# or another place
 #   uptelier_floorplan "" 100               ;# with the 100 slowest paths (50)

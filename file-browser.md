@@ -161,7 +161,7 @@ registered entry:
         "matcher": "EnterWorktree|ExitWorktree",
         "hooks": [
           { "type": "command", "async": true, "timeout": 5,
-            "command": "node /home/you/hearthbay/scripts/hooks/worktree-notify.js" }
+            "command": "node /home/you/uptelier/scripts/hooks/worktree-notify.js" }
         ]
       }
     ]

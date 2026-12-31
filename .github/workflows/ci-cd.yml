@@ -3,19 +3,21 @@ name: CI/CD
 # Runs on self-hosted runners registered to this repo.
 # - test:         every push and PR — isolated e2e smoke test (both terminal
 #                 backends) plus the theme-matrix visual regression, on the Linux
-#                 runner (label: hearthbay); see scripts/ci-e2e.sh + ci-visual.sh.
+#                 runner (label: uptelier); see scripts/ci-e2e.sh + ci-visual.sh.
 # - test-win:     every push and PR — the upteld daemon / `uptel` CLI suites
 #                 and the server's Windows parts, isolated, on the Windows
-#                 runner (label: hearthbay-win). Includes the deploy-win guard
+#                 runner (label: uptelier-win). Includes the deploy-win guard
 #                 (npm ci with a staged upteld running).
 # - deploy:       pushes to main only — refresh the Linux live checkout and
-#                 restart its systemd --user service (label: hearthbay).
+#                 restart its systemd --user service (label: uptelier).
 # - deploy-macos: pushes to main only — refresh the Mac live checkout
 #                 ($HOME/uptelier-live) and restart the com.uptelier
-#                 LaunchAgent (label: hearthbay-mac).
+#                 LaunchAgent (label: uptelier-mac).
 # - deploy-win:   pushes to main only — refresh the Windows live checkout
-#                 (%USERPROFILE%\hearthbay-live) and restart the Hearthbay
-#                 logon Scheduled Task (label: hearthbay-win).
+#                 (%USERPROFILE%\uptelier-live) and restart the Uptelier
+#                 logon Scheduled Task (label: uptelier-win).
+# A machine set up before the project was called Uptelier has hearthbay in place of
+# uptelier in these names. Each deploy looks for the new one, then for that.
 # All deploy jobs are gated on `test` passing (deploy-win also on `test-win`)
 # and run in parallel. Each first asks the new version whether it would start
 # with the live .env (scripts/check-settings.js), before it changes anything.
@@ -32,7 +34,7 @@ concurrency:
 
 jobs:
   test:
-    runs-on: [self-hosted, hearthbay]
+    runs-on: [self-hosted, uptelier]
     timeout-minutes: 40
     steps:
       - uses: actions/checkout@v5
@@ -91,7 +93,7 @@ jobs:
     # By hand only (Actions -> CI/CD -> Run workflow; from a branch, or it deploys
     # as well), on the Mac deploy-macos deploys to. Nothing is installed.
     if: github.event_name == 'workflow_dispatch'
-    runs-on: [self-hosted, hearthbay-mac]
+    runs-on: [self-hosted, uptelier-mac]
     timeout-minutes: 30
     steps:
       - uses: actions/checkout@v5
@@ -123,7 +125,7 @@ jobs:
     # its own upteld namespace, temp state folder and free ports, its daemon
     # shut down at the end. Nothing here installs, elevates, starts WSL or
     # touches the live checkout, its Scheduled Task or its terminals.
-    runs-on: [self-hosted, hearthbay-win]
+    runs-on: [self-hosted, uptelier-win]
     # Fail fast if the runner is offline or stuck rather than hanging the run.
     timeout-minutes: 30
     defaults:
@@ -179,19 +181,26 @@ jobs:
   deploy:
     needs: test
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
-    runs-on: [self-hosted, hearthbay]
+    runs-on: [self-hosted, uptelier]
     # Configure per-deployer via repository variables (Settings → Secrets and
     # variables → Actions → Variables) — no absolute path is hardcoded here:
-    #   DEPLOY_DIR    live checkout to update      (default: $HOME/hearthbay-live)
-    #   SERVICE_NAME  systemd --user unit to restart (default: hearthbay)
+    #   DEPLOY_DIR    live checkout to update      (default: $HOME/uptelier-live)
+    #   SERVICE_NAME  systemd --user unit to restart (default: uptelier)
     env:
       DEPLOY_DIR: ${{ vars.DEPLOY_DIR }}
-      SERVICE_NAME: ${{ vars.SERVICE_NAME || 'hearthbay' }}
+      SERVICE_NAME: ${{ vars.SERVICE_NAME }}
     steps:
-      - name: Resolve deploy dir
+      - name: Resolve deploy dir and service
         # Fall back to a $HOME-relative default, resolved on the runner so the
         # operator's home path never appears in this committed file or the logs.
-        run: echo "DEPLOY_DIR=${DEPLOY_DIR:-$HOME/hearthbay-live}" >> "$GITHUB_ENV"
+        run: |
+          dir="$HOME/uptelier-live"
+          if [ ! -d "$dir" ] && [ -d "$HOME/hearthbay-live" ]; then dir="$HOME/hearthbay-live"; fi
+          export XDG_RUNTIME_DIR="/run/user/$(id -u)"
+          unit=uptelier
+          if ! systemctl --user cat uptelier.service >/dev/null 2>&1 && systemctl --user cat hearthbay.service >/dev/null 2>&1; then unit=hearthbay; fi
+          echo "DEPLOY_DIR=${DEPLOY_DIR:-$dir}" >> "$GITHUB_ENV"
+          echo "SERVICE_NAME=${SERVICE_NAME:-$unit}" >> "$GITHUB_ENV"
 
       - name: Check the live settings against the new version
         # Before anything changes: a setting the new version refuses (a removed
@@ -243,7 +252,7 @@ jobs:
   deploy-macos:
     needs: test
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
-    runs-on: [self-hosted, hearthbay-mac]
+    runs-on: [self-hosted, uptelier-mac]
     # Fail fast if the Mac runner is offline rather than hanging the run.
     timeout-minutes: 15
     steps:
@@ -303,7 +312,7 @@ jobs:
   deploy-win:
     needs: [test, test-win]
     if: github.ref == 'refs/heads/main' && (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
-    runs-on: [self-hosted, hearthbay-win]
+    runs-on: [self-hosted, uptelier-win]
     # Fail fast if the Windows runner is offline rather than hanging the run.
     timeout-minutes: 15
     defaults:
@@ -317,7 +326,9 @@ jobs:
         # (that targets the Linux box) and resolves a profile-relative path on
         # the runner, so the operator's home never lands in this file or the logs.
         run: |
-          "DEPLOY_DIR=$env:USERPROFILE\hearthbay-live" |
+          $dir = "$env:USERPROFILE\uptelier-live"
+          if (-not (Test-Path -LiteralPath $dir) -and (Test-Path -LiteralPath "$env:USERPROFILE\hearthbay-live")) { $dir = "$env:USERPROFILE\hearthbay-live" }
+          "DEPLOY_DIR=$dir" |
             Out-File -FilePath $env:GITHUB_ENV -Append -Encoding utf8
 
       - name: Check the live settings against the new version

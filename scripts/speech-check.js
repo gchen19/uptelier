@@ -8,7 +8,7 @@
 //   node scripts/speech-check.js --model=parakeet-v3,canary-180m
 //   node scripts/speech-check.js --model=all        2 GB to download
 //   --dir=FOLDER    where the downloads are kept for the next time
-//                   (~/.cache/hearthbay-speech-check; the models of the app
+//                   (~/.cache/uptelier-speech-check; the models of the app
 //                   itself are not touched)
 //
 // Fetches what is missing, times this computer as Settings does ("Check this
@@ -100,9 +100,15 @@ async function check(speech, ids, recordings, say) {
   return bad;
 }
 
+// The downloads of before the new name are as good.
+function cacheDir() {
+  const [now, before] = ['uptelier', 'hearthbay'].map((n) => path.join(os.homedir(), '.cache', `${n}-speech-check`));
+  return !fs.existsSync(now) && fs.existsSync(before) ? before : now;
+}
+
 async function main() {
   const arg = (name) => (process.argv.find((a) => a.startsWith(`--${name}=`)) || '').slice(name.length + 3);
-  const dir = path.resolve(arg('dir') || path.join(os.homedir(), '.cache', 'hearthbay-speech-check'));
+  const dir = path.resolve(arg('dir') || cacheDir());
   const small = [...MODELS].sort((a, b) => a.memory - b.memory)[0].id;
   const ids = arg('model') === 'all' ? MODELS.map((m) => m.id) : (arg('model') || small).split(',');
   fs.mkdirSync(dir, { recursive: true });

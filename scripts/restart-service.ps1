@@ -1,6 +1,6 @@
 <#
 .SYNOPSIS
-  Restart Uptelier's Scheduled Task (Hearthbay) and wait for the server to answer.
+  Restart Uptelier's Scheduled Task (Uptelier) and wait for the server to answer.
 
 .DESCRIPTION
   `Stop-ScheduledTask` terminates the task's own process, but the native task runs
@@ -54,12 +54,18 @@ param(
   [int]$TimeoutSec = 30,
   [switch]$StopOnly,
   # A second instance (e.g. a staging server) runs under its own Scheduled
-  # Task; point this at it. Default is the production task.
-  [string]$TaskName = 'Hearthbay'
+  # Task; point this at it. Default is the production task
+  # (Hearthbay where it was installed before the new name).
+  [string]$TaskName
 )
 
 $ErrorActionPreference = 'Stop'
 
+if (-not $TaskName) {
+  $TaskName = 'Uptelier'
+  if (-not (Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue) -and
+      (Get-ScheduledTask -TaskName 'Hearthbay' -ErrorAction SilentlyContinue)) { $TaskName = 'Hearthbay' }
+}
 if (-not $RepoPath) { $RepoPath = Split-Path -Parent $PSScriptRoot }
 
 # --- resolve the port ---------------------------------------------------------

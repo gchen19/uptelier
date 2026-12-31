@@ -4,7 +4,7 @@
  * Released under Apache License 2.0  <https://github.com/VolodymyrBaydalka/docxjs/blob/master/LICENSE>
  * Copyright Volodymyr Baydalka
  */
-import JSZip from './zip.js'; // hearthbay: was 'jszip'
+import JSZip from './zip.js'; // uptelier: was 'jszip'
 
 var RelationshipTypes;
 (function (RelationshipTypes) {
@@ -1815,7 +1815,7 @@ class DocumentParser {
                 case "ins":
                     result.children.push(this.parseChange(DomType.Inserted, el, e => this.parseParagraph(e)));
                     break;
-                // hearthbay: text moved with tracking, simple fields and inline custom XML were dropped
+                // uptelier: text moved with tracking, simple fields and inline custom XML were dropped
                 case "moveTo":
                     result.children.push(this.parseChange(DomType.Inserted, el, e => this.parseParagraph(e)));
                     break;
@@ -3145,7 +3145,7 @@ class HtmlRenderer {
         const result = [];
         this.processElement(document);
         const sections = this.splitBySection(document.children, document.props);
-        // hearthbay: a section without its own header or footer uses the one before
+        // uptelier: a section without its own header or footer uses the one before
         let before = null;
         for (const { sectProps } of sections) {
             if (!sectProps || sectProps == before)
@@ -3160,7 +3160,7 @@ class HtmlRenderer {
         let prevProps = null;
         for (let i = 0, l = pages.length; i < l; i++) {
             this.currentFootnoteIds = [];
-            this.pageNumber = i + 1; // hearthbay: for PAGE fields
+            this.pageNumber = i + 1; // uptelier: for PAGE fields
             const section = pages[i][0];
             let props = section.sectProps;
             const pageElement = this.createPageElement(this.className, props, document.cssStyle);
@@ -3236,7 +3236,7 @@ class HtmlRenderer {
             if (elem.type == DomType.Paragraph) {
                 const p = elem;
                 const s = this.findStyle(p.styleName);
-                // hearthbay: no empty page when nothing stands before it yet
+                // uptelier: no empty page when nothing stands before it yet
                 if ((p.pageBreakBefore || s?.paragraphProps?.pageBreakBefore) && !current.elements.length) {
                     if (result.length > 1)
                         result[result.length - 2].pageBreak = true;
@@ -3299,7 +3299,7 @@ class HtmlRenderer {
         let prev;
         const result = [current];
         for (let s of sections) {
-            // hearthbay: a section starts its page itself (it went on the page before,
+            // uptelier: a section starts its page itself (it went on the page before,
             // sizes and all), and does so unless it says "continuous".
             if (current.length && prev && s.sectProps && prev != s.sectProps && (!/^(continuous|nextColumn)$/.test(s.sectProps.type ?? "") || this.isPageBreakSection(prev, s.sectProps)))
                 result.push(current = []);
@@ -3566,7 +3566,7 @@ section.${c}>footer { z-index: 1; }
     }
     renderParagraph(elem) {
         const style = this.findStyle(elem.styleName);
-        elem.tabs ?? (elem.tabs = style?.paragraphProps?.tabs); // hearthbay: before the children, whose tabs read it
+        elem.tabs ?? (elem.tabs = style?.paragraphProps?.tabs); // uptelier: before the children, whose tabs read it
         var result = this.toHTML(elem, ns.html, "p");
         const numbering = elem.numbering ?? style?.paragraphProps?.numbering;
         if (numbering) {
@@ -3709,7 +3709,7 @@ section.${c}>footer { z-index: 1; }
         return this.h({ tagName: "span", id: elem.name });
     }
     renderRun(elem) {
-        // hearthbay: page numbers are worked out; other fields show the result the
+        // uptelier: page numbers are worked out; other fields show the result the
         // file keeps. Text in the same run as a field mark is no longer lost.
         const fields = this.fields ?? (this.fields = []);
         let children;
@@ -3869,7 +3869,7 @@ section.${c}>footer { z-index: 1; }
         else {
             children.push(charElem);
         }
-        children.push(...(this.renderElements(grouped[DomType.MmlBase]?.children) ?? [])); // hearthbay: the base may be missing
+        children.push(...(this.renderElements(grouped[DomType.MmlBase]?.children) ?? [])); // uptelier: the base may be missing
         return this.createMathMLElement("mrow", null, children);
     }
     renderMmlPreSubSuper(elem) {
@@ -3881,7 +3881,7 @@ section.${c}>footer { z-index: 1; }
         const subElem = sub ? this.createMathMLElement("mo", null, asArray(this.renderElement(sub))) : null;
         const stubElem = this.createMathMLElement("mo", null);
         children.push(this.createMathMLElement("msubsup", null, [stubElem, subElem, supElem]));
-        children.push(...(this.renderElements(grouped[DomType.MmlBase]?.children) ?? [])); // hearthbay: the base may be missing
+        children.push(...(this.renderElements(grouped[DomType.MmlBase]?.children) ?? [])); // uptelier: the base may be missing
         return this.createMathMLElement("mrow", null, children);
     }
     renderMmlGroupChar(elem) {
@@ -3997,7 +3997,7 @@ section.${c}>footer { z-index: 1; }
     refreshTabStops() {
         if (!this.options.experimental)
             return;
-        this.options.whenAttached(this.currentTabs, this.defaultTabSize); // hearthbay: was setTimeout(measure, 500)
+        this.options.whenAttached(this.currentTabs, this.defaultTabSize); // uptelier: was setTimeout(measure, 500)
     }
     createElementNS(ns, tagName, props, children) {
         return this.h({ ns, tagName, children, ...props });

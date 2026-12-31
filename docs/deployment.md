@@ -4,7 +4,7 @@
 
 Before a job changes or stops anything, it asks the new version whether it would start with the live checkout's `.env` (`scripts/check-settings.js`: an engine that was removed, a port that is none). If not, the job fails, names the setting and where it is set, and the server that runs is left as it is. If a server doesn't come back after an update, the job shows the last lines of its log. It also has to be the new version that answers (`scripts/check-serving.js`): an older process, or another copy that holds the port, fails the job, which names the version it found.
 
-The Windows suites (`test-win`) run on the `hearthbay-win` runner too, on every push and PR, next to the live install: each uses its own daemon namespace and temp folders. The one that installs administrator terminals for real (`test-win-admin`) only runs by hand, on a GitHub-hosted machine: it needs an elevated process, and the self-hosted runner must not be one, since it runs the code of every pull request. To run it on your own machine, in a folder of its own beside a real install, from an elevated PowerShell in a checkout after `npm ci`:
+The Windows suites (`test-win`) run on the `uptelier-win` runner too, on every push and PR, next to the live install: each uses its own daemon namespace and temp folders. The one that installs administrator terminals for real (`test-win-admin`) only runs by hand, on a GitHub-hosted machine: it needs an elevated process, and the self-hosted runner must not be one, since it runs the code of every pull request. To run it on your own machine, in a folder of its own beside a real install, from an elevated PowerShell in a checkout after `npm ci`:
 
 ```powershell
 $env:UPTELD_TEST_ADMIN = '1'; node --test lib/upteld/admin-install.test.js
@@ -12,7 +12,7 @@ $env:UPTELD_TEST_ADMIN = '1'; node --test lib/upteld/admin-install.test.js
 
 It says at the start what stays behind if it is cut off: end the `node.exe` that runs from that folder, then remove the task and the folder. Don't use `uptel admin uninstall` for it.
 
-The macOS suites (`test-mac`) also run by hand only, on the `hearthbay-mac` runner. They need Homebrew's `node` and `tmux` there and install nothing. Start them from a branch: a run started by hand on `main` also deploys.
+The macOS suites (`test-mac`) also run by hand only, on the `uptelier-mac` runner. They need Homebrew's `node` and `tmux` there and install nothing. Start them from a branch: a run started by hand on `main` also deploys.
 
 ## Security settings
 
@@ -23,24 +23,24 @@ The macOS suites (`test-mac`) also run by hand only, on the `hearthbay-mac` runn
 
 ## Linux runner (`deploy`)
 
-Runs on a runner labeled `hearthbay` and restarts a `systemctl --user` unit. The target is **not hardcoded** — it reads two optional [repository variables](https://docs.github.com/en/actions/learn-github-actions/variables) (Settings → Secrets and variables → Actions → Variables), each with a sensible default so it works out of the box:
+Runs on a runner labeled `uptelier` and restarts a `systemctl --user` unit. The target is **not hardcoded** — it reads two optional [repository variables](https://docs.github.com/en/actions/learn-github-actions/variables) (Settings → Secrets and variables → Actions → Variables), each with a sensible default so it works out of the box:
 
 | Variable | Default | Description |
 |---|---|---|
-| `DEPLOY_DIR` | `$HOME/hearthbay-live` | Live checkout the runner updates and serves from |
-| `SERVICE_NAME` | `hearthbay` | `systemctl --user` unit the deploy restarts |
+| `DEPLOY_DIR` | `$HOME/uptelier-live` | Live checkout the runner updates and serves from |
+| `SERVICE_NAME` | `uptelier` | `systemctl --user` unit the deploy restarts |
 
-To run your own: register a self-hosted runner with the label `hearthbay`, create the deploy checkout (default `$HOME/hearthbay-live`) with its own `.env`, install the service via `scripts/install-service.sh`, and set the variables above if your paths differ.
+To run your own: register a self-hosted runner with the label `uptelier`, create the deploy checkout (default `$HOME/uptelier-live`) with its own `.env`, install the service via `scripts/install-service.sh`, and set the variables above if your paths differ.
 
 ## macOS runner (`deploy-macos`)
 
-macOS has no `systemctl`, so the Mac gets its own job on a runner labeled `hearthbay-mac`. It refreshes `$HOME/uptelier-live` and restarts the LaunchAgent with `launchctl kickstart -k gui/$(id -u)/com.uptelier`. The deploy dir is resolved `$HOME`-relative **on the runner**, and the `DEPLOY_DIR` / `SERVICE_NAME` variables above are intentionally ignored — they target the Linux box, and a single repo variable can't send two machines to different paths. A Mac that still has `~/hearthbay-live` or `com.hearthbay` is deployed to under those names.
+macOS has no `systemctl`, so the Mac gets its own job on a runner labeled `uptelier-mac`. It refreshes `$HOME/uptelier-live` and restarts the LaunchAgent with `launchctl kickstart -k gui/$(id -u)/com.uptelier`. The deploy dir is resolved `$HOME`-relative **on the runner**, and the `DEPLOY_DIR` / `SERVICE_NAME` variables above are intentionally ignored — they target the Linux box, and a single repo variable can't send two machines to different paths. A Mac that still has `~/hearthbay-live` or `com.hearthbay` is deployed to under those names.
 
 The Mac serves a **single** instance. Rather than running a second copy alongside your dev tree (which would double up terminal backends and push notifications against the same tmux), point the existing `com.uptelier` LaunchAgent at the live checkout. Edits then live in your dev clone while the service runs from `~/uptelier-live`, and each deploy `git reset --hard`s the live checkout without touching dev work. VAPID keys and push subscriptions live in `~/.uptelier/`, so the cutover doesn't disturb them.
 
 To run your own:
 
-1. Register a self-hosted runner labeled `hearthbay-mac` and install it as a service: `./svc.sh install && ./svc.sh start`.
+1. Register a self-hosted runner labeled `uptelier-mac` and install it as a service: `./svc.sh install && ./svc.sh start`.
 2. Create `~/uptelier-live` — a clone with its own `.env`; copy any untracked assets it references (e.g. a custom ttyd index, if you run the ttyd fallback).
 3. Repoint the LaunchAgent at it: run `scripts/install-launchagent.sh` from inside `~/uptelier-live`, then `launchctl unload`/`load` `~/Library/LaunchAgents/com.uptelier.plist`.
 
@@ -48,7 +48,7 @@ To run your own:
 
 ## Windows runner (`deploy-win`)
 
-Windows has neither `systemctl` nor `launchctl`, so it gets its own job on a runner labeled `hearthbay-win`. It refreshes `%USERPROFILE%\hearthbay-live` and restarts the `Hearthbay` **logon Scheduled Task** via `scripts/restart-service.ps1`. As on the Mac, the deploy dir is resolved profile-relative **on the runner**, and `DEPLOY_DIR` / `SERVICE_NAME` are intentionally ignored.
+Windows has neither `systemctl` nor `launchctl`, so it gets its own job on a runner labeled `uptelier-win`. It refreshes `%USERPROFILE%\uptelier-live` and restarts the `Uptelier` **logon Scheduled Task** via `scripts/restart-service.ps1`. As on the Mac, the deploy dir is resolved profile-relative **on the runner**, and `DEPLOY_DIR` / `SERVICE_NAME` are intentionally ignored.
 
 > **Restart the service with `scripts/restart-service.ps1`, never a bare `Stop-ScheduledTask`.** The task's process is `cmd.exe`, and node is its *child* — so stopping the task reaps the shell and leaves the server running. The orphan holds the port (a health check would pass against the stale process, so a deploy looks successful while changing nothing) and holds the log file open, which makes the relaunched instance die on its own redirect with nothing logged. The script stops the task, reaps whatever still holds the port, restarts, and waits for a real response.
 
@@ -57,13 +57,13 @@ This deploys the **native** Windows backend — `node server.js` on Windows driv
 To run your own:
 
 1. Install the prereqs on the host: Git and Node.js 20+. `UPTELIER_ENGINE=native` (recommended, see [Native Windows engines](windows.md#native-windows-engines)) needs nothing else; the tmux engine also needs `winget install arndawg.tmux-windows`. The installer resolves the engine from `UPTELIER_ENGINE` (env or the checkout's `.env`); for the tmux engine it needs the binary either **on PATH** or named by `UPTELIER_TMUX`, and refuses to register the task if neither resolves. If you rely on PATH, note winget adds it to your user PATH but **already-open shells keep their old environment** — start a fresh terminal first, or the check fails even though the binary is installed.
-2. Register a self-hosted runner labeled `hearthbay-win` — **without** `--runasservice` (see the caveat below). Grab a token from Settings → Actions → Runners, or straight from the CLI so it never touches your clipboard:
+2. Register a self-hosted runner labeled `uptelier-win` — **without** `--runasservice` (see the caveat below). Grab a token from Settings → Actions → Runners, or straight from the CLI so it never touches your clipboard:
    ```powershell
    $tok = gh api -X POST repos/<owner>/uptelier/actions/runners/registration-token --jq .token
    .\config.cmd --url https://github.com/<owner>/uptelier --token $tok `
-     --name hearthbay-win --labels hearthbay-win --work _work --unattended
+     --name uptelier-win --labels uptelier-win --work _work --unattended
    ```
-3. Start the runner from your logon session with a Scheduled Task, so it returns at every login. This is the runner-side mirror of the `Hearthbay` task itself, and needs no stored password:
+3. Start the runner from your logon session with a Scheduled Task, so it returns at every login. This is the runner-side mirror of the `Uptelier` task itself, and needs no stored password:
    ```powershell
    $dir = 'C:\actions-runner-uptelier'
    Register-ScheduledTask -TaskName 'Uptelier Runner (interactive)' `
@@ -75,14 +75,14 @@ To run your own:
        -LogonType Interactive -RunLevel Limited)
    Start-ScheduledTask -TaskName 'Uptelier Runner (interactive)'
    ```
-4. Create `%USERPROFILE%\hearthbay-live` — a clone with its own `.env`. Give it its **own `UPTELIER_PORT`** if you also run a dev instance on the same host, or the two will fight over the port. Close both [Security](../README.md#security) holes here too: `UPTELIER_HOST=127.0.0.1` (**not** `tailscale` — that binds the tailnet IP only, and every deploy health check probes loopback) plus `UPTELIER_REQUIRE_TS_USER`.
+4. Create `%USERPROFILE%\uptelier-live` — a clone with its own `.env`. Give it its **own `UPTELIER_PORT`** if you also run a dev instance on the same host, or the two will fight over the port. Close both [Security](../README.md#security) holes here too: `UPTELIER_HOST=127.0.0.1` (**not** `tailscale` — that binds the tailnet IP only, and every deploy health check probes loopback) plus `UPTELIER_REQUIRE_TS_USER`.
 5. Install the service pointing at it — run the installer *from inside* the live checkout, which is where it defaults its repo path:
    ```
-   cd $env:USERPROFILE\hearthbay-live
+   cd $env:USERPROFILE\uptelier-live
    powershell -ExecutionPolicy Bypass -File scripts\install-service.ps1 -Native
    ```
 
-Logs land in `%USERPROFILE%\.uptelier\logs\hearthbay.log`, and the generated launcher (`%USERPROFILE%\.uptelier\run.cmd`) is plain batch — run it by hand to debug a service that won't come up. If the task keeps reporting `LastTaskResult: 1` with nothing in the log, suspect an orphan holding the log file: `Get-ScheduledTaskInfo -TaskName Hearthbay` plus `Get-NetTCPConnection -LocalPort <port> -State Listen` will show it.
+Logs land in `%USERPROFILE%\.uptelier\logs\uptelier.log`, and the generated launcher (`%USERPROFILE%\.uptelier\run.cmd`) is plain batch — run it by hand to debug a service that won't come up. If the task keeps reporting `LastTaskResult: 1` with nothing in the log, suspect an orphan holding the log file: `Get-ScheduledTaskInfo -TaskName Uptelier` plus `Get-NetTCPConnection -LocalPort <port> -State Listen` will show it.
 
 > **Don't install the Windows runner as a service.** `--runasservice` puts it in session 0 as `NETWORK SERVICE`, where it can neither see nor start a per-user logon Scheduled Task — the deploy's restart step would fail even though the runner shows online. (`--windowslogonaccount` would fix the session but requires storing your Windows password; the logon task above achieves the same thing without one.) The trade-off is the one the macOS LaunchAgent already makes: **it only picks up jobs while that user is logged in.** If a merge doesn't deploy to Windows, confirm you're logged in and the task is up: `Get-ScheduledTask -TaskName 'Uptelier Runner (interactive)'`.
 

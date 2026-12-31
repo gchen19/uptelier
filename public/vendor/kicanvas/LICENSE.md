@@ -1,5 +1,5 @@
 <!--
-Vendored into hearthbay — provenance
+Vendored into uptelier — provenance
 ====================================
   upstream : https://github.com/theacodes/kicanvas
   commit   : b031159eb74aaa7eef2b026fd85d35bc05ff2095  (2026-04-29)
@@ -11,7 +11,7 @@ build is reproducible, and the unpatched artifact (sha256 above) is identical to
 the one published at https://kicanvas.org/kicanvas/kicanvas.js. To re-verify or
 bump: clone upstream at the pinned commit, `npm ci && npm run build`, diff
 against this file, and re-apply the patches. The first two fix closing a viewer
-while it is still loading or drawing; search for "hearthbay:" to find them.
+while it is still loading or drawing; search for "uptelier:" to find them.
 
   patch 1  : the viewer's on_draw() returns early when its renderer has no
              context any more: `gl` for boards, `ctx2d` for schematics (which
@@ -28,7 +28,7 @@ while it is still loading or drawing; search for "hearthbay:" to find them.
   patch 4  : icons and fonts. KiCanvas asks Google Fonts for them and shows the
              icons' names as words until they arrive, or for good without internet.
              kc-ui-icon now draws the names it is given from `hbIcons` (drawn
-             for hearthbay in the style of its other icons), and the
+             for uptelier in the style of its other icons), and the
              stylesheet link to Google is gone: nothing leaves the network.
   patch 5  : the colours nobody chose a theme for follow the page: KiCad's own on
              a light page, KiCanvas's on a dark one.

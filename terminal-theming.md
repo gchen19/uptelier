@@ -223,7 +223,7 @@ strip and the chrome uses its normal theme accent.
 
 - `server.js` — inject `terminal-theme.js` into the ttyd HTML (extend or mirror
   the existing `touch-scroll.js` injection in the `proxyRes` handler).
-  **Server change → staging needs `systemctl --user restart hearthbay-staging`**
+  **Server change → staging needs `systemctl --user restart uptelier-staging`**
   (unlike the pure-static Appearance work, which needed only a reload).
 - `terminal-theme.js` — new, repo root, next to `touch-scroll.js`.
 - `public/index.html` — `TERM_PALETTES`, `resolveTermAccent`, postMessage wiring

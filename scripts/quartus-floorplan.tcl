@@ -3,7 +3,7 @@
 #
 # In the folder of the project, after a compile (or after the Fitter):
 #
-#   quartus_sta -t /path/to/hearthbay/scripts/quartus-floorplan.tcl top
+#   quartus_sta -t /path/to/uptelier/scripts/quartus-floorplan.tcl top
 #   quartus_sta -t .../quartus-floorplan.tcl top out/chip.floorplan  ;# another place
 #   quartus_sta -t .../quartus-floorplan.tcl top 100   ;# the 100 slowest paths (50)
 #

@@ -6,7 +6,7 @@
 - `UPTELIER_TERM=native` serves a working terminal for at least one tmux window, rendered first-party in the dashboard page (no iframe, no ttyd in the loop for that path).
 - Keyboard + keybar track correctly on **iOS Safari tab, installed PWA, and Android Chrome** across the repro sequence below.
 - ttyd path is **untouched and default** (`UPTELIER_TERM=ttyd`) — this is additive and reversible.
-- Running on **staging** (`hearthbay-staging.service`, port 7883) via the `deploy-staging` skill, with `UPTELIER_TERM=native` set in staging `.env`.
+- Running on **staging** (`uptelier-staging.service`, port 7883) via the `deploy-staging` skill, with `UPTELIER_TERM=native` set in staging `.env`.
 
 **Scope boundary (do NOT do this session):** do not remove the iframe, the `proxyRes` injection, the viewport-meta rewrite, the 5-signal arbitration, or the synthetic-SGR scroll. That deletion is **Phase 3** and only happens after staging soak. This session is **Phases 0–2 core**, flag-gated.
 
@@ -14,7 +14,7 @@
 
 ## Load first (context)
 
-- **Epic / tracker:** [#49](https://github.com/gchen19/hearthbay/issues/49) — the phased plan; this session executes the Phase 0 spike folded into Phase 1–2.
+- **Epic / tracker:** [#49](https://github.com/gchen19/uptelier/issues/49) — the phased plan; this session executes the Phase 0 spike folded into Phase 1–2.
 - **Strategy:** `mobile-strategy.md` — §3 (why option (c)), §4 (the first-party keyboard/scroll/perf playbook — *this is the spec*), §4.4 (responsive/device decision), §6 (phases).
 - **Tactical fallback (still live for the ttyd path):** `soft-keyboard-debug.md` — §7 is the **on-device repro sequence** to validate against.
 - **Deploy:** the `deploy-staging` skill. Staging runs `UPTELIER_DEBUG=1` already (HUD available).
@@ -74,7 +74,7 @@ ws.on('close', () => term.kill());
 ## Validate on staging
 
 1. Deploy the branch to staging with the `deploy-staging` skill.
-2. Set `UPTELIER_TERM=native` in staging `.env`; restart `hearthbay-staging.service`.
+2. Set `UPTELIER_TERM=native` in staging `.env`; restart `uptelier-staging.service`.
 3. On a phone over the tunnel, run the `soft-keyboard-debug.md` §7 sequence for **each shell** (Safari tab, installed PWA, Android Chrome):
    open session → tap terminal → type a char → tap a keybar key (Esc) → dismiss keyboard → re-tap.
 4. **Acceptance:** keyboard raises on focus; keybar pins flush above it (no blank band, no desync); typing reaches the agent; swipe scrolls scrollback smoothly; rotate + PWA both hold. Compare against the ttyd path (flip the flag) to confirm parity-or-better.

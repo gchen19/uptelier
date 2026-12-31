@@ -1,5 +1,5 @@
 <!--
-Vendored into hearthbay — provenance
+Vendored into uptelier — provenance
 ====================================
   upstream : https://github.com/mrdoob/three.js
   release  : three r160  (npm `three@0.160.0`)

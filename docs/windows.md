@@ -5,14 +5,14 @@ Windows has two supported paths; both end with Tailscale serving the dashboard f
 - **Native** — `node server.js` runs directly on Windows, driving sessions on Uptelier's own `native` engine (the upteld session daemon). No WSL distro to keep alive and no multiplexer to install; agents run as ordinary Windows processes in PowerShell panes. This is what the `deploy-win` CI job deploys and what the reference Windows deployment runs. See [Native Windows engines](#native-windows-engines) below and [Windows runner (`deploy-win`)](deployment.md#windows-runner-deploy-win) for a full walkthrough; the short version:
   ```powershell
   winget install OpenJS.NodeJS.LTS Git.Git
-  git clone git@github.com:gchen19/hearthbay.git $env:USERPROFILE\hearthbay
-  cd $env:USERPROFILE\hearthbay; npm ci
+  git clone git@github.com:gchen19/uptelier.git $env:USERPROFILE\uptelier
+  cd $env:USERPROFILE\uptelier; npm ci
   Copy-Item .env.example .env                    # then port/host/gate, see Configuration
   powershell -ExecutionPolicy Bypass -File scripts\install-service.ps1 -Native
   ```
 - **WSL2** — the whole app runs unchanged *inside* a Linux distro (real tmux, the longest-soaked configuration), auto-started from the host by the same installer. See [Windows via WSL2](#windows-via-wsl2) below.
 
-Either way the service is the `Hearthbay` logon Scheduled Task; `install-service.ps1` registers it and `-Native` picks which flavor (they replace each other, so a host runs one or the other).
+Either way the service is the `Uptelier` logon Scheduled Task; `install-service.ps1` registers it and `-Native` picks which flavor (they replace each other, so a host runs one or the other).
 
 ## Native Windows engines
 
@@ -45,7 +45,7 @@ It asks for a new passphrase (at least 8 characters), copies the terminal servic
 
 ## Windows via WSL2
 
-**Keep the checkout in the WSL filesystem** (e.g. `~/hearthbay`), **not** under `/mnt/c/...`. node-pty's native addon and the file browser's I/O are dramatically faster on the ext4 side, and `/mnt/c` has POSIX-permission quirks that break the native build.
+**Keep the checkout in the WSL filesystem** (e.g. `~/uptelier`), **not** under `/mnt/c/...`. node-pty's native addon and the file browser's I/O are dramatically faster on the ext4 side, and `/mnt/c` has POSIX-permission quirks that break the native build.
 
 1. **Install WSL2** (once), from an elevated PowerShell, then reboot:
    ```powershell
@@ -53,8 +53,8 @@ It asks for a new passphrase (at least 8 characters), copies the terminal servic
    ```
 2. **Inside WSL**, install the [Ubuntu/Debian dependencies](setup.md#installing-dependencies), clone the repo into the Linux home, and run setup — this installs the in-distro systemd user service (which runs while a WSL session is alive):
    ```bash
-   git clone git@github.com:gchen19/hearthbay.git ~/hearthbay
-   cd ~/hearthbay
+   git clone git@github.com:gchen19/uptelier.git ~/uptelier
+   cd ~/uptelier
    npm run setup
    ```
    > **Install a Linux-native Node inside the distro.** WSL appends the Windows `PATH`, so if Node is installed on Windows its `node`/`npm` under `/mnt/c/Program Files/nodejs` can shadow (or masquerade as) the Linux binary. Run against Linux paths it builds node-pty's native addon wrong and the native backend won't start. `which node` must resolve to a Linux path (e.g. `/usr/bin/node`), **not** `/mnt/c/...`. `npm run setup` runs `scripts/doctor.sh`, which now fails loudly if it catches a `/mnt/c` Node/npm/tmux.
@@ -62,15 +62,15 @@ It asks for a new passphrase (at least 8 characters), copies the terminal servic
    ```powershell
    powershell -ExecutionPolicy Bypass -File scripts\install-service.ps1
    ```
-   Flags: `-Distro <name>` (defaults to your default distro), `-User <name>`, `-RepoPath <wsl-path>` (default `~/hearthbay`), `-Port <n>`, `-NoStart`, and `-Uninstall` to remove it. The installer writes an inspectable `~/.uptelier/run.sh` inside WSL and points the task at it (restart-on-failure, mirroring systemd/launchd). Logs land at `~/.uptelier/logs/hearthbay.log`.
+   Flags: `-Distro <name>` (defaults to your default distro), `-User <name>`, `-RepoPath <wsl-path>` (default `~/uptelier`), `-Port <n>`, `-NoStart`, and `-Uninstall` to remove it. The installer writes an inspectable `~/.uptelier/run.sh` inside WSL and points the task at it (restart-on-failure, mirroring systemd/launchd). Logs land at `~/.uptelier/logs/uptelier.log`.
 
    Add `-Native` to run the server directly on Windows instead of inside WSL (requires the engine binary for the checkout's `UPTELIER_ENGINE` — see [Native Windows engines](#native-windows-engines)). Both modes register the same `Uptelier` task, so installing one replaces the other.
 
 Control the host task from PowerShell:
 ```powershell
-Start-ScheduledTask   -TaskName Hearthbay
-Stop-ScheduledTask    -TaskName Hearthbay
-Get-Content \\wsl.localhost\Ubuntu\home\<you>\.uptelier\logs\hearthbay.log -Wait -Tail 50
+Start-ScheduledTask   -TaskName Uptelier
+Stop-ScheduledTask    -TaskName Uptelier
+Get-Content \\wsl.localhost\Ubuntu\home\<you>\.uptelier\logs\uptelier.log -Wait -Tail 50
 ```
 Optional `uptelier-start`/`uptelier-stop`/`uptelier-restart` PowerShell functions are printed by the installer to paste into your `$PROFILE`.
 

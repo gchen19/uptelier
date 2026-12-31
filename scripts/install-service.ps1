@@ -36,10 +36,10 @@
   Ignored with -Native.
 
 .PARAMETER RepoPath
-  Path to the uptelier checkout. Inside WSL by default (~/hearthbay); keep it in
+  Path to the uptelier checkout. Inside WSL by default (~/uptelier); keep it in
   the WSL filesystem (not /mnt/c/...) so node-pty's native addon and file I/O are
   fast. With -Native this is a Windows path and defaults to the checkout this
-  script lives in - so `cd ~\hearthbay-live; ...\install-service.ps1 -Native`
+  script lives in - so `cd ~\uptelier-live; ...\install-service.ps1 -Native`
   points the service at that checkout, mirroring the macOS LaunchAgent flow.
   A path with spaces is resolved to an absolute, quoted path automatically.
 
@@ -55,7 +55,7 @@
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File scripts\install-service.ps1
 .EXAMPLE
-  powershell -ExecutionPolicy Bypass -File scripts\install-service.ps1 -Distro Ubuntu -RepoPath ~/hearthbay
+  powershell -ExecutionPolicy Bypass -File scripts\install-service.ps1 -Distro Ubuntu -RepoPath ~/uptelier
 .EXAMPLE
   powershell -ExecutionPolicy Bypass -File scripts\install-service.ps1 -Native
 .EXAMPLE
@@ -66,7 +66,7 @@ param(
   [switch]$Native,
   [string]$Distro,
   [string]$User,
-  [string]$RepoPath = '~/hearthbay',
+  [string]$RepoPath = '~/uptelier',
   [int]$Port = 7682,
   [switch]$NoStart,
   [switch]$Uninstall
@@ -75,11 +75,14 @@ param(
 $ErrorActionPreference = 'Stop'
 $env:WSL_UTF8 = '1'   # make `wsl -l -v` emit UTF-8 instead of UTF-16LE
 
-$TaskName = 'Hearthbay'
+$TaskName = 'Uptelier'
+$OldTaskName = 'Hearthbay' # its name before Uptelier
 
 # --- uninstall short-circuit --------------------------------------------------
 # Backend-agnostic: both modes register the same task name.
 if ($Uninstall) {
+  if (-not (Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue) -and
+      (Get-ScheduledTask -TaskName $OldTaskName -ErrorAction SilentlyContinue)) { $TaskName = $OldTaskName }
   $existing = Get-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue
   if ($existing) {
     try { Stop-ScheduledTask -TaskName $TaskName -ErrorAction SilentlyContinue } catch {}
@@ -115,6 +118,15 @@ function Register-UptelierTask {
           "If this is a permissions error, re-run from an elevated PowerShell."
   }
   Write-Host "Registered Scheduled Task: $TaskName (trigger: at logon of $env:USERNAME)"
+
+  # The one from before the new name would fight it over the port. The server is
+  # a grandchild of its task and outlives it: restart-service.ps1 reaps it.
+  if (Get-ScheduledTask -TaskName $OldTaskName -ErrorAction SilentlyContinue) {
+    Stop-ScheduledTask -TaskName $OldTaskName -ErrorAction SilentlyContinue
+    Unregister-ScheduledTask -TaskName $OldTaskName -Confirm:$false
+    $script:Replaced = $true
+    Write-Host "Removed Scheduled Task '$OldTaskName': it is called '$TaskName' now."
+  }
 }
 
 function Write-UptelierControlHints {
@@ -143,7 +155,7 @@ function Write-UptelierControlHints {
 # --- native (Windows) backend -------------------------------------------------
 if ($Native) {
   # Default the repo to the checkout this script lives in, so running it from
-  # inside ~\hearthbay-live points the service there (macOS LaunchAgent flow).
+  # inside ~\uptelier-live points the service there (macOS LaunchAgent flow).
   if (-not $PSBoundParameters.ContainsKey('RepoPath')) {
     $RepoPath = Split-Path -Parent $PSScriptRoot
   }
@@ -239,13 +251,13 @@ if ($Native) {
   # --- write run.cmd ----------------------------------------------------------
   # Absolute, quoted paths throughout so it is space-safe, and PATH is pinned so
   # the task does not depend on the ambient logon environment. Logs append to the
-  # same ~/.uptelier/logs/hearthbay.log the WSL path uses.
+  # same ~/.uptelier/logs/uptelier.log the WSL path uses.
   # (~/.hearthbay on a machine from before the new name: lib/old-names.js.)
   $hbDir   = Join-Path $env:USERPROFILE '.uptelier'
   $before  = Join-Path $env:USERPROFILE '.hearthbay'
   if (Test-Path -LiteralPath $before) { $hbDir = $before }
   $logDir  = Join-Path $hbDir 'logs'
-  $logPath = Join-Path $logDir 'hearthbay.log'
+  $logPath = Join-Path $logDir 'uptelier.log'
   $runCmdPath = Join-Path $hbDir 'run.cmd'
   $runCmdContent = @"
 @echo off
@@ -270,7 +282,8 @@ if not exist "$logDir" mkdir "$logDir"
   Register-UptelierTask -Execute "$env:WINDIR\System32\cmd.exe" -Argument "/c `"$runCmdPath`""
 
   if (-not $NoStart) {
-    Start-ScheduledTask -TaskName $TaskName
+    if ($script:Replaced) { & (Join-Path $PSScriptRoot 'restart-service.ps1') -RepoPath $repoAbs -TaskName $TaskName }
+    else { Start-ScheduledTask -TaskName $TaskName }
     Write-Host "Started now."
   }
 
@@ -308,7 +321,11 @@ if (-not $User) {
 Write-Host "WSL user:    $User"
 
 # --- validate the repo & get its absolute path (~ expansion happens in bash) --
-$repoAbs = (& $wsl -d $Distro -u $User -- bash -lc "cd $RepoPath 2>/dev/null && pwd").Trim()
+$repoAbs = ([string](& $wsl -d $Distro -u $User -- bash -lc "cd $RepoPath 2>/dev/null && pwd")).Trim()
+if (-not $repoAbs -and -not $PSBoundParameters.ContainsKey('RepoPath')) {
+  # Cloned before the new name.
+  $repoAbs = ([string](& $wsl -d $Distro -u $User -- bash -lc 'cd ~/hearthbay 2>/dev/null && pwd')).Trim()
+}
 if (-not $repoAbs) {
   throw "Repo not found at '$RepoPath' inside WSL ($Distro). Clone it there, or pass -RepoPath."
 }
@@ -344,7 +361,7 @@ $runShContent = (@"
 set -e
 cd "$repoAbs"
 mkdir -p "$logDir"
-exec npm start >> "$logDir/hearthbay.log" 2>&1
+exec npm start >> "$logDir/uptelier.log" 2>&1
 "@) -replace "`r`n", "`n"
 
 $hbDirWin = Join-Path $uncHome $stateName
@@ -375,5 +392,5 @@ if (-not $NoStart) {
 # conhost.exe with args "--headless $wsl -d $Distro -u $User -- $runShAbs", or wrap
 # the launch in a hidden shim. Left plain here for transparency/debuggability.
 
-Write-UptelierControlHints -LogPath "$uncHome\$stateName\logs\hearthbay.log" `
+Write-UptelierControlHints -LogPath "$uncHome\$stateName\logs\uptelier.log" `
   -Extra ' (WSL2 forwards localhost to the host).'

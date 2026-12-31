@@ -102,7 +102,7 @@ Start it now, without logging in again:
 
 ```bash
 launchctl load ~/Library/LaunchAgents/com.uptelier.plist      # macOS
-systemctl --user start hearthbay                              # Linux
+systemctl --user start uptelier                               # Linux
 ```
 
 Open `http://localhost:7682` on the computer, or the `https://….ts.net` address that `tailscale serve` prints on your phone. Tap **+** to start an agent.
@@ -156,7 +156,7 @@ A Host/Origin allowlist on every request is on by default. The threat model and 
 
 **Up**link + **tel**net + a**telier**. An uplink, because you reach your computer from wherever you are. Telnet, for the old idea of sitting at a terminal that runs somewhere else (the idea only: nothing here uses the telnet protocol). And an atelier, the workshop where many people work side by side on the same piece: here, your agents around one design.
 
-It was called Hearthbay before. The services on Linux and Windows still carry that name, and an installed copy keeps working as it is: the old settings, folder and `hearth` command are still understood. See [Coming from Hearthbay](docs/setup.md#coming-from-hearthbay).
+It was called Hearthbay before. An installed copy keeps working as it is: the old settings, folder and `hearth` command are still understood. See [Coming from Hearthbay](docs/setup.md#coming-from-hearthbay).
 
 It is not an AI assistant and is not affiliated with any model provider.
 

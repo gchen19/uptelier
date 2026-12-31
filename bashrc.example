@@ -267,7 +267,7 @@ uptelier-stop() { launchctl unload ~/Library/LaunchAgents/com.uptelier.plist 2>/
 uptelier-restart() { uptelier-stop; sleep 1; uptelier-start; }
 
 # Linux (uncomment and remove macOS lines above):
-# uptelier-start() { systemctl --user start hearthbay && echo "uptelier started on port 7682"; }
-# uptelier-stop() { systemctl --user stop hearthbay && echo "uptelier stopped"; }
-# uptelier-restart() { systemctl --user restart hearthbay && echo "uptelier restarted"; }
-# uptelier-logs() { journalctl --user -u hearthbay -f; }
+# uptelier-start() { systemctl --user start uptelier && echo "uptelier started on port 7682"; }
+# uptelier-stop() { systemctl --user stop uptelier && echo "uptelier stopped"; }
+# uptelier-restart() { systemctl --user restart uptelier && echo "uptelier restarted"; }
+# uptelier-logs() { journalctl --user -u uptelier -f; }

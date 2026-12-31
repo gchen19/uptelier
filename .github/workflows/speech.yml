@@ -5,7 +5,7 @@ name: Speech
 # Only when that code changes, or by hand (there with any model). It holds up no
 # deploy, installs nothing, and leaves the live copy and its models alone. The
 # downloads (200 MB with the small model) stay in the runner's
-# ~/.cache/hearthbay-speech-check for the next time.
+# ~/.cache/uptelier-speech-check for the next time.
 on:
   pull_request:
     paths:
@@ -31,21 +31,21 @@ env:
 
 jobs:
   speech:
-    runs-on: [self-hosted, hearthbay]
+    runs-on: [self-hosted, uptelier]
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v5
       - run: node scripts/speech-check.js "--model=$MODEL"
 
   speech-mac:
-    runs-on: [self-hosted, hearthbay-mac]
+    runs-on: [self-hosted, uptelier-mac]
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v5
       - run: PATH="/opt/homebrew/bin:$PATH" node scripts/speech-check.js "--model=$MODEL"
 
   speech-win:
-    runs-on: [self-hosted, hearthbay-win]
+    runs-on: [self-hosted, uptelier-win]
     timeout-minutes: 20
     defaults:
       run:
