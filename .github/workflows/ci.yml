@@ -128,8 +128,10 @@ jobs:
         # Scheduled Task or an administrator's install stays out (UPTELD_TEST_*).
         run: node --test --test-concurrency=1 "lib/upteld/*.test.js"
       - name: Server, engines and shells on Windows
+        if: ${{ !cancelled() }}
         run: node --test --test-concurrency=1 lib/admin.test.js lib/settings.test.js lib/version.test.js lib/restart-service.test.js lib/shells.test.js lib/handoff.test.js lib/file-handoff.test.js lib/agent-usage.test.js lib/speech.test.js lib/win-procs.test.js lib/terminal-backend.test.js lib/upteld-backend.test.js lib/upteld-backend.integration.test.js lib/shell-cwd.integration.test.js
       - name: An update's npm ci succeeds while upteld runs
+        if: ${{ !cancelled() }}
         env:
           UPTELD_TEST_DEPLOY: '1'
         run: node --test lib/upteld/deploy-guard.test.js
