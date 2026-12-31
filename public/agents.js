@@ -791,7 +791,7 @@
   // other things to claim from the screen alone.
   const reOf = (r) => { if (!r) return null; try { return new RegExp(r.source, r.flags || ''); } catch (_) { return null; } };
   function customAdapter(spec) {
-    const glyphs = String(spec.prompt || '❯›>').replace(/[\]^-]/g, '\\$&');
+    const glyphs = String(spec.prompt || '❯›>').replace(/[\\\]^-]/g, '\\$&');
     const screen = reOf(spec.screen), working = reOf(spec.working), mode = reOf(spec.mode);
     const a = {
       id: spec.id, label: spec.label || spec.id, transcript: false, custom: true,

@@ -91,7 +91,7 @@ export function parseMarkdown(src, { math = true } = {}) {
       },
       heading({ tokens, depth, text }) {
         const html = this.parser.parseInline(tokens);
-        const plain = html.replace(/<[^>]+>/g, '').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'");
+        const plain = html.replace(/<[^>]+>/g, '').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'").replace(/&amp;/g, '&');
         const id = slug(plain || text);
         outline.push({ depth, text: plain, id });
         return `<h${depth} id="${esc(id)}">${html}</h${depth}>\n`;
