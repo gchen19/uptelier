@@ -111,6 +111,26 @@ Open `http://localhost:7682` on the computer, or the `https://….ts.net` addres
 - **Put it on your home screen**, which notifications on an iPhone need: [docs/setup.md](docs/setup.md#install-on-iphone-as-a-pwa-optional)
 - **Agents you start in your own terminal** can show up too: [docs/setup.md](docs/setup.md#bash-helpers)
 
+### It doesn't open on another device
+
+`tailscale serve` lets in your whole tailnet, so if one device can't open the address and others can, look at that device first. What it shows tells you where to look:
+
+| What you see | Likely cause | What to do |
+|---|---|---|
+| The address can't be found ("Could not resolve host") | Tailscale is off on that device, or doesn't handle its DNS | Connect Tailscale and turn on **Use Tailscale DNS settings** in the app, or run `tailscale set --accept-dns=true` |
+| It loads until it times out | Your tailnet's access rules don't let that device reach port 443 | Allow it in the [Tailscale admin](https://login.tailscale.com/admin/acls) |
+| `Tailscale identity required` | `UPTELIER_REQUIRE_TS_USER` is set, and the device is signed in as somebody else or is [tagged](https://tailscale.com/kb/1068/tags). A tagged device belongs to no user, so `tailscale serve` sends no login for it | Sign in on it with your own account, without a tag |
+| `Host "…" not allowed` | You opened a name that Uptelier doesn't know as this computer's | Use the address from `tailscale serve status`, or add the name to `UPTELIER_ALLOWED_HOSTS` |
+| 502 | Uptelier isn't running on the computer | Start it as above; `npm run doctor` says what is missing |
+
+To tell DNS from the rest, run this on the device that fails. If it prints `200` while the plain address doesn't open, the cause is DNS:
+
+```bash
+curl -so /dev/null -w '%{http_code}\n' --resolve <computer>.<tailnet>.ts.net:443:<its Tailscale IP> https://<computer>.<tailnet>.ts.net/
+```
+
+`tailscale ip -4` on the computer prints its IP. If the Mac app's `tailscale` command isn't found, it is `/Applications/Tailscale.app/Contents/MacOS/Tailscale`.
+
 ## What it does
 
 - **Agents at a glance.** Each terminal shows whether its agent is working, done, stopped or waiting for you, and what it is asking.
