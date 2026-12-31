@@ -123,11 +123,15 @@ self.addEventListener('push', (event) => {
   event.waitUntil((async () => {
     await self.registration.showNotification(title, options);
     try {
-      for (const n of await self.registration.getNotifications()) {
+      const all = await self.registration.getNotifications();
+      for (const n of all) {
         const its = n.data || {};
         if (!n.tag || n.tag === data.tag || (its.at || 0) > (options.data.at || 0)) continue;
         if (replaces.includes(n.tag) || (options.data.list && its.list)) n.close();
       }
+      // A list that comes after a newer one: that one has it all.
+      const newer = (n) => n.data && n.data.list && n.tag !== data.tag && (n.data.at || 0) > (options.data.at || 0);
+      if (options.data.list && data.tag && all.some(newer)) for (const n of all) if (n.tag === data.tag) n.close();
     } catch (_) { /* can't look them up here: they stay */ }
     try { await applyNeeds(data); } catch (_) { /* no number here */ }
   })());
