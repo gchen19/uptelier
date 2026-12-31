@@ -217,7 +217,7 @@ sudo tailscale serve --https=443 off
 **Notes:**
 
 - iOS treats the installed PWA as a separate browser context from Safari — cookies and localStorage don't sync. (Uptelier has no login flow today, so this doesn't affect anything yet.)
-- If the top of the installed app looks blurred, or there is an empty strip below it (iOS 26 and later), it was added while Uptelier still drew under the status bar, and iOS keeps to that. Remove it from the home screen and add it again. That resets what the app remembers on the phone: appearance, drafts, notifications. Terminals are not affected.
+- If the top of the installed app looks blurred, or there is an empty strip below it (iOS 26 and later), it was added while Uptelier still drew under the status bar, and iOS keeps to that. Remove it from the home screen and add it again from a new Safari tab; **Settings** in such an app says so at the top. That resets what the app remembers on the phone: appearance, drafts, notifications. Terminals are not affected.
 - After an update the installed app reloads when you come back to it. While you are writing something, a dialog is open or a picture is being sent, it waits until that is done.
 - **Settings** names the version at the top, and at the bottom the machine, folder, branch and port it runs from. An app that shows an older version than you expect, or none, is opened at the address of another copy.
 - iOS keyboard handling in standalone mode is subtly different from a Safari tab. If the keybar position regresses in standalone mode, that's the cause and it's solvable.

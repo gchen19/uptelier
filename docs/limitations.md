@@ -215,7 +215,7 @@ Other limits:
 - A device can stop getting them without a warning when its subscription expires. Opening the app normally renews it; if not, turn notifications off and on in Settings.
 - They name the terminal by what its agent works on, and that can show on a lock screen.
 - The installed app needs a connection to your computer; without one there is only an offline page.
-- On iOS 26, an app added to the home screen before late December 2026 can stay blurred at the top or leave an empty strip at the bottom. Remove it and add it again; that resets drafts and notifications on that phone.
+- On iOS 26, an app added to the home screen before late December 2026 can stay blurred at the top or leave an empty strip at the bottom. Settings says so in such an app. Remove it and add it again from a new Safari tab; that resets drafts and notifications on that phone.
 
 ## Install and update
 

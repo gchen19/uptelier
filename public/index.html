@@ -192,6 +192,13 @@
         <button type="button" id="settings-version" class="settings-version" title="Which version this is" hidden></button>
         <button type="button" class="btn-close settings-close-btn appearance-close" aria-label="Close appearance">&times;</button>
       </div>
+      <!-- renderOldIcon() shows it. -->
+      <div class="settings-section old-icon" id="old-icon" hidden>
+        <h3>Blurred at the top?</h3>
+        <p class="settings-hint">This app was added to the home screen by an older Uptelier, and iOS keeps the layout from that day: it blurs the top, and can leave an empty strip at the bottom. An update can't change that. Adding the app again does:</p>
+        <p class="settings-hint">Remove it from the home screen. Open <code id="old-icon-url"></code> in a new Safari tab, then tap Share and Add to Home Screen.</p>
+        <p class="settings-hint">The new app starts fresh: drafts and settings kept on this device are gone, and notifications have to be turned on again. Your terminals are not affected.</p>
+      </div>
       <div class="settings-section">
         <h3>Terminals</h3>
         <div class="seg" id="settings-sort" role="group" aria-label="Order terminals by"></div>
@@ -2028,9 +2035,21 @@
       document.getElementById('icon-color-installed').textContent = 'Already installed? An iPhone or iPad keeps the icon it was given: add Uptelier to the home screen again, then remove the old one. Android and computers follow by themselves, which can take a day.';
     }
 
+    // An app on an iPhone's home screen that still draws under the status bar was
+    // added before late December 2026 and keeps doing so (see the end of
+    // style.css). #top-edge is as high as that bar then, and 12px otherwise. The
+    // blur came with iOS 26, which an installed app's user agent does not name:
+    // anchor positioning is as old. Asked each time: on its side there is no bar.
+    function renderOldIcon() {
+      const under = document.getElementById('top-edge').offsetHeight > 12;
+      document.getElementById('old-icon').hidden = !(under && CSS.supports('anchor-name: --a'));
+      document.getElementById('old-icon-url').textContent = location.origin;
+    }
+
     function openAppearanceDrawer() {
       const d = document.getElementById('appearance-drawer');
       if (!d) return;
+      renderOldIcon();
       renderAppearance();
       renderVersion();
       renderIconColors();
@@ -8843,6 +8862,40 @@
       if (!stay) syncHistory();
     }
 
+    // The computer's name on one line above the list: as large as there is room
+    // for. Below 12px the bar gives up some of its gaps; below 11px the end of
+    // the name is cut off (its title and Settings have all of it).
+    function fitHostName() {
+      const h1 = document.querySelector('#list-view .header h1'), bar = h1.closest('.header');
+      const width = () => h1.getBoundingClientRect().width;
+      // All of the name, in fractions of a pixel: scrollWidth is rounded, and a
+      // name that is a quarter of a pixel too wide is cut off.
+      const whole = () => {
+        h1.style.position = 'absolute'; h1.style.width = 'max-content';
+        const w = width();
+        h1.style.position = h1.style.width = '';
+        return w;
+      };
+      const fit = (tight) => {
+        bar.classList.toggle('tight', tight);
+        h1.style.fontSize = '';
+        const room = width();
+        if (!room || whole() <= room + 0.02) return true;
+        // (Step by step: smaller letters are set wider apart.)
+        let size = Math.floor(parseFloat(getComputedStyle(h1).fontSize) * 4) / 4;
+        do h1.style.fontSize = (size -= 0.25) + 'px'; while (size > 11 && whole() > room - 0.5);
+        return size >= 12;
+      };
+      if (!fit(false)) fit(true);
+    }
+    // The drawer's width, the text size and the font change under it.
+    if (window.ResizeObserver) {
+      const ro = new ResizeObserver(() => requestAnimationFrame(fitHostName));
+      ro.observe(document.querySelector('#list-view .header'));
+      ro.observe(document.querySelector('#list-view .header h1'));
+    }
+    if (document.fonts && document.fonts.addEventListener) document.fonts.addEventListener('loadingdone', fitHostName);
+
     // Set page title to hostname
     const hostnameReady = fetch('/api/hostname')
       .then(r => r.json())
@@ -8852,7 +8905,8 @@
           const h1 = document.querySelector('#list-view .header h1');
           h1.textContent = data.hostname;
           document.getElementById('icon-color-host').textContent = data.hostname;
-          h1.classList.toggle('long', data.hostname.length > 16);
+          h1.title = data.hostname;
+          fitHostName();
         }
         serverPush = data.push !== false;
         if (data.defaultSession) serverDefaultSession = data.defaultSession;

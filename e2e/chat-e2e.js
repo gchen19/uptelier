@@ -2742,6 +2742,38 @@ scenarios.notch = async (page, h, w) => {
       await p.waitForFunction(() => document.querySelector('.window-title'), null, { timeout: 10000 });
       const list = await p.evaluate(() => [...document.querySelectorAll('.header button')].filter((b) => b.offsetHeight).map((b) => Math.round(b.getBoundingClientRect().top)));
       await check(p, `${P} ${how}: the list's buttons are clear of the top`, list.length > 0 && list.every((y) => y >= Math.max(4, top)), JSON.stringify(list));
+      // An app that still draws under the status bar is told how to get out of it.
+      const old = await p.evaluate(() => {
+        openAppearanceDrawer();
+        const e = document.getElementById('old-icon'), r = { shown: e.getClientRects().length > 0, text: e.textContent.includes(location.origin) };
+        closeAppearanceDrawer();
+        return r;
+      });
+      await check(p, `${P} ${how}: Settings ${app && top ? 'says' : 'does not say'} to add the app again`, old.shown === (app && top > 0) && old.text, JSON.stringify(old));
+      // The computer's name: one line, whole if it can be, and never under the buttons.
+      for (const width of [402, 375]) {
+        await p.setViewportSize({ width, height: 812 });
+        for (const [name, whole] of [['box', true], ['my-laptop-from-2024', true], ['a-computer-with-a-name-that-fits-nowhere.example.org', false]]) {
+          const n = await p.evaluate(async (t) => {
+            document.body.classList.add('drawer-open');
+            const h1 = document.querySelector('#list-view .header h1'), was = h1.textContent;
+            h1.textContent = t;
+            fitHostName();
+            await new Promise((r) => setTimeout(r, 100)); // (the observer has its say)
+            const b = h1.getBoundingClientRect(), size = parseFloat(getComputedStyle(h1).fontSize);
+            h1.style.position = 'absolute'; h1.style.width = 'max-content'; // (scrollWidth is rounded)
+            const all = h1.getBoundingClientRect().width;
+            h1.style.position = h1.style.width = '';
+            const got = { size, high: b.height, cut: all > b.width + 0.02, right: b.right, buttons: document.querySelector('.header-actions').getBoundingClientRect().left };
+            h1.textContent = was;
+            fitHostName();
+            document.body.classList.remove('drawer-open');
+            return got;
+          }, name);
+          await check(p, `${P} ${how}, ${width}px: the name ${name.slice(0, 20)} is on one line${whole ? ', whole' : ''}`, n.high < n.size * 2 && n.size >= 11 && n.cut === !whole && n.right <= n.buttons, JSON.stringify(n));
+        }
+      }
+      await p.setViewportSize({ width: 402, height: 812 });
       await helpers(p).openWindow('e2e-shell');
       const at = await p.evaluate(() => {
         const b = (q) => { const r = document.querySelector(q).getBoundingClientRect(); return { top: Math.round(r.top), bottom: Math.round(r.bottom), left: r.left, right: r.right }; };
