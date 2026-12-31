@@ -1,9 +1,28 @@
 # Mobile-First Strategy & Architecture Review
 
-**Status:** strategy / decision doc — supersedes the tactical patching in [`soft-keyboard-debug.md`](soft-keyboard-debug.md) by reframing the problem as architectural
+**Status:** decided and mostly built. Option (c) is live and the default since July 2026; what is left is deleting the ttyd path (§6, Phase 3). This document superseded the tactical patching in [`soft-keyboard-debug.md`](soft-keyboard-debug.md) by reframing the problem as architectural.
 **Area:** the whole mobile experience — soft keyboard, touch scroll, UI responsiveness, and the terminal-delivery architecture that underlies all three
 **Audience:** maintainers deciding whether to keep patching the current ttyd-in-an-iframe design or revise it
 **Date:** 2026-06-29
+
+## What was built
+
+How it works for you: [On the phone](docs/phone.md) and [Terminals and devices](docs/terminals.md).
+
+| Phase (§6) | Status |
+|---|---|
+| 0–2, bridge and first-party terminal | done, June 2026 (#58) |
+| 3, native as the default | done, July 2026 (#74) |
+| 3, delete the ttyd path | **not done.** The iframe, the script injection, the keyboard signals and the synthetic scroll are still there, for `UPTELIER_TERM=ttyd` only |
+| 4, regression fence | done: `runKeyboardFenceTests` in `scripts/e2e.js`, for a tab and for the installed app |
+
+- **The terminal is part of the page:** xterm.js from `public/vendor/xterm/`, a WebSocket at `/ws/term/:session/:index`, and one PTY per connection (`lib/native-term.js`).
+- **tmux is one engine of several now.** `UPTELIER_ENGINE` picks it (`lib/terminal-backend.js`); see [terminals.md](docs/terminals.md).
+- **Different from §4:** the keybar is placed with `bottom`, not a transform; the VirtualKeyboard API isn't used; without WebGL, xterm.js draws with its own DOM renderer, not a canvas addon.
+- **Not built:** patches to xterm.js, a grid of several terminals, a compact/expanded switch.
+- **Added since:** on a touch device a terminal opens in the [messages view](docs/phone.md#the-messages-view); the terminal described here is behind it.
+
+The rest is the original text. "Today" and "current" in it mean June 2026.
 
 ---
 
@@ -18,6 +37,8 @@ Why this is forced rather than preferred: on **iOS Safari the on-screen keyboard
 ---
 
 ## 1. The problem, restated from first principles
+
+As it was; it still describes `UPTELIER_TERM=ttyd`.
 
 Uptelier today is two documents:
 
@@ -85,7 +106,7 @@ These are the load-bearing facts. Citations in §8.
 
 ## 4. The first-party mobile playbook (applies after option (c))
 
-Once xterm.js is first-party, here is the concrete keyboard/scroll/perf recipe.
+Once xterm.js is first-party, here is the concrete keyboard/scroll/perf recipe. Each part ends with what was built.
 
 ### 4.1 Keyboard tracking — single source of truth
 - **Primary, both engines:** subscribe to `window.visualViewport` `resize`+`scroll`. Keyboard height = `layoutViewportHeight - visualViewport.height - visualViewport.offsetTop`, clamped `>= 0`, with the iOS-26 offsetTop-reset guard. Pin the keybar with `transform: translateY()` off the visual-viewport top (the well-documented "position with top, translate -100%" pattern) rather than `bottom`, which lags on iOS.
@@ -93,14 +114,20 @@ Once xterm.js is first-party, here is the concrete keyboard/scroll/perf recipe.
 - **Delete** the multi-signal arbitration. First-party `visualViewport` removes the reason it existed. Keep one small fallback: a manual "pin" escape hatch, but auto-clear it on a real `open:false` so it can't masquerade as a keyboard (the H4 foot-gun in `soft-keyboard-debug.md`).
 - **Focus determinism:** on session-enter and after each keybar tap, call `term.focus()` inside the user-gesture task so iOS actually raises the keyboard (this is now a direct call, not a `postMessage` round-trip).
 
+**As built:** `keyboardGap()` and the `visualViewport` handler in `public/index.html`. `interactive-widget=resizes-content` is set, so on Android the page itself gets shorter; the handler sees that from `innerHeight`, while the terminal has the focus. The pin clears itself once the keyboard has closed.
+
 ### 4.2 Touch scroll — native, not synthesized
 - Let xterm's own viewport scroll; drive it with real wheel/scroll, not synthetic SGR escapes into private internals. Where tmux copy-mode scrollback is wanted, gate it explicitly (e.g. a "history" affordance) instead of overloading every drag.
 - `overscroll-behavior: contain` on the terminal region to kill pull-to-refresh and scroll chaining; `touch-action` tuned so vertical drags scroll and the custom selection gesture is opt-in (long-press), removing the page-scroll vs scrollback vs selection three-way conflict.
 - Passive listeners except where `preventDefault` is genuinely needed; keep the no-pinch/no-double-tap-zoom guards.
 
+**As built:** every drag scrolls; there is no separate history mode. `nativeScrollStep()` sends wheel events to a program that uses the mouse, scrolls xterm's own scrollback with Uptelier's engine, and uses copy-mode for a plain shell in tmux. A long press opens the copy view. Pinching in the messages view changes the text size.
+
 ### 4.3 Performance
 - Use the **WebGL** render addon on phones with a **canvas** fallback (feature-detect context loss). Mobile GPUs handle a glyph-atlas terminal well; DOM rendering is the jank source.
 - Throttle/coalesce PTY output to animation frames; cap scrollback. No cross-iframe `postMessage` on the hot path anymore.
+
+**As built:** WebGL, with xterm.js's DOM renderer as the fallback, and 5000 lines of scrollback. A page that can't keep up gets the screen as it is now instead of the backlog (`lib/native-term.js`).
 
 ### 4.4 Device & responsive strategy — phone, tablet, desktop
 
@@ -129,9 +156,13 @@ Per class:
 
 This is the right framing for Phase 2 (§6): "render responsively across phone → tablet → desktop with capability-gated chrome," not "build a mobile terminal." The visual audit found the app has **no width breakpoints and no landscape handling** today, so this is the missing responsive layer extended up the size range — not new architecture.
 
+**As built:** one app on one port. From 900 px wide the list is a fixed column beside the terminal (`public/style.css`); below that it is a drawer. With a mouse the key bar is hidden and sits in the **⋮** menu.
+
 ---
 
 ## 5. Design review — non-architecture issues found
+
+The state in June 2026. Most of it has been fixed since; §7 says by which change.
 
 A full visual + interaction audit ran alongside this strategy. The high-severity, ship-soon items (each becomes a tracked issue — see §7):
 
@@ -159,7 +190,7 @@ A full visual + interaction audit ran alongside this strategy. The high-severity
 
 ## 6. Phased migration path
 
-Each phase is independently shippable and reversible. (a) keeps production stable throughout.
+Each phase is independently shippable and reversible. (a) keeps production stable throughout. Where each one stands is in [What was built](#what-was-built).
 
 - **Phase 0 — Decide & spike (this doc + a throwaway branch).** Stand up xterm.js first-party against one tmux window over a `ws`+`node-pty` bridge on staging. Goal: prove the keyboard tracks via first-party `visualViewport` with zero `postMessage`. Exit criteria: keybar pins correctly on iOS Safari tab **and** installed PWA, and on Android Chrome, across the `soft-keyboard-debug.md` §7 repro sequence.
 - **Phase 1 — Backend bridge.** Productionize the PTY/WS endpoint beside the existing proxy (don't remove ttyd yet). Reuse `TtydManager`'s lifecycle/port bookkeeping for PTY processes; keep auth/netguard untouched. Feature-flag: `UPTELIER_TERM=native|ttyd`.
@@ -173,7 +204,21 @@ Design-review fixes (§5) are **not** blocked on the migration — they ship in 
 
 ## 7. Issues to file
 
-Filed on GitHub; this doc is the umbrella (epic **#49**).
+Filed on GitHub; this doc is the umbrella (epic **#49**). What the history of the code shows for each:
+
+| Issue | In the code |
+|---|---|
+| #49 | #58 and #74; deleting the ttyd path is open |
+| #50 | #115 |
+| #51 | no change names it. Typing and keys now leave copy-mode first (`_live()` in `lib/terminal-backend.js`) |
+| #52 | #79 |
+| #53 | #116 |
+| #54 | #81 |
+| #55 | #117 |
+| #56 | #128 |
+| #57 | #118 |
+
+As they were filed:
 
 - **#49 — [Epic] Mobile re-architecture: first-party xterm.js, drop the ttyd iframe.** Owns Phases 0–4; links here.
 - **#50 — UX: silent action failures** — toasts in a hidden view; no loading/error feedback on session open & kill.
@@ -199,4 +244,4 @@ Filed on GitHub; this doc is the umbrella (epic **#49**).
 
 ---
 
-*Companion docs: [`soft-keyboard-debug.md`](soft-keyboard-debug.md) (the diagnostic HUD/decision-matrix for the current heuristic system — still useful for triaging (a) until (c) lands), [`pwa.md`](pwa.md), [`touch-scroll.js`](touch-scroll.js).*
+*Companion docs: [`soft-keyboard-debug.md`](soft-keyboard-debug.md) (the diagnostic HUD and decision matrix; the matrix is about the ttyd path), [`pwa.md`](pwa.md), [`touch-scroll.js`](touch-scroll.js).*

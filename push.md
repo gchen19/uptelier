@@ -1,13 +1,42 @@
 # Push notifications — design
 
-Status: draft. Not started.
+Status: built, May 2026, and changed since: notifications now follow what each
+agent is doing, not the terminal bell. This is the original design. The section
+below says what differs; where the two disagree, it is the one that is right.
+
+## What was built
+
+How to use it: [Notifications](docs/notifications.md). On an iPhone, first
+[install the app](docs/setup.md#install-on-iphone-as-a-pwa-optional).
+
+| | Planned below | Now |
+|---|---|---|
+| **On or off** | on by default | off until `PUSH_ENABLED=1` is in `.env`. While off, the `/api/push/*` routes answer 503 |
+| **What sets one off** | the bell, polled every `PUSH_POLL_MS` | `statusTick()` in `server.js` reads every window each `UPTELIER_STATUS_POLL_MS` (2 s). It sends one when an agent starts asking, is done, or stops on an error (`lib/window-status.js`). The bell only speaks for what the status can't see |
+| **When not** | not mentioned | while someone has that terminal open, or for what was already waiting when the server started |
+| **What it says** | "Claude is waiting", session and window | the terminal's name, and for example "Needs permission", "Needs a choice" or "Done" with the details |
+| **Per terminal** | tag `bell-…` | tag `win-<session>-<index>`: a newer one replaces the older |
+| **Turning it on** | a banner in the installed app | the same banner, and **Settings → Notifications**, which also works in a browser tab and has **Turn off** and **Send a test** (`POST /api/push/test`) |
+| **Muting** | out of scope | swipe a row right. Tap mutes the terminal, hold mutes its session. Kept per device (`GET`/`PATCH /api/push/mutes`) |
+
+A plain shell can send one too: **Tell me when it goes quiet**, in Name and
+details. It is one notification, then off again.
+
+The keys, the subscription store and the fanout are close to the design
+(`lib/push-manager.js`). At most 50 devices are kept; the oldest goes first.
+
+**Not built:** the "tap to manage" line, buttons on the notification, quiet
+hours, repeating.
 
 ## Why
+
+(Written before it was built. The BellWatcher named here is gone; bells are
+now read by [`lib/bell-sniffer.js`](lib/bell-sniffer.js).)
 
 The whole reason uptelier's PWA work happened ([pwa.md](pwa.md)) was to
 unlock this. The dashboard already detects when an agent is waiting on the
 user — windows with `window_bell_flag` set pulse red, and the
-[BellWatcher](lib/bell-watcher.js) keeps tmux's flag-tracking alive on
+BellWatcher keeps tmux's flag-tracking alive on
 headless Linux. But seeing the bell still requires either having the
 dashboard open or noticing the missed-tab badge.
 
@@ -24,6 +53,8 @@ added to the home screen, on iOS 16.4+. The PWA scaffolding landed in
 [pwa.md](pwa.md) is the prerequisite this spec builds on.
 
 ## UX flow
+
+The plan. Steps 5 to 7 came out differently, see [above](#what-was-built).
 
 1. User opens uptelier in the installed PWA for the first time.
 2. A small "Get notified when an agent needs you" banner appears at the
@@ -104,13 +135,15 @@ written back atomically (write to `.tmp`, rename) on changes.
     "id": "ba8f0d2e",
     "endpoint": "https://fcm.googleapis.com/...",
     "keys": { "p256dh": "...", "auth": "..." },
-    "created": 1735000000,
+    "created": 1735000000000,
     "userAgent": "...",
     "lastSent": null,
     "failures": 0
   }
 ]
 ```
+
+An entry can also hold `lastSeen`, `mutedSessions` and `mutedWindows`.
 
 `id` is a random hex used as a stable handle for unsubscribe (sending the
 full endpoint back from the client works too, but `id` is shorter and
@@ -134,6 +167,9 @@ Dedupe on `endpoint`: if a sub with the same endpoint already exists
 (user re-allows after revoking), update its `keys` rather than appending.
 
 #### Bell-transition detection
+
+The original plan; `statusTick()` replaced this loop (see
+[What was built](#what-was-built)).
 
 The dashboard polls `/api/windows` every 3s when open, but that's
 client-side and doesn't help when no one is watching. Push needs a
@@ -173,6 +209,10 @@ the user acknowledged it (cleared the flag) and the agent rings again will
 fire a fresh push — which is what we want.
 
 #### Push fanout
+
+The original plan. The sending, the 404/410 clean-up, the limit of five failures
+and the TTL are now in `PushManager.fanout()` (`lib/push-manager.js`); the text
+comes from `notification()` in `lib/window-status.js`, not from `titleFor()`.
 
 ```js
 async function fanoutBellPush(w) {
@@ -230,9 +270,8 @@ encryption by hand is asking for footguns.
 
 #### `/api/push/key` fetch
 
-On dashboard load (after the SW is ready), fetch the VAPID public key
-once. Cache in memory; not in localStorage (it never changes for a given
-server, and refetching on each load is free).
+The page fetches the VAPID public key when a device subscribes, and doesn't
+keep it.
 
 #### Permission UI
 
@@ -246,7 +285,8 @@ Otherwise, hide entirely. In a regular browser tab on iOS, push is
 non-functional, so showing the banner would just be a dead-end. On
 desktop in a Chrome tab, push *works*, but the user would be opted into
 notifications that fire even when the dashboard isn't open — not the
-intended UX. v1 ships PWA-only.
+intended UX. v1 shipped PWA-only; since then **Settings → Notifications** offers
+it in any browser that can, and only the banner keeps to these rules.
 
 ```html
 <div id="push-banner" class="push-banner" hidden>
@@ -257,8 +297,8 @@ intended UX. v1 ships PWA-only.
 ```
 
 Dismissals set `localStorage['uptelier:push-banner-dismissed'] = '1'` so
-the banner doesn't keep nagging — re-shown only if the user explicitly
-opens a "Notification settings" entry in the existing settings drawer.
+the banner doesn't keep nagging. After that, notifications are turned on in
+**Settings → Notifications**.
 
 #### Subscribe flow
 
@@ -287,13 +327,16 @@ user-visible notification.
 
 #### Disable flow
 
-Pull the stored sub-id from localStorage, `DELETE /api/push/subscribe/:id`,
-then `pushSubscription.unsubscribe()`. Order matters: server unregister
+The page keeps no sub-id: `disablePush()` subscribes once more, which is
+harmless and answers with the id, then calls `DELETE /api/push/subscribe/:id`
+and `pushSubscription.unsubscribe()`. Order matters: server unregister
 first so the next bell doesn't try to push to a stale endpoint.
 
 ### Service worker
 
-Two new event handlers in `public/sw.js`:
+Two event handlers in `public/sw.js`. As built, the badge is
+`/icons/badge-96.png`, the text is cut at 200 characters, and a tap goes to any
+open Uptelier window, whatever its address:
 
 ```js
 self.addEventListener('push', (event) => {
@@ -333,9 +376,9 @@ self.addEventListener('notificationclick', (event) => {
 The dashboard listens for the `'open-session'` postMessage and calls
 `openSession(session, index, ...)` if it isn't already on that view.
 
-For the URL-based deep-link path (`/?s=...&i=...`), the dashboard's
-existing load logic needs a tiny shim that checks `location.search` on
-startup and auto-opens that session. This work also enables app shortcuts
+For the URL-based deep-link path (`/?s=...&i=...`), the dashboard checks
+`location.search` on startup and opens that terminal (`openAtLaunch()` in
+`public/index.html`). This work also enables app shortcuts
 later (out of scope here — see [pwa.md](pwa.md)).
 
 ## Config knobs
@@ -343,13 +386,12 @@ later (out of scope here — see [pwa.md](pwa.md)).
 | Env var | Default | Description |
 |---|---|---|
 | `VAPID_SUBJECT` | `mailto:uptelier@example.com` | The `mailto:` or `https:` URL push services use to contact the operator if there's an abuse issue. Per spec, must be set; the default is fine for self-host. Not a `localhost` address: Apple refuses those, and iPhones get nothing. |
-| `PUSH_POLL_MS` | `5000` | Server-side bell-transition poll interval. Below ~2000 stresses tmux for no benefit. |
-| `PUSH_ENABLED` | `1` | Master kill-switch — set to `0` to disable push entirely (no poll loop, no endpoints registered). Useful if `web-push` ever has a critical CVE and you want to disable without uninstalling. |
+| `PUSH_POLL_MS` | `5000` | Has no effect any more: it is only printed in the startup log. The interval is `UPTELIER_STATUS_POLL_MS` (default `2000`). |
+| `PUSH_ENABLED` | `0` | Set to `1` to turn notifications on. Otherwise nothing is sent and the endpoints answer 503. The status loop runs either way, because the list needs it. |
 
 The VAPID keys live in `~/.uptelier/vapid.json` (file mode 0600).
-Subscription store: `~/.uptelier/push-subscriptions.json`. Both paths
-overridable via env if needed, but the defaults match `image-upload.md`
-and don't need to be tuned in practice.
+Subscription store: `~/.uptelier/push-subscriptions.json`. There is no
+setting for either path.
 
 ## Security
 
@@ -364,8 +406,9 @@ and don't need to be tuned in practice.
    inert. Still, mode `0600` is the right default.
 
 3. **No multi-user authorization.** Uptelier is single-user; anyone who
-   can reach the dashboard can register a push subscription. If you later
-   add auth, the subscribe endpoints need the same gate.
+   can reach the dashboard can register a push subscription. The endpoints
+   sit behind the same guard as every other route, `UPTELIER_REQUIRE_TS_USER`
+   included.
 
 4. **No payload signing on the client side.** The SW trusts the
    server-sent payload to be JSON in the agreed schema. Push payloads
@@ -373,13 +416,17 @@ and don't need to be tuned in practice.
    could feed a malicious payload is the server itself — and at that
    point you have bigger problems.
 
-5. **The notification body includes session/window names**, which can
-   contain user-controlled text (window names are set via the + modal).
+5. **The notification includes the terminal's name and text from the agent's
+   screen**, such as the command it asks permission for.
    `showNotification` does *not* render HTML, so XSS isn't a concern;
    but extremely long or unicode-shenanigan names could look weird on
-   the lock screen. Truncate body to 80 chars in `fanoutBellPush`.
+   the lock screen. The name is cut at 60 characters, the text at 180.
 
 ## Implications
+
+Written for the bell design. Points 1, 5 and 6 describe the loop that
+`statusTick()` replaced; the first pass after a start is a baseline now, as
+point 6 asks for.
 
 1. **One more long-lived background loop.** `setInterval(pushPollTick,
    PUSH_POLL_MS)` runs forever on the server. If `tmux` becomes
@@ -403,7 +450,7 @@ and don't need to be tuned in practice.
    negotiable on modern browsers; every push must show a notification.
    This means we can't use push for "refresh your data" or "agent is
    thinking" updates — only for things worth interrupting the user.
-   Bells qualify; nothing else does today.
+   Bells qualified then; now an agent that asks, is done or has stopped does.
 
 5. **Notification tag = replace, not stack.** Using
    `tag: bell-${session}-${index}` means consecutive bells on the same
@@ -427,6 +474,9 @@ and don't need to be tuned in practice.
    problem, add a min-interval-between-pushes per window in v2.
 
 ## Out of scope for v1
+
+Two of these exist now: muting a terminal or a session, per device, and push in
+a desktop browser, from Settings.
 
 - Per-session notification routing ("only notify me about claude-hub,
   not gemini-hub"). Would require a settings drawer entry + storage.
@@ -452,7 +502,10 @@ Difficult parts:
   but that bypasses the push service entirely — useful for verifying
   the SW handler, useless for proving FCM/APNs delivery.
 
-Automated coverage (`scripts/e2e.js`):
+Today `lib/push-manager.test.js` covers the subject, refused signatures and
+dropped subscriptions, and `lib/window-status.test.js` what is announced and in
+which words. The browser suites run with `PUSH_ENABLED=0`, so the list below,
+the original plan for `scripts/e2e.js`, was not written:
 
 - `GET /api/push/key` returns a base64url-encoded value.
 - `POST /api/push/subscribe` with a synthetic subscription stores it
@@ -482,6 +535,8 @@ Manual checklist:
 
 ## File layout summary
 
+As planned. Added since: `lib/window-status.js` and `public/icons/badge-96.png`.
+
 ```
 server.js                       # +VAPID load/init, +PushManager, +poll loop, +endpoints
 lib/
@@ -497,5 +552,5 @@ package.json                    # +web-push dep
 ```
 
 No new express middleware (the existing `express.json()` handles the
-subscribe body). No new static assets. No icon changes — the existing
-192/512 PWA icons are also the notification icons.
+subscribe body). The PWA icon is also the notification icon, in the
+[color of the computer](docs/setup.md#a-color-for-each-computer).

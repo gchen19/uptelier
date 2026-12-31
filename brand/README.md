@@ -11,7 +11,7 @@ The app icon is a U whose bowl holds the work: a blueprint with a T-square on it
 | `icon-maskable.svg` | Android, which may cut it to a circle |
 | `one-color.svg` | White on transparent: Android's notification badge |
 | `logo-on-light.svg`, `logo-on-dark.svg` | With the name, as outlines |
-| `social-preview.png` | 1280 × 640: GitHub's social preview (Settings → General) |
+| `social-preview.svg`, `social-preview.png` | 1280 × 640: GitHub's social preview (Settings → General) |
 
 `node scripts/generate-icons.js` draws `public/icons/`, `public/favicon.ico` and `social-preview.png` from these.
 

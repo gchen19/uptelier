@@ -5,10 +5,10 @@ Install Uptelier, reach it from your other devices, and start agents into it. On
 ## Requirements
 
 - macOS, Linux (Ubuntu/Debian), or Windows — natively or via **WSL2** (see [Windows](windows.md))
-- [Node.js](https://nodejs.org/) 18+, or 22.13+ for the messages view of Antigravity CLI and OpenCode (plus `make`/`g++`/`python` so `npm ci` can build node-pty's native addon)
+- [Node.js](https://nodejs.org/) 18+, or 22.13+ for the messages view of Antigravity CLI and OpenCode (on Linux plus `make`/`g++`/`python`, so that installing can build node-pty's native addon; macOS and Windows get a finished one)
 - A terminal engine: [tmux](https://github.com/tmux/tmux) on macOS/Linux/WSL. Native Windows needs none — it runs Uptelier's own `native` engine (see [Native Windows engines](windows.md#native-windows-engines))
 - [Tailscale](https://tailscale.com/) (for remote/phone access)
-- [ttyd](https://github.com/nicedining/ttyd) — **optional**, only for the `UPTELIER_TERM=ttyd` fallback backend
+- [ttyd](https://github.com/tsl0922/ttyd) — **optional**, only for the `UPTELIER_TERM=ttyd` fallback backend
 
 ### Installing dependencies
 
@@ -20,7 +20,7 @@ brew install ttyd   # optional — only for the ttyd fallback backend
 
 **Ubuntu/Debian:**
 ```bash
-sudo apt install tmux
+sudo apt install tmux build-essential python3
 curl -fsSL https://deb.nodesource.com/setup_lts.x | sudo -E bash -
 sudo apt install -y nodejs
 curl -fsSL https://tailscale.com/install.sh | sh
@@ -28,7 +28,7 @@ sudo apt install ttyd   # optional — only for the ttyd fallback backend
 ```
 
 **Windows:** two supported paths — see [Windows](windows.md) for the full picture.
-- *Native* (what the reference Windows deployment runs): install Node (`winget install OpenJS.NodeJS.LTS`) and Git, set `UPTELIER_ENGINE=native` in the checkout's `.env`, and install the service with `scripts\install-service.ps1 -Native`.
+- *Native* (what the reference Windows deployment runs): install Node (`winget install OpenJS.NodeJS.LTS`) and Git, and install the service with `scripts\install-service.ps1 -Native`.
 - *WSL2*: run the whole app unchanged *inside* a WSL2 Linux distro (install WSL2 with `wsl --install` in an elevated PowerShell, then follow the **Ubuntu/Debian** steps above inside the distro) while Tailscale runs on the Windows host.
 
 ### Setting up Tailscale
@@ -49,7 +49,7 @@ Tailscale creates a private network between your devices so you can access the d
 
    Log in with the same account.
 
-4. **Let your devices in.** Uptelier itself listens only on the computer it runs on. Once it is [set up](notifications.md#setup), run this there (without `sudo` on Windows):
+4. **Let your devices in.** Uptelier itself listens only on the computer it runs on. Once it is [set up](#setup), run this there (without `sudo` on Windows):
    ```bash
    sudo tailscale serve --bg http://localhost:7682
    ```
@@ -76,6 +76,8 @@ npm install
 bash scripts/install-service.sh  # auto-detects macOS vs Linux
 ```
 
+On macOS, Linux and in WSL this also adds a hook to Claude Code's settings (`~/.claude/settings.json`; the old file is kept as `settings.json.bak`). It tells Uptelier which worktree an agent is working in, for the [file browser](files.md#file-browser-). `npm run install-claude-hook` adds only that.
+
 ### Starting the service
 
 **macOS:**
@@ -95,6 +97,10 @@ Restarting the service leaves your terminals running. If you installed it before
 Start-ScheduledTask -TaskName Uptelier
 ```
 
+If something doesn't start, `npm run doctor` (macOS, Linux, WSL) checks for tmux, node, node-pty and the rest, and says what is missing. For the log on Windows see [Windows runner](deployment.md#windows-runner-deploy-win).
+
+After an update on the `native` engine, `uptel upgrade` moves the terminal service (upteld) to the new version. It waits until every terminal is closed; `--now` ends them.
+
 ## Usage
 
 ```bash
@@ -103,11 +109,13 @@ uptelier-stop     # stop it
 uptelier-restart  # restart
 ```
 
+These come from the shell helpers below: copy them from `bashrc.example` (on Linux, uncomment its Linux lines and remove the macOS ones), or load the PowerShell profile.
+
 Then open `http://localhost:7682`, or the `tailscale serve` address from a phone (see [Setting up Tailscale](#setting-up-tailscale)).
 
 ### Bash helpers
 
-See [`bashrc.example`](../bashrc.example) for a complete set of shell functions that wrap `claude`, `agy`, `opencode`, `gemini`, and `copilot` to run inside tmux hub sessions, with `uptelier-start`/`uptelier-stop`/`uptelier-restart` helpers for both macOS and Linux. Copy what you need into your `~/.bashrc`.
+See [`bashrc.example`](../bashrc.example) for a complete set of shell functions that wrap `claude`, `agy`, `opencode`, `gemini`, and `copilot` to run inside tmux hub sessions, with `uptelier-start`/`uptelier-stop`/`uptelier-restart` helpers for both macOS and Linux. `claude-ls` and `claude-attach` (and the same for the others) list and open what runs there, `ai-code-ls` lists all of it. Copy what you need into your `~/.bashrc`.
 
 On the `native` engine the terminals are not tmux's: set `UPTELIER_DIR` to your checkout before the last section of that file, and the same names go through [`uptel run`](#how-the-wrappers-work) instead, whichever engine Uptelier uses.
 
@@ -131,7 +139,9 @@ cmd /k "%USERPROFILE%\uptelier-live\profile.example.cmd"
 
 ### How the wrappers work
 
-They call `uptel run claude …`. It starts Uptelier's terminal service (upteld) if it isn't running, opens a window in the folder you are in, with the shell and the environment you typed it in, starts the agent there, and attaches. Ctrl-B d detaches and the agent keeps running; `uptel attach claude-hub:0` goes back to it. When the agent ends you are in that window's shell: `exit` closes it.
+They call `uptel run claude …`. It opens a window in the folder you are in, with the shell and the environment you typed it in, starts the agent there, and attaches. On the `native` engine it starts Uptelier's terminal service (upteld) first if it isn't running; on `tmux` the window is a tmux one with tmux's own shell and environment. Ctrl-B d detaches and the agent keeps running; `uptel attach claude-hub:0` goes back to it. When the agent ends you are in that window's shell: `exit` closes it.
+
+The window goes to the agent's own hub session (`claude-hub`, `agy-hub`, …) if `TMUX_SESSIONS` has one, else to the first session there: by default `codex`, `qwen` and `crush` are in `claude-hub`. `uptel run -d claude` opens it without attaching. On the `native` engine `--shell PROGRAM` picks the shell.
 
 An agent runs right where you typed it, as without a wrapper, when a terminal of its own makes no sense: it prints and ends (`claude -p "…"`, `claude mcp list`), something is piped in or out, you are in VS Code's terminal, in tmux or in an Uptelier terminal already, or no window can be opened. `UPTELIER_RUN=0` turns the wrappers off for a shell.
 
@@ -148,7 +158,7 @@ Set `UPTELIER_SESSION_CWD` to the directory new sessions should start in:
 UPTELIER_SESSION_CWD=/home/you/workspace
 ```
 
-Both `tmux new-session` and `tmux new-window` are launched with `-c "$UPTELIER_SESSION_CWD"`, so every fresh hub window begins there. It falls back to `$HOME`, then `/`, when unset — existing setups behave exactly as before until you opt in. This affects only **new** sessions started through uptelier; attaching to an already-running tmux window leaves its directory untouched.
+New terminals begin there, on every engine. The New terminal sheet lets you pick another folder, and starts with the one that device used last; the default is the first of its suggestions. Without `UPTELIER_SESSION_CWD` that is your home folder (`/` if there is none) — existing setups behave exactly as before until you opt in. This affects only **new** sessions started through uptelier; attaching to an already-running window leaves its directory untouched.
 
 ## Coming from Hearthbay
 
@@ -212,7 +222,7 @@ sudo tailscale serve --https=443 off
 - **Settings** names the version at the top, and at the bottom the machine, folder, branch and port it runs from. An app that shows an older version than you expect, or none, is opened at the address of another copy.
 - iOS keyboard handling in standalone mode is subtly different from a Safari tab. If the keybar position regresses in standalone mode, that's the cause and it's solvable.
 - The service worker uses `skipWaiting` + `clients.claim`, so the installed app picks up a changed one on its next launch. It keeps no copy of the app: the page is checked with the server each time it is opened. No app-store updates.
-- Push notifications need iOS 16.4+ *and* require the PWA to be installed; once it is, the rest of the push pipeline is a separate piece of work. Design and architecture in [push.md](../push.md).
+- Push notifications need iOS 16.4+ *and* require the PWA to be installed. They are off until you set `PUSH_ENABLED=1` in `.env`; then turn them on in the installed app under **Settings → Notifications**. More in [notifications.md](notifications.md), the design in [push.md](../push.md).
 
 The PWA scaffolding lives in `public/manifest.webmanifest`, `public/sw.js`, `public/offline.html`, and `public/icons/`. The icons are drawn from [`brand/`](../brand/README.md) by `node scripts/generate-icons.js`. Design rationale and trade-offs in [pwa.md](../pwa.md).
 

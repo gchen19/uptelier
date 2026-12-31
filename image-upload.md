@@ -1,6 +1,31 @@
 # Image upload — design
 
-Status: draft. Not started.
+Status: built, May 2026. This is the design as it was written before the
+feature existed; "today" and "currently" in it mean then. What differs now is
+listed next.
+
+## What was built
+
+How to use it: [Image upload](docs/phone.md#image-upload-). Limits:
+[configuration](docs/configuration.md) and
+[known limitations](docs/limitations.md#phone-and-messages).
+
+- **Where to tap:** 📎 at the end of the key bar, the paperclip in the message
+  box, or **⋮ → Attach image**. All three open the same picker, one picture at a
+  time (`triggerImageUpload()` in `public/index.html`).
+- **On the server** (`POST /api/upload/:session/:index` in `server.js`): as
+  planned. Allowed type, size cap, a new name, then the path and a space typed
+  into the terminal. It goes through `backend.sendLiteral()`, so it works with
+  every engine, not only tmux.
+- **`?inject=0`** stores the picture and types nothing.
+  [Ask](docs/files.md) uses it and puts the path in its own message.
+- **Storage** is our own small multer engine instead of multer's `dest`, which
+  left a file behind when the phone dropped off during an upload. An unfinished
+  `tmp-` file is removed at the next sweep once it is an hour old.
+- **`UPLOAD_ALLOWED_TYPES` can only narrow the list.** A type outside the six
+  below is refused with 415 all the same, because it has no known extension.
+- **Not built:** the "Pane may be busy" toast, `dash-upload`, `STRIP_EXIF`,
+  picking several files, drag and drop, a preview in the toast.
 
 ## Why
 
@@ -160,9 +185,10 @@ of the buffer. Mitigations:
    (`fileFilter` callback). Magic-byte sniffing is overkill for v1 —
    we're not executing the files, just handing the path to the agent.
 4. **Size cap** at 10 MB default to avoid disk exhaustion. Configurable.
-5. **Auth** — uptelier today has no auth (relies on Tailscale for
-   network-level access control). Upload inherits that posture; if/when
-   we add auth, the upload endpoint goes behind the same middleware.
+5. **Auth** — uptelier has no login of its own (it relies on Tailscale for
+   network-level access control). Upload sits behind the same guard as every
+   other route: the Host/Origin check and, if set, `UPTELIER_REQUIRE_TS_USER`.
+   See [security.md](security.md).
 
 **EXIF / privacy decision:** uploads are saved as-is, with original
 EXIF intact (GPS coordinates, device model, timestamps). Rationale: the
@@ -171,9 +197,14 @@ send it to a third party (Anthropic/Google/GitHub); stripping EXIF
 silently would be paternalistic and might surprise users who actually
 want location metadata available. If a user wants EXIF stripped, they
 should strip it before upload (or we add a `STRIP_EXIF` env flag
-later). Document this in the README so the choice is visible.
+later). The choice is documented under
+[Image upload](docs/phone.md#image-upload-).
 
 ## Open questions
+
+Settled as each one leaned: the bare path, one file at a time, no dropzone, no
+preview. To send words with a picture, write them after the path before you press
+↵, or use Ask in a file viewer.
 
 - Should the dashboard insert surrounding prompt text (e.g., "review
   this image: <path>") or just the bare path? Bare path keeps the user
@@ -188,6 +219,10 @@ later). Document this in the README so the choice is visible.
   loads the image again client-side. Defer.
 
 ## Testing
+
+The plan. `scripts/e2e.js` has the happy path, the adversarial filename, the
+MIME rejection, the size limit (413) and the HEIC round-trip. The EXDEV, manual
+and cleanup checks are not automated.
 
 - **Happy path** (`scripts/e2e.js`): POST a fixture PNG to
   `/api/upload/claude-hub/0`, assert (a) 200 response with a path,

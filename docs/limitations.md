@@ -34,7 +34,7 @@ The threat model and accepted risks are in [security.md](../security.md).
 ## Terminals
 
 - A terminal has one size at a time, set by the device you typed on last. Others get that size and a tap to fit it to their screen.
-- Only sessions named in `TMUX_SESSIONS` are listed (default `claude-hub`, `gemini-hub`, `copilot-hub`). Add others there and restart the server.
+- Only sessions named in `TMUX_SESSIONS` are listed (default `claude-hub`, `agy-hub`, `gemini-hub`, `copilot-hub`, `opencode-hub`). Add others there and restart the server.
 - In a program that takes the mouse (a full-screen agent, vim, htop), hold Shift to select text, or Option on a Mac.
 - A name you give a terminal stays in Uptelier. It does not rename the conversation in Claude Code; use `/rename` there.
 - History ends where the engine stops keeping it: 5,000 lines on the native engine, tmux's own `history-limit` on tmux.
@@ -169,8 +169,9 @@ Above these a file can only be downloaded. Settings are in [configuration.md](co
 | Pictures | 25 MiB | `FILEBROWSER_IMAGE_MAX` |
 | 3D meshes | 50 MiB | `FILEBROWSER_MODEL_MAX` |
 | Other viewers | 100 MiB | `FILEBROWSER_VIEW_MAX` |
-| … of them SVG / Yosys netlist / STEP, IGES, BREP, FreeCAD | 40 / 64 / 80 MB | none |
+| … of them Markdown / SVG / Yosys netlist / STEP, IGES, BREP, FreeCAD | 4 / 40 / 64 / 80 MB | none |
 | Audio and video | no limit | |
+| A page in the preview, and each file it loads | 50 MiB | none |
 
 Other limits:
 
@@ -178,7 +179,7 @@ Other limits:
 |---|---|---|
 | Entries shown in a folder | 2,000 | `FILEBROWSER_LIST_MAX` |
 | Diff of one file | 1 MiB | `FILEBROWSER_DIFF_MAX` |
-| Changed files in git review | 2,000 | none |
+| Changed files in git review | 2,000 | `FILEBROWSER_LIST_MAX` |
 | Uploaded picture | 10 MB, kept 7 days | `UPLOAD_*` |
 | Lines kept per terminal (native) | 5,000 | `UPTELIER_UPTELD_SCROLLBACK` |
 | Lines a browser gets on opening (native) | 1,000 | `UPTELIER_UPTELD_ATTACH_SCROLLBACK` |
@@ -249,9 +250,9 @@ Other limits:
 
 ## Systems
 
-- **CI runs part of the chat tests.** Only `sharedsize` and `notch`; the rest (message box, questions, passwords, delivery, two phones) is started by hand. So are the random-tap test (`npm run monkey`) and the load test (`npm run stress`).
+- **CI runs part of the chat tests.** Only `sharedsize`, `notch` and `setup`; the rest (message box, questions, passwords, delivery, two phones) is started by hand. So are the random-tap test (`npm run monkey`) and the load test (`npm run stress`).
 - **macOS:** the CI job is started by hand and has no browser tests. It passed on 2026-12-28 (Apple silicon, Node 25.9, tmux 3.6a). There are no capacity figures.
-- **Windows:** CI runs the session daemon and 13 other test files, no browser tests, and none for the file browser, git review, links, notifications or agents. The sign-in scenarios of the chat tests and 16 others skip themselves there. Not tried: any other Windows version, PowerShell 7 at phone width, prompts such as oh-my-posh, a stopped WSL distribution, an ordinary network share.
+- **Windows:** CI runs the session daemon and 15 other test files, no browser tests, and none for the file browser, git review, links, notifications or agents. The sign-in scenarios of the chat tests and 18 others skip themselves there. Not tried: any other Windows version, PowerShell 7 at phone width, prompts such as oh-my-posh, a stopped WSL distribution, an ordinary network share.
 - **Administrator terminals:** the install test is started by hand, from an elevated prompt, and has never been run in CI. It passed on one PC on 2026-12-28.
 - `uptel install-task` has a test that no CI job turns on.
 - **ttyd:** tested only where it is installed, otherwise skipped without failing. Never with the on-screen keyboard.

@@ -11,8 +11,8 @@ there was no way to see or retrieve it from a phone — you had to SSH/SCP back
 to the host. This closes that gap and turns uptelier from "remote control"
 into "actually work with agents away from your desk."
 
-The enabler already existed: every tmux window reports its working directory as
-`#{pane_current_path}` (surfaced in `/api/windows`). So the browser is rooted at
+The enabler already existed: every terminal engine reports a window's working
+directory (tmux as `#{pane_current_path}`; surfaced in `/api/windows`). So the browser is rooted at
 the agent's *current working directory* — a streamlined, session-scoped view of
 "what did this agent just make," not a generic whole-filesystem browser.
 
@@ -25,18 +25,23 @@ the agent's *current working directory* — a streamlined, session-scoped view o
    If the terminal's directory is in a git repo with worktrees, a **root
    switcher** appears in the header: the terminal cwd is selected by default,
    and each worktree is listed by branch, tagged with which window's agent owns
-   it (*this agent* / another window / unclaimed). Pick one to browse it
-   instead. With no worktrees the switcher is hidden and nothing changes.
+   it (*this agent* / another window's name; no tag when nobody owns it). Pick
+   one to browse it instead. With no worktrees the switcher is hidden and nothing changes.
 3. Tap a folder to descend. Tap a file:
    - **image** (png/jpg/webp/gif/heic/…): opens a full-screen lightbox; a
      Download button saves it to the phone.
    - **a format with a viewer** (CAD, PCB, chip, documents, tables, media; the
      table is in the [file guide](docs/files.md#what-opens)): opens in the common viewer
      overlay, see [Viewers](#viewers). **Source** drops to the text/hex viewer.
-   - **text/code** (js/py/md/json/scad/…): opens a monospace viewer with
-     colours, Copy-path (tap-to-copy, like the upload toast) and Download. A
-     `.json` that is a Yosys netlist opens as a drawing instead.
+   - **text/code** (js/py/json/scad/…): opens a monospace viewer with
+     colours and Download. A `.json` that is a Yosys netlist opens as a drawing
+     instead, a `.log` of a known tool as a summary, and an `.html` page has a
+     **Preview** button.
    - **anything else**: the text/hex viewer, which decides by the bytes.
+
+   **⋯** on a row, a long press or a right click opens the path sheet: the
+   absolute path with **Send to terminal** and **Copy path**. The viewers have it
+   behind **⎘**.
 
    The **clock button** in the header swaps the folder for the files under the
    root that changed last (`GET …/recent`); Back or the button returns.
@@ -63,7 +68,7 @@ the agent's *current working directory* — a streamlined, session-scoped view o
 `lib/filebrowser.js` holds the pure logic (no Express) so the security gate is
 unit-testable: `resolveJailed`, `isDenied`, `classify`, `listDir`,
 `buildDenyConfig`. `server.js` adds thin handlers that re-derive the jail root
-from tmux per request — the root is **never** trusted from the client.
+from the terminal engine per request — the root is **never** trusted from the client.
 
 Routes, placed after the upload route and before the `/term` proxy mount
 (an `app.use` that would otherwise shadow later routes):
@@ -77,7 +82,16 @@ GET /api/files/:session/:index/recent?root=<abs>              → the files that
 GET /api/git/status/:session/:index?root=<abs>                → changed files JSON
 GET /api/git/diff/:session/:index?path=<rel>&root=<abs>&old=<rel>&untracked=1&context=N
                                                               → one file's diff JSON
+GET  /api/resolve/:session/:index?path=<name>                 → the file a name in a message means
+POST /api/resolve/:session/:index                             → which of many names exist
+POST /api/outside/:session/:index                             → a grant for one file outside the root
+POST /api/preview/:session/:index                             → the address of an HTML preview
+GET  /preview/<token>/<path>                                  → the page and its files
+POST /api/agent-cwd                                           → the worktree hook's signal
 ```
+
+The last six are described under [Links to files](#links-to-files),
+[Security](#security) and [Tier 3 hook](#tier-3-hook-optional).
 
 The listing returns `{ root, path, parent, truncated, entries:[{name,type,size,
 mtime,kind,viewer?}] }`; `parent === null` at the root enforces "confined to subtree."
@@ -89,43 +103,49 @@ viewer, and applies the jail and the deny list to every entry like a listing.
 
 A shared `withJailRoot(req, res, fn)` preamble does, in order: gate on
 `FILEBROWSER_ENABLED` → `validateSession`/`validateIndex` → cap the `?path` /
-`?root` lengths at 4096 → `paneCwd` (read the window's live cwd via `tmux
-display-message -p '#{pane_current_path}'`) → if a non-default `?root` was
+`?root` lengths at 4096 → `backend.paneCwd` (ask the engine for the window's live
+cwd; on tmux that is `#{pane_current_path}`) → if a non-default `?root` was
 supplied, verify it against the freshly recomputed allowlist
 (`worktrees.isAllowedRoot`) → `fn(root, rel)`.
 
 `withJail(req, res, fn)` wraps that with the path jail — `resolveJailed(root,
-?path)` → `isDenied(abs)` → `fn(abs, root)` — and is what the two file routes
-use. Jail errors carry `.status` (400/403/404) and map straight to the response,
+?path)` → `isDenied(abs)` → `fn(abs, root)` — and is what the listing and
+`/recent` use. `/raw` and `/stat` go through `withFile`, which is the same but also
+takes a grant for one file outside the root (see [Security](#security)). Jail errors carry `.status` (400/403/404) and map straight to the response,
 the same convention the upload route's multer errors use. The git routes take the
 root gating but jail their path differently (see below), which is the only reason
 the preamble is split in two.
 
 ### Worktree roots (`lib/worktrees.js`)
 
-By default the only root is the window's live `pane_current_path`. When the
+By default the only root is the window's live working directory. When the
 terminal sits in a git repo, `GET /api/roots` also offers the repo's git
 worktrees so a window can browse the throwaway worktree its agent is building
 in. `buildRoots()` returns `[{ path, kind:'terminal'|'worktree', label, branch,
 owner, isDefault }]`: root 0 is always the terminal cwd; worktrees follow,
 self-owned first.
 
-- **Discovery** — `git -C <pane-cwd> worktree list --porcelain`, parsed by the
+- **Discovery** — `git worktree list --porcelain` in the terminal's folder, run
+  through `runGit` like the [Git review](#git-review-changed-files--per-file-diff)
+  and parsed by the
   pure `parseWorktreePorcelain()`; `bare`/`prunable` entries and any dir equal
   to the terminal cwd are dropped. Any failure (not a repo, git missing) → just
   the terminal root.
-- **Ownership (Tier 2)** — for each of our tmux windows, `tmux list-panes -a`
-  gives `pane_pid`; we walk the process subtree via `/proc/<pid>/stat` and read
+- **Ownership (Tier 2)** — for each of our windows, the engine's `listPanes()`
+  gives the process id; we walk the process subtree via `/proc/<pid>/stat` and read
   each `/proc/<pid>/cwd`, then match those cwds against the worktree paths. A
   worktree whose owner is the requesting window is tagged `owner:'self'`,
   another window's by `{session,index,name}`, none by `null`. Agents only hold a
   worktree cwd during a tool run, so a 5-minute last-seen cache keeps the label
-  stable while idle. Linux-only and best-effort: any failure → `owner:null`.
+  stable while idle. The walk is Linux-only. The folder the engine
+  reports for a pane, or the one the window was started in, is matched as well where
+  there is one; without `/proc` that is all there is. Best-effort: any failure → `owner:null`.
 - **Ownership (Tier 3, optional hook)** — a Claude Code hook
   (`scripts/hooks/worktree-notify.js`) POSTs the agent's `$TMUX_PANE` + worktree
   cwd to `POST /api/agent-cwd` on `EnterWorktree`/`ExitWorktree`. The server maps
   that pane id to a window and uses it as a higher-priority, instantly-fresh
-  owner than the /proc poll (and clears it on exit). Strictly a *labelling*
+  owner than the /proc poll, for 30 minutes (and clears it on exit). It needs a
+  tmux pane id, so it does nothing on the native engine. Strictly a *labelling*
   signal — `recordAgentCwd` never touches the browse allowlist, so a bogus post
   can only mislabel ownership, never widen a jail. Optional: without the hook,
   Tier 2 still attributes worktrees, just best-effort. See "Tier 3 hook" below.
@@ -171,19 +191,18 @@ registered entry:
 
 **Server dependencies:** none added. Listing/stat/stream use Node built-ins
 (`fs`, `path`); content-type comes from a local extension map. `package.json` is
-unchanged — consistent with the project's minimal-deps posture. No syntax
-highlighting in v1 (a monospace `<pre>` is readable on a phone and ships
-nothing); if wanted later, vendor a single minified highlighter into `public/`
-rather than a CDN, to keep the offline/no-external-deps posture.
+unchanged — consistent with the project's minimal-deps posture. Code is coloured
+in the page by `public/viewers/highlight.js`, our own, not from a CDN, to keep the
+offline/no-external-deps posture. The text is shown first and the colours follow.
 
-`classify()` returns a `kind` of `image | model | ecad | text | pdf | other`.
-`kind:'model'` is a per-extension mime map (`MODEL_MIME`) covering `.stl`,
-`.obj`, `.ply`, `.3mf`, `.glb` and `.gltf`; all are served **inline** (so the
-in-browser viewer can `fetch()` the bytes) and share one cap,
-`FILEBROWSER_MODEL_MAX`. `.pdf` is `kind:'pdf'` and also served inline
-(`application/pdf`, under `FILEBROWSER_INLINE_MAX`) so the iframe overlay can
-render it; everything not image/model/ecad/text/pdf stays `other` and is forced
-to download.
+`classify()` returns a `kind` of `image | view | text | other`. `kind:'view'`
+carries `viewer`, the name of the module that opens the file (see
+[Viewers](#viewers)). Its bytes are served **inline**, so the viewer can `fetch()`
+them, up to a cap that goes by the viewer: `FILEBROWSER_MODEL_MAX` for meshes,
+`FILEBROWSER_ECAD_MAX` for KiCad, none for audio and video, `FILEBROWSER_VIEW_MAX`
+for the rest, PDF included. Images and text are served inline too, up to `FILEBROWSER_IMAGE_MAX` and `FILEBROWSER_INLINE_MAX`. What is none of these is `other`: `/raw` sends it as a
+download, except with `?view=1`, which the text/hex viewer uses, up to
+`FILEBROWSER_INLINE_MAX`.
 
 ## Git review (changed files + per-file diff)
 
@@ -235,16 +254,19 @@ parsing that directory. The deny-list keeps applying to the *paths* the endpoint
 name: a changed `.env` is dropped from the listing (its name alone is a leak) and
 403s from the diff route, and `?path=.git/config` 403s like any other denied path.
 
-Every invocation mirrors `gitWorktrees()` in `lib/worktrees.js`: `execFile`-style
-argv (never a shell), failures degrade to an empty result rather than throwing.
-Three additions specific to this module:
+Every invocation goes through `runGit()`, which `lib/worktrees.js` uses too:
+`execFile`-style argv (never a shell), off the event loop, 15 s at most; the same
+command asked for again while it runs shares the one run. For the listing and the worktrees a failure
+degrades to an empty result; a diff that git can't make is an error (500, or 404
+outside a repository). Running out of time is a 504, except for the worktree list, which is then empty.
+What matters here:
 
 - **`--no-optional-locks` on every call.** `git status` normally rewrites the
   index to refresh its stat cache; a browse must not write to a repo an agent is
   working in. `lib/gitreview.test.js` asserts `.git/index` is byte-identical
   after repeated status + diff calls.
-- **Explicit `maxBuffer`** (`worktrees.js` sets none, which is fine for a
-  worktree list and not for a diff), plus deliberate truncation: over
+- **Explicit `maxBuffer`** (1 MiB unless a call says otherwise, which is fine for
+  a worktree list and not for a diff), plus deliberate truncation: over
   `FILEBROWSER_DIFF_MAX` the diff is cut **on a line boundary** and flagged
   `truncated`. A clipped diff still answers "what changed here"; a 413 would not.
   If the output overshoots `maxBuffer` outright, the partial stdout is used and
@@ -253,7 +275,11 @@ Three additions specific to this module:
   `color.diff = always` would otherwise wrap the output in ANSI escapes and break
   the parser), `--no-ext-diff` / `--no-textconv` (never run a diff driver or
   textconv filter out of repo config), `-c diff.suppressBlankEmpty=false` (keep
-  the leading space on blank context lines).
+  the leading space on blank context lines), `diff.noprefix` and
+  `diff.mnemonicPrefix` off (the parser needs `a/` and `b/`), `core.quotepath=false`
+  (names with accents as they are), and submodules as one line, without looking at
+  the changed files inside them. `lib/git-safe.js` keeps the programs that the
+  repository's own config names from running.
 
 ### The jail is the root, not the repo
 
@@ -319,16 +345,14 @@ filesystem allows. Two consequences:
   header (unit-tested).
 - **The client builds DOM, not strings.** `renderDiff`/`renderGitList` assemble
   every row with `createElement` + `textContent`; colour comes from the `t` value
-  choosing a CSS class. Nothing from the wire is interpolated into markup —
-  which matters here because `escapeHtml` does not escape quotes, so the
-  established rule in this codebase is that agent-controlled text never goes near
-  an attribute. e2e feeds `<img src=x onerror=…>` through both renderers and
+  choosing a CSS class. Nothing from the wire is interpolated into markup,
+  so this does not depend on escaping being right. e2e feeds `<img src=x onerror=…>` through both renderers and
   asserts zero elements are created.
 
 ### Client
 
 Two more `hidden`-toggled overlays inside `#files-view`, the same shape as the
-lightbox / model / code / PDF / ECAD viewers: `#fb-gitview` (changed files) and
+lightbox, the code viewer, the page preview and the common viewer: `#fb-gitview` (changed files) and
 `#fb-diffview` (one diff). `#fb-diffview` **must** come after `#fb-gitview` in
 the DOM — both are `z-index: 30`, so document order is what stacks the diff above
 the list it was opened from. Both register with `pushOverlay` so Android Back
@@ -337,7 +361,10 @@ fetch that lands after a close is discarded.
 
 The status fetch fires on opening the browser and on switching roots — the change
 set belongs to the *root*, so picking the agent's worktree re-reads it (and hides
-the button when that root isn't a repo).
+the button when that root isn't a repo). **↻** in the list reads it again. In the
+diff, **File** opens the whole file. Tapping the file of an agent's edit in the
+messages opens its diff directly (`openDiffFor`), or the file when it has no
+uncommitted change.
 
 Rendering notes: line numbers and the marker sit in their own non-selectable
 columns, so copying a block of diff yields the code and not a column of digits;
@@ -349,11 +376,11 @@ a log or report (`fbSetWrap`, `uptelier:text-wrap`).
 
 Colours are derived tokens in `public/style.css` (`--diff-add-bg`,
 `--diff-del-bg`, `--diff-add-fg`, `--diff-del-fg`) built with `color-mix()` off
-the palette accents, so the diff re-skins with all six themes. They are picked to
+the palette accents, so the diff re-skins with all eight themes. They are picked to
 hold the #55 a11y floor: line **text** stays `--text` (already ≥4.5:1 on `--bg`
 in every theme) over a 10% accent tint that keeps it at ≥4.7:1 (Solarized is the
 tight one, 4.74:1), and the marker/gutter colours are mixed *toward* `--text`
-until they clear 4.5:1 themselves — bare `--danger` is only 3.0–4.6:1 as text
+until they clear 4.5:1 themselves — bare `--danger` is only 3.0–5.1:1 as text
 depending on theme, so it is never used as text here. Add vs delete is carried by
 the marker glyph and a left border as well as the tint, so it never rests on
 colour alone. Rows are `--btn-tap` (44 px) tall; nothing animates, so the
@@ -393,7 +420,8 @@ draws.
 - **Yosys netlists named `.json`.** The page recognises them by content. Above
   the text cap it asks for `/raw?as=netlist`, which the server honours only for a
   `.json` whose first 256 KB look like a netlist, up to `FILEBROWSER_VIEW_MAX`,
-  and still as inert bytes.
+  and still as inert bytes. Logs of chip and FPGA tools (`.log`) work the same way
+  with `?as=log`.
 
 What was looked at and left out, with the reasons, is in the
 [file guide](docs/files.md#what-opens).
@@ -439,26 +467,27 @@ through its VFS, and a `.kicad_pro` carries only project metadata with no
 drawable page of its own. Both are therefore useless without their neighbours,
 so the viewer also loads files from the same folder (`ctx.siblings()`) — `.kicad_sch` siblings for a schematic, schematics and boards for a
 project, and nothing for a board (self-contained). A damaged or KiCad 5 one is
-left out with a message, so that it doesn't take the good sheet along. Sheets in
-sub-folders are not loaded. Verified both ways: with the
+left out with a message, so that it doesn't take the good sheet along. Sheets that
+the loaded ones name in folders below are fetched too, and what those name
+(`ctx.sibling()`). Verified both ways: with the
 sibling present the sub-sheet resolves, and without it KiCanvas logs
 `file "sub.kicad_sch" is not existed, skip it` and silently drops the sheet.
 
 The set is scoped by what was tapped on purpose — hand KiCanvas a board *and* a
 schematic together and it opens on the schematic, which would make tapping a
-`.kicad_pcb` look like it opened the wrong file. Siblings are capped at 24.
+`.kicad_pcb` look like it opened the wrong file. The other files are capped at 24.
 
 **Provenance.** `public/vendor/kicanvas/kicanvas.js` is built from upstream
 commit `b031159` (`npm ci && npm run build`); the build is reproducible, and
-before our three small patches identical to the bundle published at kicanvas.org
+before our six small patches identical to the bundle published at kicanvas.org
 (sha256 `ca910f25…65ab7`). The patches are described in `LICENSE.md`. `public/vendor/kicanvas/LICENSE.md` carries the
 provenance header, the MIT notice upstream requires distributions to include,
 and its own third-party notices. The minified bundle has no banner of its own.
 
 **Known rough edges** (upstream, worth knowing before filing bugs): KiCanvas
 opens on the whole page, where a board is a speck on a phone, so we zoom to the
-board ourselves. A selected part is named in an Ask, but the selection is not
-restored after a live reload. Upstream never calls `WEBGL_lose_context`, so the
+board ourselves. A selected part or net is named in an Ask, and on a board it is
+selected again after a live reload. Upstream never calls `WEBGL_lose_context`, so the
 wrapper's `dispose()` walks the shadow roots and drops the contexts itself;
 without that, repeated opens would exhaust the browser's ~16-context budget.
 
@@ -469,8 +498,8 @@ A third top-level view (`#files-view`), toggled with the existing
 page preview and the common [viewer](#viewers) overlay are `hidden`-toggled
 overlays inside it, all sharing one open/close + Download + Escape pattern. Reuses `escapeHtml`,
 `showToast` (with the tap-to-copy path affordance from the upload feature), the
-card/badge visual language, and safe-area-aware headers. No polling in this
-view — it layers over the already-open session.
+card/badge visual language, and safe-area-aware headers. The listing is not
+polled; only an open file is, every two seconds (see *Live reload* above).
 
 **Viewer teardown.** Closing a viewer must fully unwind it or the dashboard can
 crash: the lightbox's pointer/wheel/`resize` listeners are bound through an
@@ -498,13 +527,14 @@ The viewer module is **dynamic-`import()`ed on first model tap**, and each
 `.stl` never pays for `GLTFLoader` (106 KB) or the `fflate` ZIP reader (81 KB)
 `.3mf` needs.
 
-`mount(container, arrayBuffer, name)` is **async** (loaders are imported on
+`mount(container, arrayBuffer, name, ctx)` is **async** (loaders are imported on
 demand and `GLTFLoader.parse()` is callback-based) and takes the filename,
 because the extension is what selects the loader — `/raw` carries the name in a
 query parameter, so the response cannot supply it. It parses, recentres on the
-origin, frames the camera to the bounding sphere, and wires `OrbitControls`;
-it renders on demand (no idle `requestAnimationFrame`) and returns
-`{ info, dispose }`. `dispose()` walks the object tree freeing geometries,
+origin and hands the parts to `Stage3D` (`public/viewers/stage3d.js`, shared with
+the CAD viewer), which has the camera and the tools: views, section, measure,
+sizes, parts, edges. It renders on demand (no idle `requestAnimationFrame`) and
+returns `{ info, stage, state, snapshot, context, dispose }`. `dispose()` walks the object tree freeing geometries,
 materials **and textures** (glTF/3MF bring real ones) and drops the WebGL
 context — the caller must call it, since browsers cap live GL contexts at
 ~16. `parseModel(arrayBuffer, name)` is the same pipeline minus the renderer,
@@ -674,7 +704,7 @@ strictly **read-only**.
    review surface) is spawned via `execFile` with an argument array,
    never a shell string, so file/branch names can't inject. `git` only ever runs
    read-only subcommands (`worktree list`, `rev-parse`, `symbolic-ref`, `status`,
-   `diff`), always with `--no-optional-locks` so not even the index stat-cache is
+   `diff`, `ls-files` for the project index, `config --get-regexp`), always with `--no-optional-locks` so not even the index stat-cache is
    rewritten. `?path` and `?root` lengths are each capped at 4096; `?root` is
    additionally constrained to the server-computed allowlist (see Worktree roots)
    — it is never used as a jail root on the client's word.
@@ -691,7 +721,8 @@ strictly **read-only**.
 7. **HTML preview** (`lib/preview.js`) — the one route that lets a page run, in
    an opaque sandboxed origin. Its token covers the page's git repository, or
    else only the page's own folder; for a page lying directly in `$HOME`, only
-   the CSS, scripts, images and fonts beside it. Dotfiles are never served. A
+   the CSS, scripts, images and fonts beside it. A token lasts 12 hours, and no
+   file over 50 MiB is served. Dotfiles beside the page are never served. A
    CSP limits it to its own files plus the common library CDNs (scripts, styles,
    fonts). It is always shown in a frame, also in a tab of its own
    (`public/preview-tab.html`), so that it can't navigate elsewhere with what it
@@ -736,13 +767,13 @@ compared with `lib/viewer-types.js` and `lib/filebrowser.js` by
 
 | Variable | Default | Description |
 |---|---|---|
-| `FILEBROWSER_ENABLED` | `1` | Set `0` to disable all `/api/files` routes (503) |
+| `FILEBROWSER_ENABLED` | `1` | Set `0` to disable all routes of the file browser, git review, links and page previews included (503) |
 | `FILEBROWSER_INLINE_MAX` | `1048576` (1 MiB) | Text inline-view cap; larger → 413 / download |
 | `FILEBROWSER_IMAGE_MAX` | `26214400` (25 MiB) | Image lightbox cap; larger → download only |
 | `FILEBROWSER_MODEL_MAX` | `52428800` (50 MiB) | 3D model viewer cap (`.stl`/`.obj`/`.ply`/`.3mf`/`.glb`/`.gltf`); larger → download only |
 | `FILEBROWSER_ECAD_MAX` | `20971520` (20 MiB) | KiCad viewer cap (`.kicad_pcb`/`.kicad_sch`/`.kicad_pro`/`.kicad_wks`); larger → download only |
 | `FILEBROWSER_VIEW_MAX` | `104857600` (100 MiB) | Cap of every other viewer; media streams and has none |
-| `FILEBROWSER_LIST_MAX` | `2000` | Max directory entries per listing |
+| `FILEBROWSER_LIST_MAX` | `2000` | Max directory entries per listing, and changed files in git review |
 | `FILEBROWSER_DENY` | (empty) | Extra deny-list globs (CSV), merged with built-ins |
 | `UPTELIER_PREVIEW_NETWORK` | `0` | `1` lets previewed HTML pages load from and send to any address |
 | `FILEBROWSER_WORKTREES` | `1` | Offer the repo's git worktrees as extra roots; `0` confines to the terminal cwd |
@@ -848,7 +879,8 @@ does not exist in the harness browser.
 main/linked/detached/bare/prunable records, and `isAllowed` — the realpath
 membership gate — confirming `..` that resolves *into* an allowed root passes
 while a name-prefix sibling (`/proj` vs `/proj-evil`) and non-existent paths are
-rejected.
+rejected; and who owns a worktree: the hook before `/proc` before the cache, with
+their time limits.
 
 **Unit (`npm test`, `lib/gitreview.test.js`):** the porcelain/numstat/unified-diff
 parsers (renames and copies with their origin field, `RM` → renamed, `RD` →

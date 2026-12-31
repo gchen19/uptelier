@@ -1,8 +1,26 @@
 # Soft Keyboard / Keybar Desync — Diagnosis & Debug Fixtures
 
-**Status:** investigation — debug fixtures (§4) landed and gated; awaiting on-device data via §7
+**Status:** closed. The fixes went in in June 2026, and since July the default terminal has no iframe, which was the cause behind most of this. The debug fixtures (§4) are still in the code.
 **Area:** mobile soft-keyboard tracking (`public/index.html`, `touch-scroll.js`, `public/style.css`, `server.js`)
 **Symptom:** On a phone, opening a session sometimes leaves a large blank rectangle where the soft keyboard should be — the OS keyboard never paints, and/or the keybar is not moved to sit on top of it. State is "finicky": the same tap sequence works sometimes and not others, and it differs across browsers / PWA-vs-tab.
+
+## What was built
+
+Turning the overlay on is in [§4](#4-debug-fixtures). How the key bar behaves for you is in [Mobile keybar](docs/phone.md#mobile-keybar).
+
+- **The cure was structural:** the terminal is part of the page now ([mobile-strategy.md](mobile-strategy.md)). Of the five signals in §2, only the first and the pin are left. The others, and H3 and H5, exist only with `UPTELIER_TERM=ttyd`.
+- **What became of the causes in §3:**
+
+| | Fix, in `public/index.html` |
+|---|---|
+| H1 | Option B of §6: `resizes-content` stayed, and the handler also looks at how much `innerHeight` shrank while the terminal has the focus |
+| H2 | `focusNativeTerminal()` on a tap in the terminal and after a key of the bar |
+| H3 | `armFallbackWatch()` takes the 400 px floor away once `kbProvablyClosed()` says the keyboard is gone |
+| H4 | the pin clears itself when the keyboard closes, and a badge on the bar shows it (#81) |
+| H5 | the 2 s hold is still there, but no longer applies when the keyboard is provably closed |
+| H6 | `runKeyboardFenceTests` in `scripts/e2e.js` checks a tab and the installed app, for the default terminal |
+
+- **Not done:** the rewrite of the viewport line in `touch-scroll.js` was not removed. Whether the readings of §7 were ever collected is not recorded here.
 
 ---
 
@@ -32,6 +50,8 @@ The two shapes — **(A) pinned-but-no-keyboard** and **(B/C) keyboard-expected-
 ---
 
 ## 2. How the system is supposed to work (signal model)
+
+This is the model of the ttyd path (`UPTELIER_TERM=ttyd`).
 
 There are **two documents**: the parent dashboard (`public/index.html`) and the ttyd page inside the `#terminal-frame` iframe, into which `server.js` injects `touch-scroll.js` + `terminal-theme.js` before `</body>`.
 
@@ -63,6 +83,8 @@ Every failure in this doc is a **violation of that invariant**: either `kb-open`
 ---
 
 ## 3. Root-cause hypotheses (ranked)
+
+As they were in June 2026, before the fixes; quoted code and line numbers are from then.
 
 Each hypothesis lists how to **confirm or rule it out** with the §4 fixtures.
 
@@ -124,9 +146,13 @@ Three fixtures, **now wired into the code** (not paste-in proposals). All are ga
 - **Fixtures 1 & 3 (parent HUD + snapshot)** are gated by the parent's `debugEnabled` flag — enabled by `?debug=1`, `localStorage 'uptelier:debug'='1'`, **or** `UPTELIER_DEBUG=1` on the server.
 - **Fixture 2 (iframe viewport echo)** runs inside the ttyd iframe, which has no `debugEnabled`. It is gated by `window.__hbDebug`, a flag `server.js` injects ahead of `touch-scroll.js` from the server-side `DEBUG` (`UPTELIER_DEBUG`). **Consequence:** `?debug=1`/localStorage light up the HUD but leave `iframeGap=-` (no echo). To get the `iframeGap` line you must set **`UPTELIER_DEBUG=1` on the server** — which is the staging path anyway. The HUD works fine without it; the primary H1 test (`dH`) doesn't need the iframe echo at all.
 
+> **Turn off:** tap the × on the overlay. If the server sets `UPTELIER_DEBUG=1`, it comes back with the next load.
+>
 > **Enable on a phone:** for the full HUD including `iframeGap`, set `UPTELIER_DEBUG=1` on staging (see the deploy-staging skill) and open the dashboard there. For a quick HUD-only check against any origin, append `?debug=1` to the URL or run `localStorage.setItem('uptelier:debug','1')` once in a desktop devtools session against the same origin. The keybar HUD appears top-left; the profiler overlay you already use stays top-right.
 
 ### Fixture 1 — Keybar state HUD (parent)
+
+The sketch below is the first version. Since then the overlay has got a ×, can also be turned on by the server's answer (`mountKeybarHud()`), and its `class` line shows `expanded`, `kb-open` and `more`.
 
 A 5-line live overlay that prints every variable that decides keybar position, sampled on a 4 Hz timer **and** on every relevant event. This is the single most useful artifact: it shows the invariant breaking in real time.
 
@@ -296,6 +322,8 @@ function snapshotKbState() {
 
 ## 5. Decision matrix — read the HUD, name the cause
 
+With the default terminal `iframeGap` and `fallback` stay `-`, and on Android a `dH` above 150 is normal: the bar is right at the bottom then.
+
 Reproduce the bug, glance at the HUD (or copy a snapshot), and match the row. "keyboard?" = is an OS keyboard physically visible on screen.
 
 `fallback` is only ever `-` or `keydown` in the current code (`triggerProvisionalKbOpen` is called from exactly one site, `('keydown')`); there is no `tap`/`focus` kind despite the default argument.
@@ -315,6 +343,8 @@ The decisive H1 cell is **`dH` (bold)**: if `window.innerHeight` itself shrinks 
 ---
 
 ## 6. Candidate fixes (gated behind the diagnosis above — don't apply blind)
+
+The proposals as written. Which of them were taken is in [What was built](#what-was-built).
 
 Ordered to apply **after** the matrix names a cause. Each is small and reversible.
 

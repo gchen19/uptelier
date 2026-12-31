@@ -24,10 +24,12 @@ The files are in `handoff/bundle-7f3a/`, which git ignores. They are checked aga
 
 | | |
 |---|---|
-| `send <file>...` | `--name` starts the code with another word, `--note` adds text for the receiver, `--keep` is for several receivers |
+| `send <file>...` | `--name` starts the code with another word, `--note` adds text for the receiver, `--keep` is for several receivers. Zip a folder first |
 | `receive <code>` | `--to` another folder, `--no-unpack`, `--keep` |
 | `ls` / `drop <code>` | What is waiting / delete one unread |
 | `id` | The session ID of the agent that runs it |
+
+All but `id` take `--remote <name>` for a remote other than `origin`. `--json` makes `send`, `receive`, `ls` and `id` print JSON.
 
 It needs git and Node, not `npm install`. To use it in other repositories, run `npm link` here and type `handoff` there: it works with the remote of the repository you are in.
 

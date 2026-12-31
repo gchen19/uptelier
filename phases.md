@@ -1,6 +1,38 @@
 # Mobile Keyboard Support — Phases
 
-Status: draft. Phase 0 is shipped; everything below is design.
+Status: phases 0 to 4 are built, all in May 2026. The text below is the plan and
+the notes made while building it.
+
+## What was built
+
+How the bar works today: [Mobile keybar](docs/phone.md#mobile-keybar),
+[Snippet macros](docs/phone.md#snippet-macros) and
+[Settings drawer](docs/phone.md#settings-drawer-long-press-).
+
+| Phase | Status | Different from the plan |
+|---|---|---|
+| 1, essentials | built | also ↵. `Ctrl+C` is `^C` |
+| 2, modifiers | built, but only for keys on the bar | tap cycles off, once, locked. There are no keys for `Ctrl+R`, `Ctrl+D` and `Ctrl+L`, and an armed `Ctrl` doesn't reach a letter typed on the phone's keyboard |
+| 3, editing | built | also ⌫, which repeats while held |
+| 4, polish | every item below | see the next points |
+
+What has changed since:
+
+- **One row** that you swipe, plus a panel behind **⋯** that floats over the
+  terminal and holds the editing keys and the macros (#192). "Row 2", "row 4" and
+  the `/` button below are from before that.
+- **The bar belongs to the raw terminal.** In the messages view, which a touch
+  device starts with, a shorter strip of keys takes its place (`#chat-keys`).
+- **Any engine.** Keys go through `backend.sendKeys()` and `sendChord()`
+  (`server.js`, `lib/terminal-backend.js`), not straight to `tmux send-keys`.
+- **The keyboard is found without an iframe** (#74): the terminal is part of the
+  page, so the page's own `visualViewport` tells. Everything below about iframe
+  messages and the 400 px floor applies only to `UPTELIER_TERM=ttyd`. See
+  [mobile-strategy.md](mobile-strategy.md).
+- **The pin ends by itself** when the keyboard closes, and a badge on the bar
+  shows it and takes it off (#81).
+- **Making a macro** asks in the app's own dialog, because some browsers block
+  `prompt()` (#79).
 
 ## Why
 
@@ -14,6 +46,8 @@ keys into the OS keyboard, so we render our own key strip and route taps
 through `tmux send-keys` via the existing `/api/action/...` pathway.
 
 ## Architecture (shared by all phases)
+
+The original plan. The three states are still there.
 
 - **Server** — extend `ALLOWED_ACTIONS` in `server.js` with one entry per
   key/chord. Each entry is a thin wrapper around `tmux send-keys -t <target>
@@ -50,7 +84,7 @@ through `tmux send-keys` via the existing `/api/action/...` pathway.
 
 ## Phase 0 — Baseline (shipped)
 
-What exists today:
+What existed before Phase 1:
 - `scroll-up` / `scroll-down` / `line-up` / `line-down` → tmux copy-mode + PageUp/Down/Up/Down
 - `scroll-exit` → sends `q` (only valid inside tmux copy-mode)
 - Touch overlay translates vertical swipes into scroll actions
@@ -191,9 +225,10 @@ are queued for future passes.
   (`{ type: 'uptelier:kb', open, height }`). The parent listens on
   `window.message` (same-origin filter), clears any `kbFallback` flag,
   and writes `--kb-bottom` directly. Authoritative — supersedes both
-  the parent's own vv listener and the blur fallback. Activated via
-  `TTYD_CUSTOM_INDEX=./ttyd-touch.html` in `.env`; the rebuilt
-  `ttyd-touch.html` is what spawned ttyd instances now serve.
+  the parent's own vv listener and the blur fallback. The server puts
+  `touch-scroll.js` into ttyd's page as it passes it on (`proxyRes` in
+  `server.js`). The first version needed `TTYD_CUSTOM_INDEX` and a rebuilt
+  `ttyd-touch.html`; nothing reads either of them now.
 - **[shipped] focusin fallback (real-device fix, later partially
   superseded).** First real-device pass surfaced: on iOS Safari, the
   first soft-keyboard appearance often doesn't fire
@@ -221,7 +256,7 @@ are queued for future passes.
      iframe focus blurred the parent, scheduled a fake kb-open with no
      keyboard, caused the "single-tap erratic" complaint.
 
-  **Known limitation (real device):** On iOS Safari, the first ~1–3
+  **Known limitation (real device, ttyd only):** On iOS Safari, the first ~1–3
   characters can still lag before the bar appears and the prompt
   visibly adjusts. Two reasons it's not fully solvable in JS:
   (a) iOS may deliver the very first soft-keyboard keystrokes only
@@ -230,7 +265,7 @@ are queued for future passes.
   → xterm fit → WebSocket RESIZE to ttyd → tmux pane redraw →
   WebSocket back → xterm display adds a real ~100–200 ms regardless of
   signal speed. The escape hatch is the "Keep keybar pinned above
-  keyboard" toggle in the settings drawer — pins the bar at 400 px
+  keyboard" toggle in the settings drawer — pins the bar at 320 px
   from session entry, no signal needed.
 - **[shipped] Signal layering + scroll-to-bottom hint.** With three
   kb-state signals in play (iframe postMessage, parent vv, blur
@@ -266,7 +301,8 @@ are queued for future passes.
   opens it; tap `×` still collapses the bar as before — the existing
   `pending` dispatch was extended with `kind: 'close'` so the long-press
   pattern is the same as custom-macro delete. Storage:
-  `localStorage["uptelier:hidden-keys"]` = array of key IDs. Hidden
+  `localStorage["uptelier:hidden-keys"]` = array of key IDs (per
+  session since; see below). Hidden
   keys get `.key-hidden { display: none !important; }`. Arrows are a
   single grouped toggle ("arrows" hides all four). Modifiers, palette
   toggles (⋯ /), close (×), and the FAB itself are intentionally not
@@ -297,9 +333,9 @@ are queued for future passes.
 - **[shipped] Custom user macros.** `localStorage` key
   `uptelier:macros` holds an array of `{ label, text }`. Rendered
   after defaults in row 4, with a subtle green tint hinting they're
-  user-defined. A `+` button at the row end opens two `prompt()`
+  user-defined. A `+` button at the row end opens two
   dialogs (label, text) to add. Long-pressing a custom macro for
-  700ms triggers a confirm() delete (pointer-move > 8px cancels, so
+  700ms asks whether to delete it (pointer-move > 8px cancels, so
   accidental drags don't trigger). Limits: 10 custom macros,
   14-char labels, 200-char text. Validation matches the server
   endpoint's. Row 4 has `flex-wrap` so adding many customs wraps to
@@ -317,6 +353,19 @@ are queued for future passes.
   most just hide things once for the hub they actually use.
 
 ## Open Questions
+
+Settled:
+
+- **The fallback when `visualViewport` fails:** (a) first, then no iframe at all.
+  (c), the pin, stays as the way out.
+- **Always visible?** No. It is a round button until you tap it or the keyboard
+  opens, and with a mouse it is only in the **⋮** menu.
+- **Swiping:** no scroll mode. A swipe on the terminal scrolls, and what it sends
+  depends on the program in front (`nativeScrollStep()` in `public/index.html`).
+- **Raw input:** what you type goes to the terminal over its own WebSocket. Only
+  the keys of the bar and the macros are requests to the server.
+
+As they were asked:
 
 - **When `visualViewport` fails us, what's the best UX fallback?**
   Observed: FAB stays in the bottom-right corner (hidden behind the
@@ -336,6 +385,7 @@ are queued for future passes.
 ## Non-goals
 
 - Replacing the OS soft keyboard. Not possible from a web app.
-- Supporting non-tmux terminals. The whole app assumes tmux.
+- Supporting non-tmux terminals. (No longer so: `UPTELIER_ENGINE=native` runs
+  terminals without tmux, and is the default on Windows.)
 - Multi-touch chord input (e.g. two-finger tap = Esc). Cute but
   discoverability is awful.

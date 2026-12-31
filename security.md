@@ -2,7 +2,8 @@
 
 Uptelier's security posture in one sentence: **anyone who can open a TCP
 connection to the dashboard port owns the account it runs as.** There is no
-login, no token, no session — the network is the only gate. This document
+login, no token, no session — the network is the only gate, unless you turn on
+the [Tailscale identity check](#tier-1--tailscale-identity-gate---done-2026-06-live--staging). This document
 explains why that is an acceptable design on a Tailscale tailnet, what the
 remaining gaps are even there, how to tighten them, and what it would take to
 expose Uptelier on a network you don't control.
@@ -12,20 +13,33 @@ expose Uptelier on a network you don't control.
 Uptelier is, by function, a remote shell. A client that can reach the port
 can:
 
-- attach to any monitored tmux window through the ttyd WebSocket proxy
-  (`/term/:port/*`) and type arbitrary commands as the service user
-- create new tmux windows (`POST /api/session/:session`), including ones that
-  drop straight into bash
-- kill windows and terminals (`DELETE` routes)
-- read any file under a pane's working directory subtree via the file browser
-  (read-only, jailed, secrets deny-listed — see [file-browser.md](file-browser.md))
+- attach to any monitored terminal through the terminal WebSocket
+  (`/ws/term/:session/:index`; with the ttyd fallback, `UPTELIER_TERM=ttyd`, the
+  proxy at `/term/:port/*`) and type arbitrary commands as the service user
+- type without attaching (`POST /api/paste`, `/api/key`, `/api/macro`)
+- open new terminals (`POST /api/session/:session`), in any folder, including ones
+  that drop straight into a shell
+- close windows and terminals (`DELETE` routes)
+- read what terminals show and what agents wrote (`/api/capture`, `/api/chat`), and
+  list the folders (`/api/dirs`) and Claude conversations (`/api/agent-sessions`) of
+  the computer
+- read any file under a pane's working directory subtree, or in a git worktree of
+  the same repository, via the file browser, and see what changed there in git
+  (read-only, jailed, secrets deny-listed — see [file-browser.md](file-browser.md)),
+  and [one confirmed file elsewhere](#a-file-outside-the-project) at a time
+- open an HTML page from those folders, with its script
+  ([limits](#what-is-shown-is-not-trusted))
 - upload images and inject their paths into a pane (see [image-upload.md](image-upload.md))
+- have the computer download a speech model, from a fixed list with checksums, and
+  write down a recording ([speech.md](docs/speech.md)). It is not kept and goes
+  nowhere else
+- register a device for push notifications, where these are on
 - have one `GET` sent to a program that listens in a window, at an address the
   window's text names as the end of a sign-in ([limits](#passing-on-a-sign-in))
 
 The individual endpoints are carefully hardened *against malformed input* —
 allowlisted actions, token-validated key chords, length-capped literal macros,
-realpath-jailed file access, MIME-validated uploads, `execFile` with array
+realpath-jailed file access, an allowlist of upload types, `execFile` with array
 arguments everywhere (no shell interpolation). None of that matters to an
 attacker who can simply open the terminal and type. Input hardening protects
 against confused-deputy and injection bugs; it is not access control.
@@ -49,9 +63,9 @@ Opt-in (`uptel admin install`, from an elevated prompt). They change what a conn
 | Bind address | `UPTELIER_HOST` picks the interface (default `127.0.0.1`). **Live + staging bind `127.0.0.1`** — loopback only, `tailscale serve` is the sole ingress |
 | Authentication | **`UPTELIER_REQUIRE_TS_USER` enabled (live + staging)** — every route and the WS upgrade must carry the `Tailscale-User-Login` header `tailscale serve` injects for the owner's tailnet login |
 | Origin / Host validation | **Host + Origin allowlist on every request and WS upgrade** — auto-built from this machine's names, self-healing; extend via `UPTELIER_ALLOWED_HOSTS` |
-| CSRF protection | Limited exposure (no cookies exist) and `Origin` is now validated |
-| Rate limiting | None |
-| Privilege | Unprivileged user via systemd user service; ttyd instances bind `127.0.0.1` only |
+| CSRF protection | `Origin` must be the address the request was sent to, and requests a browser marks as coming from another site are refused. The only cookie is the one for [administrator terminals](#administrator-terminals-windows) (HttpOnly, SameSite=Strict) |
+| Rate limiting | None, but for wrong passphrases of administrator terminals |
+| Privilege | Your own user: systemd user service, LaunchAgent, or a Scheduled Task with limited rights. Administrator terminals are the opt-in exception. ttyd instances bind `127.0.0.1` only |
 | Input validation | Strong (allowlists, jails, caps — see per-feature docs) |
 
 **Deployed config (live + staging), as of 2026-06:** the network guard shipped —
@@ -119,7 +133,7 @@ at them must not run them:
 - **The HTML preview** runs a page's script on purpose, in an origin of its own that
   can't reach the dashboard. It can read the files of its project (no dotfiles), so
   it should not be able to send them away. Requests, forms, frames, popups and
-  navigation are shut. **Still open:** the library CDNs it may load code from, which
+  navigation are shut, unless `UPTELIER_PREVIEW_NETWORK=1` opens them. **Still open:** the library CDNs it may load code from, which
   can see what addresses it asks for; and WebRTC where the browser doesn't know the
   `Connection-Allowlist` header (Chrome 156 does; checked with Chromium 151, which
   doesn't). Don't preview a page you distrust from a project with files that must
@@ -311,8 +325,8 @@ The one change that should be considered required. Options, best first:
 ### 2. Validate Host and WebSocket Origin (DNS-rebinding defense) — ✅ shipped (2026-06)
 
 Reject requests whose `Host` header isn't an expected value (the machine's
-tailnet name, `localhost` for development), and reject WebSocket upgrades on
-`/term/` whose `Origin` doesn't match. A few lines of middleware; closes the
+tailnet name, `localhost` for development), and reject WebSocket upgrades
+(`/ws/term/`, `/term/`) whose `Origin` doesn't match. A few lines of middleware; closes the
 rebinding hole and blocks cross-origin `fetch()` from malicious pages even
 where the browser would otherwise send the request.
 
@@ -322,7 +336,8 @@ network) has come up — freezing the list without the MagicDNS FQDN and 403'ing
 every request until a restart — it **self-heals**: a miss on a plausibly-legit
 host (a `*.ts.net` name or a CGNAT IP, never an attacker's arbitrary `Host`)
 triggers a rate-limited re-detection until the Tailscale identity resolves once,
-then stops. `UPTELIER_ALLOWED_HOSTS` pins extra names belt-and-suspenders.
+then stops. `UPTELIER_ALLOWED_HOSTS` pins extra names belt-and-suspenders; `*` there
+turns all the checks of this section off.
 
 An `Origin` must be the address the request was sent to, port included: a page
 served from another port of the same machine (a dev server an agent started) is
@@ -334,11 +349,12 @@ does: name the address people open in `UPTELIER_ALLOWED_HOSTS`, as
 
 Where the browser sends `Sec-Fetch-Site` (https and localhost), requests from
 other sites are refused too, except the user following a link here. All app
-responses carry `frame-ancestors 'self'`, so no other site can frame the app.
+responses carry `frame-ancestors 'self'`, so no other site can frame the app. Only
+files of a previewed page don't; their address holds a random token.
 
 ### 3. Serve over `tailscale serve` (TLS + identity for free)
 
-`tailscale serve --bg https / http://127.0.0.1:7682` gives you:
+`tailscale serve --bg http://127.0.0.1:7682` gives you:
 
 - **HTTPS** with a real Let's Encrypt certificate for your
   `machine.tailnet.ts.net` name — needed anyway for PWA features
@@ -402,7 +418,8 @@ worth adding as defense-in-depth — most of all because the tailnet authenticat
 *devices*, not *human presence*.
 
 Note the **file browser does not raise this bar**: it is read-only,
-realpath-jailed to a pane's subtree, and secrets-denylisted — strictly weaker
+realpath-jailed to a pane's subtree and its repository's worktrees (plus single files
+you confirmed), and secrets-denylisted — strictly weaker
 than typing `cat` into the terminal, which the dashboard already exposes. The
 bar has been "remote code execution" since day one; that is what any second
 factor is protecting, not the files.
@@ -535,5 +552,5 @@ Any-network deployment (only if unavoidable):
       preferably an authenticating reverse proxy with MFA
 - [ ] uptelier bound to `127.0.0.1`, proxy as sole ingress
 - [ ] Rate limiting + lockout on auth
-- [ ] CSRF defenses if cookie sessions are introduced
+- [ ] CSRF defenses if cookie sessions are introduced for the whole app
 - [ ] Access logging with identity attribution

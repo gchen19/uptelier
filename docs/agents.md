@@ -41,9 +41,10 @@ installed" are said there too, and the button still opens the agent.
 - The agent's own program is asked, and it asks its maker with your sign-in.
   Uptelier reads no credentials. No prompt is sent, so asking uses nothing up,
   and your Claude hooks and MCP servers are not started for it.
-- It is asked when the sheet opens, and not again for five minutes.
+- It is asked when the sheet opens, and not again for five minutes (half an hour
+  for a plan without a limit). On Windows a missing agent gets no "Not installed".
 - Nothing is shown for an API key (it has no plan), for an agent in a WSL shell,
-  or when `UPTELIER_TOOLS` starts it with something in front (`env … claude`):
+  with `UPTELIER_ENGINE=wsl`, or when `UPTELIER_TOOLS` starts it with something in front (`env … claude`):
   those may use another account.
 - `UPTELIER_USAGE=0` turns it off.
 
@@ -57,7 +58,7 @@ if [that folder](setup.md#coming-from-hearthbay) has not been moved), with
 no code changes and no restart (the file is re-read when it changes). The
 CLI then gets the linked composer (your typing goes into its input line),
 its slash commands as suggestions, its numbered choices as tap-to-answer
-cards, its busy line as status, and a button in the New window picker.
+cards, its busy line as status, and a button in the New terminal sheet.
 
 ```json
 {
@@ -75,8 +76,8 @@ cards, its busy line as status, and a button in the New window picker.
 | Key | Default | Meaning |
 |---|---|---|
 | `label` | the id | Display name |
-| `cmd` | none | Launch command; adds a New window button |
-| `process` | `cmd`'s program | How it shows in the process list: a program name or `"/regex/"`. Lets a hand-started copy be recognised (macOS/Linux) |
+| `cmd` | none | Launch command; adds a button to the New terminal sheet |
+| `process` | `cmd`'s program, else the id | How it shows in the process list: a program name or `"/regex/"`. Lets a hand-started copy be recognised (macOS/Linux) |
 | `prompt` | `❯›>` | Glyph(s) its input line starts with |
 | `box` | `rule round square half` | How the input line is drawn: `rule` (─── above and below), `round` (╭╮╰╯), `square` (┌┐└┘), `half` (▀▄), `line` (a bare prompt row), or `any` |
 | `screen` | none | `"/regex/"` for text only it shows: lets the screen alone identify it (Windows, or started under another name) |
@@ -86,11 +87,32 @@ cards, its busy line as status, and a button in the New window picker.
 | `commands` | none | Slash commands: `"/name  description"` strings or `{ "name", "desc" }` |
 | `choice` | `key` | Answering a numbered choice: `key` (the digit, as full-screen TUIs take it) or `enter` (digit and Enter, for line-based CLIs) |
 
-Ids are lowercase (`a-z`, `0-9`, `-`, `_`); the built-in ones (`claude`,
-`agy`, `gemini`, `copilot`, `codex`, `opencode`) can't be redefined. Mistakes are logged by the
+Ids are lowercase (`a-z`, `0-9`, `-`, `_`), start with a letter and have at most
+32 characters; there can be 32 agents. The built-in ones (`claude`, `agy`,
+`gemini`, `copilot`, `codex`, `opencode`) can't be redefined, and `generic`,
+`shell` and `auto` are taken. Mistakes are logged by the
 server as `[agents] ...` and that entry is skipped. Custom agents have no
 conversation (bubble) view: the chat view shows their screen. The browser
 receives the patterns but never the launch commands.
+
+## Where the messages come from
+
+The messages view shows the conversation the agent itself keeps on the
+computer; nothing is copied. How Uptelier learns which one belongs to a
+terminal depends on the agent:
+
+- **Claude Code and Gemini CLI** are started with an extra settings file whose
+  hooks report it. Your own settings and hooks stay as they are.
+- **Copilot CLI and OpenCode** 2 are started with a session ID Uptelier chose.
+- **Codex and Antigravity** are not asked: Uptelier finds the conversation they
+  began in that folder. On Linux it sees which one Antigravity has open.
+
+An agent you started by hand is linked once it has written something, or you
+pick its conversation from a list. If its files are not in the usual place
+(`CLAUDE_CONFIG_DIR`, `CODEX_HOME`, `GEMINI_CLI_HOME`, `XDG_STATE_HOME` for
+Copilot, `XDG_DATA_HOME` and `XDG_CONFIG_HOME` for OpenCode), set the same
+variable for the server. `UPTELIER_CHAT_TRANSCRIPT=0` starts Claude Code and
+Gemini CLI without the extra settings file.
 
 ## Started with arguments
 
@@ -105,9 +127,9 @@ type) and by the server (the process list).
 | has its first message already | `claude "fix it"`, `gemini -i "…"`, `agy -i "…"`, `opencode --prompt "…"` | the same |
 | prints an answer and ends | `claude -p`, `gemini -p`, `agy -p`, `copilot -p`, `qwen "…"`, `codex exec`, `opencode run`, `crush run` | stays a shell: it is a command with output, there is nobody to chat with |
 
-- The same letter means different things: `-p` prints in Claude, Gemini, Copilot
-  and Qwen, and names a profile in Codex. `-c` continues in Claude, Qwen and
-  OpenCode, sets an option in Codex and a folder in Crush.
+- The same letter means different things: `-p` prints in Claude, Gemini, Copilot,
+  Antigravity and Qwen, and names a profile in Codex. `-c` continues in Claude,
+  Antigravity, Qwen and OpenCode, sets an option in Codex and a folder in Crush.
 - A list is read off the screen (`parseSessions`), so it also works for one
   opened from inside the agent, and a title is as long as the agent draws it.
 - A tap moves the agent's own marker first, and Enter is only sent once the

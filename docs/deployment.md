@@ -1,10 +1,14 @@
 # Continuous deployment
 
-`.github/workflows/ci-cd.yml` runs the e2e smoke test on every push and PR, and — on pushes to `main` — deploys to one or more [self-hosted runners](https://docs.github.com/en/actions/hosting-your-own-runners). Each deploy job refreshes a live checkout to `origin/main`, installs production dependencies, and restarts the service. All deploy jobs are gated on `test` passing and run in parallel, so a Linux box, a Mac, and a Windows host stay in sync from the same merge.
+`.github/workflows/ci-cd.yml` runs the tests on every pull request and every push to `main`, and — on pushes to `main` — deploys to one or more [self-hosted runners](https://docs.github.com/en/actions/hosting-your-own-runners). Each deploy job refreshes a live checkout to `origin/main`, installs production dependencies, and restarts the service. All deploy jobs are gated on `test` passing and run in parallel, so a Linux box, a Mac, and a Windows host stay in sync from the same merge. The Windows one also waits for the Windows suites. The workflow can be started by hand too; on `main` that deploys as well.
+
+The `test` job runs the e2e smoke test on both terminal backends, the unit and integration tests, the suites for terminals (on both engines), speaking, file viewers and a shared terminal, and compares pictures of the app with the kept ones. Where a picture differs, the new one is kept with the run for three days, as `visual-diff`.
+
+A deploy restarts the server, not the terminals. On the `native` engine they also keep the terminal service (upteld) they run in: `uptel upgrade` moves that to the new version, once every terminal is closed (`--now` ends them, `--no-wait` gives up with exit code 3 if any is open).
 
 Before a job changes or stops anything, it asks the new version whether it would start with the live checkout's `.env` (`scripts/check-settings.js`: an engine that was removed, a port that is none). If not, the job fails, names the setting and where it is set, and the server that runs is left as it is. If a server doesn't come back after an update, the job shows the last lines of its log. It also has to be the new version that answers (`scripts/check-serving.js`): an older process, or another copy that holds the port, fails the job, which names the version it found.
 
-The Windows suites (`test-win`) run on the `uptelier-win` runner too, on every push and PR, next to the live install: each uses its own daemon namespace and temp folders. The one that installs administrator terminals for real (`test-win-admin`) only runs by hand, on a GitHub-hosted machine: it needs an elevated process, and the self-hosted runner must not be one, since it runs the code of every pull request. To run it on your own machine, in a folder of its own beside a real install, from an elevated PowerShell in a checkout after `npm ci`:
+The Windows suites (`test-win`) run on the `uptelier-win` runner too, on every pull request and every push to `main`, next to the live install: each uses its own daemon namespace and temp folders. The one that installs administrator terminals for real (`test-win-admin`) only runs by hand, on a GitHub-hosted machine: it needs an elevated process, and the self-hosted runner must not be one, since it runs the code of every pull request. To run it on your own machine, in a folder of its own beside a real install, from an elevated PowerShell in a checkout after `npm ci`:
 
 ```powershell
 $env:UPTELD_TEST_ADMIN = '1'; node --test lib/upteld/admin-install.test.js
@@ -14,9 +18,11 @@ It says at the start what stays behind if it is cut off: end the `node.exe` that
 
 The macOS suites (`test-mac`) also run by hand only, on the `uptelier-mac` runner. They need Homebrew's `node` and `tmux` there and install nothing. Start them from a branch: a run started by hand on `main` also deploys.
 
+`.github/workflows/speech.yml` tries [speaking](speech.md) with the real engine and a real model on all three systems. It runs only for pull requests that change that code, or by hand, and holds up no deploy.
+
 ## Security settings
 
-- **Updating from a version before this default** (it was `0.0.0.0`): if you open Uptelier by the computer's IP address, or by its name with `:7682`, and `UPTELIER_HOST` is not set, that stops working. Run `tailscale serve` as above, or set `UPTELIER_HOST=tailscale`. Nothing changes if you already use `tailscale serve`.
+- **Updating from a version before this default** (it was `0.0.0.0`): if you open Uptelier by the computer's IP address, or by its name with `:7682`, and `UPTELIER_HOST` is not set, that stops working. Run [`tailscale serve`](setup.md#setting-up-tailscale), or set `UPTELIER_HOST=tailscale`. Nothing changes if you already use `tailscale serve`.
 - Put the two [security settings](../README.md#security) in **each instance's `.env`** — the Linux, macOS *and* Windows runners all (below). `.env` is gitignored, so it survives each deploy's `git reset --hard`.
 - Find your tailnet login with `tailscale status` (the `user@…` column) — e.g. a GitHub login looks like `you@github`, a Sign-in-with-Apple one like `abc123@privaterelay.appleid.com`.
 - The CI deploy health check treats the gate's `403` (an unauthenticated loopback probe) as "service is up", so enabling the gate doesn't fail deploys.
@@ -31,6 +37,8 @@ Runs on a runner labeled `uptelier` and restarts a `systemctl --user` unit. The 
 | `SERVICE_NAME` | `uptelier` | `systemctl --user` unit the deploy restarts |
 
 To run your own: register a self-hosted runner with the label `uptelier`, create the deploy checkout (default `$HOME/uptelier-live`) with its own `.env`, install the service via `scripts/install-service.sh`, and set the variables above if your paths differ.
+
+A service installed by an older version ended the terminals with every restart. The job looks for that and, where needed, puts `KillMode=process` in a `keep-terminals.conf` beside the unit.
 
 ## macOS runner (`deploy-macos`)
 

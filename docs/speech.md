@@ -18,9 +18,11 @@ The recording goes to that computer and nowhere else, and is not kept.
 1. Open **Settings**, then **Speaking**.
 2. Not sure which model? Tap **Check this computer** ([more](#is-the-computer-fast-enough)).
 3. Choose a model and tap **Download**. It is tried with a test sentence, and Settings then says how fast it is on your computer.
-4. Open an agent. The microphone is beside **Send**. Tap it, speak, tap **Done**.
+4. Open an agent. The microphone is beside **Send**. Tap it, speak, tap **Done**. **Cancel** throws the recording away.
 
-The browser asks once whether Uptelier may use the microphone. It only does so at the https address (see [Setup](setup.md)). An app on an iPhone's home screen asks again each time it is started.
+The browser asks once whether Uptelier may use the microphone. It only does so at the https address (see [Setup](setup.md)), or at `localhost` on the computer itself. An app on an iPhone's home screen asks again each time it is started.
+
+A recording ends by itself after five minutes, or when the phone locks or you switch to another app. What you said until then is written down.
 
 Nothing is downloaded until you ask for it. The models are kept in `~/.uptelier/speech`, and **Remove** deletes them. While nobody has spoken for ten minutes, the model takes no memory. `UPTELIER_SPEECH=0` in `.env` takes the whole feature away.
 
@@ -97,6 +99,6 @@ What these recordings don't have is people talking about code. Say how it does w
 node scripts/speech-check.js
 ```
 
-Downloads the engine and the smallest model (200 MB with the check's), and lets it write down recordings whose words are known: a short one, a long one, one of telephone quality, one that has to be cut in pieces, and silence. It ends with an error if more than 5 words of 100 are wrong or if it is too slow. `--model=parakeet-v3` tests another one, `--model=all` every one (2 GB). The downloads stay in `~/.cache/uptelier-speech-check`; the models you use are not touched.
+Downloads the engine and the smallest model (200 MB with the check's), and lets it write down recordings whose words are known: a short one, a long one, one of telephone quality, one that has to be cut in pieces, and silence. It ends with an error if more than 5 words of 100 are wrong, if it is too slow, or if it hears words in the silence. `--model=parakeet-v3` tests another one, `--model=all` every one (2 GB). The downloads stay in `~/.cache/uptelier-speech-check`; the models you use are not touched.
 
-The *Speech* workflow runs it on Linux, macOS and Windows whenever this code changes.
+The *Speech* workflow runs it on Linux, macOS and Windows for a pull request that changes this code, or when started by hand.

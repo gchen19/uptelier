@@ -1,6 +1,32 @@
 # PWA — design
 
-Status: draft. Not started.
+Status: built, May 2026, and push notifications followed ([push.md](push.md)).
+This is the original design; "today" in it means before that.
+
+## What was built
+
+How to install it: [Install on iPhone as a PWA](docs/setup.md#install-on-iphone-as-a-pwa-optional).
+What it can't do: [known limitations](docs/limitations.md#notifications-and-the-installed-app).
+
+- **Files:** `public/manifest.webmanifest`, `public/sw.js`, `public/offline.html`
+  and `public/icons/`, as laid out below.
+- **The service worker** still keeps nothing but the offline page. Added since:
+  it receives notifications and opens the terminal of one you tap, it always
+  checks the app's own page with the server, and it removes its old caches.
+- **After an update** the page reloads by itself, but not while you are writing,
+  a dialog is open or a picture is on its way (`followUpdates()` in
+  `public/index.html`).
+- **Icons** are real drawings now, made from [`brand/`](brand/README.md) by
+  `scripts/generate-icons.js`. Each computer can have
+  [its own color](docs/setup.md#a-color-for-each-computer).
+- **The status bar:** `apple-mobile-web-app-status-bar-style` was taken out. From
+  iOS 26 on, drawing under the bar blurs the top of the app.
+- **Colors:** the start color is `#12100e` (Ember). The status bar and the offline
+  page follow the theme you chose.
+- **Terminals have an address** (`/?s=<session>&i=<index>`), and Android's Back
+  closes what is open before it leaves the app.
+- **Not built:** the `/unregister` page, a hint to install the app, app shortcuts,
+  settings for the manifest.
 
 ## Why
 
@@ -46,8 +72,8 @@ New file `public/manifest.webmanifest`:
   "scope": "/",
   "display": "standalone",
   "orientation": "any",
-  "background_color": "#000000",
-  "theme_color": "#000000",
+  "background_color": "#12100e",
+  "theme_color": "#12100e",
   "icons": [
     { "src": "/icons/icon-192.png", "sizes": "192x192", "type": "image/png" },
     { "src": "/icons/icon-512.png", "sizes": "512x512", "type": "image/png" },
@@ -77,12 +103,12 @@ New file `public/sw.js`. The minimum the install prompt requires is a
 registered service worker with a `fetch` handler. Uptelier specifically
 **should not** do aggressive offline caching because:
 
-- The whole UI is a live proxy to ttyd over WebSocket. A cached `index.html`
+- The whole UI is a live terminal over a WebSocket. A cached `index.html`
   paired with a dead WS endpoint is worse UX than a clean error.
 - Session list and bell state are server-driven and stale-by-default would
   mislead the user about which agents need attention.
 
-So v1 ships a deliberately minimal SW:
+So v1 shipped a deliberately minimal SW (`VERSION` is `hb-v5` by now):
 
 ```js
 const VERSION = 'hb-v1';
@@ -121,7 +147,7 @@ Add to `<head>`:
 ```html
 <link rel="manifest" href="/manifest.webmanifest">
 <link rel="apple-touch-icon" href="/icons/icon-180.png">
-<meta name="theme-color" content="#000000">
+<meta name="theme-color" content="#12100e">
 ```
 
 Add before `</body>`:
@@ -136,9 +162,9 @@ Add before `</body>`:
 </script>
 ```
 
-The existing `apple-mobile-web-app-capable` and
-`apple-mobile-web-app-status-bar-style` meta tags stay — they were added
-preemptively and do the right thing once installed.
+The existing `apple-mobile-web-app-capable` meta tag stays. (So did
+`apple-mobile-web-app-status-bar-style` at first; see
+[What was built](#what-was-built).)
 
 ### Icons
 
@@ -151,8 +177,7 @@ New directory `public/icons/`:
   circles and clips edges)
 - `icon-180.png` — 180×180, iOS `apple-touch-icon`
 
-Source artwork: TBD. Until real art exists, generate placeholders with a
-solid color + "H" glyph at the right size. The maskable variant needs
+The source artwork is in [`brand/`](brand/README.md). The maskable variant needs
 visible padding so the glyph isn't clipped when the OS renders it inside a
 circle/squircle mask.
 
@@ -188,18 +213,19 @@ count, even on the local network. The browser will register the SW on
 
 Options, in rough order of friction:
 
-1. **Tailscale Funnel** — exposes the local port over HTTPS with a
-   `*.ts.net` hostname, no extra config. Zero ongoing cost. Recommended
-   for the single-user case uptelier is built for.
+1. **`tailscale serve`** — HTTPS with a `*.ts.net` hostname, for the devices in
+   your tailnet only. Zero ongoing cost. This is what the
+   [setup](docs/setup.md#setting-up-tailscale) describes. (The plan named
+   Tailscale Funnel here. Don't use that: it puts the page on the public
+   internet, and Uptelier has no login. See [security.md](security.md).)
 2. **Cloudflare Tunnel** — same shape, requires a domain on Cloudflare.
 3. **Caddy / nginx reverse proxy** with Let's Encrypt — works if the host
    has a public DNS name and port 80/443 reachable. Heavier setup.
 4. **mkcert + self-signed** — works for testing but iOS will not install
    a PWA whose cert chain it doesn't trust, so this is dev-only.
 
-The README's "self-hosted dashboard" framing should note this. Today the
-only documented path is plain HTTP on the LAN — that's fine for a tab in
-Safari but blocks PWA install.
+The setup guide says so now. Plain HTTP is still fine for a tab in Safari, but
+blocks PWA install.
 
 ## Platform-specific notes
 
@@ -209,15 +235,15 @@ Safari but blocks PWA install.
   We can detect that the app isn't installed and show a one-time hint
   ("Tap Share → Add to Home Screen"), but v1 doesn't bother.
 - Once installed, the standalone window has **no back button**. Uptelier's
-  list/session navigation is already in-app (the `← back` button in
-  `session-view`), so this is fine.
+  list/session navigation is already in-app (the ☰ button in
+  `session-view` opens the list), so this is fine.
 - Standalone mode breaks `target=_blank` and some history APIs in subtle
-  ways. Uptelier doesn't open external links from the dashboard, so this
-  shouldn't bite us — but worth a smoke test.
+  ways. When this was written Uptelier opened no external links; now it does,
+  for [web links in a terminal](docs/files.md#web-links) and sign-in pages.
 - iOS treats the standalone PWA as a **separate browser context** from
   Safari, including cookies and localStorage. If the user is logged into
   some future auth flow in Safari, they'll have to log in again in the
-  installed app. Currently there's no auth, so moot today.
+  installed app. Uptelier still has no login of its own, so moot today.
 - iOS keyboard handling in standalone mode is subtly different from Safari
   tabs. We already did keybar work for iOS keyboard in `2ebf728` —
   **re-test that flow in standalone before declaring done**. The
@@ -240,33 +266,28 @@ Safari but blocks PWA install.
 
 ## Implications (read this section carefully)
 
-1. **HTTPS becomes a hard requirement for the primary use case.** Today
-   uptelier works fine over plain HTTP on the LAN. After this change,
-   *that path still works* — the app degrades to a regular tab — but
-   "install on phone" requires HTTPS. README needs an updated install
-   path or this becomes a support question.
+1. **HTTPS becomes a hard requirement for the primary use case.** Over plain
+   HTTP the app still works as a regular tab, but
+   "install on phone" requires HTTPS, and so do notifications, speaking a
+   message and copying a debug snapshot.
 
 2. **Service worker is a foot-gun if we ever do offline caching wrong.**
    A misbehaving SW can serve stale UI forever, including stale SW code
    itself, because SWs cache themselves. Mitigations: keep v1's SW
-   minimal, version the cache name (`hb-v1` → `hb-v2`), and have an
-   `/unregister` debug page that does `registration.unregister()` for the
-   emergency case. Worth adding before we ship even the minimal SW.
+   minimal and version the cache name (`hb-v1` → `hb-v2`). The planned
+   `/unregister` debug page, for the emergency case, was never made.
 
 3. **Standalone mode changes navigation semantics.** The OS no longer
    provides a back gesture in some cases (Android handles it, iOS
    doesn't). Audit the session-view back button on iOS once installed.
 
 4. **Push notifications become possible — but are out of scope here.**
-   This doc lands the foundation. A separate `push.md` will cover VAPID
+   This doc lands the foundation. [push.md](push.md) covers VAPID
    keys, subscription storage, the bell→push pipeline, and the iOS-only
    "must be installed to receive push" constraint. Don't conflate the
    two.
 
-5. **Icons need real art eventually.** Placeholders are fine to land the
-   plumbing, but the maskable icon especially is the user's permanent
-   home-screen impression of the app. Worth a real pass before announcing
-   the feature.
+5. **Icons need real art eventually.** Done: see `brand/`.
 
 6. **Lighthouse / "Installable" criteria will start being measurable.**
    After this lands, `lighthouse --preset=desktop` (and equivalent on
@@ -278,6 +299,9 @@ Safari but blocks PWA install.
    beyond a slightly different (cached) offline error page.
 
 ## Out of scope for v1
+
+Built since: push notifications, and an address for each terminal
+(`/?s=…&i=…`, not `/s/…`).
 
 - Push notifications (separate spec).
 - Offline mode for terminals (impossible — they're live).
@@ -296,10 +320,10 @@ Manual, on real devices, in this order:
    "Installable" badge appears in the address bar.
 2. Desktop Chrome: install, launch, verify standalone window, verify
    service worker is active (Application → Service Workers).
-3. Android Chrome over the Tailscale Funnel URL: install prompt appears
+3. Android Chrome over the `tailscale serve` URL: install prompt appears
    after a few seconds, install, launch, list + session views work,
    keybar works, image upload works.
-4. iOS Safari 16.4+ over the Tailscale Funnel URL: Share → Add to Home
+4. iOS Safari 16.4+ over the `tailscale serve` URL: Share → Add to Home
    Screen, launch, verify status bar style, verify keybar above keyboard
    still works (regression check against `2ebf728`).
 5. Kill the server, reload the installed app, verify the offline page
@@ -308,8 +332,9 @@ Manual, on real devices, in this order:
    and the old cache is evicted (or just accept the cache name change is
    enough since the old name is never queried again).
 
-No automated tests for v1. Playwright in `scripts/e2e.js` could check
-manifest fetchability and SW registration, but the meaningful failure
+`scripts/e2e.js` checks the manifest and that it names a 192 px and a maskable
+512 px icon (not that those files load), that the service worker is active and that
+the offline page is there. The meaningful failure
 modes are platform-specific and not reachable from headless Chromium.
 
 ## File layout summary
@@ -327,4 +352,5 @@ public/
   index.html                 # +3 head tags, +1 script tag
 ```
 
-No changes to `server.js`. No new dependencies.
+The first version needed no changes to `server.js` and no new dependencies. Since
+then the server fills in the icon color (`lib/page.js`, `lib/icon-color.js`).

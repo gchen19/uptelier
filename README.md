@@ -116,6 +116,7 @@ Open `http://localhost:7682` on the computer, or the `https://….ts.net` addres
 - **Agents at a glance.** Each terminal shows whether its agent is working, done, stopped or waiting for you, and what it is asking.
 - **Messages or raw terminal.** Read a conversation as chat, with questions as buttons, or switch to the terminal itself, with the keys a phone keyboard lacks.
 - **Sign in from the phone.** When `aws login`, `gh` or an agent waits for a browser, a card has the page, the code and [what to do next](docs/phone.md#signing-in-to-other-services).
+- **Speak instead of typing.** Optional: your own computer [writes down what you say](docs/speech.md), and you check it before it is sent.
 - **Files that open with a tap.** Any file an agent names is a link. An open view follows the file as it changes.
 - **Ask about what you see.** Draw on a view, ask a question or say what should change, and the agent gets the picture, the path and your words.
 - **Read-only git review.** Changed files and colored diffs, across the worktrees your agents use.
@@ -140,7 +141,7 @@ A Host/Origin allowlist on every request is on by default. The threat model and 
 |---|---|
 | [Setup](docs/setup.md) | Requirements, Tailscale, the service, iPhone install |
 | [Windows](docs/windows.md) | Native and WSL2 installs, shells, administrator terminals |
-| [On the phone](docs/phone.md) | The key bar, snippets, uploads |
+| [On the phone](docs/phone.md) | The messages view, the key bar, uploads, sign-ins, settings |
 | [Speaking](docs/speech.md) | Messages by voice, written down by your own computer |
 | [Files and viewers](docs/files.md) | Every format, live update, Ask, links |
 | [Terminals and devices](docs/terminals.md) | How it works, sharing a terminal, tmux, capacity |

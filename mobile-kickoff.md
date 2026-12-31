@@ -1,5 +1,20 @@
 # Next-session kickoff — first-party terminal spike → staging
 
+**Status:** done. This was the work order for one session in June 2026; it was merged as #58, and #74 made the result the default in July. Kept as a record: line numbers, "today" and "default" below are from then.
+
+## What was built
+
+For how it works now, see [mobile-strategy.md](mobile-strategy.md#what-was-built), [On the phone](docs/phone.md) and [Terminals and devices](docs/terminals.md).
+
+- **As planned:** `lib/native-term.js`, the `/ws/term/:session/:index` route behind the same guard, `node-pty` and `ws`, xterm.js in `public/vendor/xterm/`, and the `UPTELIER_TERM` setting.
+- **The default is `native` now.** `UPTELIER_TERM=ttyd` brings the old way back; see [`.env.example`](.env.example).
+- **Size:** the device used last sets the size of the terminal, not the smallest one.
+- **The key bar** still sends its keys as requests (`/api/key`, `/api/action`, `/api/macro`), not over the terminal's WebSocket.
+- **Not built:** the canvas addon (xterm.js's DOM renderer is the fallback) and the VirtualKeyboard API.
+- **Still open:** deleting the ttyd path, Phase 3 of the strategy.
+
+---
+
 **Goal of the next session:** stand up the first-party `xterm.js` + `node-pty` + WebSocket terminal path **behind a feature flag**, render it without an iframe, prove the soft keyboard tracks via first-party `visualViewport` with **zero `postMessage`**, and **deploy it to the staging server** for on-device validation.
 
 **Definition of done**

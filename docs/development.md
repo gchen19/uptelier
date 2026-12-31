@@ -1,15 +1,28 @@
 # Development
 
 ```bash
+npm test               # unit and integration tests (node --test)
+npm run doctor         # is everything here that the server needs? (macOS, Linux)
 npm run screenshot     # capture iPhone-emulated PNGs of every keybar state → screenshots/
 npm run e2e            # smoke + key-endpoint assertions (Playwright)
+npm run e2e:chat       # the chat view, with stand-in agents
+npm run e2e:terminals  # new terminals, administrator unlock, moving between devices
+node e2e/speech-e2e.js # speaking a message, with a stand-in microphone and model
 npm run e2e:viewers    # every file viewer: open, change the file, Ask the agent
-npm run monkey -- --seed=7 --profile=desk   # random taps, typing and outages, everything checked after each step (options: e2e/monkey.js)
+npm run monkey -- --seed=7 --profile=desk   # random taps, typing and outages, everything checked after each step (options: e2e/monkey.js; not on Windows)
+npm run visual         # compare pictures of the app in six themes with the kept ones
+npm run visual:update  # make those pictures anew
+npm run stress         # how many terminals this computer can take
+npm run soak:upteld    # upteld under load for 20 minutes (--minutes=)
 ```
+
+The browser suites need Playwright's Chromium: `npx playwright install chromium`.
+
+`screenshot` and `e2e` use a server that is already running (`URL`, default `http://localhost:7682`), and `e2e` opens and closes windows in its `claude-hub`. `bash scripts/ci-e2e.sh` runs `e2e` against servers of its own instead, once for each terminal backend, as CI does. The other suites start their own server and leave yours alone. The kept pictures (`tests/visual/baseline/`) were drawn on the CI runner; another machine's fonts can differ from them.
 
 What the tests don't cover, and what nobody has tried yet, is in [limitations.md](limitations.md). A change that adds to it or takes from it updates that page.
 
-The e2e suite (~80 assertions) covers the UI (list view, swipe-to-delete, session view), the create-session modal (+ button → modal → POST → tmux window exists), the kill flow (swipe → Kill → confirm modal → Cancel preserves / Confirm deletes, plus a synthetic-`TouchEvent` regression that catches iOS WebKit's tap-on-revealed-Kill-button silently dropping the click), PWA install criteria (manifest reachable + correct `application/manifest+json` MIME + required fields, service worker becomes active with scope `/`, offline page reachable), every `key-*` endpoint, the chord-endpoint allowlist (including malicious-input rejection), the macro endpoint (length + control-char rejection), the image upload endpoint (happy path, adversarial filename sanitization, MIME rejection, 10 MB cap, HEIC byte-for-byte round-trip), the file browser endpoints (listing with secret/symlink exclusion, path-traversal and symlink-escape rejection, deny-list enforcement, image/SVG content-type safety, per-format model byte round-trip + download-fallback, the lazily imported three.js model-viewer module loading in-browser and parsing a generated unit-cube fixture in each supported format to a correct bounding box — plus refusing an external-reference `.gltf`, a Draco `.glb` and a `.step` with an explicit message — inline size cap, session/index validation), and round-trips for `Ctrl+C` / `Ctrl+R` / `Ctrl+W` / `/plan-test-xyz` against a throwaway tmux window that's killed on exit.
+The e2e suite covers the UI (list view, swipe-to-delete, session view), the create-session modal (+ button → modal → POST → tmux window exists), the kill flow (swipe → Close → confirm modal → Cancel preserves / Confirm deletes, plus a synthetic-`TouchEvent` regression that catches iOS WebKit's tap-on-revealed-button silently dropping the click), PWA install criteria (manifest reachable + correct `application/manifest+json` MIME + required fields, service worker becomes active with scope `/`, offline page reachable), every `key-*` endpoint, the chord-endpoint allowlist (including malicious-input rejection), the macro endpoint (length + control-char rejection), the image upload endpoint (happy path, adversarial filename sanitization, MIME rejection, 10 MB cap, HEIC byte-for-byte round-trip), the file browser endpoints (listing with secret/symlink exclusion, path-traversal and symlink-escape rejection, deny-list enforcement, image/SVG content-type safety, per-format model byte round-trip + download-fallback, the lazily imported three.js model-viewer module loading in-browser and parsing a generated unit-cube fixture in each supported format to a correct bounding box — plus refusing an external-reference `.gltf`, a Draco `.glb` and a `.step` with an explicit message — inline size cap, session/index validation), the git review (endpoints and overlays), Back in every overlay, accessibility (focus, touch targets, reduced motion), viewers in landscape, copying and scrolling in the terminal, the icon color, and round-trips for `Ctrl+C` / `Ctrl+R` / `Ctrl+W` / `/plan-test-xyz` against a throwaway tmux window that's killed on exit.
 
 Every throwaway tmux window the suite creates runs `scripts/lib/fixture-shell.sh` rather than your login shell: `env -i` + `bash --noprofile --norc`, a two-character `PS1`, and completion disabled via `scripts/lib/fixture.inputrc`. The pane's contents *are* the assertion surface here, so it has to be the same pane on every machine — inheriting the developer's bash left the suite with a 7-failure floor on macOS (a hostname prompt that wrapped upload paths at 80 columns, and readline 5.2 turning an S-Tab into a blocking "Display all 2528 possibilities?"), which made it useless as a local pre-push gate (#125).
 
