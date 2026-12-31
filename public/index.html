@@ -206,6 +206,15 @@
           <button type="button" class="new-session-btn" id="push-toggle" hidden></button>
           <button type="button" class="new-session-btn" id="push-test" hidden>Send a test</button>
         </div>
+        <div id="push-choices" hidden>
+          <div class="seg" id="push-level" role="group" aria-label="Notify me">
+            <button type="button" class="seg-btn" data-level="needs" aria-pressed="false">Needs me</button>
+            <button type="button" class="seg-btn" data-level="finished" aria-pressed="false">+ Finished</button>
+            <button type="button" class="seg-btn" data-level="all" aria-pressed="false">Everything</button>
+          </div>
+          <p class="settings-hint" id="push-level-hint" role="status"></p>
+          <label class="settings-toggle"><input type="checkbox" id="push-muted-ask"> <span>Muted terminals still tell me when they need me</span></label>
+        </div>
       </div>
       <div class="settings-section" id="speech-section" hidden>
         <h3>Speaking</h3>
@@ -1262,6 +1271,7 @@
       const u = new URL(location.href);
       u.searchParams.delete('s');
       u.searchParams.delete('i');
+      u.searchParams.delete('list');
       if (currentSession !== null) { u.searchParams.set('s', currentSession); u.searchParams.set('i', String(currentIndex)); }
       return u.pathname + u.search + u.hash;
     }
@@ -2194,6 +2204,12 @@
     // subscription endpoint; empty Sets when not subscribed.
     let deviceEndpoint = null;
     const deviceMutes = { sessions: new Set(), windows: new Set() };
+    // And what it wants to hear of at all (lib/notifier.js): null until the
+    // server has said, or from one that doesn't know levels.
+    let deviceLevel = null;
+    let deviceMuteAll = false; // muted means silent, whatever happens
+    let levelSaved = null;     // { level, muteAll } as the server has it
+    let levelSaving = false;
 
     function isMuted(session, index) {
       return deviceMutes.sessions.has(session)
@@ -2221,11 +2237,13 @@
       if (w.status === 'asking') return w.ask && w.ask.type === 'permission' ? 'Needs permission' : 'Needs a choice';
       if (rang(w)) return w.kind === 'agent' ? 'Wants your attention' : 'Rang the bell';
       if (w.status === 'shell') return w.isRunning ? 'Running' : 'Idle';
+      if (w.status === 'done' && w.question) return 'Asks you';
       if (w.status === 'done' && w.commandRunning) return 'Turn ended';
       return STATUS_WORD[w.status] || '';
     }
     // What there is to say about it besides that word.
     function statusDetail(w) {
+      if (w.status === 'done' && w.question) return w.question;
       return [w.status === 'done' && w.commandRunning && 'a command is still running', w.detail].filter(Boolean).join(' · ');
     }
     // "3m", "2h": how long a state has held (working, done).
@@ -2295,7 +2313,17 @@
     // bellCounts() in lib/window-status.js.)
     const rang = (w) => !!w.hasBell && (w.status === 'shell' || w.status === 'idle' || (w.status === 'working' && !!w.detail));
     const needsYou = (w) => w.status === 'asking' || w.status === 'stopped' || w.status === 'done' || rang(w);
-    const needSig = (w) => (needsYou(w) ? `${w.status}|${(w.ask && w.ask.question) || ''}|${rang(w)}` : '');
+    const needSig = (w) => (needsYou(w) ? `${w.status}|${(w.ask && `${w.ask.question}|${w.ask.summary || ''}`) || w.question || ''}|${rang(w)}` : '');
+    // Does this device want to be told? The banner in the app goes by the same
+    // choice as the notifications. As tierOf() and wants() in lib/notifier.js.
+    function wantsNews(w) {
+      if (!deviceLevel) return true;
+      const shell = w.kind === 'shell';
+      const high = w.status === 'asking' || w.status === 'stopped'
+        || (w.status === 'done' ? shell || !!w.question : !shell);
+      if (isMuted(w.session, w.index) && (!high || deviceMuteAll)) return false;
+      return high || deviceLevel === 'all' || (deviceLevel === 'finished' && w.status === 'done' && !w.commandRunning);
+    }
 
     // Order: 'needs' (what wants you, then what's busy), 'recent' (last one
     // you opened on this device), 'az'. Each of them within its project.
@@ -2709,6 +2737,9 @@
     const wideScreen = () => window.matchMedia('(min-width: 900px)').matches;
     function openDrawer() {
       if (document.body.classList.contains('drawer-open')) return;
+      // Beside an open terminal it is always there, and "open" would only keep
+      // the banner back.
+      if (wideScreen() && currentSession !== null) { refresh(); return; }
       document.body.classList.add('drawer-open');
       // Over a terminal, Back closes the drawer. With nothing open the list
       // is home: Back leaves the app, as it did from the old first page.
@@ -2838,7 +2869,9 @@
         const key = `${w.session}:${w.index}`;
         const was = before.get(key);
         if (key === here || !needsYou(w) || !was) continue;
-        if (needSig(was) === needSig(w)) continue;
+        // (Or it says the same, and is only now news here: the command that a
+        // finished turn had left running has ended.)
+        if (!wantsNews(w) || (needSig(was) === needSig(w) && wantsNews(was))) continue;
         // It changed while it was still on screen: that has been seen.
         if (needLeft && key === needLeft.key && listShown <= needLeft.seq + 1) continue;
         fresh.push(key);
@@ -3536,7 +3569,13 @@
           console.warn(`loadMutes: ${res.status} from /api/push/mutes — mute UI disabled. Restart server?`);
           return;
         }
-        const { mutedSessions, mutedWindows } = await res.json();
+        const { mutedSessions, mutedWindows, level, muteAll } = await res.json();
+        if (!levelSaving) {
+          deviceLevel = level || null;
+          deviceMuteAll = !!muteAll;
+          levelSaved = { level: deviceLevel, muteAll: deviceMuteAll };
+          if (deviceLevel) rememberChoice(levelSaved);
+        }
         deviceMutes.sessions = new Set(mutedSessions || []);
         deviceMutes.windows  = new Set(mutedWindows  || []);
         // Only set deviceEndpoint after the server confirms the sub exists.
@@ -3567,21 +3606,23 @@
       } catch (_) { return false; }
     }
 
-    async function pushMutes() {
+    // patch: what was changed, and no more: another tab has the same device, and
+    // may have changed the rest. A device the server has lost gets everything.
+    async function pushMutes(patch) {
       if (!deviceEndpoint) return false;
-      const body = JSON.stringify({
-        endpoint: deviceEndpoint,
+      const all = () => ({
         mutedSessions: [...deviceMutes.sessions],
         mutedWindows:  [...deviceMutes.windows],
+        ...(deviceLevel ? { level: deviceLevel, muteAll: deviceMuteAll } : {}),
       });
-      const send = () => fetch('/api/push/mutes', {
+      const send = (what) => fetch('/api/push/mutes', {
         method: 'PATCH',
         headers: { 'Content-Type': 'application/json' },
-        body,
+        body: JSON.stringify({ endpoint: deviceEndpoint, ...what }),
       });
       try {
-        let res = await send();
-        if (res.status === 404 && await ensureSubscribed()) res = await send();
+        let res = await send(patch);
+        if (res.status === 404 && await ensureSubscribed()) res = await send(all());
         return res.ok;
       } catch (_) { return false; }
     }
@@ -3598,7 +3639,7 @@
       if (had) deviceMutes.windows.delete(key);
       else deviceMutes.windows.add(key);
       renderWindows(lastWindows);
-      if (!(await pushMutes())) {
+      if (!(await pushMutes({ mutedWindows: [...deviceMutes.windows] }))) {
         if (had) deviceMutes.windows.add(key);
         else deviceMutes.windows.delete(key);
         renderWindows(lastWindows);
@@ -3611,7 +3652,7 @@
       if (had) deviceMutes.sessions.delete(session);
       else deviceMutes.sessions.add(session);
       renderWindows(lastWindows);
-      if (!(await pushMutes())) {
+      if (!(await pushMutes({ mutedSessions: [...deviceMutes.sessions] }))) {
         if (had) deviceMutes.sessions.add(session);
         else deviceMutes.sessions.delete(session);
         renderWindows(lastWindows);
@@ -12389,7 +12430,7 @@
       try { last = localStorage.getItem(LAST_KEY); } catch (_) {}
       const m = /^(.+):(\d+)$/.exec(last || '');
       if (q.has('s')) launchWant = { session: q.get('s'), index: parseInt(q.get('i'), 10), linked: true };
-      else if (m && openLastEnabled()) launchWant = { session: m[1], index: Number(m[2]) };
+      else if (m && openLastEnabled() && !q.has('list')) launchWant = { session: m[1], index: Number(m[2]) };
       startPolling();
       if (!launchWant) goHome();
       // Still nothing (offline, or slow): show the list, which says why.
@@ -12442,6 +12483,7 @@
       // to navigate into the originating session.
       navigator.serviceWorker.addEventListener('message', (event) => {
         const msg = event.data;
+        if (msg && msg.type === 'open-list') { closeOverlays((n) => n === 'session'); openDrawer(); return; }
         if (!msg || msg.type !== 'open-session') return;
         if (msg.session != null && msg.index != null) {
           openSessionByRef(msg.session, parseInt(msg.index, 10));
@@ -12490,6 +12532,8 @@
       const toggle = document.getElementById('push-toggle');
       const test = document.getElementById('push-test');
       const show = (text, on, usable) => {
+        document.getElementById('push-choices').hidden = !on || !deviceLevel;
+        renderPushLevel();
         line.textContent = text;
         toggle.hidden = !usable;
         toggle.textContent = on ? 'Turn off' : 'Turn on';
@@ -12505,12 +12549,77 @@
         if (!serverPush) return show('Notifications are turned off on the server.', false, false);
         const sub = await (await pushRegistration()).pushManager.getSubscription();
         const on = !!sub && Notification.permission === 'granted';
-        show(on ? 'On for this device: it tells you when an agent needs you.' : 'Off for this device.', on, true);
+        if (on) await loadMutes(sub.endpoint); // (another tab may have changed it)
+        show(on ? 'On for this device.' : 'Off for this device.', on, true);
       } catch (err) {
         show(`Can't check notifications: ${err.message || err}`, false, false);
       }
     }
+    const LEVEL_HINT = {
+      needs: 'Only when an agent needs you: a permission, a choice, a question at the end of its reply, or an error.',
+      finished: 'When an agent needs you, at once. Finished ones a little later and together, unless you open them or they go on by themselves.',
+      all: 'Also when a turn ends while a command it started still runs, and when a shell rings the bell.',
+    };
+    function renderPushLevel() {
+      for (const b of document.querySelectorAll('#push-level [data-level]')) {
+        const on = b.dataset.level === deviceLevel;
+        b.classList.toggle('is-active', on);
+        b.setAttribute('aria-pressed', String(on));
+      }
+      document.getElementById('push-level-hint').textContent = LEVEL_HINT[deviceLevel] || '';
+      document.getElementById('push-muted-ask').checked = !deviceMuteAll;
+    }
+    // Shown at once, saved one at a time: what is chosen during a save goes out
+    // after it. Not taken by the server, it goes back to what the server has.
+    async function choosePush(change) {
+      if (change.level) deviceLevel = change.level;
+      if (change.muteAll !== undefined) deviceMuteAll = change.muteAll;
+      renderPushLevel();
+      if (levelSaving) return;
+      levelSaving = true;
+      try {
+        while (deviceLevel && levelSaved) {
+          const patch = {};
+          if (deviceLevel !== levelSaved.level) patch.level = deviceLevel;
+          if (deviceMuteAll !== levelSaved.muteAll) patch.muteAll = deviceMuteAll;
+          if (!Object.keys(patch).length) break;
+          if (!(await pushMutes(patch))) {
+            if (!deviceLevel) break; // turned off meanwhile
+            deviceLevel = levelSaved.level;
+            deviceMuteAll = levelSaved.muteAll;
+            showToast("Couldn't save that: try again", { type: 'error' });
+            break;
+          }
+          levelSaved = { ...levelSaved, ...patch };
+          rememberChoice(levelSaved);
+        }
+      } finally { levelSaving = false; renderPushLevel(); }
+    }
+    // Kept here too: the server forgets a device it could not reach for a while,
+    // or that was turned off, and it would start over with "Finished".
+    const PUSH_CHOICE_KEY = 'uptelier:push-choice';
+    function rememberChoice({ level, muteAll }) {
+      try { localStorage.setItem(PUSH_CHOICE_KEY, JSON.stringify({ level, muteAll })); } catch (_) {}
+    }
+    // answer: what /api/push/subscribe said. Before loadMutes().
+    async function restoreChoice(endpoint, answer) {
+      if (!answer || !answer.created) return;
+      try {
+        const c = JSON.parse(localStorage.getItem(PUSH_CHOICE_KEY) || 'null');
+        if (!c || !LEVEL_HINT[c.level]) return;
+        await fetch('/api/push/mutes', {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ endpoint, level: c.level, muteAll: !!c.muteAll }),
+        });
+      } catch (_) { /* it starts with what every device starts with */ }
+    }
     (function setupPushSettings() {
+      document.getElementById('push-level').addEventListener('click', (e) => {
+        const b = e.target.closest('[data-level]');
+        if (b && b.dataset.level !== deviceLevel) choosePush({ level: b.dataset.level });
+      });
+      document.getElementById('push-muted-ask').addEventListener('change', (e) => choosePush({ muteAll: !e.target.checked }));
       const toggle = document.getElementById('push-toggle');
       const test = document.getElementById('push-test');
       toggle.addEventListener('click', async () => {
@@ -12552,6 +12661,7 @@
             body: JSON.stringify(existing.toJSON()),
           });
           ok = r.ok;
+          if (ok) await restoreChoice(existing.endpoint, await r.json());
         } catch (_) {}
         if (ok) await loadMutes(existing.endpoint);
         return;
@@ -12590,6 +12700,7 @@
         await sub.unsubscribe().catch(() => {});
         throw new Error('server rejected subscription');
       }
+      await restoreChoice(sub.endpoint, await resp.json().catch(() => null));
       await loadMutes(sub.endpoint);
       return sub;
     }
@@ -12626,6 +12737,8 @@
         }
         try { localStorage.setItem(PUSH_OFF_KEY, '1'); } catch (_) {}
         deviceEndpoint = null; // no subscription: nothing to mute
+        deviceLevel = null;
+        levelSaved = null;
         renderWindows(lastWindows);
         showToast('Notifications are off for this device', { type: 'info' });
       } catch (err) {
@@ -12651,6 +12764,7 @@
         } else {
           // Window doesn't exist anymore (killed?) — at least surface the list.
           showToast('That terminal has ended', { type: 'info' });
+          closeOverlays((n) => n === 'session');
           openDrawer();
         }
       } catch (_) { showToast("Can't reach the server", { type: 'error' }); }

@@ -44,6 +44,8 @@ Copy `.env.example` to `.env` and adjust as needed. All values have sensible def
 | `UPTELIER_AGENTS_FILE` | `~/.uptelier/agents.json` | Custom AI coding CLIs for the phone chat view — see [Custom agents](agents.md) |
 | `UPTELIER_AGENTS` | (empty) | The same, as inline JSON, merged over the file |
 | `PUSH_ENABLED` | `0` | `1` turns on push notifications (else `/api/push` answers `503`). Then allow them on each device under **Settings → Notifications**; that needs the https address. See [Notifications](notifications.md) |
+| `UPTELIER_NOTIFY_HOLD_MS` | `120000` | How long "Done" is held before it is sent, in milliseconds |
+| `UPTELIER_NOTIFY_REMIND_MS` | `600000` | After how long an unanswered permission or choice is repeated, once |
 | `VAPID_SUBJECT` | `mailto:uptelier@example.com` | The contact given to the push services. Apple refuses made-up local addresses |
 | `UPLOAD_DIR` | `~/.uptelier/uploads` | Where uploaded images are written |
 | `UPLOAD_MAX_BYTES` | `10485760` (10 MB) | Reject larger uploads with `413` |

@@ -51,6 +51,7 @@ The suites start servers, terminals and temp folders of their own, and leave a r
 | The page, the key bar or an endpoint | `bash scripts/ci-e2e.sh` |
 | Starting terminals, the list, moving between devices | `npm run e2e:terminals` |
 | The messages view | `npm run e2e:chat` |
+| Notifications | `npm run e2e:notify` |
 | A file viewer | `npm run e2e:viewers` |
 | Speaking | `node e2e/speech-e2e.js` |
 | Colors or layout | `npm run visual` |

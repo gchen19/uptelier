@@ -18,6 +18,7 @@
     "e2e": "node scripts/e2e.js",
     "e2e:chat": "node e2e/chat-e2e.js",
     "e2e:terminals": "node e2e/terminals-e2e.js",
+    "e2e:notify": "node e2e/notify-e2e.js",
     "e2e:viewers": "node e2e/viewers-e2e.js",
     "monkey": "node e2e/monkey.js",
     "stress": "node scripts/stress-terminals.js",

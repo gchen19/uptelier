@@ -208,7 +208,10 @@ Other limits:
 
 - Notifications are off until `PUSH_ENABLED=1` is in `.env`, and need an https address.
 - On an iPhone or iPad they need iOS 16.4 and the app added to the home screen from Safari.
-- One that can't be delivered within 60 seconds is dropped.
+- One that can't be delivered within 60 seconds is dropped; one that needs you is kept for an hour.
+- That a reply ends with a question is a guess from its text, and only made for Claude.
+- A request you answered elsewhere stays on the phone until that terminal has other news.
+- If the server restarts while a request waits, its repeat after 10 minutes is lost.
 - A device can stop getting them without a warning when its subscription expires. Opening the app normally renews it; if not, turn notifications off and on in Settings.
 - They name the terminal by what its agent works on, and that can show on a lock screen.
 - The installed app needs a connection to your computer; without one there is only an offline page.
@@ -244,11 +247,11 @@ Other limits:
 ## Devices and browsers
 
 - No automated test uses a real phone, Safari or a real on-screen keyboard. The chat tests can be run in WebKit, only by hand.
-- **Not tried on a real iPhone:** word wrap and the "Try again" messages in files, the rule-check view, the FPGA floorplans, KiCad boards, and whether the installed app fills the whole screen on iOS 26.
+- **Not tried on a real iPhone:** a notification that takes the place of an older one (its sound, and that the older one goes), word wrap and the "Try again" messages in files, the rule-check view, the FPGA floorplans, KiCad boards, and whether the installed app fills the whole screen on iOS 26.
 - **Not tried on a real Android phone:** everything since the chat view, other keyboards than Gboard, the Back button, and keeping the installed app upright.
 - Copying with Cmd+C and selecting with Option+drag were tried in a browser posing as a Mac.
 - Checked by hand only: pinch zoom, saving to the phone's files, handing a download to a CAD app.
-- No automated test sends a notification through Apple or Google. Use the test button in Settings.
+- No automated test sends a notification through Apple or Google; `npm run e2e:notify` has a push service of its own. Use the test button in Settings.
 
 ## Systems
 

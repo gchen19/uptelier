@@ -52,6 +52,7 @@ const TtydManager = require('./lib/ttyd-manager');
 const NativeTermManager = require('./lib/native-term');
 const { WebSocketServer } = require('ws');
 const PushManager = require('./lib/push-manager');
+const { Notifier, LEVELS: NOTIFY_LEVELS } = require('./lib/notifier');
 const netguard = require('./lib/netguard');
 const tools = require('./lib/tools');
 const { AgentUsage } = require('./lib/agent-usage');
@@ -251,6 +252,7 @@ try {
 const lastBellState = new Map();
 let pushFirstRun = true;
 let statusTickInFlight = false;
+let emptyPasses = 0;
 
 // ---- window status ---------------------------------------------------------
 // One pass over the windows every STATUS_POLL_MS: which are agents, what each
@@ -261,7 +263,6 @@ const STATUS_POLL_MS = parseInt(process.env.UPTELIER_STATUS_POLL_MS || '2000', 1
 const statusTracker = new windowStatus.StatusTracker();
 const kindSwitchers = new Map();   // window key -> UptelTui.Switcher (screen-only detection)
 const windowFiles = new Map();     // window key -> record/meta file names
-const lastStatusPush = new Map();  // window key -> ms of the last status notification
 const topics = new Map();          // window key -> { topic, topicSource } (lib/window-topic.js)
 const projects = new Projects();   // folder -> its repository
 const watched = new Set();         // shells to announce once when their output stops
@@ -361,19 +362,30 @@ function nameOfWindow(w, meta) {
   return displayName(w, { title: meta && meta.title, topic: (topics.get(key) || {}).topic });
 }
 
-function sendStatusPush(w, title, body, kind) {
-  const key = `${w.session}:${w.index}`;
-  console.log(`Status: ${key} ${kind}; notifying`);
-  lastStatusPush.set(key, Date.now());
-  pushManager.fanout({
-    title,
-    body,
-    // One notification per terminal: a newer one replaces the older.
-    tag: `win-${w.session}-${w.index}`,
-    icon: iconColor.path('icon-192.png'),
-    data: { session: w.session, index: w.index, kind },
-  }, { session: w.session, index: w.index })
-    .catch((err) => console.warn(`Status: fanout failed: ${err.message}`));
+// What of all this is sent, to which device and when: lib/notifier.js. The times
+// can be shortened for a test.
+const msFrom = (name) => { const n = parseInt(process.env[name] || '', 10); return n >= 0 ? n : undefined; };
+const notifier = new Notifier({
+  push: pushManager,
+  icon: () => iconColor.path('icon-192.png'),
+  log: (m) => console.log(m),
+  holdMs: msFrom('UPTELIER_NOTIFY_HOLD_MS'),
+  remindMs: msFrom('UPTELIER_NOTIFY_REMIND_MS'),
+});
+
+// A session started by hand has no hook to bring its reply: it is read from the
+// transcript, for a few seconds after the turn (the file can be a moment late).
+const REPLY_WAIT_MS = 10000;
+const REPLY_AGE_MS = 120000;
+async function learnReply(key, state, at) {
+  if (state.kind !== 'agent' || state.status !== 'done' || state.detail || state.question) return state;
+  if (Date.now() - state.since > REPLY_WAIT_MS) return state;
+  try {
+    const r = await agents.lastReply(state.agent, at);
+    // (An older one: this turn's is not written yet, or it had none.)
+    if (r && r.at > state.since - REPLY_AGE_MS) return statusTracker.learn(key, r.text) || state;
+  } catch (_) { /* no transcript to read */ }
+  return state;
 }
 
 // tmux mirror (lib/tmux-mirror.js): with Uptelier handling the terminals
@@ -429,6 +441,10 @@ async function statusTick() {
       console.warn(`Status: listWindows failed: ${err.message}`);
       return;
     }
+    // An engine that did not answer in time also says "no windows". Everything
+    // known, and held to be sent, would go with them: believed when it stays so.
+    if (windows.length) emptyPasses = 0;
+    else if (windowFiles.size && ++emptyPasses < 3) return;
     let panes = [];
     try { panes = (await backend.listPanes()) || []; } catch (_) { /* no panes */ }
     await records.adopt(panes, paneFiles);
@@ -438,7 +454,7 @@ async function statusTick() {
     }
     const rows = await agents.processRows();
     const sessDir = transcript.sessionsDir();
-    const canPush = PUSH_ENABLED && !pushFirstRun && pushManager.subscriptionCount() > 0;
+    const canPush = PUSH_ENABLED && !pushFirstRun;
     const live = new Set();
     for (const w of windows) {
       const key = `${w.session}:${w.index}`;
@@ -466,7 +482,7 @@ async function statusTick() {
       // "Tell me when it goes quiet": one announcement, then disarmed.
       const quiet = !agent && watched.has(key) && !!prev && prev.running && !w.isRunning;
       if (quiet || agent) watched.delete(key);
-      const { state, entered } = statusTracker.update(key, {
+      const update = statusTracker.update(key, {
         agent,
         quiet,
         lines: screen ? screen.lines : null,
@@ -476,28 +492,32 @@ async function statusTick() {
         hook: agent ? windowStatus.readHook(sessDir, wf.files) : null,
         now: Date.now(),
       });
+      const { entered } = update;
+      const state = await learnReply(key, update.state, { rootPid: wf.pid, rows, pids: facts && facts.pids });
       justMade.delete(key);
       const meta = windowMeta.read(sessDir, wf.files);
       topics.set(key, windowTopic(key, w, { agent, pid: wf.pid, rows, pids: facts && facts.pids }));
       const name = nameOfWindow(w, meta);
-      // A prompt on a screen someone is looking at needs no notification.
-      if (entered && canPush && !viewed) {
-        const n = windowStatus.notification(name, state);
-        sendStatusPush(w, n.title, n.body, entered);
-      }
-      // The bell still speaks for what the status can't see: a shell command
-      // that rings when it ends, or an agent whose prompt no adapter reads.
-      const hadBell = lastBellState.get(key) || false;
-      if (w.hasBell && !hadBell && canPush && !entered && Date.now() - (lastStatusPush.get(key) || 0) > 15000
-          && (!prev || windowStatus.bellCounts(state))) {
+      if (canPush) {
+        // The bell still speaks for what the status can't see: a shell command
+        // that rings when it ends, or an agent whose prompt no adapter reads.
+        const rang = w.hasBell && !lastBellState.get(key) && (!prev || windowStatus.bellCounts(state));
         const where = w.path ? ` · ${path.basename(w.path)}` : '';
-        sendStatusPush(w, windowMeta.tidy(name, 60) || 'Uptelier',
-          state.kind === 'shell' ? `Rang the bell${where}` : 'Wants your attention', 'bell');
+        notifier.observe(w, {
+          state, entered, viewed, now: Date.now(),
+          text: () => windowStatus.notification(name, state),
+          bell: rang ? {
+            title: windowMeta.tidy(name, 60) || 'Uptelier',
+            body: state.kind === 'shell' ? `Rang the bell${where}` : 'Wants your attention',
+          } : null,
+        });
       }
       lastBellState.set(key, w.hasBell);
     }
     statusTracker.prune(live);
-    for (const m of [lastBellState, kindSwitchers, windowFiles, lastStatusPush, watched, screenCwd, topics]) {
+    notifier.prune(live);
+    notifier.tick(Date.now());
+    for (const m of [lastBellState, kindSwitchers, windowFiles, watched, screenCwd, topics]) {
       for (const k of m.keys()) if (!live.has(k)) m.delete(k);
     }
     pushFirstRun = false;
@@ -513,8 +533,9 @@ async function statusTick() {
 // Everything held in memory about the window that had this key.
 function forgetWindow(key) {
   statusTracker.forget(key);
+  notifier.forget(key);
   watched.delete(key);
-  for (const m of [justMade, lastBellState, kindSwitchers, windowFiles, lastStatusPush, screenCwd, topics]) m.delete(key);
+  for (const m of [justMade, lastBellState, kindSwitchers, windowFiles, screenCwd, topics]) m.delete(key);
 }
 
 // A window as the client sees it: the engine's facts plus what the user
@@ -1056,7 +1077,8 @@ app.delete('/api/push/subscribe/:id', (req, res) => {
   const removed = pushManager.removeSubscription(req.params.id);
   res.json({ ok: true, removed });
 });
-// Per-device mute lists. Keyed by the subscription's endpoint URL — the same
+// What a device wants to hear of: its level, its mute lists, and whether muted
+// means silent (lib/notifier.js). Keyed by the subscription's endpoint URL — the same
 // capability the client uses to identify itself elsewhere. The endpoint is
 // treated as a possession token (matches /api/push/subscribe's model on a
 // tailnet-only deployment).
@@ -1100,6 +1122,16 @@ app.patch('/api/push/mutes', (req, res) => {
     const err = validateMuteList(body.mutedWindows, WINDOW_KEY_RE);
     if (err) return res.status(400).json({ error: `mutedWindows: ${err}` });
     patch.mutedWindows = body.mutedWindows;
+  }
+  if (body.level !== undefined) {
+    if (typeof body.level !== 'string' || !Object.hasOwn(NOTIFY_LEVELS, body.level)) {
+      return res.status(400).json({ error: `level: one of ${Object.keys(NOTIFY_LEVELS).join(', ')}` });
+    }
+    patch.level = body.level;
+  }
+  if (body.muteAll !== undefined) {
+    if (typeof body.muteAll !== 'boolean') return res.status(400).json({ error: 'muteAll: true or false' });
+    patch.muteAll = body.muteAll;
   }
   const result = pushManager.setMutes(body.endpoint, patch);
   if (!result) return res.status(404).json({ error: 'No subscription for that endpoint' });
@@ -2734,8 +2766,16 @@ if (uploadsEnabled) {
   if (cleanupTimer.unref) cleanupTimer.unref();
 }
 
-function shutdown() {
+let stopping = false;
+async function shutdown() {
+  if (stopping) return;
+  stopping = true;
   console.log('Shutting down, cleaning up ttyd processes...');
+  // What is still held would be lost: the next start takes what it finds as
+  // told. Not for long, an update waits for this.
+  try {
+    await Promise.race([notifier.tick(Date.now(), { all: true }), new Promise((r) => setTimeout(r, 2000))]);
+  } catch (err) { console.warn(`Notify: ${err.message}`); }
   bellWatcher.stop();
   speech.stop();
   manager.killAll();

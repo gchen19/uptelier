@@ -67,6 +67,9 @@ jobs:
       - name: Speaking a message (a stand-in microphone and speech model)
         run: node e2e/speech-e2e.js
 
+      - name: Notifications (what three devices get, and the phone's half)
+        run: node e2e/notify-e2e.js
+
       - name: File viewers (every kind, live reload, Ask the agent)
         run: node e2e/viewers-e2e.js
 

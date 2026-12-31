@@ -12,12 +12,13 @@ How to use it: [Notifications](docs/notifications.md). On an iPhone, first
 | | Planned below | Now |
 |---|---|---|
 | **On or off** | on by default | off until `PUSH_ENABLED=1` is in `.env`. While off, the `/api/push/*` routes answer 503 |
-| **What sets one off** | the bell, polled every `PUSH_POLL_MS` | `statusTick()` in `server.js` reads every window each `UPTELIER_STATUS_POLL_MS` (2 s). It sends one when an agent starts asking, is done, or stops on an error (`lib/window-status.js`). The bell only speaks for what the status can't see |
+| **What sets one off** | the bell, polled every `PUSH_POLL_MS` | `statusTick()` in `server.js` reads every window each `UPTELIER_STATUS_POLL_MS` (2 s). `lib/window-status.js` says what each agent is doing, `lib/notifier.js` what is sent, to whom and when: what needs you at once, "Done" after 2 minutes and grouped. The bell only speaks for what the status can't see |
 | **When not** | not mentioned | while someone has that terminal open, or for what was already waiting when the server started |
 | **What it says** | "Claude is waiting", session and window | the terminal's name, and for example "Needs permission", "Needs a choice" or "Done" with the details |
-| **Per terminal** | tag `bell-…` | tag `win-<session>-<index>`: a newer one replaces the older |
+| **Per terminal** | tag `bell-…` | tag `win-<session>-<index>`, and `ask-<session>-<index>` for what needs you: a newer one takes the older away |
+| **Which ones** | all | a level for each device: "Needs me", "+ Finished" or "Everything" |
 | **Turning it on** | a banner in the installed app | the same banner, and **Settings → Notifications**, which also works in a browser tab and has **Turn off** and **Send a test** (`POST /api/push/test`) |
-| **Muting** | out of scope | swipe a row right. Tap mutes the terminal, hold mutes its session. Kept per device (`GET`/`PATCH /api/push/mutes`) |
+| **Muting** | out of scope | swipe a row right. Tap mutes the terminal, hold mutes its session; what needs you still comes through, unless the device says otherwise. Kept per device (`GET`/`PATCH /api/push/mutes`) |
 
 A plain shell can send one too: **Tell me when it goes quiet**, in Name and
 details. It is one notification, then off again.
@@ -26,7 +27,7 @@ The keys, the subscription store and the fanout are close to the design
 (`lib/push-manager.js`). At most 50 devices are kept; the oldest goes first.
 
 **Not built:** the "tap to manage" line, buttons on the notification, quiet
-hours, repeating.
+hours. An unanswered permission or choice is repeated once.
 
 ## Why
 

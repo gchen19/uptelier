@@ -7,7 +7,7 @@ The list, [the messages view](#the-messages-view), the key bar, snippets, upload
 - **Tap** a session card — opens the terminal
 - **What a row says** — whether its agent is working, done, stopped or idle, or needs a permission or a choice, with the question. A shell is running or idle, or rang the bell
 - **Swipe left** on a card — reveals **Close**. It asks first: whatever runs in the terminal stops
-- **Swipe right** on a card — reveals a bell, once this device gets notifications. Tap it to mute that terminal, hold it to mute its whole session
+- **Swipe right** on a card — reveals a bell, once this device gets notifications. Tap it to mute that terminal, hold it to mute its whole session. A muted one is still heard when it needs you
 - **Tap a section's name** — collapses or opens that project
 - **⋯** on a card, or a tap on the open terminal's title — **Name and details**: its name, a note on what it is for, its status and folder, **Open somewhere else…**, an agent's session ID, and **Close terminal**. For a shell also **Tell me when it goes quiet**
 - **+** button — a new terminal with an agent or a plain shell. A name is optional. You choose the folder, and the shell where the computer has several. **Continue a Claude conversation…** is there too ([more](terminals.md#moving-between-devices))
@@ -174,7 +174,7 @@ A bottom-sheet drawer for tailoring the bar to your hub. Hidden keys vanish from
 The gear above the list. These are kept on the device you set them on, except the icon color and what is under Speaking: those belong to the computer.
 
 - **Terminals:** the order of the list, and whether the app opens the last terminal when it starts (it does unless you turn it off)
-- **Notifications:** turn them on or off for this device, and send a test. They have to be on in the server first (`PUSH_ENABLED=1`, see [Configuration](configuration.md))
+- **Notifications:** turn them on or off for this device, choose [which ones it gets](notifications.md#what-each-device-gets), and send a test. They have to be on in the server first (`PUSH_ENABLED=1`, see [Configuration](configuration.md))
 - **Speaking** and **Icon color:** see [Speaking](speech.md) and [A color for each computer](setup.md#a-color-for-each-computer)
 - **Theme:** five dark ones and three light ones, or **Auto** to follow the device
 - **Text:** font and size for shells and for messages separately, and the size of the app's own text

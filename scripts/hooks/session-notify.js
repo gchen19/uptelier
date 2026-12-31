@@ -28,6 +28,7 @@
 const fs = require('fs');
 const path = require('path');
 const { adoptEnv, stateHome } = require('../../lib/old-names');
+const { questionIn } = require('../../lib/reply-question');
 
 adoptEnv(); // a terminal opened by a daemon from before the new names
 
@@ -67,12 +68,16 @@ function brief(v, max) {
 }
 
 // The status record for a hook event, or null when the event isn't one.
-//   Stop              -> { event: 'stop', message }      the reply's last text
+//   Stop              -> { event: 'stop', message, question }  the reply's last
+//                        text (its start), and what it asks the user, if it does
 //   StopFailure       -> { event: 'fail', error, message }
 //   PermissionRequest -> { event: 'permission', tool, summary }
 function statusRecord(data) {
   const ev = data && data.hook_event_name;
-  if (ev === 'Stop') return { event: 'stop', message: brief(data.last_assistant_message, 300) };
+  if (ev === 'Stop') {
+    const question = questionIn(data.last_assistant_message);
+    return { event: 'stop', message: brief(data.last_assistant_message, 300), ...(question ? { question } : {}) };
+  }
   if (ev === 'StopFailure') {
     return { event: 'fail', error: brief(data.error, 60), message: brief(data.last_assistant_message, 300) };
   }

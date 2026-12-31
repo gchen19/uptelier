@@ -14,6 +14,12 @@ Your phone or computer tells you when an agent asks something, has finished, or 
 
 Uptelier looks at every terminal about every two seconds. It sends nothing for a terminal that somebody has open in Uptelier's page, nor for what was already waiting when the server started. One you have open only in a desktop terminal (`uptel attach`, tmux) still counts as not looked at. The title is [the terminal's name](terminals.md#what-a-terminal-is-called).
 
+| Tier | What happened | How it is sent |
+|---|---|---|
+| **Needs you** | An agent asks for permission (to run a command, to download something), offers a choice, ends its reply with a question, fails, or rings its bell. A shell you asked to be told about goes quiet. | At once, always with a sound, and kept for an hour for a phone that is out of reach. A permission or a choice still unanswered after 10 minutes is repeated, once (not when Uptelier was restarted in between). |
+| **Finished** | An agent is done. | Held for 2 minutes. If you open the terminal or the agent goes on by itself, you hear nothing. Several that finish together are one notification. |
+| **Everything else** | A turn has ended and a command it left in the background still runs. A shell rings its bell. | Held like the others. |
+
 | Notification | Meaning |
 |---|---|
 | **Needs permission** | The agent wants to use a tool. It says which, and for what, where that is known. |
@@ -22,21 +28,40 @@ Uptelier looks at every terminal about every two seconds. It sends nothing for a
 | **Rang the bell** | A program in a plain shell rang [the terminal bell](#the-terminal-bell). |
 | **Wants your attention** | An agent rang it, and Uptelier could not tell why. |
 
+What they say at the end of a turn is [below](#what-they-say-when-a-turn-ends).
+
 **A plain shell** can tell you as well: open **Name and details** (⋯ on its row) and tap **Tell me when it goes quiet**. You get one notification when its output stops, unless you are looking at it, and then it is off again. A restart of the server forgets it.
 
-**To mute**, on a touch screen, swipe a row to the right and tap the bell for that terminal, or hold it for the whole session. This is per device, and only there on a device that has notifications on. With a mouse there is no way to mute single terminals.
+## What each device gets
+
+Under **Settings → Notifications**, for each device on its own:
+
+- **Needs me**: the first tier only.
+- **+ Finished**: the first two. This is what a device starts with.
+- **Everything**: all three.
+
+**To mute**, on a touch screen, swipe a row to the right and tap the bell for that terminal, or hold it for the whole session. You no longer hear that it has finished, but still when it needs you. Switch off **Muted terminals still tell me when they need me** to hear nothing at all from them. This is per device, and only there on a device that has notifications on. With a mouse there is no way to mute single terminals.
+
+The banner inside the app goes by the same choices. Nothing here can get past a phone's own Focus or Do Not Disturb.
 
 ## What they say when a turn ends
 
 | Notification | Meaning |
 |---|---|
+| **Asks you** | The reply ends with a question. This is a guess from the text of its last two paragraphs. |
 | **Done** | The agent has finished. |
-| **Turn ended · a command is still running** | Claude has stopped, but a command it left in the background has not. It may go on by itself when that ends (a CI watch), or never (a dev server). |
+| **Turn ended · a command is still running** | Claude has stopped, but a command it left in the background has not. It may go on by itself when that ends (a CI watch), or never (a dev server). If it ends and Claude does not go on, that is "Done". |
 | *none* | Claude is still busy, or waits for a workflow it started. You hear from it when that is over, when it asks something in a prompt, or when its turn fails. |
 
-For Claude this comes from its own note of what it is doing (`~/.claude/sessions/<pid>.json`), also for a session you started by hand. Other agents, and Claude versions that write no such note, are read off the screen: "Done" when the working line goes away.
+For Claude this comes from its own note of what it is doing (`~/.claude/sessions/<pid>.json`), also for a session you started by hand. Other agents, and Claude versions that write no such note, are read off the screen: "Done" when the working line goes away. Only Claude's replies are looked at for a question.
 
 A question Claude writes in its reply while a workflow is still running is not announced until the workflow is over.
+
+## Seeing what was sent
+
+The server's log has a line for each: `Notify: claude-hub:3 permission; to 2 device(s)`, and `dropped (went on)` or `dropped (opened)` for what was held and never sent. On Linux: `journalctl --user -u uptelier | grep Notify:`.
+
+`npm run e2e:notify` runs a set of examples against a server, a stand-in for Claude and a push service of its own, and prints what each of three devices would get. `UPTELIER_NOTIFY_HOLD_MS` and `UPTELIER_NOTIFY_REMIND_MS` change the 2 and the 10 minutes.
 
 ## The terminal bell
 
@@ -101,7 +126,7 @@ Then add the hooks to `~/.claude/settings.json`:
 }
 ```
 
-`Notification` fires when Claude asks for permission; `Stop` fires when a Claude response is complete. Both ring the bell. While Claude waits for a workflow, a `Stop` bell is ignored.
+`Notification` fires when Claude asks for permission; `Stop` fires when a Claude response is complete. Both ring the bell. One that comes with something Uptelier sees for itself (a prompt, a finished turn) adds no notification of its own; any other is sent as "Wants your attention". While Claude waits for a workflow, a `Stop` bell is ignored.
 
 **Already-running Claude sessions don't pick up the new hooks** — `settings.json` is read at process start. Restart any long-lived `claude` you want to be notified about, or just open new sessions going forward.
 

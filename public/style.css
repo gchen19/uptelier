@@ -4363,6 +4363,10 @@ body[data-win-kind="shell"] #cc-attach-btn,
 body[data-win-kind="shell"] #cc-screen-btn { display: none; }
 body[data-win-kind="shell"] #chat-keys [data-ck="tab"] { order: -1; }
 
+#push-choices { margin-top: var(--space-12); }
+#push-choices[hidden] { display: none; }
+#push-level-hint { margin-top: var(--space-8); }
+#push-level .seg-btn,
 #settings-sort .seg-btn { white-space: nowrap; font-size: var(--fs-xs); padding-inline: var(--space-4); }
 @media (min-width: 900px) { .drawer-sort .seg-btn { white-space: nowrap; font-size: var(--fs-2xs); } }
 

@@ -63,7 +63,13 @@ self.addEventListener('fetch', (event) => {
 
 // Web Push: server signs payloads with the VAPID private key; push service
 // (FCM/APNs/Mozilla) delivers them; this handler renders the notification.
-// Payload schema: { title, body, icon, badge, tag, data: { session?, index? } }
+// Payload schema: { title, body, icon, badge, tag, renotify, replaces,
+//   data: { session?, index?, list?, kind, tier, at } }
+// renotify: sound again although one with this tag is still unread. replaces:
+// tags of older ones that this one makes pointless. data.list: about several
+// terminals; only the newest of those stays. data.at: when it was sent. Several
+// can arrive at once, in any order, and only an older one is taken away.
+// (lib/notifier.js)
 self.addEventListener('push', (event) => {
   let data = {};
   try {
@@ -78,9 +84,19 @@ self.addEventListener('push', (event) => {
     badge: data.badge || '/icons/badge-96.png',
     tag: data.tag,
     data: data.data || {},
-    renotify: false,
+    renotify: !!(data.renotify && data.tag), // (without a tag it is an error)
   };
-  event.waitUntil(self.registration.showNotification(title, options));
+  const replaces = Array.isArray(data.replaces) ? data.replaces : [];
+  event.waitUntil((async () => {
+    await self.registration.showNotification(title, options);
+    try {
+      for (const n of await self.registration.getNotifications()) {
+        const its = n.data || {};
+        if (!n.tag || n.tag === data.tag || (its.at || 0) > (options.data.at || 0)) continue;
+        if (replaces.includes(n.tag) || (options.data.list && its.list)) n.close();
+      }
+    } catch (_) { /* can't look them up here: they stay */ }
+  })());
 });
 
 // Notification tap: prefer focusing an existing uptelier window and posting
@@ -97,6 +113,7 @@ self.addEventListener('notificationclick', (event) => {
     if (clientsList.length) {
       const target = clientsList.find((c) => c.focused) || clientsList[0];
       try { await target.focus(); } catch (_) {}
+      if (data.list) { target.postMessage({ type: 'open-list' }); return; }
       target.postMessage({
         type: 'open-session',
         session: data.session,
@@ -104,7 +121,7 @@ self.addEventListener('notificationclick', (event) => {
       });
       return;
     }
-    let url = '/';
+    let url = data.list ? '/?list=1' : '/';
     if (data.session) {
       const params = new URLSearchParams({ s: data.session });
       if (data.index != null) params.set('i', String(data.index));
