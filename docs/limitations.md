@@ -12,7 +12,6 @@ Checked against the code on December 27, 2026.
 
 - **There is no login.** Whoever reaches the port has a terminal as your user. Keep it behind Tailscale or another private network.
 - **Terminals end when the computer restarts.** They survive a restart of the server, not of the machine.
-- **On a phone, terminals work upright only.** File viewers can be turned.
 - **The file browser and git review only read.** Changes are made by the agent or in the terminal.
 - **Only Claude Code, Antigravity CLI, Gemini CLI, Copilot CLI, Codex and OpenCode 2 have a messages view.** Other agents show their screen.
 - **Automated browser tests in CI run in Chromium on Linux only.** Safari, iPhones and Macs are tried by hand, and not for every change. No test on a real Android phone is recorded.
@@ -57,6 +56,7 @@ The threat model and accepted risks are in [security.md](../security.md).
 - A table is laid out for the phone in messages and Markdown files. On the terminal's own screen (**Screen**, a shell) it stays as the program drew it: rows wider than the terminal break onto the next line, and an agent fits its table to the few columns there are.
 - In a Claude conversation, pictures show as "[image]" and the messages of sub-agents are left out.
 - The attach button takes one picture at a time (PNG, JPEG, WebP, GIF, HEIC), not from the clipboard, and no other kind of file.
+- **A phone on its side with the keyboard up** shows some five lines of the messages or the terminal.
 - Uploaded photos keep their hidden data, including where they were taken.
 - The path of an uploaded picture is typed at once, without checking that the agent is ready. While it is busy, look where the path landed before you send.
 - [Speaking a message](speech.md) needs the https address, a computer with 5 GB of memory or more for the best model (4 GB for the small ones), and a download first. It can use an NPU only on Linux, and only AMD's XDNA 2. The dictation of the phone's keyboard works in the message field without any of that.

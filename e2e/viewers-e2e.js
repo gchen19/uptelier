@@ -1260,13 +1260,8 @@ async function main() {
             for (const [width, height, inset] of SIZES) {
               await p.setViewportSize({ width, height });
               await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { ...inset, topMax: inset.top, bottomMax: inset.bottom, leftMax: inset.left, rightMax: inset.right } });
-              // On its side a phone shows the viewers; the rest is under "turn your
-              // phone", where the file list has to be right all the same.
-              const covered = await run(() => new Promise((r) => requestAnimationFrame(() => { const c = document.querySelector('.rotate-prompt'); r(getComputedStyle(c).display !== 'none'); })));
-              if (covered && !/^(a folder|recently)/.test(what)) continue;
-              if (covered) await run(() => { document.querySelector('.rotate-prompt').style.display = 'none'; });
+              await run(() => new Promise((r) => requestAnimationFrame(r)));
               const got = await run(headerFaults, [HEADS, inset]);
-              await run(() => { document.querySelector('.rotate-prompt').style.display = ''; });
               for (const f of got) { const k = `${what}: ${f.replace(/ at .*| -?\d+ px.*|: \d+x.*|: its content.*/, '')}`; faults.set(k, [...(faults.get(k) || []), `${width}x${height} text ${scale} ${font}: ${f}`]); }
             }
           }

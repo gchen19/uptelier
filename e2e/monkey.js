@@ -687,7 +687,7 @@ const look = () => {
       const y = r.top + r.height / 2;
       if (x < 0 || y < 0 || x >= innerWidth || y >= innerHeight) continue;
       const hit = document.elementFromPoint(x, y);
-      if (hit && !top.contains(hit) && !hit.closest('#toast-container,.need-banner,.rotate-prompt')) say('covered', `${top.id}: ${cut(e)} is under ${cut(hit)}`);
+      if (hit && !top.contains(hit) && !hit.closest('#toast-container,.need-banner')) say('covered', `${top.id}: ${cut(e)} is under ${cut(hit)}`);
     }
   }
 

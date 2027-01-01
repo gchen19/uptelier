@@ -1,6 +1,6 @@
 # On the phone
 
-The list, [the messages view](#the-messages-view), the key bar, snippets, uploads, what gestures do, [settings](#settings), and [signing in to other services](#signing-in-to-other-services). Files have [a page of their own](files.md), and so do [notifications](notifications.md).
+The list, [the messages view](#the-messages-view), [the phone on its side](#on-its-side), the key bar, snippets, uploads, what gestures do, [settings](#settings), and [signing in to other services](#signing-in-to-other-services). Files have [a page of their own](files.md), and so do [notifications](notifications.md).
 
 ## List view
 - **☰** brings the list over the terminal. Its badge counts the other terminals that need you
@@ -48,6 +48,17 @@ An agent's conversation as chat, or a shell's output as text that wraps, with a 
 - Tried with Claude Code, Gemini CLI, Qwen Code and OpenCode. In OpenCode an answer of your own to a question with tick boxes is typed in the terminal
 - **Settings an agent lets you pick from** (`/effort`, `/model`, `/config`, `/permissions`, OpenCode's `/models`, `/agents`, `/themes`) show the same way, for Claude Code and OpenCode alike: tap one, a long list can be searched. In Claude Code a button then says for how long: **Save as default** or **This session only**. A message typed meanwhile is kept until you have picked or cancelled
 - **Setting up an agent on the phone:** the first pages of Claude Code and Antigravity (signing in, colors, terms) are buttons too; a sign-in code is pasted into the message field
+
+## On its side
+
+Turn the phone for what is wide: a table, or an agent's settings and numbers, which it cuts off at the width of an upright phone.
+
+- The keys and the message box are one row. Swipe the keys sideways for the rest of them
+- `/config` and `/model` show two settings in a row, with the search and the buttons above them
+- An agent's own page (**Screen**) is higher than the phone then. Swipe to see all of it
+- While you type, the header is away, and so is the word that another terminal needs you. Close the keyboard to have them back
+- What you were reading stays at the top when you turn the phone
+- It follows the phone's own rotation lock. On an iPhone that is in the Control Center
 
 ## Signing in to other services
 

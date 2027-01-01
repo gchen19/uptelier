@@ -106,27 +106,6 @@
 </head>
 <body>
 
-  <!-- Portrait lock. The lock is a *terminal* accommodation: keyboard + keybar
-       leave no room for the terminal on a sideways phone. So on a phone in
-       landscape (coarse pointer + short viewport) we cover the app with this
-       prompt. Desktop/tablet landscape (tall viewport / fine pointer) never see it.
-       File-browser viewer overlays are exempt — see setupViewerLandscape() (#124).
-
-       Two mechanisms, because the platforms fail in opposite directions. iOS
-       ignores the manifest's orientation and has no orientation-lock API, so this
-       CSS cover is the only lock it gets. Android honours both, so the manifest
-       stays "any" and portrait is re-imposed at runtime by screen.orientation
-       .lock() — which lets a viewer .unlock() it. If lock() is unsupported or
-       refused, the device rotates freely and this cover catches it, so the
-       terminal is never left usable-but-cramped on either platform. -->
-  <div id="rotate-prompt" class="rotate-prompt" aria-hidden="true">
-    <div class="rotate-prompt-inner">
-      <div class="rotate-prompt-icon">↻</div>
-      <p class="rotate-prompt-title">Rotate to portrait</p>
-      <p class="rotate-prompt-sub">Uptelier is portrait-only on phones</p>
-    </div>
-  </div>
-
   <!-- What an iPhone looks for at the top of an installed app: see the end of style.css. -->
   <div id="top-edge" aria-hidden="true"></div>
 
@@ -615,7 +594,7 @@
          file browser into it (git reports those collapsed). Before the viewers:
          all share one z-index, so document order is what puts a file opened from
          a diff above this list. -->
-    <div id="fb-gitview" class="fb-overlay" data-landscape hidden>
+    <div id="fb-gitview" class="fb-overlay" data-viewer hidden>
       <div class="fb-overlay-bar">
         <span id="fb-gitview-name" class="fb-overlay-name"></span>
         <button type="button" class="icon-btn fb-overlay-btn" id="fb-gitview-refresh" title="Refresh" aria-label="Refresh">&#8635;</button>
@@ -629,7 +608,7 @@
          changed-files list it was opened from. Every hunk line is built as DOM
          nodes with the text in a text node — diff content is agent-authored and
          never reaches markup. -->
-    <div id="fb-diffview" class="fb-overlay" data-landscape hidden>
+    <div id="fb-diffview" class="fb-overlay" data-viewer hidden>
       <div class="fb-overlay-bar">
         <span id="fb-diffview-name" class="fb-overlay-name"></span>
         <button type="button" class="icon-btn fb-overlay-btn fb-overlay-btn-wide fb-wrap-btn" id="fb-diffview-wrap" title="Wrap long lines" aria-label="Wrap long lines" aria-pressed="true">Wrap</button>
@@ -644,7 +623,7 @@
          one overlay, one module per format. See public/viewers/host.js. The
          other viewers come after it, so that one opened from a document in here
          lies on top. -->
-    <div id="fb-viewer" class="fb-overlay" data-landscape hidden>
+    <div id="fb-viewer" class="fb-overlay" data-viewer hidden>
       <div class="fb-overlay-bar">
         <span id="fb-viewer-name" class="fb-overlay-name"></span>
         <button type="button" class="icon-btn fb-overlay-btn fb-overlay-btn-wide" id="fb-viewer-ask" title="Ask the agent about this" aria-label="Ask the agent about this">Ask</button>
@@ -659,7 +638,7 @@
     </div>
 
     <!-- Image lightbox -->
-    <div id="fb-lightbox" class="fb-overlay" data-landscape hidden>
+    <div id="fb-lightbox" class="fb-overlay" data-viewer hidden>
       <div class="fb-overlay-bar">
         <span id="fb-lightbox-name" class="fb-overlay-name"></span>
         <button type="button" class="icon-btn fb-overlay-btn fb-overlay-btn-wide" id="fb-lightbox-ask" title="Ask the agent about this" aria-label="Ask the agent about this">Ask</button>
@@ -671,7 +650,7 @@
     </div>
 
     <!-- Text / hex viewer -->
-    <div id="fb-codeview" class="fb-overlay" data-landscape hidden>
+    <div id="fb-codeview" class="fb-overlay" data-viewer hidden>
       <div class="fb-overlay-bar">
         <span id="fb-codeview-name" class="fb-overlay-name"></span>
         <span class="fb-seg" role="group" aria-label="View mode">
@@ -693,7 +672,7 @@
          The server sandboxes those responses (opaque origin), and the frame
          is sandboxed too. Phone width by default; Desktop lays it out at
          1280px and scales it down. -->
-    <div id="fb-htmlview" class="fb-overlay" data-landscape hidden>
+    <div id="fb-htmlview" class="fb-overlay" data-viewer hidden>
       <div class="fb-overlay-bar">
         <span id="fb-htmlview-name" class="fb-overlay-name"></span>
         <span class="fb-seg" role="group" aria-label="Page width">
@@ -1075,8 +1054,8 @@
         .filter((el) => el.getClientRects().length > 0);
     }
 
-    // The aria-hidden fallback remembers any pre-existing value (#rotate-prompt
-    // / #terminal-loading ship with one) so releasing it doesn't make a hidden
+    // The aria-hidden fallback remembers any pre-existing value
+    // (#terminal-loading ships with one) so releasing it doesn't make a hidden
     // element visible to AT.
     function setInert(el, on) {
       if (SUPPORTS_INERT) el.inert = on;
@@ -1242,22 +1221,18 @@
 
     // The part of the page the keyboard leaves free. On iOS it covers the page
     // without changing its size, so what is docked to the bottom edge is behind it.
-    (function() {
-      const vv = window.visualViewport;
+    function placeOverKeyboard() {
+      const vv = window.visualViewport, root = document.documentElement;
       if (!vv) return;
-      const root = document.documentElement;
-      function place() {
-        const gap = Math.max(0, Math.round(window.innerHeight - vv.offsetTop - vv.height));
-        const up = gap > 80 && vv.scale < 1.05; // (not a browser bar, not a pinch)
-        root.style.setProperty('--kb-top', up ? `${Math.max(0, Math.round(vv.offsetTop))}px` : '0px');
-        root.style.setProperty('--kb-gap', up ? `${gap}px` : '0px');
-        root.classList.toggle('kb-over', up);
-        const f = document.activeElement;
-        if (f && f.closest && f.matches('input, textarea, select') && f.closest('.sheet.open')) f.scrollIntoView({ block: 'nearest' });
-      }
-      vv.addEventListener('resize', place);
-      vv.addEventListener('scroll', place);
-    })();
+      const gap = Math.round(keyboardGap());
+      const up = gap > 80 && vv.scale < 1.05; // (not a browser bar, not a pinch)
+      root.style.setProperty('--kb-top', up ? `${Math.max(0, Math.round(vv.offsetTop))}px` : '0px');
+      root.style.setProperty('--kb-gap', up ? `${gap}px` : '0px');
+      root.classList.toggle('kb-over', up);
+      const f = document.activeElement;
+      if (f && f.closest && f.matches('input, textarea, select') && f.closest('.sheet.open')) f.scrollIntoView({ block: 'nearest' });
+    }
+    if (window.visualViewport) for (const ev of ['resize', 'scroll']) window.visualViewport.addEventListener(ev, placeOverKeyboard);
 
     let currentSession = null; // the open terminal
     let currentIndex = null;
@@ -2802,7 +2777,9 @@
     // ---- Drawer --------------------------------------------------------------
     // The list is a drawer over the terminal on a phone and a fixed side
     // column on a wide screen (CSS decides; openDrawer is then a no-op look).
-    const wideScreen = () => window.matchMedia('(min-width: 900px)').matches;
+    // (Not on a phone on its side, which can be as wide. As in style.css.)
+    const WIDE = window.matchMedia('(min-width: 1000.02px), (min-width: 900px) and (min-height: 500.02px), (min-width: 900px) and (pointer: fine)');
+    const wideScreen = () => WIDE.matches;
     function openDrawer() {
       if (document.body.classList.contains('drawer-open')) return;
       // Beside an open terminal it is always there, and "open" would only keep
@@ -2821,7 +2798,7 @@
     }
     // Growing past the breakpoint (rotation, a resized window): the list is a
     // column now, not a layer that Back closes.
-    window.matchMedia('(min-width: 900px)').addEventListener('change', (e) => { if (e.matches && currentSession !== null) closeDrawer(); });
+    WIDE.addEventListener('change', (e) => { if (e.matches && currentSession !== null) closeDrawer(); });
     function toggleDrawer() {
       if (document.body.classList.contains('drawer-open')) closeDrawer(); else openDrawer();
     }
@@ -3015,6 +2992,8 @@
       document.body.style.setProperty('--need-h', el.hidden ? '0px' : `${Math.ceil(el.getBoundingClientRect().height)}px`);
     }
     window.addEventListener('resize', () => { if (needKey) needRow(); });
+    // (Away while somebody types on a phone on its side, it has no height.)
+    if (window.ResizeObserver) new ResizeObserver(() => { if (needKey) needRow(); }).observe(document.getElementById('need-banner'));
     function needWindow() {
       return lastWindows.find((w) => `${w.session}:${w.index}` === needKey) || null;
     }
@@ -4150,13 +4129,19 @@
       // A hair of slack so a rounding error never wraps the last column.
       return Math.max(20, Math.min(400, Math.floor((room + 0.5) / cw)));
     }
+    // A phone on its side (the same query as in style.css, which says more).
+    const SIDEWAYS = window.matchMedia('(orientation: landscape) and (pointer: coarse) and (max-height: 500px) and (min-width: 480px) and (max-width: 1000px)');
+    // There an agent gets a page of this many rows, whatever part of it fits:
+    // the chat view scrolls through it. In the height of the box it would have
+    // 15, with the keyboard up 5, and cut its pages off or draw no box at all.
+    const SIDEWAYS_ROWS = 30;
     // The size to give the PTY: the xterm's fit, with the chat view's columns
     // while that is what the user reads.
     function termDims() {
       const t = nativeTerm.term;
       const d = (nativeTerm.fit && nativeTerm.fit.proposeDimensions()) || (t ? { cols: t.cols, rows: t.rows } : { cols: 80, rows: 24 });
       const c = chatCols();
-      return c ? { cols: c, rows: d.rows } : d;
+      return c ? { cols: c, rows: SIDEWAYS.matches ? Math.max(d.rows, SIDEWAYS_ROWS) : d.rows } : d;
     }
 
     // The window's real size, as the server reports it. Another terminal on
@@ -4744,7 +4729,7 @@
       if (chat.cc) chat.cc.reset();
       chat.ccMenuSig = null;
       const v = chatEl('chat-view');
-      if (v) v.classList.remove('cc-mode', 'cc-screen', 'agent-dialog-open');
+      if (v) v.classList.remove('cc-mode', 'cc-screen', 'agent-dialog-open', 'agent-pad');
       const t = chatEl('cc-transcript'); if (t) t.hidden = true;
       const c = chatEl('cc-card'); if (c) c.hidden = true;
     }
@@ -5058,7 +5043,7 @@
       if (chat.statusTimer) { clearInterval(chat.statusTimer); chat.statusTimer = 0; }
       chat.boxGoneAt = 0; chat.agentAway = false; chat.wantsText = ''; chat.workStart = 0;
       chatEl('agent-elsewhere').hidden = true;
-      chatEl('chat-view').classList.remove('agent-dialog-open');
+      chatEl('chat-view').classList.remove('agent-dialog-open', 'agent-pad');
       chatEl('agent-status').hidden = true;
       chatEl('cc-card').hidden = !chat.asking;
       const a = currentAgent();
@@ -5230,6 +5215,8 @@
       card.hidden = !asks && !picking && !tasks && st.hidden && !pad;
       const dlg = pad && !question && !chat.wantsText && a.findDialog ? a.findDialog(lines) : null;
       const dialog = agentDialog(dlg);
+      // (Only keys: on a phone on its side they fit beside the message box.)
+      view.classList.toggle('agent-pad', pad && !dialog && (st.hidden || !st.classList.contains('agent-working')) && chatEl('agent-dialog-keys').hidden);
       ccCheckStuck();
       if (open || asks || picking || tasks) commandOpened();
       // (All of it is here: no need for the screen.)
@@ -5256,7 +5243,7 @@
       }
       if (agent) {
         const input = chatEl('chat-input');
-        const ph = picking ? 'Pick a conversation above' : picker ? 'Choose above' : menu ? (menu.text || askHint()) : question ? 'Type your answer' : chat.wantsText ? 'Type or paste it here' : pad ? 'Use the keys above' : mode ? `Message · ${mode}` : `Message ${a.label}`;
+        const ph = picking ? 'Pick a conversation above' : picker ? 'Choose above' : menu ? (menu.text || askHint()) : question ? 'Type your answer' : chat.wantsText ? 'Type or paste it here' : pad ? 'Use the keys' : mode ? `Message · ${mode}` : `Message ${a.label}`;
         if (input.placeholder !== ph) input.placeholder = ph;
       } else if (chat.target && kind === 'program') { // an agent still starting, not known as one yet
         const input = chatEl('chat-input');
@@ -7613,12 +7600,23 @@
     // that has the focus, but when it goes visualViewport can keep its height,
     // stop half way or say nothing (an installed app above all). So without such
     // a field there is none. (Less than that is a browser's own bar.)
+    // Nor after a phone was turned while it was up: what is told then can be the
+    // height of the keyboard from before, in a page of the new height. The two
+    // ways round never have keyboards of one height, and none takes nearly all
+    // of the page.
+    let kbTold = { flat: false, gap: 0, before: 0 };
     function keyboardGap() {
       const vv = window.visualViewport;
       if (!vv) return 0;
       // offsetTop can briefly be stale or large while the page is panned.
       const top = Math.max(0, Math.min(vv.offsetTop || 0, window.innerHeight));
-      const gap = Math.max(0, Math.min(window.innerHeight - vv.height - top, window.innerHeight));
+      let gap = Math.max(0, Math.min(window.innerHeight - vv.height - top, window.innerHeight));
+      if (gap > 80 && Math.min(screen.width, screen.height) < 500) { // a phone
+        const flat = window.innerWidth > window.innerHeight;
+        if (flat !== kbTold.flat) kbTold = { flat, gap: 0, before: kbTold.gap };
+        if (Math.abs(gap - kbTold.before) <= 3 || gap > window.innerHeight * 0.8) gap = 0;
+        else kbTold.gap = gap;
+      }
       const f = document.activeElement;
       return gap > 80 && !(f && (f.isContentEditable || f.matches('input, textarea, select, iframe'))) ? 0 : gap;
     }
@@ -7634,7 +7632,9 @@
       view.style.setProperty('--chat-inset', inset + 'px');
       // With the keyboard up it covers the home-indicator area: no safe-area
       // padding under the composer then.
-      view.classList.toggle('chat-kb-open', inset > 80);
+      // (Where it shrinks the page instead, a phone on its side has this much left.)
+      const typing = SIDEWAYS.matches && window.innerHeight < 260 && view.contains(document.activeElement) && document.activeElement.matches('input, textarea');
+      view.classList.toggle('chat-kb-open', inset > 80 || keyboardGap() > 80 || typing);
       view.classList.toggle('chat-short', wrap.height - inset < 460);
       chatPin();
     }
@@ -7928,7 +7928,29 @@
       const userScroll = () => { userScrollUntil = Date.now() + 1500; };
       for (const ev of ['touchstart', 'touchmove', 'wheel', 'pointerdown', 'keydown']) sc.addEventListener(ev, userScroll, { passive: true });
       let seenH = { sh: sc.scrollHeight, ch: sc.clientHeight };
+      // Turning the phone breaks every line elsewhere: what was being read stays
+      // at the top. Of the message there, how much of it is above the edge.
+      // (Chromium holds the place by itself, Safari doesn't.)
+      let place = null, wide = sc.clientWidth;
+      const notePlace = () => {
+        place = null;
+        if (chat.stick || sc.clientWidth !== wide) return;
+        const top = sc.getBoundingClientRect().top, all = chatEl('cc-transcript').children;
+        let lo = 0, hi = all.length; // (the first that ends below the edge)
+        while (lo < hi) { const m = (lo + hi) >> 1; if (all[m].getBoundingClientRect().bottom > top) hi = m; else lo = m + 1; }
+        const b = all[lo] && all[lo].getBoundingClientRect();
+        if (b && b.height) place = { el: all[lo], over: (top - b.top) / b.height };
+      };
+      const keepPlace = () => {
+        if (sc.clientWidth === wide) return;
+        wide = sc.clientWidth;
+        if (!place || chat.stick || !place.el.isConnected) return;
+        const b = place.el.getBoundingClientRect();
+        sc.scrollTop += b.top + place.over * b.height - sc.getBoundingClientRect().top;
+      };
+      let noting = 0;
       sc.addEventListener('scroll', () => {
+        clearTimeout(noting); noting = setTimeout(notePlace, 150);
         const resized = sc.scrollHeight !== seenH.sh || sc.clientHeight !== seenH.ch;
         seenH = { sh: sc.scrollHeight, ch: sc.clientHeight };
         const atEnd = sc.scrollHeight - sc.scrollTop - sc.clientHeight < 40;
@@ -7939,7 +7961,7 @@
       }, { passive: true });
       if (window.ResizeObserver) {
         // The box (keyboard, composer height) or what is in it changed size.
-        const ro = new ResizeObserver(() => chatPin());
+        const ro = new ResizeObserver(() => { keepPlace(); chatPin(); });
         ro.observe(sc);
         for (const id of ['cc-transcript', 'chat-history', 'chat-live', 'chat-pending']) { const el = chatEl(id); if (el) ro.observe(el); }
       }
@@ -8433,66 +8455,15 @@
       }
     }
 
-    // When a phone rotates into landscape the portrait-lock cover (CSS) appears;
-    // drop the keyboard so it isn't left open behind it (and the keybar collapses
-    // back to a clean state for when the user rotates upright again). Harmless
-    // while a viewer overlay is exempting the cover (#124): no viewer takes text
-    // input, so there is no keyboard to lose — and if the terminal was left
-    // focused underneath, blurring it is what we'd want anyway.
-    (function setupPortraitLock() {
-      if (!window.matchMedia) return;
-      // Same query as the .rotate-prompt cover in style.css — min-width keeps a
-      // portrait phone with the keyboard open (viewport now wider than tall) from
-      // matching, which used to blur the terminal and dismiss the keyboard.
-      const mq = window.matchMedia('(orientation: landscape) and (pointer: coarse) and (max-height: 500px) and (min-width: 480px)');
-      const onChange = (e) => { if (e.matches) blurTerminal(); };
-      if (mq.addEventListener) mq.addEventListener('change', onChange);
-      else if (mq.addListener) mq.addListener(onChange); // older WebKit
-    })();
-
-    // Screen Orientation lock (#124). The manifest asks for "any" so that Android
-    // *can* rotate for a viewer; portrait is re-imposed here instead, which is the
-    // only form of the guarantee a viewer can lift for the duration of one
-    // overlay. Every call is best-effort: lock() rejects with NotSupportedError on
-    // iOS and on desktop, and can throw SecurityError outside an installed PWA.
-    // A refusal is not a failure state — it lands us back on the CSS cover, which
-    // is the same lock by other means.
-    function lockPortrait() {
-      const so = window.screen && screen.orientation;
-      if (!so || typeof so.lock !== 'function') return;
-      // 'portrait' (not 'portrait-primary') so an upside-down phone still counts.
-      try { const p = so.lock('portrait'); if (p && p.catch) p.catch(() => {}); } catch (_) {}
-    }
-    function unlockPortrait() {
-      const so = window.screen && screen.orientation;
-      if (!so || typeof so.unlock !== 'function') return;
-      try { so.unlock(); } catch (_) {}
-    }
-
-    // Landscape for viewer overlays (#124). A PCB is a rectangle and a schematic
-    // sheet is landscape A4; letterboxing either into a portrait phone wastes most
-    // of the screen. The portrait lock exists for the terminal — soft keyboard plus
-    // keybar — and none of that is on screen behind a viewer, so the lock is lifted
-    // for as long as one is open.
-    //
-    // Driven off the `hidden` attribute of the overlays that opt in with
-    // data-landscape, not off their open/close functions: the viewers are closed
-    // from six different paths (× button, Escape, scrim, Android Back via the
-    // back-stack, Source swapping one viewer for another, and the teardown a failed
-    // open runs), and a missed call would strand the app rotatable with a terminal
-    // on screen. The attribute is the one thing every path already touches.
-    //
-    // Rotating back to portrait with a viewer open needs no handling: the cover's
-    // media query only matches in landscape. Closing a viewer *while* sideways does
-    // land on the cover — correct, since what's behind it is the terminal.
-    //
-    // The git list opts in alongside the diff (#45) for that last reason: closing a
-    // diff uncovers the changed-file list, not the terminal, so exempting only the
-    // diff would drop the cover onto a surface that is still open.
-    (function setupViewerLandscape() {
-      const viewers = Array.from(document.querySelectorAll('.fb-overlay[data-landscape]'));
+    // A viewer (an overlay with data-viewer) is open: body.viewer-open, for where
+    // messages go (style.css), and the focus. Driven off the `hidden` attribute
+    // of the overlays, not off their open and close functions: they are closed
+    // from six different paths (the x, Escape, the scrim, Back, Source swapping
+    // one viewer for another, a failed open), and the attribute is the one thing
+    // every path touches.
+    (function setupViewers() {
+      const viewers = Array.from(document.querySelectorAll('.fb-overlay[data-viewer]'));
       if (!viewers.length) return;
-      let open = null;
       // The focus goes along: into a viewer when it opens, so that typing does
       // not reach the terminal behind it, and back where it was when it closes.
       const shown = new Map(); // open viewer -> what had the focus before
@@ -8513,17 +8484,13 @@
       }
       const sync = () => {
         moveFocus();
-        const any = viewers.some((el) => !el.hidden);
-        if (any === open) return; // don't re-issue an orientation call per mutation
-        open = any;
-        document.body.classList.toggle('viewer-landscape', any);
-        if (any) unlockPortrait(); else lockPortrait();
+        document.body.classList.toggle('viewer-open', viewers.some((el) => !el.hidden));
       };
       if (window.MutationObserver) {
         const obs = new MutationObserver(sync);
         for (const el of viewers) obs.observe(el, { attributes: true, attributeFilter: ['hidden'] });
       }
-      sync(); // also the initial lock: nothing is open at load
+      sync();
     })();
 
     // Identifies the in-flight open. Bumped by every openSession() and by
@@ -12317,9 +12284,17 @@
       // keyboard went while the app was away. A touch looks again, too.
       const look = () => {
         if (document.hidden) return;
-        if (keyboardGap() !== seenGap) update();
+        if (keyboardGap() !== seenGap) { update(); placeOverKeyboard(); }
         updateChatInset();
       };
+      // Nor does it always when the phone was turned, or only a while later.
+      let turned = [];
+      const settle = () => {
+        turned.forEach(clearTimeout);
+        turned = [0, 150, 400, 800, 1500, 2500].map((ms) => setTimeout(() => { chatUnpan(); look(); }, ms));
+      };
+      window.addEventListener('resize', settle);
+      window.addEventListener('orientationchange', settle);
       document.addEventListener('focusin', look);
       document.addEventListener('focusout', () => setTimeout(look, 0)); // (it may be on its way to another field)
       document.addEventListener('visibilitychange', look);
