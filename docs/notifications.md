@@ -4,7 +4,7 @@ Your phone or computer tells you when an agent asks something, has finished, or 
 
 ## Turning them on
 
-1. On the server, put `PUSH_ENABLED=1` in `.env` and restart Uptelier. It is off by default.
+1. On the server, put `PUSH_ENABLED=1` in `.env` and restart Uptelier. It is off by default, and needs Node.js 20.19, 22.12 or newer on the server.
 2. Open Uptelier over https, for example through `tailscale serve`. On an iPhone or iPad, [add it to the Home Screen](setup.md#install-on-iphone-as-a-pwa-optional) and open it from there.
 3. On each device: **Settings → Notifications → Turn on**. The installed app also offers it in a banner. **Send a test** goes to every device that has them on, muted or not.
 
