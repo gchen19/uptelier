@@ -282,11 +282,12 @@ ${args.map((a) => `        <string>${x(a)}</string>`).join('\n')}
 }
 
 // conhost --headless: no window that flashes up every few minutes.
+// The user as Windows knows them: over SSH, USERDOMAIN can say WORKGROUP.
 const WIN_INSTALL = `$ErrorActionPreference = 'Stop'
 $a = New-ScheduledTaskAction -Execute "$env:WINDIR\\System32\\conhost.exe" -Argument $env:UPD_ARGS
 $t = New-ScheduledTaskTrigger -Once -At (Get-Date).AddMinutes(1) -RepetitionInterval (New-TimeSpan -Minutes ${EVERY})
 $s = New-ScheduledTaskSettingsSet -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable -ExecutionTimeLimit (New-TimeSpan -Minutes 45) -MultipleInstances IgnoreNew -Hidden
-$p = New-ScheduledTaskPrincipal -UserId "$env:USERDOMAIN\\$env:USERNAME" -LogonType Interactive -RunLevel Limited
+$p = New-ScheduledTaskPrincipal -UserId ([Security.Principal.WindowsIdentity]::GetCurrent().Name) -LogonType Interactive -RunLevel Limited
 Register-ScheduledTask -TaskName $env:UPD_NAME -Action $a -Trigger $t -Settings $s -Principal $p -Force | Out-Null`;
 
 function schedule({ dir, channel, service, remove, platform = process.platform, env = process.env, say = console.log }) {
