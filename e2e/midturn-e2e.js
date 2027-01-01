@@ -188,6 +188,40 @@ const scenarios = {
     await page.click('#agent-picker .pk-end button:text-is("Close")');
     await check('and the messages after Close', await waitFor(async () => { v = await view(); return !v.pick && !v.raw && !v.keys.length; }, 6000));
   },
+  // On its side: the same cards, of which more is seen, and a page that is no
+  // card, whole.
+  async sideways({ page, send, view, check, working, screen, shot }) {
+    await working();
+    await page.setViewportSize({ width: 844, height: 390 });
+    const fits = (kb) => page.evaluate((kb) => {
+      const box = (e) => e.getBoundingClientRect(), up = (e) => e.getClientRects().length > 0;
+      const foot = box(document.getElementById('chat-composer')), end = innerHeight - kb;
+      const fixed = [...document.querySelectorAll('#agent-picker :is(.pk-title, .pk-find, .pk-end button)')].filter(up).map(box);
+      const body = box(document.querySelector('.pk-body'));
+      const rows = [...document.querySelectorAll('#agent-picker .cc-opt')].map(box).filter((r) => r.top >= body.top - 1 && r.bottom <= Math.min(body.bottom, foot.top) + 1);
+      return { foot: Math.round(end - foot.bottom), fixed: fixed.length > 1 && fixed.every((r) => r.top >= 0 && r.bottom <= foot.top + 1), rows: rows.length };
+    }, kb);
+    const settled = async (kb, rows) => waitFor(async () => { const f = await fits(kb); return f.foot === 0 && f.fixed && f.rows >= rows; }, 5000);
+    await send('/config');
+    await waitFor(async () => { const v = await view(); return v.pick && v.pick.title === 'Settings' && v.pick.options.length > 3; }, 8000);
+    await check('the settings are a card with its buttons and several rows in view', await settled(0, 4));
+    await shot('sideways-config');
+    await page.click('#agent-picker .pk-end button:text-is("Close")');
+    await waitFor(async () => !(await view()).pick, 6000);
+    await send('/model');
+    await waitFor(async () => { const v = await view(); return v.pick && v.pick.title === 'Select model' && v.pick.options.length >= 4; }, 14000);
+    await shot('sideways-model');
+    await check('so are the models', await settled(0, 2));
+    await page.click('#agent-picker .pk-end button:text-is("Cancel")');
+    await waitFor(async () => !(await view()).pick, 6000);
+    // Claude's numbers, in two columns: none of them is cut off.
+    await send('/stats');
+    await check('and its numbers are whole', await waitFor(async () => {
+      const t = await page.evaluate(() => { const e = document.querySelector('.pk-text'); return e && e.getClientRects().length ? e.textContent : ''; });
+      return /Longest session: \d/.test(t) && /Most active day: \w/.test(t) && !/…/.test(t);
+    }, 8000));
+    await shot('sideways-stats');
+  },
   // A list that fits: its rows, under the messages.
   async permissions({ page, send, view, check, working }) {
     await working();

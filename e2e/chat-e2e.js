@@ -2830,6 +2830,142 @@ scenarios.notch = async (page, h, w) => {
   }
 };
 
+// ---- a phone on its side ------------------------------------------------------
+// The whole app turns. What is around the messages is one row then, clear of the
+// notch, and an agent's page gets the width.
+scenarios.landscape = async (page, h, w) => {
+  if (AGENTS.length) return;
+  const P = 'landscape:';
+  const ctx = await page.context().browser().newContext({ viewport: { width: 402, height: 874 }, hasTouch: true, isMobile: true, serviceWorkers: 'block' });
+  try {
+    const p = await ctx.newPage(), cdp = await ctx.newCDPSession(p).catch(() => null); // Chromium only
+    if (!cdp) return;
+    await p.addInitScript(() => {
+      try { localStorage.setItem('hb.chatView', '1'); } catch (_) {}
+      const vv = new EventTarget();
+      for (const [k, get] of Object.entries({ offsetTop: () => 0, offsetLeft: () => 0, pageTop: () => 0, pageLeft: () => 0, scale: () => 1, width: () => innerWidth, height: () => innerHeight - (window.__kb || 0) })) Object.defineProperty(vv, k, { get });
+      Object.defineProperty(window, 'visualViewport', { get: () => vv });
+      window.keyboard = (px) => { window.__kb = px; vv.dispatchEvent(new Event('resize')); };
+    });
+    const turn = async (width, height, side = 0, bottom = 0) => {
+      await cdp.send('Emulation.setSafeAreaInsetsOverride', { insets: { top: 0, topMax: 0, bottom, bottomMax: bottom, left: side, leftMax: side, right: side, rightMax: side } });
+      await p.setViewportSize({ width, height });
+      await sleep(700);
+    };
+    const upright = () => turn(402, 874, 0, 34), side = () => turn(874, 402, 62, 21);
+    await p.goto(BASE);
+    await p.waitForSelector('.window-title', { state: 'attached', timeout: 15000 });
+    const q = helpers(p), x = await freshWindow(page, h, w);
+    await paste(x.i, NODE('fake-agent.js'));
+    await page.evaluate(() => goBack()); // (the size is the phone's)
+    await p.waitForFunction((n) => [...document.querySelectorAll('.window-title')].some((e) => e.textContent === n), x.name, { timeout: 10000 });
+    await q.openWindow(x.name);
+    await waitFor(async () => (await q.target()) === 'agent', 8000);
+    // (Terminals of other tests may need somebody: that takes a row of its own.)
+    await p.evaluate(() => { hideNeed(); Object.assign(window, { banner: showNeed, noBanner: hideNeed, showNeed: () => {}, hideNeed: () => {} }); });
+
+    // What is in view, and where.
+    const look = () => p.evaluate(() => {
+      const box = (e) => { const r = e.getBoundingClientRect(); return { l: Math.round(r.left), r: Math.round(r.right), t: Math.round(r.top), b: Math.round(r.bottom) }; };
+      const up = (e) => e.getClientRects().length > 0, el = (id) => document.getElementById(id);
+      const row = [...document.querySelectorAll('#agent-elsewhere .key-pad button, #chat-mode, #chat-attach, #chat-input, .chat-send')].filter(up).map(box).sort((a, b) => a.l - b.l);
+      const keys = up(el('chat-keys')) ? box(el('chat-keys')) : null, sc = box(el('chat-scroll'));
+      if (keys) row.unshift(keys);
+      const t = nativeTerm.term, lines = [...document.querySelectorAll('#chat-live .chat-line')].filter((e) => { const r = e.getBoundingClientRect(); return e.textContent.trim() && r.top >= sc.t - 1 && r.bottom <= sc.b + 1; }).map((e) => e.textContent);
+      return {
+        size: `${t.cols}x${t.rows}`, row, lines, messages: sc.b - sc.t, header: up(document.querySelector('.session-header')),
+        end: innerHeight - (window.__kb || 0) - box(el('chat-composer')).b, field: box(el('chat-input')).r - box(el('chat-input')).l,
+        oneRow: Math.max(...row.map((r) => r.b)) - Math.min(...row.map((r) => r.t)) <= 46, apart: row.every((r, i) => !i || r.l >= row[i - 1].r),
+        clear: row.every((r) => r.l >= 62 && r.r <= innerWidth - 62), top: document.elementFromPoint(innerWidth / 2, innerHeight / 3).closest('#chat-view') !== null,
+      };
+    });
+    await upright();
+    await setText(p, '/stats'); await sleep(300); await sendIt(p);
+    await p.evaluate(() => document.activeElement.blur());
+    const pad = () => p.evaluate(() => document.querySelector('[data-pad="esc"]').getClientRects().length > 0);
+    await check(p, `${P} upright an agent's page in two columns is cut off`, await waitFor(pad, 6000) && /Longest streak: ?2?1?…|Longest s\w*…/.test(await q.screen()), await q.screen());
+    await side();
+    const whole = async () => { const s = await q.screen(); return /Longest session: 16d 1h 12m/.test(s) && /Total tokens: 51\.3m/.test(s) && !s.includes('…'); };
+    await check(p, `${P} on its side all of it is there`, await waitFor(whole, 5000), await q.screen());
+    await sleep(900);
+    let v = await look();
+    await check(p, `${P} ... and in view at once`, v.top && ['Favorite model', 'Active days', 'Most active day', 'Esc to cancel'].every((t) => v.lines.some((l) => l.includes(t))), JSON.stringify(v));
+    await check(p, `${P} the keys and the message box are one row, clear of the notch`, v.row.length >= 8 && v.oneRow && v.apart && v.clear && v.end === 0 && v.field >= 120, JSON.stringify(v));
+    await upright();
+    await p.waitForTimeout(500);
+    await check(p, `${P} and back`, await pad() && (await q.screen()).includes('…') && (await look()).end === 0, await q.screen());
+    await side(); await waitFor(whole, 5000);
+    await p.tap('[data-pad="esc"]');
+    await waitFor(async () => !(await pad()), 5000); await sleep(500);
+    for (const [what, width, height, ins] of [['an iPhone', 874, 402, 62], ['the largest', 956, 440, 62], ['a small one', 667, 375, 0], ['an Android phone', 800, 312, 0]]) {
+      await turn(width, height, ins, ins ? 21 : 0);
+      v = await look();
+      await check(p, `${P} ${what}: one row, most of the page for the messages`, v.oneRow && v.apart && (!ins || v.clear) && v.end === 0 && v.field >= 120 && v.messages > height * 0.6, JSON.stringify(v));
+      await check(p, `${P} ${what}: the list is a drawer`, await p.evaluate(() => !wideScreen() && document.querySelector('#drawer-btn').getClientRects().length > 0 && document.getElementById('session-view').getBoundingClientRect().left === 0));
+    }
+    // The keyboard takes half of it.
+    await side();
+    const was = (await look()).size;
+    await p.tap('#chat-input'); await p.evaluate(() => keyboard(209)); await sleep(700);
+    v = await look();
+    await check(p, `${P} keyboard up: the message box is on it, the header gives its room`, v.end === 0 && v.oneRow && !v.header && v.messages >= 130, JSON.stringify(v));
+    await p.evaluate((i) => banner({ ...lastWindows.find((y) => y.index !== i) || lastWindows[0], status: 'asking', since: 1 }), x.i); await sleep(300);
+    const need = () => p.evaluate(() => [!document.getElementById('need-banner').hidden, document.getElementById('need-banner').getClientRects().length > 0, document.getElementById('session-view').getBoundingClientRect().top]);
+    const [there, seen, top] = await need(), less = await look();
+    await check(p, `${P} ... and so does word of another terminal`, there && !seen && top === 0 && less.messages === v.messages && less.end === 0, JSON.stringify([there, seen, top, less.messages, v.messages]));
+    await check(p, `${P} ... and the agent does not draw everything again`, v.size === was && +was.split('x')[1] >= 30, JSON.stringify([was, v.size]));
+    await setText(p, '/'); await waitFor(() => p.evaluate(() => !document.getElementById('chat-suggest').hidden), 4000); await sleep(300);
+    v = await look();
+    await check(p, `${P} ... commands to pick from leave the message box in view`, v.end === 0 && v.oneRow, JSON.stringify(v));
+    await clearComposer(p);
+    await p.evaluate(() => { document.activeElement.blur(); keyboard(0); }); await sleep(600);
+    const [, back, under] = await need();
+    await check(p, `${P} keyboard gone: the header is back, and that word`, (await look()).header && back && under > 30, JSON.stringify([back, under]));
+    await p.evaluate(() => noBanner()); await sleep(200);
+    // Turned while typing. An iPhone can go on telling the height of the keyboard
+    // from before the turn, in a page of the new height, with none on the screen.
+    const ends = () => p.evaluate(() => ({ gap: Math.round(innerHeight - document.getElementById('chat-composer').getBoundingClientRect().bottom), header: document.querySelector('.session-header').getClientRects().length > 0, kb: window.__kb || 0 }));
+    for (const [what, tall, low, high, flat] of [['an iPhone', 874, 402, 337, 209], ['the largest', 956, 440, 346, 218]]) {
+      const N = `${P} ${what} turned while typing:`, to = (sideways) => turn(sideways ? tall : low, sideways ? low : tall, sideways ? 62 : 0, sideways ? 21 : 34);
+      await to(false); await p.tap('#chat-input'); await p.evaluate((h) => keyboard(h), high); await sleep(400);
+      let e = await ends();
+      await check(p, `${N} upright the message box is on the keyboard`, e.gap === high, JSON.stringify(e));
+      await to(true); e = await ends();
+      await check(p, `${N} the height of the keyboard that was there is not kept`, e.gap === 0 && e.header, JSON.stringify(e));
+      await p.evaluate((h) => keyboard(h), flat); await sleep(400); e = await ends();
+      await check(p, `${N} the one that comes up is made room for`, e.gap === flat && !e.header, JSON.stringify(e));
+      await to(false); e = await ends();
+      await check(p, `${N} upright again, nor is that one's`, e.gap === 0 && e.header, JSON.stringify(e));
+      await p.evaluate((h) => keyboard(h), high); await sleep(400); e = await ends();
+      await check(p, `${N} ... and then the message box is on the keyboard`, e.gap === high, JSON.stringify(e));
+      // It goes, and nothing says so but the new size of the page.
+      await p.evaluate(() => { window.__kb = 0; }); await to(true); e = await ends();
+      await check(p, `${N} gone without a word, the message box is at the end`, e.gap === 0 && e.header, JSON.stringify(e));
+      await p.evaluate(() => { document.activeElement.blur(); keyboard(0); }); await sleep(300);
+    }
+    // (Android: the page itself gets shorter, and it stays upright.)
+    await turn(390, 330);
+    await p.tap('#chat-input'); await sleep(500);
+    await check(p, `${P} upright with the keyboard up is not on its side`, await p.evaluate(() => !SIDEWAYS.matches && document.querySelector('.session-header').getClientRects().length > 0));
+    await turn(1180, 820);
+    await check(p, `${P} a tablet has the list beside it`, await p.evaluate(() => wideScreen() && !SIDEWAYS.matches && document.getElementById('session-view').getBoundingClientRect().left === 320));
+    // What is being read stays, also where the browser doesn't see to it (Safari).
+    await upright();
+    const events = [];
+    for (let i = 0; i < 60; i++) events.push({ k: i % 2 ? 'text' : 'user', text: `Message ${i}: ${'some words that are broken elsewhere when the page is wider, '.repeat(1 + i % 4)}` });
+    await p.route(/\/api\/chat\/[^/]+\/\d+\?/, (r) => r.fulfill({ json: { available: true, agent: 'claude', sid: 'e2e', offset: 100, events: +new URL(r.request().url()).searchParams.get('offset') === 100 ? [] : events, more: false } }).catch(() => {}));
+    await p.addStyleTag({ content: '* { overflow-anchor: none !important; }' });
+    await p.evaluate(() => goBack()); await q.openWindow(x.name);
+    await waitFor(() => p.evaluate(() => document.querySelectorAll('#cc-transcript > *').length > 40), 8000); await sleep(800);
+    const at = () => p.evaluate(() => { const top = document.getElementById('chat-scroll').getBoundingClientRect().top; const e = [...document.querySelectorAll('#cc-transcript > *')].find((n) => n.getBoundingClientRect().bottom > top + 1); return (/Message \d+/.exec(e && e.textContent) || [''])[0]; });
+    await p.evaluate(() => { const sc = document.getElementById('chat-scroll'); sc.dispatchEvent(new Event('touchstart')); sc.scrollTop = sc.scrollHeight * 0.4; }); await sleep(500);
+    const read = [await at()];
+    await side(); read.push(await at());
+    await upright(); read.push(await at());
+    await check(p, `${P} turned in the middle of a conversation, the same message is at the top`, /\d/.test(read[0]) && new Set(read).size === 1, JSON.stringify(read));
+  } finally { await ctx.close(); }
+};
+
 // ---- where the text goes ------------------------------------------------------
 // The label names it at all times, and nothing is delivered anywhere else.
 // Each block uses a window of its own.
@@ -4008,13 +4144,30 @@ scenarios.signin_room = async (page, h, w) => {
   const P = 'signin with little room:', full = page.viewportSize();
   await signinPages(page.context());
   const x = await freshWindow(page, h, w);
-  const press = (n) => page.evaluate((n) => document.querySelector(`#signin-card [data-si="${n}"]`).click(), n); // (on its side a phone shows a page to turn it)
+  const press = (n) => page.evaluate((n) => document.querySelector(`#signin-card [data-si="${n}"]`).click(), n);
   const at = async (width, height, fn) => { await page.setViewportSize({ width, height }); await sleep(700); let r = null; await waitFor(async () => { r = await roomOf(page); return r && fn(r); }, 4000, 100); return r; };
   for (const kind of ['device --hold', 'code', '--tool=aws']) {
     const K = kind.split(' ')[0].replace('--tool=', '');
     await paste(x.i, `clear; ${signinRun(kind)}`);
     if (!await cardIs(page, (v) => v)) { await check(page, `${P} ${K}: a card`, false, await x.cap()); continue; }
     for (const view of ['messages', 'terminal']) {
+      if (view === 'terminal' && K !== 'device') {
+        // Printed anew: a narrower terminal cuts off the line the cursor is on
+        // (xterm), and then nothing knows the question. (A device code has none,
+        // and is the same one again: that has ended, and is not shown.)
+        await page.setViewportSize(full); await sleep(500);
+        await api(`/api/key/${S}/${x.i}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ seq: 'C-c' }) });
+        await settledShell(page, h);
+        await paste(x.i, `clear; ${signinRun(kind)}`);
+        await cardIs(page, (v) => v);
+      } else if (view === 'messages') {
+        // The phone is turned, looked at for a while, and turned back.
+        for (const [way, size] of [['on its side', { width: full.height, height: full.width }], ['upright again', full]]) {
+          await page.setViewportSize(size); await sleep(3500);
+          const t = await roomOf(page);
+          await check(page, `${P} ${K}: ${way} it is there, clear of the message box`, t && t.clear && !t.alone.length, JSON.stringify(t));
+        }
+      }
       await page.evaluate((v) => { if (chatActive() !== (v === 'messages')) toggleChatView(); }, view);
       let r = await at(full.width, full.height, (v) => !v.short && v.clear);
       await check(page, `${P} ${K}, ${view}: all of it where there is room`, r && !r.short && !r.show && r.offers.includes('open') && r.clear, JSON.stringify(r));

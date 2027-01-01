@@ -23,6 +23,8 @@
 //                 "long later": it comes after LATER_MS, and with a draft in the
 //                 box it waits for that to be sent or cleared
 //   prompt "jobs" starts three background commands ("· 3 shells" under the box)
+//   /stats        a page in two columns, as Claude Code: what does not fit is cut
+//                 off with "…", so it needs width. Not in the "/" menu
 //   /tasks        lists them, as Claude Code: Enter shows one, x stops it. A
 //                 burst of arrows is taken for a scroll wheel, and it says so
 //   Esc           closes a menu / interrupts work
@@ -64,6 +66,10 @@ const LONG = {
   ask: ['The parts list names two suppliers', 'for the clamp, and only one of them', 'has it in stock this week. Which', 'one should I order from?'],
   options: [['Order from the first supplier and', 'wait until it is back in stock'], ['Order from the second supplier, at', 'the higher price'], ['Order nothing for now', ''], ['Ask both for a quote', '']],
 };
+const STATS = [
+  ['Favorite model: Big model 5', 'Total tokens: 51.3m'], ['Sessions: 408', 'Longest session: 16d 1h 12m'],
+  ['Active days: 85/214', 'Longest streak: 21 days'], ['Most active day: Nov 30', 'Current streak: 7 days'],
+];
 const MODELS = ['Default (recommended)', 'Big model', 'Small model'];
 
 const out = process.stdout;
@@ -162,6 +168,14 @@ function render() {
     // Anything typed shows up in its filter line.
     bottom.push('  Rewind', '  Jump back to an earlier message', '', `  filter: ${filter}`, '', '    › hello', '      earlier task', '', '  esc to close');
   }
+  if (state === 'stats') {
+    const w = Math.min(40, Math.floor((cols - 4) / 2) - 1), cell = (t) => (t.length > w ? t.slice(0, w - 1) + '…' : t).padEnd(w);
+    bottom.push('  Overview   Models', '');
+    for (const d of ['', 'Mon', '', 'Wed', '', 'Fri', '']) bottom.push(`  ${d.padEnd(4)}${'░▒▓█'.repeat(40).slice(0, Math.min(52, cols - 8))}`);
+    bottom.push('', '  All time · Last 7 days · Last 30 days', '');
+    for (const [a, b] of STATS) bottom.push(`  ${cell(a)}  ${cell(b)}`);
+    bottom.push('', '  Esc to cancel · r to cycle dates');
+  }
   if (state === 'resume') {
     const hits = past(), n = 4, from = Math.max(0, Math.min(sel - 1, hits.length - n));
     bottom.push(rule, `  Resume session${filter ? '' : ` (${sel + 1} of ${hits.length})`}`, '', `  ⌕ ${filter || 'type to search'}`, '');
@@ -190,7 +204,7 @@ function render() {
   const over = draft.length - Math.max(3, Math.floor(rows / 2) - 5);
   if (over > 0) draft.splice(0, over);
   const box = [over > 0 ? `─── ↑ ${over} more `.padEnd(cols, '─') : top, ...draft, rule, `  ⏵⏵ auto mode on${jobs.length ? ` · ${jobs.length} shell${jobs.length === 1 ? '' : 's'}` : ''}`];
-  if (state === 'picker' || state === 'ask' || state === 'rewind' || state === 'resume' || state === 'boxes' || state === 'tasks' || (state === 'long' && !held)) box.length = 0;
+  if (state === 'picker' || state === 'ask' || state === 'rewind' || state === 'stats' || state === 'resume' || state === 'boxes' || state === 'tasks' || (state === 'long' && !held)) box.length = 0;
   const avail = rows - bottom.length - box.length;
   const body = [];
   for (const l of log) body.push(...wrap(l, cols));
@@ -256,6 +270,7 @@ function submit() {
     if (cmd[1] === 'exit') { bye(); return; }
     if (cmd[1] === 'model') { state = 'picker'; sel = model; render(); return; }
     if (cmd[1] === 'rewind') { state = 'rewind'; filter = ''; render(); return; }
+    if (cmd[1] === 'stats') { log.splice(-2); state = 'stats'; render(); return; }
     if (cmd[1] === 'tasks') { log.splice(-2); state = 'tasks'; job = jobs.length === 1 ? 0 : -1; notice = ''; render(); return; }
     if (cmd[1] === 'effort') { label = cmd[2]; render(); return; }
     if (cmd[1] === 'help') say('  ⎿  Commands: ' + COMMANDS.map(([n]) => '/' + n).join(' '));
@@ -317,7 +332,7 @@ function onKey(k) {
   if (k === '\x1b') {
     if (state === 'tasks') return onTasks(k);
     if (state === 'working') return interrupt();
-    if (state === 'picker' || state === 'ask' || state === 'rewind' || state === 'boxes' || (state === 'long' && long.open)) { state = 'idle'; say('  ⎿  Cancelled'); render(); return; }
+    if (state === 'picker' || state === 'ask' || state === 'rewind' || state === 'stats' || state === 'boxes' || (state === 'long' && long.open)) { state = 'idle'; say('  ⎿  Cancelled'); render(); return; }
     input = ''; render(); return;
   }
   if (state === 'picker' || state === 'ask') {
@@ -342,6 +357,7 @@ function onKey(k) {
     if (!input) setTimeout(() => { if (state === 'long' && !input && !long.open) { long.open = true; sel = 0; render(); } }, 500);
     render(); return;
   }
+  if (state === 'stats') return;
   if (state === 'rewind') { if (k === '\x7f') filter = filter.slice(0, -1); else if (k === '\r') say('  ⎿  REWOUND (filter: ' + filter + ')'); else if (!k.startsWith('\x1b')) filter += k; if (k === '\r') state = 'idle'; render(); return; }
   if (state === 'resume') {
     if (k === '\x1b[A') sel = Math.max(0, sel - 1);
