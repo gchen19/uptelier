@@ -38,6 +38,18 @@ The full design history â€” the four phases the keybar shipped in (essentials â†
 
 `.github/workflows/speech.yml` tries [speaking](speech.md) with the real engine and a real model on all three systems. It runs only for pull requests that change that code, or by hand.
 
+**Looking for vulnerabilities**, all free for a public repository:
+
+| What | Where | When |
+|---|---|---|
+| Faults in our own code | CodeQL, a repository setting | pull requests, `main`, weekly |
+| Keys and passwords in commits | secret scanning and push protection, settings | every push |
+| Known vulnerabilities in npm packages | Dependabot, a setting: it opens a pull request with the fix | when one becomes known |
+| A pull request that adds such a package | `.github/workflows/security.yml` | pull requests |
+| Libraries copied into `public/vendor` | `node scripts/check-vendored.js`, in the same file | pull requests, weekly |
+
+Newer versions come as a pull request each week (`.github/dependabot.yml`), a week after their release at the earliest. A library in `public/vendor` needs a `VERSION.txt` that starts with its npm name and version. What is found is listed under Security in the repository, for its maintainers only.
+
 **Never register a runner of your own on a public repository.** A pull request would run its author's programs on your computer.
 
 The test that installs administrator terminals for real (`test-win-admin`) is started by hand. On your own computer it uses a folder of its own beside a real install. From an elevated PowerShell in a checkout, after `npm ci`:

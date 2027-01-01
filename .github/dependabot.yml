@@ -1,0 +1,31 @@
+# Weekly pull requests for newer packages, small steps together in one. Fixes for
+# known vulnerabilities come at once and don't wait for this (a repository setting).
+# Libraries copied into public/vendor are not seen here: scripts/check-vendored.js.
+version: 2
+updates:
+  - package-ecosystem: npm
+    directory: /
+    schedule: { interval: weekly }
+    # Computers that follow `edge` install what is merged. A package that was taken
+    # over is mostly found out within days.
+    cooldown: { default-days: 7 }
+    groups:
+      small-steps:
+        update-types: [minor, patch]
+    # By hand only (security fixes still come):
+    ignore:
+      # goes with the Docker image of the visual test and its pictures
+      - dependency-name: playwright
+        update-types: ['version-update:semver-major', 'version-update:semver-minor', 'version-update:semver-patch']
+      # scripts/postinstall.js puts these two together
+      - dependency-name: node-pty
+        update-types: ['version-update:semver-major', 'version-update:semver-minor', 'version-update:semver-patch']
+      - dependency-name: node-pty-fixed
+        update-types: ['version-update:semver-major', 'version-update:semver-minor', 'version-update:semver-patch']
+  - package-ecosystem: github-actions
+    directory: /
+    schedule: { interval: weekly }
+    cooldown: { default-days: 7 }
+    groups:
+      actions:
+        patterns: ['*']
