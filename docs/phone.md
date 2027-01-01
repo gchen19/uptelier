@@ -46,7 +46,7 @@ An agent's conversation as chat, or a shell's output as text that wraps, with a 
 - **You were writing a message** when Claude asked: tap an option and the message stays in the box, unsent. Send makes it the answer; a question that comes up just as you tap Send leaves the message where it is
 - **A dashed tick box** is one that Claude's screen hasn't shown since you opened the terminal: **Show more options** looks
 - Tried with Claude Code, Gemini CLI, Qwen Code and OpenCode. In OpenCode an answer of your own to a question with tick boxes is typed in the terminal
-- **Settings an agent lets you pick from** (`/effort`, `/model`, `/config`, `/permissions`, OpenCode's `/models`, `/agents`, `/themes`) show the same way, for Claude Code and OpenCode alike: tap one, a long list can be searched. In Claude Code a button then says for how long: **Save as default** or **This session only**. A message typed meanwhile is kept until you have picked or cancelled
+- **Settings an agent lets you pick from** (`/effort`, `/model`, `/config`, `/permissions`, OpenCode's `/models`, `/agents`, `/themes`) show the same way, for Claude Code and OpenCode alike: tap one, a long list can be searched. In Claude Code a button then says for how long: **Save as default** or **This session only**. `/model` also has the **Ultracode** switch of `/effort`: it is set once you have confirmed the model, and always for this session only. A message typed meanwhile is kept until you have picked or cancelled
 - **Setting up an agent on the phone:** the first pages of Claude Code and Antigravity (signing in, colors, terms) are buttons too; a sign-in code is pasted into the message field
 
 ## On its side

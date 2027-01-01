@@ -116,6 +116,209 @@ const scenarios = {
     await check('and leaves a line', await waitFor(async () => (await view()).items.includes('cc-cmd: /model'), 6000));
     await check('and the messages are back', await waitFor(async () => { const x = await view(); return !x.pick && !x.raw; }, 3000));
   },
+  // Ultracode, which Claude's own /model can't set: a switch in the card that is
+  // set after the model was taken. Its box says so in its upper edge.
+  async model_ultracode(o) {
+    const { page, view, check, working, screen, shot } = o;
+    const u = ultracode(o);
+    await working('a long task');
+    await u.open();
+    await check('its switch is there, off', (await u.state()) === 'Ultracode:false');
+    await u.flip('true');
+    await page.evaluate(() => { document.querySelector('.pk-body').scrollTop = 9999; });
+    await sleep(300);
+    await shot('model-ultracode');
+    await check('a tap on it sends nothing', /Select model/.test(await screen()) && !/Ultracode/.test(await screen()));
+    await page.click('#agent-picker .cc-opt:has-text("Sonnet")');
+    await waitFor(async () => (await view()).pick.options.some((x) => /^\*Sonnet/.test(x)), 4000);
+    await page.click('#agent-picker [data-level="high"]');
+    await waitFor(async () => (await view()).pick.levels.includes('*High'), 4000);
+    await check('it stays as it was tapped', (await u.state()) === 'Ultracode:true');
+    await u.confirm('s');
+    await check('Claude asks first', await u.asks());
+    await sleep(1500);
+    await check('nothing is sent over its question', /Switch model/.test(await screen()) && !/ltracode/.test(await screen()));
+    await page.click('#cc-menu .cc-opt:has-text("Yes")');
+    await check('then it is on in Claude', await waitFor(u.on, 8000));
+    await check('with the model', /Set model to Sonnet/.test(await screen()) || (await view()).items.includes('cc-cmd: /model'));
+    await check('in the middle of the turn', (await view()).busy);
+    await check('and one line says so', await waitFor(async () => (await u.lines('on')) === 1, 6000));
+    await u.open();
+    await check('the card shows that it is on', (await u.state()) === 'Ultracode:true' && !/Ultracode/.test((await view()).pick.about));
+    await u.flip('false');
+    await u.confirm('\r');
+    await check('off again, without a question', await waitFor(async () => /Ultracode off/.test(await screen()) && !await u.on(), 8000));
+    await check('and one line for that', await waitFor(async () => (await u.lines('off')) === 1, 6000));
+    await check('no complaint', !(await u.toasts()).length);
+  },
+  async model_ultracode_not(o) {
+    const { page, view, check, working, screen } = o;
+    const u = ultracode(o);
+    await working('a long task');
+    const quiet = async (what) => { await sleep(2500); await check(`${what}: nothing was sent`, !/ltracode/.test(await screen()) && !(await u.lines('on'))); };
+    await u.open();
+    await u.flip('true');
+    await u.confirm('\x1b');
+    await quiet('Cancel');
+    // "No, go back" opens the list again.
+    await u.open();
+    await u.flip('true');
+    await page.click('#agent-picker .cc-opt:has-text("Sonnet")');
+    await waitFor(async () => (await view()).pick.options.some((x) => /^\*Sonnet/.test(x)), 4000);
+    await u.confirm('s');
+    await u.asks();
+    await page.click('#cc-menu .cc-opt:has-text("No")');
+    await check('after No the card is back, the switch as it is', await waitFor(async () => (await u.state()) === 'Ultracode:false', 5000));
+    await quiet('No');
+    await check('and the list is still open', /Select model/.test(await screen()));
+    await u.confirm('\x1b');
+    await quiet('Cancel after No');
+    // A message that is being written stays where it is.
+    await u.open();
+    await u.flip('true');
+    await page.fill('#chat-input', 'half a message');
+    await u.confirm('\x1b');
+    await sleep(1000);
+    await check('a draft survives Cancel', (await view()).input === 'half a message');
+    await page.fill('#chat-input', '');
+    await u.open();
+    await u.flip('true');
+    await page.fill('#chat-input', 'half a message');
+    await u.confirm('s');
+    await check('with a draft it is set too', await waitFor(u.on, 8000));
+    await waitFor(async () => (await u.lines('on')) === 1, 6000);
+    const v = await view();
+    await check('and the draft is still here, unsent', v.input === 'half a message' && !/half a message/.test(JSON.stringify([v.items, v.pending])) && (await u.lines('on')) === 1);
+  },
+  // With nothing going on Claude records it: it is shown once all the same.
+  async model_ultracode_idle(o) {
+    const { view, check, working } = o;
+    const u = ultracode(o);
+    await working();
+    await waitFor(async () => { const v = await view(); return !v.busy && /last step/.test(v.items.at(-1)); }, 20000);
+    await u.open();
+    await u.flip('true');
+    await u.confirm('\r');
+    await check('is on in Claude', await waitFor(u.on, 8000));
+    await sleep(6000);
+    const v = await view();
+    await check('one line, and what Claude said', (await u.lines('on')) === 1 && v.items.some((t) => /^cc-note: Ultracode on \(this session only\)/.test(t)) && !/ultracode/.test(v.pending));
+    await check('no complaint', !(await u.toasts()).length);
+  },
+  // Something else is there when it could be sent: it is not, and the page says so.
+  async model_ultracode_desk(o) {
+    const { check, screen, key } = o;
+    const u = ultracode(o);
+    await u.sonnet();
+    await key('1');
+    await waitFor(async () => !/Switch model/.test(await screen()), 3000);
+    await key('from the desk');
+    await check('text typed at the computer: says so', await waitFor(u.told, 8000));
+    await sleep(1000);
+    await check('and leaves it alone', /❯.from the desk\s*$/m.test(await screen()) && !await u.on());
+  },
+  async model_ultracode_reconnect(o) {
+    const { page, check, screen, key } = o;
+    const u = ultracode(o);
+    await u.sonnet();
+    await page.evaluate(() => nativeTerm.ws.close());
+    await waitFor(() => page.evaluate(() => ntDirect()), 8000);
+    await sleep(1500);
+    await check('(the question is still there)', /Switch model/.test(await screen()));
+    await key('1');
+    await check('the connection was lost: says so', await waitFor(u.told, 8000));
+    await sleep(2000);
+    await check('and sends nothing', /Set model to Sonnet/.test(await screen()) && !await u.on() && !/ltracode/.test(await screen()));
+  },
+  async model_ultracode_away(o) {
+    const { page, check, screen, index, key } = o;
+    const u = ultracode(o);
+    await u.sonnet();
+    const next = await fetch(`${BASE}/api/session/${S}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ tool: 'shell', name: 'next-door' }) }).then((r) => r.json());
+    const open = (i) => page.evaluate(([a, b]) => { openSessionByRef(a, b); }, [S, i]);
+    await open(next.index);
+    await check('another terminal is opened: says so', await waitFor(u.told, 8000));
+    await key('1');
+    await sleep(2500);
+    const there = await fetch(`${BASE}/api/capture/${S}/${next.index}`).then((r) => r.text());
+    await check('and types into neither', !/ltracode|effort/.test(there) && /Set model to Sonnet/.test(await screen()) && !/ltracode/.test(await screen()));
+    await open(index);
+    await sleep(3000);
+    await check('nor when it is back', !await u.on() && !/ltracode/.test(await screen()));
+    await fetch(`${BASE}/api/session/${S}/${next.index}`, { method: 'DELETE' });
+  },
+  // Somebody answers at the computer and writes on at once, or just then.
+  async model_ultracode_others(o) {
+    const { page, check, screen, key } = o;
+    const u = ultracode(o);
+    await u.sonnet();
+    await key('1');
+    await sleep(450);
+    for (const c of 'run the tests') { await key(c); await sleep(90); }
+    await check('who writes at the computer is not disturbed', await waitFor(u.told, 8000) && /❯.run the tests\s*$/m.test(await screen()) && !await u.on());
+    await key('\x7f'.repeat(13));
+    await waitFor(async () => /❯\s*$/m.test((await screen()).split('\n').slice(-5).join('\n')), 5000);
+    await sleep(800); // (and here, too)
+    await u.open();
+    await u.flip('true');
+    // (A slow link: their first key is there before the command.)
+    await page.evaluate(() => {
+      window.__toasts.length = 0;
+      const ws = nativeTerm.ws, send = ws.send.bind(ws);
+      ws.send = (d) => setTimeout(() => { if (typeof d !== 'string' && /ultracode/.test(new TextDecoder().decode(d))) { window.__sent = true; setTimeout(() => send(d), 400); } else send(d); }, 0);
+    });
+    await u.confirm('s');
+    await waitFor(() => page.evaluate(() => window.__sent), 8000);
+    await key('ru');
+    await waitFor(async () => /ultracode on/.test(await screen()), 3000);
+    await key('n it');
+    await check('only the command is taken out again', await waitFor(async () => /❯.run it\s*$/m.test(await screen()), 8000) && await waitFor(u.told, 9000) && !await u.on());
+  },
+  // On a slow link, writing and sending go on meanwhile.
+  async model_ultracode_slow(o) {
+    const { page, view, check, working, screen } = o;
+    const u = ultracode(o);
+    const slow = () => page.evaluate(() => { const ws = nativeTerm.ws, send = ws.send.bind(ws); ws.send = (d) => setTimeout(() => send(d), 300); });
+    await working('a long task');
+    await u.open();
+    await u.flip('true');
+    await slow();
+    await u.confirm('s');
+    await waitFor(async () => !(await view()).pick, 5000);
+    await page.type('#chat-input', 'hello there', { delay: 60 });
+    await check('a message that is begun just then: it is set', await waitFor(u.on, 8000));
+    await check('and the draft is as it was written', await waitFor(async () => (await view()).input === 'hello there' && !/hello.*ultracode|ultracode on.?hello/.test(await screen()), 2000));
+    await page.fill('#chat-input', '');
+    await sleep(1500);
+    await u.open();
+    await u.flip('false');
+    await page.fill('#chat-input', 'without it please');
+    await u.confirm('s');
+    await sleep(300);
+    await page.click('.chat-send');
+    await check('a message sent right after it goes after it', await waitFor(async () => !await u.on() && /without it please/.test(JSON.stringify([(await view()).items, (await view()).pending])), 10000) && !(await view()).input);
+    await check('no complaint', !(await u.toasts()).length);
+  },
+  // The connection is lost with the command in Claude's box, for a while.
+  async model_ultracode_lost(o) {
+    const { page, view, check, working, screen } = o;
+    const u = ultracode(o);
+    await working('a long task');
+    await u.open();
+    await u.flip('true');
+    await page.evaluate(() => {
+      const ws = nativeTerm.ws, send = ws.send.bind(ws);
+      ws.send = (d) => { send(d); if (typeof d !== 'string' && /ultracode/.test(new TextDecoder().decode(d))) { window.__sent = true; window.WebSocket0 = window.WebSocket; window.WebSocket = function () { throw new Error('offline'); }; Object.assign(window.WebSocket, { OPEN: 1, CONNECTING: 0 }); ws.close(); } };
+    });
+    await u.confirm('s');
+    await waitFor(() => page.evaluate(() => window.__sent), 8000);
+    await check('(the command is in the box)', await waitFor(async () => /❯.\/effort ultracode on/.test(await screen()), 3000));
+    await sleep(10000);
+    await page.evaluate(() => { window.WebSocket = window.WebSocket0; ntReconnectSoon(0); });
+    await check('is taken out once it is back, and says so', await waitFor(async () => !/ultracode on/.test(await screen()), 12000) && await waitFor(u.told, 4000));
+    await sleep(1500);
+    await check('and is not taken for a draft', (await view()).input === '' && !await u.on());
+  },
   // OpenCode: the same card, on its own dialogs.
   opencode_message: { tool: 'opencode', async run({ send, view, check, oc }) {
     await oc();
@@ -251,6 +454,43 @@ const scenarios = {
   },
 };
 
+// The Ultracode switch of the /model card, and what Claude has of it.
+function ultracode({ page, send, view, working, check, screen }) {
+  const state = async () => { const { pick } = await view(); return pick && pick.toggles.join(); };
+  const u = {
+    state,
+    // On, with another model, as far as the question whether to change it.
+    async sonnet() {
+      await working('a long task');
+      await u.open();
+      await u.flip('true');
+      await page.click('#agent-picker .cc-opt:has-text("Sonnet")');
+      await waitFor(async () => (await view()).pick.options.some((x) => /^\*Sonnet/.test(x)), 4000);
+      await u.confirm('s');
+      await check('Claude asks first', await u.asks());
+      await sleep(700);
+    },
+    async open() {
+      await page.evaluate(() => {
+        if (window.__toasts) return;
+        window.__toasts = [];
+        new MutationObserver((all) => all.forEach((m) => m.addedNodes.forEach((n) => window.__toasts.push(n.textContent)))).observe(document.getElementById('toast-container'), { childList: true });
+      });
+      await send('/model');
+      await waitFor(async () => { const { pick } = await view(); return pick && pick.title === 'Select model' && pick.toggles.length; }, 8000);
+      await sleep(400);
+    },
+    async flip(to) { await page.click('#agent-picker [data-toggle="Ultracode"]'); await waitFor(async () => (await state()) === `Ultracode:${to}`, 3000); },
+    confirm: (key) => page.click(`#agent-picker [data-act2="${{ '\x1b': '\\1b ', '\r': '\\d ' }[key] || key}"]`),
+    asks: () => waitFor(() => page.evaluate(() => /Yes, switch/.test(document.getElementById('cc-menu').textContent)), 5000),
+    on: async () => /─ ultracode ─/.test(await screen()),
+    lines: async (w) => (await view()).items.filter((t) => t === `cc-cmd: /effort ultracode ${w}`).length,
+    toasts: () => page.evaluate(() => window.__toasts),
+    told: async () => (await u.toasts()).some((t) => /Ultracode was not changed/.test(t)),
+  };
+  return u;
+}
+
 async function status(page) {
   const i = await page.evaluate(() => currentIndex);
   await sleep(1500); // (it looks every now and then)
@@ -323,6 +563,8 @@ async function run(browser, name) {
     await send('slow answer please');
     await waitFor(async () => { const v = await view(); return v.busy && /esc interrupt/.test(await screen()); }, 10000);
   };
+  // Typed at the computer.
+  const key = (text) => fetch(`${BASE}/api/macro/${S}/${index}`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ text }) });
   const shot = (n) => page.screenshot({ path: path.join(OUT, `${n}.png`) });
   try {
     await page.goto(BASE);
@@ -335,7 +577,7 @@ async function run(browser, name) {
     if (scenarios[name].tool === 'opencode') await waitFor(async () => /Mock Model/.test(await screen()), 10000);
     started();
     await sleep(1000);
-    await (scenarios[name].run || scenarios[name])({ page, send, view, check, working, screen, shot, oc });
+    await (scenarios[name].run || scenarios[name])({ page, send, view, check, working, screen, shot, oc, index, key });
   } catch (e) { await check(`no error (${e.message.split('\n')[0]})`, false); }
   started();
   await context.close();

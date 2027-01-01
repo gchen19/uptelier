@@ -13,7 +13,8 @@
 //             and one of the actions takes it (there is more to choose)
 //   more      the list may go on outside the view
 //   level     { name, value, values } | null   a scale, moved with left / right
-//   toggles   [{ label, desc, on, key }]
+//   toggles   [{ label, desc, on, key, later }]   later: the dialog has no such
+//             switch. It is kept in the card and set after it was confirmed
 //   about     words about what is highlighted
 //   search    { text } | null   the dialog has a field to filter the list
 //   actions   [{ label, key, main, cancel }]
@@ -45,6 +46,8 @@
   // With room (56 columns) the first is a scale, "──▲──" over all of its names.
   const LEVELS = ['low', 'medium', 'high', 'xhigh', 'max'];
   const ADJUST = /([A-Za-z]+) effort(?: \(default\))?\s+←\/→ to adjust\s*/;
+  // What follows that in /model while it is on, wrapped anywhere.
+  const ULTRA = /^·\s*Ultracode\s+on\b(?:\s*\(\/effort\))?\s*/;
 
   function claudeScale(rows) {
     for (let y = 0; y < rows.length; y++) {
@@ -129,10 +132,21 @@
     const toggles = [];
     if (list) {
       if (!list.options.some((o) => o.selected)) return null;
-      for (const p of text(list.to, rows.length)) {
+      for (const p0 of text(list.to, rows.length)) {
+        const p = p0.replace(/\s*↓$/, ''); // (a low screen: there is more of it)
         const m = ADJUST.exec(p);
         if (m) level = { name: 'Effort', value: m[1].toLowerCase(), values: LEVELS.includes(m[1].toLowerCase()) ? LEVELS : [m[1].toLowerCase()] };
-        const rest = m ? p.slice(m.index + m[0].length).trim() : p.replace(/^[↑↓] \d+ more\s*/, '');
+        let rest = m ? p.slice(m.index + m[0].length).trim() : p.replace(/^[↑↓] \d+ more\s*/, '');
+        // Claude only says here that it is on, and where to change it. Cut off
+        // after its dot, or where that had no room left, there is no telling.
+        if (m && /^select model$/i.test(rows[start].trim())) {
+          const on = ULTRA.test(rest);
+          if (on) rest = rest.replace(ULTRA, '');
+          const last = lines.slice(d.from).filter((r) => r.trim()).pop().replace(/\s*↓?\s*$/, ''), wide = (lines[d.from - 1] || '').trim().length;
+          const cut = /^·(?:\s*Ultracode)?$/.test(rest) || (!rest && /adjust$/.test(last) && last.length + 4 > wide);
+          if (on || !cut) toggles.push({ label: 'Ultracode', desc: 'Dynamic workflows on every task. Always for this session only', on, key: '', later: true });
+          else rest = '';
+        }
         if (rest) about.push(rest);
       }
       // A plain list answers to its numbers: a question card does that.
@@ -559,6 +573,8 @@
   //   read()       the picker on the screen now, or null
   //   type(keys)   keys into the terminal; false: not sent
   //   online()     toast(text)
+  //   later(on)    the switch that the dialog doesn't have, with the key that
+  //                confirms. -> what to call once the dialog is gone
   function create(el, io) {
     const $ = (c) => el.querySelector(`.${c}`);
     const make = (tag, cls, text) => { const e = document.createElement(tag); e.className = cls; if (tag === 'button') e.type = 'button'; if (text) e.textContent = text; return e; };
@@ -566,7 +582,10 @@
     const tabs = $('pk-tabs'), name = $('pk-name'), words = $('pk-text'), step = $('pk-step'), scroll = $('pk-scroll');
     const onTab = (p) => ((p.tabs || []).find((t) => t.on) || {}).label || '';
     const line = (p) => p.search || p.field || null; // what there is to type in
-    let s = null; // { p, parts: [rows seen], end: all of it was, gone: levels it doesn't have, drawn }
+    // { p, parts: [rows seen], end: all of it was, gone: levels it doesn't have, drawn,
+    //   later: the switch for later, on: as it is, set: as it was tapped,
+    //   then: what io.later gave, while the key that confirms had no answer }
+    let s = null;
     let tail = Promise.resolve(), jobs = 0, typed = 0;
     let turnNo = 0; // of the terminal it is for: what was begun in another one ends there
     const GONE = new Error('another terminal');
@@ -579,6 +598,10 @@
     function take(p) {
       const fresh = !s || (p.title && s.title && p.title !== s.title) || onTab(p) !== onTab(s.p) || !!p.field !== !!s.p.field || (s.p.search ? s.p.search.text : '') !== (p.search ? p.search.text : '');
       if (fresh) s = { title: p.title || (s && s.title) || '', parts: [], end: false, top: false, gone: new Set(), drawn: '', p };
+      // (Not every row says that it is on, and a cut one nothing at all.)
+      const later = p.toggles.find((t) => t.later);
+      if (later) { s.later = later; s.on = s.on || later.on; if (s.set === s.on) s.set = undefined; }
+      else if (s.later) p = { ...p, toggles: [...p.toggles, s.later] };
       s.p = p;
       if (p.any && !p.unsure) { if (!p.up) s.top = true; if (!p.below) s.end = true; }
       if (!p.options.length) return;
@@ -651,7 +674,7 @@
       for (const b of level.querySelectorAll('[data-level]')) b.setAttribute('aria-checked', String(b.dataset.level === p.level.value));
       p.toggles.forEach((t, i) => {
         const b = sw.children[i], d = b.querySelector('.cc-opt-desc');
-        b.setAttribute('aria-checked', String(t.on));
+        b.setAttribute('aria-checked', String(!t.later ? t.on : s.set === undefined ? s.on : s.set));
         if (d.textContent !== t.desc) d.textContent = t.desc;
       });
       if (about.textContent !== p.about) about.textContent = p.about;
@@ -682,7 +705,7 @@
 
     function show(p0) {
       const p = whole(p0);
-      if (!p) { if (!el.hidden) { el.hidden = true; clearTimeout(typed); typed = 0; if (document.activeElement === find) find.blur(); } s = null; return; }
+      if (!p) { if (!el.hidden) { el.hidden = true; clearTimeout(typed); typed = 0; if (document.activeElement === find) find.blur(); } const then = s && s.then; s = null; if (then) then(); return; }
       const opened = el.hidden;
       take(p);
       if (opened) { find.value = line(p) ? line(p).text : ''; s.drawn = ''; }
@@ -878,6 +901,7 @@
       if (d.pk !== undefined) { const o = rowsNow()[+d.pk]; if (o) job(b, async () => { if (s && s.p.pick) return take1(o); const p = await go(o); if (s) s.want = p ? null : o; return p; }); return; }
       if (d.level) { job(b, () => setLevel(d.level)); return; }
       if (d.toggle) {
+        if (s.later && s.later.label === d.toggle) { job(b, async () => { if (s) { s.set = s.set === undefined ? !s.on : undefined; s.then = null; } }); return; }
         job(b, async () => { const p = await still(); const t = p && p.toggles.find((x) => x.label === d.toggle); return t ? press(t.key, (x) => (x.toggles.find((y) => y.label === d.toggle) || {}).on === !t.on) : p; });
         return;
       }
@@ -892,7 +916,14 @@
           if (a && p.any && a.cancel) return leave();
           // (One that is not the way out, like "Favorite": the list stays open.)
           if (a && (p.any || (p.pick && !a.main && !a.cancel))) { const was = print(p); const q = await press(a.key, (x) => print(x) !== was, 2500); return q === false && io.online() ? p : q; }
-          return a ? press(a.key, () => false) : p;
+          if (!a) return p;
+          if (s) s.then = null;
+          if (!io.type(a.key)) return false;
+          const then = !a.cancel && s && s.set !== undefined ? io.later(s.set) : null;
+          const r = await press('', () => false).catch((e) => { if (then) then(); throw e; }); // (another terminal: it says so)
+          if (r === null && then) then();
+          if (r === false && s) s.then = then; // (a slow link: it may still close)
+          return r;
         });
         return;
       }
