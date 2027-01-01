@@ -391,7 +391,10 @@ const shot = async (name) => { if (args.shots) { await sleep(300); await page.sc
       });
       await page.evaluate(() => { document.getElementById('speech-section').scrollIntoView(); openAppearanceDrawer(); });
       await page.tap('#speech-summary');
-      eq(await page.locator('.speech-model').count(), MODELS.length);
+      // (Those for an NPU only where there is one.)
+      const shown = (await (await fetch(`${base}/api/speech`)).json()).models.length;
+      ok([MODELS.length, MODELS.filter((m) => !m.npu).length].includes(shown), `${shown} models`);
+      eq(await page.locator('.speech-model').count(), shown);
       const first = await page.locator('.speech-model').first().textContent();
       for (const w of ['Recommended', 'to download', 'of memory while in use', 'of words wrong in tests', 'Download']) ok(first.includes(w), `${w}: ${first}`);
       ok(/In use.*Remove/.test(await page.locator(`.speech-model[data-model="${small.id}"]`).textContent()));
