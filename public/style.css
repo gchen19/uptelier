@@ -3514,6 +3514,11 @@ iframe:focus-visible,
 .cc-tool-detail { opacity: .85; }
 .cc-cmd { font-family: var(--font-mono); font-size: .86em; color: var(--text-dim); margin: .6em 0 .3em auto; width: fit-content; }
 .cc-note { font-size: .8em; color: var(--text-dim); text-align: center; margin: .6em 0; }
+/* What a command printed, several lines of it: as in the terminal. */
+.cc-note-out { font-family: var(--font-mono); text-align: left; white-space: pre; overflow-x: auto; max-height: 45vh; }
+/* Sent while the agent works, not read yet: an outline, filled once it is. */
+.cc-user.cc-queued { background: none; color: var(--text); border: 1px dashed var(--accent-hub); }
+.cc-queued::after { content: attr(data-wait); display: block; font-family: var(--font-sans); font-size: var(--fs-xs); color: var(--text-dim); text-align: right; }
 /* The live card: pinned above the key strip so a waiting prompt is always in
  * view, whatever is scrolled. */
 .cc-card[hidden] { display: none; }
@@ -3752,6 +3757,49 @@ button.size-away.size-away-term {
 .cc-opt-sending { opacity: .6; }
 .cc-opt-sending .cc-opt-label::after { content: "  · sending…"; font-weight: 400; color: var(--text-dim); }
 
+/* What an agent lets you pick from (picker.js): the card of a question, with a
+   scale of chips, switches, and its own buttons. Not a question: no stripe. */
+.agent-choosing .cc-card { border-top: 1px solid var(--border); }
+.agent-asking .pk-title { flex: none; font-size: var(--fs-base); }
+.pk-body { flex: 0 1 auto; min-height: 50px; max-height: 50vh; overflow-y: auto; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+.agent-asking .pk-opts { min-height: 0; overflow: visible; }
+.pk-opts[hidden], .pk-level[hidden], .pk-switches[hidden], .pk-more[hidden] { display: none; }
+.pk-opt { flex: none; position: relative; display: flex; flex-wrap: wrap; align-items: baseline; align-content: center; column-gap: var(--space-8); padding-right: 36px; overflow-wrap: anywhere; }
+.pk-opt .cc-opt-desc { margin-top: 0; }
+.pk-current::after { content: ""; position: absolute; right: var(--space-12); top: 50%; width: 6px; height: 12px; margin-top: -9px; border: solid var(--accent-hub); border-width: 0 2px 2px 0; transform: rotate(45deg); }
+.pk-head { margin: var(--space-6) 0 0; font-size: var(--fs-xs); font-weight: 600; color: var(--text-dim); }
+.pk-level { display: flex; flex-wrap: wrap; gap: var(--space-4); margin-bottom: var(--space-6); }
+.pk-level > .pk-head { flex: 0 0 100%; margin: 0; }
+.pk-chip { flex: 1 1 auto; min-width: 44px; min-height: 44px; padding: 0 var(--space-6); border-radius: var(--radius-md); border: 1px solid var(--border); background: var(--bg); color: var(--text); font: inherit; }
+.pk-chip[aria-checked="true"] { border-color: var(--accent-hub); background: var(--accent-hub); color: #fff; font-weight: 600; }
+.pk-switch { display: flex; align-items: center; gap: var(--space-8); width: 100%; min-height: 48px; margin-bottom: var(--space-6); padding: var(--space-4) var(--space-8); text-align: left; border-radius: var(--radius-md); border: 1px solid var(--border); background: var(--bg); color: var(--text); font: inherit; }
+.pk-words { flex: 1; min-width: 0; }
+.pk-words .cc-opt-desc:empty { display: none; }
+.pk-knob { flex: none; width: 44px; height: 26px; box-sizing: border-box; border-radius: 13px; border: 2px solid var(--text-dim); position: relative; }
+.pk-knob::after { content: ""; position: absolute; left: 3px; top: 3px; width: 16px; height: 16px; border-radius: 50%; background: var(--text-dim); transition: transform .15s; }
+.pk-switch[aria-checked="true"] .pk-knob { background: var(--accent-hub); border-color: var(--accent-hub); }
+.pk-switch[aria-checked="true"] .pk-knob::after { background: #fff; transform: translateX(18px); }
+.pk-tabs { flex: none; display: flex; gap: var(--space-4); margin-bottom: var(--space-6); overflow-x: auto; overscroll-behavior: contain; scrollbar-width: none; }
+.pk-tabs > button { flex: none; min-width: 44px; min-height: 44px; padding: 0 var(--space-10); border: 0; border-bottom: 2px solid transparent; background: none; color: var(--text-dim); font: inherit; white-space: nowrap; }
+.pk-tabs > button[aria-selected="true"] { border-color: var(--accent-hub); color: var(--text); font-weight: 600; }
+.pk-text { margin: 0 0 var(--space-6); overflow-x: auto; font-family: var(--font-mono); font-size: var(--fs-xs); line-height: 1.35; color: var(--text); }
+.pk-step { display: flex; align-items: center; gap: var(--space-8); margin-bottom: var(--space-6); }
+.pk-step > span { flex: 1; text-align: center; font-weight: 600; }
+.pk-step > button { flex: none; width: 56px; min-height: 48px; border-radius: var(--radius-md); border: 1px solid var(--border); background: var(--bg); color: var(--text); font: inherit; font-size: var(--fs-base); }
+.pk-scroll { flex: none; display: flex; gap: var(--space-6); margin-bottom: var(--space-6); }
+.pk-scroll > button { flex: 1; min-height: 44px; }
+.pk-tabs[hidden], .pk-name[hidden], .pk-text[hidden], .pk-step[hidden], .pk-scroll[hidden] { display: none; }
+/* (The one that the buttons below are for.) */
+.pk-at { border-color: var(--accent-hub); }
+.pk-note, .pk-about { white-space: pre-line; }
+.pk-more { width: 100%; min-height: 44px; margin-bottom: var(--space-6); border-radius: var(--radius-md); font: inherit; }
+.agent-picker button[aria-busy] { opacity: .6; }
+.agent-picker button { touch-action: manipulation; }
+.pk-about { font-size: var(--fs-xs); }
+/* (Arrows and Esc: the card has better ones.) */
+.agent-choosing .chat-keys, .agent-choosing.chat-short .pk-note { display: none; }
+@media (prefers-reduced-motion: reduce) { .pk-knob::after { transition: none; } }
+
 /* An agent's list of earlier conversations, in place of its screen. The
    screen keeps its width: the terminal's columns are measured from it. */
 .cc-sessions[hidden] { display: none; }
@@ -3979,6 +4027,24 @@ code.file-link { text-decoration-color: var(--accent-hub); }
 .signin-card.signin-over.signin-short { bottom: 2px; width: min(340px, calc(100% - 2 * var(--space-8))); }
 .signin-card.signin-over.signin-short.signin-top { top: 2px; bottom: auto; }
 
+/* A dialog of the agent's, as it is drawn, and the keys it has of its own. */
+.agent-dialog[hidden], .dialog-keys[hidden] { display: none; }
+.agent-dialog { max-height: 34vh; overflow: auto; margin-bottom: var(--space-6); padding: var(--space-6); border-radius: var(--radius-sm); background: var(--bg); font-family: var(--font-mono); font-size: var(--fs-sm); line-height: 1.35; }
+.agent-dialog .chat-line { white-space: pre; }
+.dialog-keys { display: flex; flex-wrap: wrap; gap: var(--space-6); margin-top: var(--space-6); }
+.dialog-keys > button { flex: 1 1 auto; min-height: 44px; padding: 0 var(--space-8); border-radius: var(--radius-md); border: 1px solid var(--border); background: var(--bg); color: var(--text); font: inherit; touch-action: manipulation; -webkit-user-select: none; user-select: none; }
+.dialog-keys > button:active { background: var(--border); }
+/* Short of room (the keyboard is up) the dialog scrolls; its keys and the
+   message box stay in view. Its first line says what it is. */
+.agent-dialog-open .cc-card:not([hidden]) { flex: 0 1000 auto; min-height: 0; display: flex; flex-direction: column; }
+.agent-dialog-open .cc-card > * { flex: none; }
+.agent-dialog-open .agent-elsewhere:not([hidden]) { flex: 0 1 auto; min-height: 0; display: flex; flex-direction: column; }
+.agent-dialog-open .agent-elsewhere > * { flex: none; }
+.agent-dialog-open .agent-elsewhere > span { display: none; }
+.agent-dialog-open .agent-dialog { flex: 0 1 auto; min-height: 4.5em; overscroll-behavior: contain; -webkit-overflow-scrolling: touch; }
+.agent-dialog-open .key-pad > button { min-height: 44px; }
+/* (The key strip has the same keys once more.) */
+.agent-dialog-open.chat-short .chat-keys { display: none; }
 /* The agent's box is covered by something the chat can't render (#144). */
 .agent-elsewhere[hidden] { display: none; }
 .agent-elsewhere { padding: var(--space-4) 0; color: var(--text); font-size: var(--fs-sm); }

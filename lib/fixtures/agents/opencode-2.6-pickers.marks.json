@@ -1,0 +1,66 @@
+[
+ {
+  "step": "start",
+  "end": 12562
+ },
+ {
+  "step": "models",
+  "end": 19121
+ },
+ {
+  "step": "down",
+  "end": 19532
+ },
+ {
+  "step": "typed",
+  "end": 22926
+ },
+ {
+  "step": "none",
+  "end": 24062
+ },
+ {
+  "step": "esc",
+  "end": 30185
+ },
+ {
+  "step": "connect",
+  "end": 36363
+ },
+ {
+  "step": "ctyped",
+  "end": 38349
+ },
+ {
+  "step": "cesc",
+  "end": 44472
+ },
+ {
+  "step": "variants",
+  "end": 51801
+ },
+ {
+  "step": "vesc",
+  "end": 57942
+ },
+ {
+  "step": "agents",
+  "end": 66465
+ },
+ {
+  "step": "aesc",
+  "end": 72588
+ },
+ {
+  "step": "help",
+  "end": 78901
+ },
+ {
+  "step": "hesc",
+  "end": 85042
+ },
+ {
+  "step": "commands",
+  "end": 90590
+ }
+]

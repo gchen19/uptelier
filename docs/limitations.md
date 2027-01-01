@@ -49,8 +49,10 @@ The threat model and accepted risks are in [security.md](../security.md).
 
 ## Phone and messages
 
-- Help pages, settings lists and other agent screens are not turned into buttons. They are shown as they are, with large keys.
+- What Claude Code and OpenCode open (`/config`, `/model`, `/themes`, a help page) shows as a card to tap or to read. What can't be read as one, and the help pages and settings of other agents, are shown as they are, with large keys.
+- On a card for OpenCode nothing can be deleted: its delete key would take the highlighted row, not one you tapped. Use the terminal for that.
 - **What runs in the background** is listed for Claude Code only, and read off its own list: a command or an output line is cut where Claude cuts it at the phone's width, and only the latest lines are there. What ended earlier in the session is not listed. For other agents, use their own command.
+- A command that Claude runs at once while it works (`/effort high`) is not in its history. The messages view shows it until you leave the terminal, without what it answered; the screen has that.
 - A long conversation starts with about its last 1.5 MB, and each tool call or result is cut at 4,000 characters. The terminal has the rest.
 - A table is laid out for the phone in messages and Markdown files. On the terminal's own screen (**Screen**, a shell) it stays as the program drew it: rows wider than the terminal break onto the next line, and an agent fits its table to the few columns there are.
 - In a Claude conversation, pictures show as "[image]" and the messages of sub-agents are left out.
@@ -273,6 +275,8 @@ Other limits:
 - **OpenCode 2.6** was tried on Linux with a full conversation, permission and tick-box questions included, against a local stand-in for the model. Not tried on Windows or macOS.
 - **Codex, Copilot, Gemini, Qwen Code and Crush** were tried without an account. What follows after a message is sent, their permission questions included, was not seen. None was tried on Windows. Questions with tick boxes were tried in the real Claude Code, Gemini CLI and Qwen Code on Linux, against a local stand-in for the model.
 - **Claude Code's list of background tasks, and questions longer than the screen,** were tried with the real Claude Code 2.1.358 on Linux at a phone's width, against a local stand-in for the model. Its list can also hold monitors, workflows and cloud sessions; those were not seen.
+- **Sent while the agent works** (queued messages, slash commands, Stop) was tried with the real Claude Code 2.1.358 and, but for Stop, OpenCode 2.6 on Linux, against a local stand-in for the model, on an emulated iPhone. `npm run e2e:midturn` repeats it; CI does not. Not tried with other agents.
+- **Settings as a list to tap** (`/effort` and `/model` in Claude Code; `/models`, `/agents`, `/variants`, `/themes`, `/connect` in OpenCode) are read from the screens of those two versions. Claude's other dialogs (`/config`, `/permissions`, `/theme`, `/memory`, `/plugin` and the like) are read by how they are laid out, from recordings of 2.1.358; only `/config` and `/permissions` were also tried on a phone-sized page with the real program. Antigravity's own lists were not seen (its terms come first); numbered ones show as a question.
 - **Codex messages** were written from its public source and never seen with a real conversation. **Gemini** after 0.31 has a new file format, also written from source.
 - **What is left of the plan** was tried with the real Claude Code (2.1.200 to 2.1.358), Codex 0.180 and Copilot CLI 1.0.129 on Linux, against a local stand-in for their makers' servers, not with an account. Antigravity's was written from one real answer, with one group of models and all of it left; what it says when signed out or used up was not seen.
 - **Starting with arguments** was made for the versions below; others may differ.

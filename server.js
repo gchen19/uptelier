@@ -487,6 +487,7 @@ async function statusTick() {
         quiet,
         lines: screen ? screen.lines : null,
         doing: agent ? agents.sessionStatus(agent, { rootPid: wf.pid, rows, pids: facts && facts.pids }) : '',
+        turnOver: () => agents.turnOver(agent, wf.files),
         running: w.isRunning,
         viewed,
         hook: agent ? windowStatus.readHook(sessDir, wf.files) : null,

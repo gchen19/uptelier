@@ -8,6 +8,7 @@ npm run e2e            # smoke + key-endpoint assertions (Playwright)
 npm run e2e:chat       # the chat view, with stand-in agents
 npm run e2e:terminals  # new terminals, administrator unlock, moving between devices
 node e2e/speech-e2e.js # speaking a message, with a stand-in microphone and model
+npm run e2e:midturn    # what is sent while the real claude (and opencode, if installed) works; stand-ins for the model
 npm run e2e:viewers    # every file viewer: open, change the file, Ask the agent
 npm run monkey -- --seed=7 --profile=desk   # random taps, typing and outages, everything checked after each step (options: e2e/monkey.js; not on Windows)
 npm run visual         # compare pictures of the app in six themes with the kept ones

@@ -14,6 +14,12 @@
 //   matches(buf, rows, lines) -> true when this agent is on screen
 //   findWorking(lines)   the "working" line, or ''
 //   findMode(lines)      the mode ("plan mode", "accepting edits"), or ''
+//   hidesWork(lines)     (optional) something covers the place of that line: a
+//                        screen without it doesn't mean the agent is done
+//   findDialog(lines)    (optional) the dialog open over the input box, and the
+//                        keys it names: { from, keys: [{ key, name, does }] }
+//   findPicker(buf, rows, lines)  (optional) the settings it is letting the user
+//                        pick from (/model, /effort): see picker.js
 //   findPrompt(lines)    a numbered choice waiting for an answer (permission,
 //                        trust, pickers): { question, options } | null. As
 //                        claude-chat.js parseMenu gives it, and where an answer
@@ -44,6 +50,7 @@
 
   const isNode = typeof module === 'object' && module.exports;
   const chatApi = () => (root && root.UptelChat) || (isNode ? require('./chat-view.js') : null);
+  const pickerApi = () => (root && root.UptelPicker) || (isNode ? require('./picker.js') : null);
   const claudeApi = () => (root && root.UptelClaude) || (isNode ? require('./claude-chat.js') : null);
 
   // ---- screen primitives ---------------------------------------------------
@@ -104,8 +111,10 @@
   // last (the text rows), kind } (buffer rows) | null
   function findBox(buf, rows, kinds, promptRe) {
     const base = buf.baseY;
-    const lo = Math.max(base, base + rows - 40);
-    for (let b = base + rows - 1; b > lo; b--) {
+    let end = base + rows - 1;
+    while (end > base && !rowText(buf, end).trim()) end--;
+    const lo = Math.max(base, end - 39);
+    for (let b = end; b > lo; b--) {
       const tb = rowText(buf, b);
       for (const k of kinds) {
         if (!EDGES[k] || !EDGES[k][1].test(tb)) continue;
@@ -441,6 +450,9 @@
     matches(buf, rows) { return !!chatApi().readClaudeInput(buf, rows); },
     findWorking: (lines) => claudeApi().findWorking(lines),
     findMode: (lines) => claudeApi().findMode(lines),
+    hidesWork: (lines) => claudeApi().hidesWork(lines),
+    findDialog: (lines) => claudeApi().parseDialog(lines),
+    findPicker(buf, rows, lines) { const P = pickerApi(); return P ? P.claude(lines || screenLines(buf, rows), (y) => rowCells(buf, buf.baseY + y)) : null; },
     findPrompt: promptFinder(null),
     boxStatus: null, // the renderer's own Claude box handling
   };
@@ -600,11 +612,17 @@
 
   // OpenCode (1.19, 2.6): full screen, a bar "┃" with "╹▀▀" under it: the text, a
   // blank row, "Build · <model>". Menus above it, framed, selection by colour.
+  // Its lists (/models, /agents, ctrl+p) lie over that, and what is typed goes
+  // to them, also with the box still in sight below.
+  const opencodeBox = makeReader({ kinds: [], bar: { statusRow: true }, glyphs: '>', colorMenus: true, colorBelow: false });
   const opencode = {
     id: 'opencode', label: 'OpenCode', transcript: true,
     bareCommands: true, // "/help ", with a space, goes to the model as a message
-    readInput: makeReader({ kinds: [], bar: { statusRow: true }, glyphs: '>', colorMenus: true, colorBelow: false }),
-    matches(buf, rows) { const r = opencode.readInput(buf, rows, false); return !!r && r.kind === 'bar' && !!r.status; },
+    // (Not under a dialog, also one that can't be read: the box shows below it.)
+    readInput(buf, rows, ...more) { const P = pickerApi(); return P && P.opencodeHead(buf, rows, rowCells) ? null : opencodeBox(buf, rows, ...more); },
+    hidesWork(lines) { const P = pickerApi(); return !!P && P.opencodeOpen(lines); },
+    findPicker(buf, rows) { const P = pickerApi(); return P ? P.opencode(buf, rows, rowCells) : null; },
+    matches(buf, rows) { const r = opencodeBox(buf, rows, false); return !!r && r.kind === 'bar' && !!r.status; },
     findWorking(lines) { return genericWorking(lines) || (tail(lines, 8).some((l) => /\besc\b.{0,12}\binterrupt\b/i.test(l)) ? 'Working…' : ''); },
     findMode(lines) { for (const l of tail(lines, 20).reverse()) { const m = /^\s*┃\s+([A-Z]\w+) · \S/.exec(l); if (m) return m[1]; } return ''; },
     findPrompt: opencodePrompt,
