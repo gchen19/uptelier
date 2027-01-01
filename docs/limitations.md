@@ -49,6 +49,7 @@ The threat model and accepted risks are in [security.md](../security.md).
 ## Phone and messages
 
 - What Claude Code and OpenCode open (`/config`, `/model`, `/themes`, a help page) shows as a card to tap or to read. What can't be read as one, and the help pages and settings of other agents, are shown as they are, with large keys.
+- **Ultracode on the `/model` card:** Claude's own dialog has no such switch, so the page sends `/effort ultracode on` or `off` after the model is set. If Claude's input box holds other text by then, the connection was lost or you opened another terminal, it is not sent and the page says so. That dialog doesn't say whether Ultracode can be had: where workflows are turned off, or for a model without it, you see that only after confirming.
 - On a card for OpenCode nothing can be deleted: its delete key would take the highlighted row, not one you tapped. Use the terminal for that.
 - **What runs in the background** is listed for Claude Code only, and read off its own list: a command or an output line is cut where Claude cuts it at the phone's width, and only the latest lines are there. What ended earlier in the session is not listed. For other agents, use their own command.
 - A command that Claude runs at once while it works (`/effort high`) is not in its history. The messages view shows it until you leave the terminal, without what it answered; the screen has that.

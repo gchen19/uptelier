@@ -4285,7 +4285,7 @@
       agentHint: null, agentId: null, mode: 'auto', chatAvail: null, ccFresh: false, ccSentAt: 0, attachMenu: null, unseen: [],
       link: null, linkOff: false, rbTok: 0, lastWrite: 0, composerShell: null, suggestSig: '', suggestMenu: null, commands: null, suggestTimer: 0, commandsKey: '', commandsAt: 0, commandsLoading: false,
       // Agent card (#144): working since, "done" shown until, asking, picked option.
-      workStart: 0, doneUntil: 0, doneText: '', asking: false, ccPicked: null, menuSeen: null, menuAt: 0, menuGone: 0, menuSince: 0, noneAt: 0, pickedAt: 0, pickBusy: null, answering: null, boxTaken: null, tasksTyped: null, tasksN: 0, tasksAt: 0, tasksTimer: 0, menuTop: 0, statusTimer: 0,
+      workStart: 0, doneUntil: 0, doneText: '', asking: false, ccPicked: null, menuSeen: null, menuAt: 0, menuGone: 0, menuSince: 0, noneAt: 0, pickedAt: 0, pickBusy: null, answering: null, boxTaken: null, typed: null, later: null, tasksN: 0, tasksAt: 0, tasksTimer: 0, menuTop: 0, statusTimer: 0,
       // Shell (#144): a command is running (its prompt not back yet); sends
       // made meanwhile wait in shellQueue and go out one per prompt.
       shellBusy: false, shellQueue: [], agentAway: false, lastCmd: '',
@@ -4433,8 +4433,8 @@
     }
     function chatDetach() {
       // (Left before Claude had the command: out of its box again.)
-      if (chat.tasksTyped && chat.tasksTyped === chat.windowKey) ntSend('\x7f'.repeat('/tasks'.length));
-      chat.tasksTyped = null;
+      if (chat.typed && chat.typed.key === chat.windowKey) ntSend('\x7f'.repeat(chat.typed.text.length));
+      chat.typed = null; chat.later = null;
       ccStop();
       if (signinCard) signinCard.reset(); // what was typed there was for this window
       chatLetGo(); chat.resetDue = false;
@@ -4917,6 +4917,7 @@
           type: (d) => { if (!chatActive() || !ntOnline() || !chat.picker) return false; ntSend(d); sendNativeControl('active'); return true; },
           online: ntOnline,
           toast: (t) => showToast(t),
+          later: ultracodeLater,
         });
       }
       if (p && p.partial && !chat.picker) p = null; // (the end of one that wasn't seen whole)
@@ -4979,40 +4980,110 @@
     function readTasks() {
       return claudeHere() && window.UptelTasks && !agentBoxVisible() ? UptelTasks.parseTasks(ccScreenLines()) : null;
     }
-    // Asks Claude for that dialog. Its box has to be free for the command: a
-    // draft of this composer is taken out and stays here, any other is left alone.
+    // Asks Claude for that dialog.
     async function openTasks() {
       if (chat.boxTaken || readTasks()) return;
       if (!ntOnline()) { showToast('Waiting for the connection…'); return; }
       const key = chat.windowKey;
-      const taken = chat.boxTaken = {};
-      const box = () => (chat.windowKey === key ? agentRead(true) : null);
-      const wait = async (ok, ms) => { for (const end = Date.now() + ms; chat.windowKey === key && Date.now() < end;) { if (ok()) return true; await new Promise((r) => setTimeout(r, 40)); } return false; };
       const input = chatEl('chat-input');
       if (document.activeElement === input && matchMedia('(pointer: coarse)').matches) input.blur(); // (room for the list)
+      const r = await typeCommand('/tasks', readTasks);
+      if (r !== true && chat.windowKey === key) showToast(r || 'Claude did not show its background tasks');
+    }
+    // Types a command into Claude's box, and Enter once it is seen there. The box
+    // has to be free for it: a draft of this composer is taken out and stays
+    // here, any other is left alone. done(): it has worked. ok(): still wanted.
+    // -> true, or why not ('': not known)
+    async function typeCommand(text, done, ok = ntDirect) {
+      const key = chat.windowKey;
+      const taken = chat.boxTaken = {};
+      const box = () => (chat.windowKey === key ? agentRead(true) : null);
+      const there = () => (box() || {}).text === text;
+      // Where it is in the box, also in between what somebody else types there.
+      const words = new RegExp(text.replace(/ /g, '\\s+'));
+      const find = () => { const r = box(), m = r && !r.cut && !r.hidden && words.exec(r.text); return m && !r.text.slice(0, m.index).includes('\n') ? m.index : -1; };
+      const wait = async (is, ms) => { for (const end = Date.now() + ms; chat.windowKey === key && Date.now() < end;) { if (is()) return true; await new Promise((r) => setTimeout(r, 20)); } return false; };
       try {
-        chat.tasksTyped = null;
+        chat.typed = null;
         if (paneScrolled()) { await leaveCopyMode(); await wait(() => !paneScrolled() && box(), 3000); }
         const r = box();
-        if (!r || UptelClaude.isHeld(ccScreenLines())) { showToast("Claude isn't at its input box"); return; }
+        if (!r || UptelClaude.isHeld(ccScreenLines())) return "Claude isn't at its input box";
         if (r.text || r.cut) {
-          if (!boxIsMine(r)) { showToast('There is other text in Claude\u2019s input box. Send or clear it first.'); return; }
+          if (!boxIsMine(r)) return 'There is other text in Claude\u2019s input box. Send or clear it first.';
           chat.link = null; chat.rbTok++; chat.rbActive = false;
-          if (!await emptyAgentBox(key)) { showToast('Claude\u2019s input box could not be cleared'); return; }
+          if (!await emptyAgentBox(key)) return 'Claude\u2019s input box could not be cleared';
         } else if (chat.link) { chat.link = null; chat.rbTok++; chat.rbActive = false; }
-        wsType('/tasks');
-        chat.tasksTyped = key;
-        const there = await wait(() => (box() || {}).text === '/tasks', 4000);
-        await new Promise((res) => setTimeout(res, 150)); // (its list of commands)
-        if (there && (box() || {}).text === '/tasks') { chat.tasksTyped = null; wsType('\r'); if (await wait(readTasks, 5000)) return; }
-        if (chat.windowKey !== key) return;
-        if ((box() || {}).text === '/tasks') await emptyAgentBox(key);
-        showToast('Claude did not show its background tasks');
+        if (!ok() || !wsType(text)) return '';
+        chat.typed = { key, text };
+        // (Enter at once: after a pause the box may be half drawn, or somebody
+        // else may have begun to type.)
+        let seen = false;
+        await wait(() => !ok() || (seen = there()) || find() >= 0, 4000);
+        if (seen && ok()) { chat.typed = null; wsType('\r'); if (await wait(done, 5000)) return true; }
+        // Out of the box again, and nothing else with it; when the connection was
+        // lost over it, as soon as that is back.
+        let end = Date.now() + 8000;
+        await wait(() => { if (!ntDirect()) { end = Date.now() + 8000; return false; } return (box() && (!chat.typed || find() >= 0)) || Date.now() > end; }, 600000);
+        const at = find();
+        if (at >= 0 && ntDirect()) { wsType('\x01' + '\x1b[C'.repeat(at) + '\x1b[3~'.repeat(text.length) + '\x05'); await wait(() => find() < 0, 1500); }
+        return '';
       } finally {
         if (chat.boxTaken === taken) chat.boxTaken = null;
-        if (chat.tasksTyped === key) chat.tasksTyped = null;
+        if (chat.typed && chat.typed.key === key) chat.typed = null;
         if (chat.windowKey === key && chatActive()) ccUpdateCard();
       }
+    }
+    // Ultracode, chosen in the card of /model. Claude's own dialog can't set it:
+    // its command does, after the model was taken and the box is back. Not if
+    // that was answered No, nor in another window or after a reconnect.
+    function ultracodeLater(on) {
+      const key = chat.windowKey, ws = nativeTerm.ws, begun = Date.now(), mine = chat.later = { at: begun };
+      const text = `/effort ultracode ${on ? 'on' : 'off'}`;
+      const ok = () => chat.later === mine && chat.windowKey === key && nativeTerm.ws === ws && ntDirect() && claudeHere();
+      // What Claude said last: it may be cut, or go on in the next row.
+      const said = (re) => ((ccScreenLines().map((l) => l.trim()).join('\n').match(re) || []).at(-1) || '').replace(/\s+/g, ' ');
+      const rest = () => new Promise((r) => setTimeout(r, 60));
+      const run = async () => {
+        mine.on = true;
+        const end = Date.now() + 120000;
+        let seen = Date.now(), free = 0, held = null; // free: since when nothing is open, and its box is there and holds the same
+        let asked = false;
+        for (; ok() && Date.now() < end && Date.now() - seen < 10000; await rest()) {
+          if (paneScrolled()) { seen = Date.now(); free = 0; continue; }
+          const p = readPicker(currentAgent(), ccScreenLines());
+          if (p) return p.title === 'Select model'; // ("No, go back": the card shows what is so)
+          if (chat.asking && !chat.picker) { seen = Date.now(); asked = true; } // (its "Switch model?")
+          const box = agentRead();
+          if (!box || commandOut() || sentStill(box)) { free = 0; continue; }
+          if (!free || box.text !== held) { free = Date.now(); held = box.text; }
+          // (A draft that is being written here, and isn't all there yet.)
+          if (chat.link && performance.now() - chat.typedAt < 3000) { seen = Date.now(); if (lineState().is !== 'same') continue; }
+          // Who answered that somewhere else may go on typing there.
+          if (Date.now() - free < (asked && chat.pickedAt < begun ? 1500 : 300)) continue;
+          const model = said(/^(?:⎿\s+)?(?:Set|Kept) model (?:to|as)\b/gm);
+          if (/Kept/.test(model)) return false; // (cancelled at the computer)
+          if (!model) { if (Date.now() - free > 3000) return false; continue; }
+          let sent = false;
+          const r = await typeCommand(text, () => { sent = true; return (agentRead(true) || {}).text !== text; }, ok);
+          if (!sent) return r;
+          if (chat.windowKey !== key) return true;
+          chat.later = null;
+          commandSent(text);
+          const line = addPending(text, 'sending');
+          line.dataset.agent = '1';
+          setPendingState(line, 'sent');
+          let now = '';
+          await new Promise((r) => setTimeout(r, 500)); // (not what it said the last time)
+          for (const until = Date.now() + 4000; chat.windowKey === key && Date.now() < until; await rest()) {
+            now = said(/\bUltracode\s+(?:on|off|needs|isn.t)\b/g);
+            if (now === `Ultracode ${on ? 'on' : 'off'}`) return true;
+          }
+          if (chat.windowKey === key) showToast(/needs/.test(now) ? 'Ultracode needs dynamic workflows turned on in Claude (/config)' : /isn/.test(now) ? 'Claude has no Ultracode for this model' : 'Claude did not confirm Ultracode. See /effort');
+          return true;
+        }
+        return false;
+      };
+      return () => run().then((r) => { const last = !chat.later || chat.later === mine; if (last) chat.later = null; if (r !== true && last) showToast(`Ultracode was not changed. ${r || 'Use /effort for it.'}`); });
     }
     // Does Claude's box (r: agentRead) hold what is in this composer, or a copy
     // of what was typed here?
@@ -5892,7 +5963,7 @@
       return seen;
     }
     // The agent's input box: null when it isn't there for typing in, also while
-    // openTasks has it. held:
+    // typeCommand has it. held:
     // also when a question waits behind it (Claude: "Send or clear your
     // message to answer"): what is typed then would only keep it waiting.
     function agentRead(held) {
@@ -7667,6 +7738,14 @@
       if (nativeTerm.ended) { showToast('This terminal has ended'); return; }
       if (chat.answering) return; // (this text is on its way)
       const tapped = Date.now();
+      // Ultracode, just confirmed, goes first: it may be meant for this message.
+      const first = chat.later, asks = () => chat.asking && !chat.picker;
+      if (first && !asks()) {
+        if (chat.returning) return;
+        const key = chat.returning = chat.windowKey;
+        try { while (chat.windowKey === key && chat.later === first && !asks() && Date.now() - tapped < 6000 && (first.on || Date.now() - first.at < 4000)) await new Promise((r) => setTimeout(r, 50)); } finally { chat.returning = null; }
+        if (chat.windowKey !== key || !input.value) return;
+      }
       // Claude's list of background tasks makes room for a message.
       if (chat.boxTaken || (taskList && readTasks())) {
         if (chat.returning) return;
@@ -7694,7 +7773,8 @@
       if (!chat.link && (chat.command || chat.leaving)) {
         if (chat.returning) return;
         const key = chat.returning = chat.windowKey, until = performance.now() + 2500;
-        try { while (chat.windowKey === key && (commandOut() || (performance.now() < until && sentStill(agentRead())))) await new Promise((r) => setTimeout(r, 50)); } finally { chat.returning = null; }
+        // (It may draw its box again after that.)
+        try { while (chat.windowKey === key && (commandOut() || (performance.now() < until && (sentStill(agentRead()) || (blink() && !chat.picker && !agentBoxVisible()))))) await new Promise((r) => setTimeout(r, 50)); } finally { chat.returning = null; }
         if (chat.windowKey !== key) return;
       }
       const text = input.value;
@@ -7751,6 +7831,7 @@
         }
       }
       chat.rbTok++; chat.rbActive = false; // cancel a pending read-back
+      chat.later = null; // (never in between a message)
       if (chat.link) {
         // An agent gets a pending entry that tracks it to the screen (or
         // transcript); a shell shows its own line already.
@@ -7781,6 +7862,7 @@
     // business): the question goes away.
     async function deliver(text, tg, asked) {
       const kind = tg.kind;
+      chat.later = null;
       const paste = UptelChat.needsPaste(text);
       if (!paste && (kind === 'shell' || kind === 'program')) {
         let d = text;
