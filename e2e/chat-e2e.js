@@ -1151,7 +1151,8 @@ scenarios.covered = async (page, h, w) => {
 // The key bar of the terminal view: one row, swiped; ⋯ floats over the terminal.
 scenarios.keys = async (page, h) => {
   await h.openWindow('e2e-shell');
-  await page.evaluate(() => { chat.forceTerm = true; updateChatVisibility(); toggleKeybar(true); });
+  // (Picked, as a user does. chat.forceTerm is for a full-screen program, and ends at the next prompt.)
+  await page.evaluate(() => { if (chatActive()) toggleChatView(); toggleKeybar(true); });
   await sleep(700);
   const sent = [];
   const onRequest = (r) => { const m = /\/api\/(?:action\/[^/]+\/[^/]+\/key-(.*)|(key|macro)\/)/.exec(r.url()); if (m) sent.push(m[1] || JSON.parse(r.postData() || '{}').seq || JSON.parse(r.postData() || '{}').text); };
@@ -1251,8 +1252,9 @@ scenarios.keys = async (page, h) => {
   } finally {
     page.off('request', onRequest);
     await page.setViewportSize(vp);
-    await page.evaluate(() => { toggleKeybar(false); chat.forceTerm = false; updateChatVisibility(); });
+    await page.evaluate(() => { toggleKeybar(false); if (!chatActive()) toggleChatView(); });
   }
+  await check(page, 'keys: the messages are back for what comes next', await page.evaluate(() => chatActive()));
 };
 
 scenarios.latency = async (page, h, w, ctx) => {
