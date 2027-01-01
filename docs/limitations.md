@@ -48,7 +48,7 @@ The threat model and accepted risks are in [security.md](../security.md).
 
 ## Phone and messages
 
-- What Claude Code and OpenCode open (`/config`, `/model`, `/themes`, a help page) shows as a card to tap or to read. What can't be read as one, and the help pages and settings of other agents, are shown as they are, with large keys.
+- What Claude Code and OpenCode open (`/config`, `/model`, `/themes`, a help page), and Antigravity's `/model` and `/config`, shows as a card to tap or to read. What can't be read as one, and the help pages and settings of other agents, are shown as they are, with large keys.
 - **Ultracode on the `/model` card:** Claude's own dialog has no such switch, so the page sends `/effort ultracode on` or `off` after the model is set. If Claude's input box holds other text by then, the connection was lost or you opened another terminal, it is not sent and the page says so. That dialog doesn't say whether Ultracode can be had: where workflows are turned off, or for a model without it, you see that only after confirming.
 - On a card for OpenCode nothing can be deleted: its delete key would take the highlighted row, not one you tapped. Use the terminal for that.
 - **What runs in the background** is listed for Claude Code only, and read off its own list: a command or an output line is cut where Claude cuts it at the phone's width, and only the latest lines are there. What ended earlier in the session is not listed. For other agents, use their own command.
@@ -272,7 +272,7 @@ Other limits:
 ## Agents
 
 - **CI never starts a real agent.** It uses a stand-in that follows a script. No automated test holds a full conversation with a model.
-- **Antigravity's first start** was tried with the real program up to the terms; accepting them, and signing in with a real code or a company address, was not. **What follows** (its message box, permission questions and busy line) is written from its documentation. Its messages were checked against real conversations.
+- **Antigravity's first start** was tried with the real program up to the terms; accepting them, and signing in with a real code or a company address, was not. Its message box, command menu, `/model` and `/config` were read from the real 1.6.7, and opened, searched and closed there from a phone-sized page; choosing a model, changing an effort or a setting, and trusting a folder were tried with a stand-in only. Its **permission questions and busy line** are written from its documentation. Its messages were checked against real conversations.
 - **OpenCode 2.6** was tried on Linux with a full conversation, permission and tick-box questions included, against a local stand-in for the model. Not tried on Windows or macOS.
 - **Codex, Copilot, Gemini, Qwen Code and Crush** were tried without an account. What follows after a message is sent, their permission questions included, was not seen. None was tried on Windows. Questions with tick boxes were tried in the real Claude Code, Gemini CLI and Qwen Code on Linux, against a local stand-in for the model.
 - **Claude Code's list of background tasks, and questions longer than the screen,** were tried with the real Claude Code 2.1.358 on Linux at a phone's width, against a local stand-in for the model. Its list can also hold monitors, workflows and cloud sessions; those were not seen.

@@ -1617,6 +1617,73 @@ scenarios.agent_opencode = (page, h, w) => agentScenario(page, h, w, 'opencode',
   },
 });
 
+// What Antigravity opens under its box, which stays in view and empty: the keys
+// go to a search field. A card, and nothing typed for it ends up in that field.
+scenarios.agylists = async (page, h, w) => {
+  const P = 'agylists:';
+  if (WIN) return; // (it is known by its process)
+  await freshWindow(page, h, w);
+  await h.type(`${NODE('stand-ins/agy')} box`); await sendIt(page);
+  const card = () => page.evaluate(() => {
+    const el = (c) => document.querySelector(`#agent-picker .${c}`), up = (e) => !!e && e.getClientRects().length > 0;
+    if (document.getElementById('agent-picker').hidden) return null;
+    return {
+      title: el('pk-title').textContent, find: up(el('pk-find')) ? el('pk-find').value : null, about: el('pk-about').textContent, step: up(el('pk-step')) ? el('pk-step').children[1].textContent : '',
+      rows: [...document.querySelectorAll('#agent-picker .cc-opt')].map((b) => (b.getAttribute('aria-checked') === 'true' ? '>' : '') + b.querySelector('.cc-opt-label').textContent),
+      levels: [...document.querySelectorAll('#agent-picker [data-level]')].filter(up).map((b) => (b.getAttribute('aria-checked') === 'true' ? '*' : '') + b.textContent),
+      actions: [...document.querySelectorAll('#agent-picker .pk-end button')].map((b) => b.textContent), ph: document.getElementById('chat-input').placeholder,
+    };
+  });
+  const is = (f, ms = 5000) => waitFor(async () => { const c = await card(); return c && f(c) && c; }, ms);
+  const seen = async () => JSON.stringify([await card(), await tail(h, 12)]);
+  const act = (t) => page.locator('#agent-picker .pk-end button', { hasText: new RegExp(`^${t}$`) }).tap();
+  const gone = () => waitFor(async () => !(await card()) && page.evaluate(() => agentBoxVisible()), 5000);
+  await waitFor(async () => (await agentState(page)).box === '', 8000, 200);
+
+  await setText(page, '/model'); await sleep(500);
+  await check(page, `${P} its keys are no commands`, await page.evaluate(() => !/navigate|to cancel/.test(document.getElementById('chat-suggest').textContent)), await page.evaluate(() => document.getElementById('chat-suggest').textContent));
+  await sendIt(page);
+  let c = await is((x) => x.title === 'Switch Model' && x.rows.length === 6);
+  await check(page, `${P} /model is a card`, c && c.rows[0] === '>Gemini Helium' && c.find === '' && c.levels.join() === 'Low,Medium,*High,X-high' && c.actions.join() === 'Select,Close', await seen());
+  if (!c) return;
+  await sleep(2500);
+  const idle = async () => !(await page.evaluate(() => { const e = document.getElementById('agent-status'); return !e.hidden && e.getClientRects().length > 0 && /Working/.test(e.textContent); })) && (await api('/api/windows')).find((x) => x.agent === 'agy').status !== 'working';
+  await check(page, `${P} nobody says that it works`, await idle(), await page.evaluate(() => document.getElementById('agent-status').textContent));
+  // (What went wrong: the next message was typed into the search field.)
+  await setText(page, '/models'); await sendIt(page); await sleep(800);
+  await check(page, `${P} a message stays in the message field`, (await h.val()) === '/models' && /Search:\s*$/m.test(await h.screen()), await seen());
+  await clearComposer(page);
+  await page.fill('#agent-picker .pk-find', 'neon');
+  c = await is((x) => x.rows.join() === '>Gemini Neon');
+  await check(page, `${P} the card's own field searches; a model that can't be had can't be chosen`, c && c.actions.join() === 'Close' && /^Paid plan/.test(c.about), await seen());
+  await page.fill('#agent-picker .pk-find', 'zzz');
+  await check(page, `${P} nothing found, and the field is still there`, await is((x) => !x.rows.length && x.find === 'zzz' && /No models match/.test(x.about)), await seen());
+  await page.fill('#agent-picker .pk-find', '');
+  await is((x) => x.rows.length === 6);
+  await page.locator('#agent-picker .cc-opt', { hasText: 'Gemini Hydrogen' }).tap();
+  await check(page, `${P} a tap only marks it, with its own effort`, await is((x) => x.rows[1] === '>Gemini Hydrogen' && x.levels.includes('*Medium')) && /· Gemini Helium · high/.test(await h.screen()), await seen());
+  await page.locator('#agent-picker [data-level="xhigh"]').tap();
+  await check(page, `${P} an effort past the edge of the screen can be had`, await is((x) => x.levels.join() === 'Low,Medium,High,*X-high') && /●━+(?:◉\s*▸?)?\s*$/m.test(await h.screen()), await seen());
+  await act('Select');
+  await check(page, `${P} Select takes it, and the box is back`, await gone() && /· Gemini Hydrogen · xhigh/.test(await h.screen()), await tail(h, 6));
+  await setText(page, 'hello there'); await sleep(400); await sendIt(page);
+  await check(page, `${P} the next message goes to the box`, await waitFor(async () => /sent=hello there/.test(await h.screen()), 5000), await tail(h, 8));
+
+  await setText(page, '/config'); await sleep(400); await sendIt(page);
+  c = await is((x) => x.title === 'Settings' && x.rows.length >= 6);
+  await check(page, `${P} /config is one too, its value with arrows`, c && c.step === 'auto', await seen());
+  await page.locator('#agent-picker .cc-opt', { hasText: 'Copy on Select' }).tap();
+  await is((x) => x.step === 'on');
+  await page.locator('#agent-picker [data-step="1"]').tap();
+  await check(page, `${P} ... that change the one that was tapped`, await is((x) => x.step === 'off') && /> Copy on Select +off/.test(await h.screen()), await seen());
+  await page.locator('#agent-picker .pk-more').tap();
+  await check(page, `${P} the rest of a long list`, await is((x) => x.rows.length === 12 && /^>?Word Wrap$/.test(x.rows[11]), 15000), await seen());
+  await page.fill('#agent-picker .pk-find', 'tips');
+  await is((x) => x.rows.join() === '>Tips');
+  await act('Close');
+  await check(page, `${P} Close leaves, also out of a search`, await gone(), await seen());
+};
+
 // ---- typed at the prompt, not started by a button (#187, #188) ------------------
 async function typedAgent(page, h, w, id, line, body) {
   const P = `typed ${id}:`;

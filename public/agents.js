@@ -387,7 +387,9 @@
         if (/^\//.test(text)) while (above.length && !/^[\s\u276F\u203A>┃│▌]*\//.test(above[0]) && above.some((l) => /^[\s\u276F\u203A>┃│▌]*\/\w/.test(l))) { above.shift(); aboveY.shift(); }
         if (cfg.menuAbove !== false) menu = C.parseSuggestMenu(above.map(unframe));
         if (menu) menuTop = aboveY[0];
-        if (!menu && cfg.menuBelow !== false) menu = C.parseSuggestMenu(below);
+        // (Its keys, under it, are no commands.)
+        const end = cfg.menuEnd ? below.findIndex((l) => cfg.menuEnd.test(l)) : -1;
+        if (!menu && cfg.menuBelow !== false) menu = C.parseSuggestMenu((end < 0 ? below : below.slice(0, end)).filter((l) => !cfg.menuEnd || !/^\s*[↑↓] \d+ more\s*$/.test(l)));
         if (!menu && cfg.colorMenus && /(?:^|\s)[/@#$]\S*(?: .*)?$/.test(text)) {
           // (OpenCode's menu is on the same grey as its box.)
           const boxBg = (rowCells(buf, box.first).find((c) => c.ch.trim() && !/[│┃]/.test(c.ch)) || {}).bg;
@@ -674,7 +676,7 @@
       return options.length ? page({ question: 'Select login method:', enter: true, options }) : null;
     }
     let foot = lines.length - 1;
-    while (foot >= 0 && !/^\s*↑\/↓ Navigate · enter (?:Select|Confirm|Toggle)\b/.test(lines[foot])) foot--;
+    while (foot >= 0 && !/^\s*↑\/↓ (?:Navigate · enter (?:Select|Confirm|Toggle)|navigate · enter confirm)\b/.test(lines[foot])) foot--;
     if (foot < 0) return null;
     const above = lines.slice(0, foot);
 
@@ -740,19 +742,27 @@
     });
   }
 
-  // Antigravity CLI (1.6). NOT verified on its message box: seen are its start-up
-  // pages and its footer, "auto · Gemini Helium · high" (mode, absent in the
+  // Antigravity CLI (1.6.7): "> text" between two rules, its command menu under
+  // that, then its footer, "auto · Gemini Helium · high" (mode, absent in the
   // default one; model; effort). Known to run in a window, its box is found by
-  // its edges, else around the cursor. Its file questions are numbered rows, "> 1.
-  // Yes" (antigravity.google/docs/cli/modes).
+  // its edges, else around the cursor. What it opens (/model, /config) stands
+  // under the box, which stays in view but gets no keys: picker.js. NOT seen: its
+  // permission questions and its busy line. Its file questions are numbered
+  // rows, "> 1. Yes" (antigravity.google/docs/cli/modes).
   const AGY_FOOT = /(?:^|\s{2,}|^\s*)(?:(auto|plan|accept-edits) · )?\S[^·]* · (?:none|low|medium|high|xhigh|max)\s*$/;
+  const AGY_MENU_END = /^\s*↑\/↓ navigate · enter select\b/;
+  const agyBox = makeReader({ kinds: ['rule', 'round', 'square', 'panel', 'half', 'labelled'], glyphs: '>❯›!', colorMenus: true, footer: AGY_FOOT, menuEnd: AGY_MENU_END });
+  const agyOpen = (lines) => { const P = pickerApi(); return !!P && P.agyOpen(lines); };
   const agy = {
     id: 'agy', label: 'Antigravity', transcript: true,
-    readInput: makeReader({ kinds: ['rule', 'round', 'square', 'panel', 'half', 'labelled'], glyphs: '>❯›!', colorMenus: true, footer: AGY_FOOT }),
+    readInput(buf, rows, ...more) { return agyOpen(screenLines(buf, rows)) ? null : agyBox(buf, rows, ...more); },
     matches(buf, rows, lines) {
-      return tail(lines || screenLines(buf, rows), 3).some((l) => AGY_FOOT.test(l)) && !!agy.readInput(buf, rows, false);
+      return tail(lines || screenLines(buf, rows), 3).some((l) => AGY_FOOT.test(l)) && !!agyBox(buf, rows, false);
     },
-    findWorking: genericWorking,
+    hidesWork: agyOpen, boxStays: true,
+    findPicker(buf, rows, lines) { const P = pickerApi(); return P ? P.agy(lines || screenLines(buf, rows)) : null; },
+    // ("esc to cancel" under its command menu belongs to that.)
+    findWorking: (lines) => genericWorking(lines.filter((l, y) => !(/^\s*esc to cancel\b/.test(l) && AGY_MENU_END.test(lines[y - 1] || '')))),
     findMode(lines) { for (const l of tail(lines, 3).reverse()) { const m = AGY_FOOT.exec(l); if (m && m[1]) return m[1]; } return ''; },
     findPrompt(lines) { return agyPrompt(lines) || promptFinder('❯›>●')(lines); },
     boxStatus: () => '',
