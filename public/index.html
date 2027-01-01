@@ -395,6 +395,25 @@
               <button type="button" id="cc-menu-send" class="cc-menu-send" data-menu="send" hidden>Submit</button>
             </div>
           </div>
+          <!-- What an agent lets you pick from: /effort, /model, … (picker.js). -->
+          <div id="agent-picker" class="cc-menu agent-picker" role="group" aria-labelledby="pk-title" hidden>
+            <div id="pk-title" class="cc-menu-q pk-title"></div>
+            <div class="pk-tabs" role="tablist" aria-labelledby="pk-title" hidden></div>
+            <label class="pk-head pk-name" for="pk-find" hidden></label>
+            <input type="search" id="pk-find" class="ss-find pk-find" aria-label="Search the list" autocomplete="off" autocapitalize="none" autocorrect="off" spellcheck="false" maxlength="400" enterkeyhint="search" hidden>
+            <div class="pk-body">
+              <div class="cc-menu-note pk-note" hidden></div>
+              <pre class="pk-text" tabindex="0" hidden></pre>
+              <div class="cc-menu-opts pk-opts" role="radiogroup" aria-labelledby="pk-title"></div>
+              <button type="button" class="cc-menu-more pk-more" data-more="1" hidden>Show more</button>
+              <div class="pk-level" role="radiogroup" hidden></div>
+              <div class="pk-step" role="group" hidden><button type="button" data-step="-1" aria-label="Less">&lsaquo;</button><span aria-live="polite"></span><button type="button" data-step="1" aria-label="More">&rsaquo;</button></div>
+              <div class="pk-switches" hidden></div>
+              <div class="cc-menu-note pk-about" aria-live="polite" hidden></div>
+            </div>
+            <div class="pk-scroll" hidden><button type="button" class="cc-menu-more" data-scroll="-1">&uarr; Up</button><button type="button" class="cc-menu-more" data-scroll="1">&darr; Down</button></div>
+            <div class="cc-menu-end pk-end"></div>
+          </div>
           <div id="agent-status" class="agent-status" hidden aria-live="polite">
             <span class="agent-status-dot" aria-hidden="true"></span>
             <span id="cc-working" class="cc-working"></span>
@@ -403,6 +422,8 @@
           </div>
           <div id="agent-elsewhere" class="agent-elsewhere" hidden role="status">
             <span>Claude is showing something the chat can't display</span>
+            <!-- A dialog that fits the screen, as it is drawn (agentDialog). -->
+            <div id="agent-dialog" class="agent-dialog" hidden></div>
             <div class="key-pad" role="group" aria-label="Keys for what is open">
               <button type="button" data-pad="up" aria-label="Up">↑</button>
               <button type="button" data-pad="down" aria-label="Down">↓</button>
@@ -411,6 +432,8 @@
               <button type="button" data-pad="enter">Enter</button>
               <button type="button" data-pad="esc">Esc</button>
             </div>
+            <!-- Keys only this dialog has ("s to use this session only"). -->
+            <div id="agent-dialog-keys" class="dialog-keys" role="group" aria-label="More keys" hidden></div>
           </div>
         </div>
         <!-- One swipeable row of keys, replacing the two-row keybar in this
@@ -4090,6 +4113,7 @@
           window.UptelTui ? null : loadScriptRetry('/tui-detect.js?v=auto').catch(() => {}),
           window.UptelStart ? null : loadScriptRetry('/agent-start.js?v=auto').catch(() => {}),
           window.UptelSessions ? null : loadScriptRetry('/session-list.js?v=auto').catch(() => {}),
+          window.UptelPicker ? null : loadScriptRetry('/picker.js?v=auto').catch(() => {}),
           window.UptelTasks ? null : loadScriptRetry('/task-list.js?v=auto').catch(() => {}),
           window.UptelTermLimits ? null : loadScriptRetry('/term-limits.js?v=auto').catch(() => {}),
         ]));
@@ -4273,7 +4297,7 @@
       // knows runs in the window, agentId the one picked last, mode the
       // composer chip ('auto' | 'shell' | an adapter id), attachMenu the
       // "connect transcript" choices on show.
-      agentHint: null, agentId: null, mode: 'auto', chatAvail: null, ccFresh: false, ccSentAt: 0, attachMenu: null,
+      agentHint: null, agentId: null, mode: 'auto', chatAvail: null, ccFresh: false, ccSentAt: 0, attachMenu: null, unseen: [],
       link: null, linkOff: false, rbTok: 0, lastWrite: 0, composerShell: null, suggestSig: '', suggestMenu: null, commands: null, suggestTimer: 0, commandsKey: '', commandsAt: 0, commandsLoading: false,
       // Agent card (#144): working since, "done" shown until, asking, picked option.
       workStart: 0, doneUntil: 0, doneText: '', asking: false, ccPicked: null, menuSeen: null, menuAt: 0, menuGone: 0, menuSince: 0, noneAt: 0, pickedAt: 0, pickBusy: null, answering: null, boxTaken: null, tasksTyped: null, tasksN: 0, tasksAt: 0, tasksTimer: 0, menuTop: 0, statusTimer: 0,
@@ -4361,7 +4385,7 @@
       chat.windowUid = (row && row.uid) || null;
       chat.windowKey = recKey(chat.windowUid);
       chat.agentHint = null; chat.agentId = null; chat.chatAvail = null; chat.attachMenu = null; chat.setup = false;
-      chat.noneAt = 0; chat.menuGone = 0; chat.pickedAt = 0; chat.boxSeen = false; chat.boxCut = false; chat.sizedAt = 0; chat.keyedAt = 0; chat.boxGoneAt = 0; chat.autoScreen = false; chat.screenLeft = false; chat.wantsText = false; clearTimeout(chat.goneTimer);
+      chat.unseen = []; chat.noneAt = 0; chat.menuGone = 0; chat.pickedAt = 0; chat.boxSeen = false; chat.boxCut = false; chat.sizedAt = 0; chat.keyedAt = 0; chat.boxGoneAt = 0; chat.autoScreen = false; chat.screenLeft = false; chat.wantsText = false; clearTimeout(chat.goneTimer);
       chat.launch = null; chat.autoLink = null; chat.ccFresh = false; chat.ccSentAt = 0; chat.shellSeen = false; chat.openingUntil = 0;
       chat.list = null; chat.listGoneAt = 0; clearTimeout(chat.listTimer);
       setPicking(null);
@@ -4443,6 +4467,7 @@
       chatFocusOut();
       chat.shellBusy = false; chat.shellQueue = []; chat.agentSeen = null; chat.focusIn = false;
       chat.workStart = 0; chat.doneUntil = 0; chat.asking = false; chat.ccMenuSig = null; chat.ccPicked = null; chat.menuSeen = null; chat.pickBusy = null; chat.answering = null; chat.boxTaken = null; chat.tasksN = 0;
+      chat.picker = null; chat.pickerGoneAt = 0; chat.command = null; chat.leaving = null; clearTimeout(chat.pickerTimer); if (pickerCard) pickerCard.reset(); // (its taps were for this window)
       if (chat.statusTimer) { clearInterval(chat.statusTimer); chat.statusTimer = 0; }
       const pl = chatEl('chat-pending');
       if (pl) pl.textContent = '';
@@ -4589,6 +4614,7 @@
     }
 
     function renderChat() {
+      if (chat.command) commandOut(); // (sees when the box came free, not only when something is typed next)
       chat.raf = 0;
       if (!chat.renderer || !chatActive()) return;
       const sc = chatEl('chat-scroll');
@@ -4695,6 +4721,8 @@
           // copy of it.
           onUser: (text) => {
             const t = text.trim();
+            const k = chat.unseen.findIndex((u) => u.el.dataset.key && t.startsWith(u.el.dataset.key));
+            if (k >= 0) { chat.unseen.splice(k, 1)[0].el.remove(); return; }
             for (const el of [...chatEl('chat-pending').children]) {
               if (el.dataset.key && t.startsWith(el.dataset.key)) { clearTimeout(el._timer); el.remove(); break; }
             }
@@ -4716,7 +4744,7 @@
       if (chat.cc) chat.cc.reset();
       chat.ccMenuSig = null;
       const v = chatEl('chat-view');
-      if (v) v.classList.remove('cc-mode', 'cc-screen');
+      if (v) v.classList.remove('cc-mode', 'cc-screen', 'agent-dialog-open');
       const t = chatEl('cc-transcript'); if (t) t.hidden = true;
       const c = chatEl('cc-card'); if (c) c.hidden = true;
     }
@@ -4751,6 +4779,9 @@
           else {
             const sc = chatEl('chat-scroll');
             const added = chat.cc.apply(j);
+            // Idle for a few polls, and something still waits: it was left there.
+            chat.ccIdle = !j.more && !chat.workStart && agentBoxVisible() ? (chat.ccIdle || 0) + 1 : 0;
+            if (chat.ccIdle > 3) chat.cc.settle();
             // (Not over a shell: its agent has gone, the server drops the
             // transcript shortly.)
             setCcMode(paneFg() !== 'shell');
@@ -4806,6 +4837,17 @@
       chatEl('cc-screen-btn').setAttribute('aria-pressed', 'false');
       chat.ccMenuSig = null;
       chat.stick = true;
+      // No conversation after all: the screen shows what was sent.
+      for (const el of on ? [] : [...chatEl('chat-pending').children]) if (el.dataset.state === 'taken') setPendingState(el, 'received');
+      // Taken by the agent while its screen was shown, and not in the
+      // conversation yet (onUser): it waits in view again.
+      for (const { el, at } of on ? chat.unseen.splice(0) : []) {
+        if (Date.now() - at > 8000) continue;
+        el.remove();
+        const again = addPending(el._text, 'sent');
+        again.dataset.agent = el.dataset.agent;
+        pendingTaken(again);
+      }
       renderChat();
       const sc = chatEl('chat-scroll');
       sc.scrollTop = sc.scrollHeight;
@@ -4873,6 +4915,42 @@
       if (p) sessionList.show(p); else { sessionList.hide(); setPeek(false); }
       if (view.classList.contains('agent-picking') !== !!p) requestAnimationFrame(placeSignin);
       view.classList.toggle('agent-picking', !!p);
+    }
+    // The same for what an agent lets one pick from, a card like that of a
+    // question (p: picker.js), or null. Between two of its frames it may be
+    // missing: it stays for a moment.
+    let pickerCard = null;
+    function readPicker(a, lines) {
+      const t = nativeTerm.term;
+      if (!t || !a || !a.findPicker || !window.UptelPicker) return null;
+      try { return a.findPicker(t.buffer.active, t.rows, lines); } catch (e) { console.warn('[hb] picker', e); return null; }
+    }
+    function setPicker(p) {
+      if (p && !pickerCard) {
+        pickerCard = UptelPicker.create(chatEl('agent-picker'), {
+          read: () => (paneScrolled() || !chatActive() ? null : readPicker(currentAgent(), ccScreenLines())),
+          type: (d) => { if (!chatActive() || !ntOnline() || !chat.picker) return false; ntSend(d); sendNativeControl('active'); return true; },
+          online: ntOnline,
+          toast: (t) => showToast(t),
+        });
+      }
+      if (p && p.partial && !chat.picker) p = null; // (the end of one that wasn't seen whole)
+      clearTimeout(chat.pickerTimer);
+      const input = chatEl('chat-input');
+      // (Room for it: with the keyboard up an agent cuts what it opens short.)
+      if (p && !chat.picker && !input.value && document.activeElement === input && matchMedia('(pointer: coarse)').matches) input.blur();
+      const now = performance.now();
+      if (p) { chat.picker = p; chat.pickerGoneAt = 0; }
+      else if (chat.picker) {
+        // Gone for good once the box is back. After a reconnect the screen
+        // starts empty and is drawn again: that can take a slow link a while.
+        if (!chat.pickerGoneAt) chat.pickerGoneAt = now;
+        const wait = !ntOnline() ? Infinity : now - chat.attachedAt < 2500 ? 2000 : 300;
+        if (now - chat.pickerGoneAt < wait && !agentBoxVisible()) chat.pickerTimer = setTimeout(() => { if (chatActive()) ccUpdateCard(); }, 320);
+        else { chat.picker = null; chat.pickerGoneAt = 0; }
+      }
+      if (pickerCard && (p || !chat.picker)) pickerCard.show(p);
+      return chat.picker;
     }
     // ---- What Claude runs in the background -----------------------------------
     // Its /tasks dialog as rows over the message box, the conversation still in
@@ -4980,6 +5058,7 @@
       if (chat.statusTimer) { clearInterval(chat.statusTimer); chat.statusTimer = 0; }
       chat.boxGoneAt = 0; chat.agentAway = false; chat.wantsText = ''; chat.workStart = 0;
       chatEl('agent-elsewhere').hidden = true;
+      chatEl('chat-view').classList.remove('agent-dialog-open');
       chatEl('agent-status').hidden = true;
       chatEl('cc-card').hidden = !chat.asking;
       const a = currentAgent();
@@ -5014,10 +5093,17 @@
       setPicking(picking);
       const tasks = lines.length && !boxUp && !picking && !chat.boxTaken ? readTasks() : null;
       setTasks(tasks);
-      const anyMenu = !lines.length || picking || tasks || chat.boxTaken ? null : agent ? menuOn(a, lines) : UptelClaude.parseMenu(lines);
+      const picker = setPicker(agent && !picking && !tasks && !chat.boxTaken && lines.length ? readPicker(a, lines) : null);
+      const anyMenu = !lines.length || picking || picker || tasks || chat.boxTaken ? null : agent ? menuOn(a, lines) : UptelClaude.parseMenu(lines);
       const keysWanted = !!lines.length && !!window.UptelClaude && UptelClaude.wantsKeys(lines);
       const menu = agent || (anyMenu && (anyMenu.nav || keysWanted)) ? anyMenu : null;
       const working = agent ? a.findWorking(lines) : '';
+      // Something is over the place of the working line (a dialog, the list for a
+      // / command): whether it still works can't be seen then. It does, unless
+      // the conversation says that the turn is over.
+      const covered = agent && !!lines.length && !!a.hidesWork && a.hidesWork(lines);
+      const goesOn = covered && !working && !!chat.workStart && !(chat.cc && ccMode() && chat.cc.open === false);
+      const busy = !!working || goesOn;
       const mode = agent ? a.findMode(lines) : '';
       const list0 = menu ? menuMerged(menu) : null;
       if (!menu && !chat.menuSeen && (boxUp || working)) chat.noneAt = Date.now(); // (seen without a question)
@@ -5080,31 +5166,34 @@
         }
       }
       if (menu) menuMarks(list0);
-      chat.asking = !!menu || !!picking;
+      const asks = !!menu || !!picker;
+      chat.asking = asks || !!picking;
       // (A page of a first start: not "ready" yet, and there is no conversation to link.)
       const setup = !!menu && !!menu.page;
       if (view.classList.contains('agent-asking') !== !!menu || setup !== !!chat.setup) requestAnimationFrame(placeSignin); // (it may have taken the question's place)
       if (setup !== !!chat.setup) { chat.setup = setup; if (ccMode()) setCcMode(true); updateModeChip(); }
-      view.classList.toggle('agent-asking', !!menu);
+      view.classList.toggle('agent-asking', asks);
+      view.classList.toggle('agent-choosing', !!picker);
       // Working: remember when it started, tick the elapsed time.
       const now = Date.now();
       if (working && !chat.workStart) chat.workStart = now;
-      if (!working && chat.workStart) {
+      if (!busy && chat.workStart) {
         const took = now - chat.workStart;
         chat.workStart = 0;
-        if (took > 1500 && !menu) { chat.doneUntil = now + 5000; chat.doneText = `Done in ${fmtElapsed(took)} · your turn`; }
+        if (took > 1500 && !asks) { chat.doneUntil = now + 5000; chat.doneText = `Done in ${fmtElapsed(took)} · your turn`; }
       }
       const st = chatEl('agent-status');
-      const showDone = !working && !menu && now < chat.doneUntil;
-      st.hidden = !working && !showDone;
-      st.classList.toggle('agent-working', !!working);
+      const showDone = !busy && !asks && now < chat.doneUntil;
+      st.hidden = !busy && !showDone;
+      st.classList.toggle('agent-working', busy);
       st.classList.toggle('agent-done', showDone);
-      chatEl('cc-working').textContent = working ? working.replace(/\s*\((?:\d|esc)[^)]*\)?\s*$/, '') || 'Working…' : (showDone ? chat.doneText : '');
-      chatEl('agent-elapsed').textContent = working ? fmtElapsed(now - chat.workStart) : '';
-      st.querySelector('.agent-stop').hidden = !working;
-      if ((working || showDone) && !chat.statusTimer) {
+      chatEl('cc-working').textContent = working ? working.replace(/\s*\((?:\d|esc)[^)]*\)?\s*$/, '') || 'Working…' : goesOn ? 'Working…' : (showDone ? chat.doneText : '');
+      chatEl('agent-elapsed').textContent = busy ? fmtElapsed(now - chat.workStart) : '';
+      // (Its Esc would go to what is open, and stop nothing.)
+      st.querySelector('.agent-stop').hidden = !busy || covered;
+      if ((busy || showDone) && !chat.statusTimer) {
         chat.statusTimer = setInterval(() => { if (!chatActive()) return; ccUpdateCard(); }, 1000);
-      } else if (!working && !showDone && chat.statusTimer) {
+      } else if (!busy && !showDone && chat.statusTimer) {
         clearInterval(chat.statusTimer); chat.statusTimer = 0;
       }
       // Something that can't be turned into buttons is over the agent's box: a
@@ -5112,46 +5201,54 @@
       // Judged by how long the box has been gone, not by a quiet screen: a
       // full-screen agent may never stop drawing (a spinner, falling snow).
       if (boxUp) chat.boxSeen = true;
-      if (!agent || boxUp || menu || picking || tasks || chat.boxTaken || working) chat.boxGoneAt = 0;
+      if (!agent || boxUp || asks || picking || tasks || chat.boxTaken || (working && !covered)) chat.boxGoneAt = 0;
       else if (!chat.boxGoneAt) chat.boxGoneAt = now;
       const goneFor = chat.boxGoneAt ? now - chat.boxGoneAt : 0;
       // Gone about when the window got a new size, before or after, and not by a
       // key (Enter on a command, Esc) the box got in that size: that cut it off
       // (tmux wraps its rules and drops what is below the cursor), and the agent
       // draws it again last. Claude prints the whole conversation first, which
-      // takes as long as that is.
-      if (!chat.boxGoneAt) chat.boxCut = false;
+      // takes as long as that is. Not with a dialog in its place: that is open.
+      const dialogUp = agent && !!lines.length && !!a.findDialog && !!a.findDialog(lines);
+      if (!chat.boxGoneAt || dialogUp) chat.boxCut = false;
       else if (Math.abs(chat.boxGoneAt - chat.sizedAt) < 2000 && !chat.keyedAt) chat.boxCut = true;
       const drawing = performance.now() - chat.lastWrite < 700;
       const redrawing = chat.boxCut && !keysWanted && goneFor < (drawing ? 30000 : 3000);
       clearTimeout(chat.goneTimer);
       if (chat.boxGoneAt && (goneFor <= 3000 || redrawing)) chat.goneTimer = setTimeout(() => { if (chatActive()) ccUpdateCard(); }, goneFor <= 700 ? 750 - goneFor : redrawing ? 500 : 3050 - goneFor);
       chat.agentAway = goneFor > 700 && !redrawing;
-      chat.wantsText = menu && menu.text ? 'text' : lines.length && !boxUp && !menu && !picking && !tasks && window.UptelClaude ? UptelClaude.wantsText(lines) : '';
+      chat.wantsText = menu && menu.text ? 'text' : lines.length && !boxUp && !asks && !picking && !tasks && window.UptelClaude ? UptelClaude.wantsText(lines) : '';
       const question = chat.wantsText === 'answer';
       const kind = chat.target ? chat.target.kind : '';
       // A first screen without a hint or a list we can read ("Yep!  Nope"). Not for
       // an agent whose box we may never recognise.
       const known = agent && ['claude', 'gemini', 'copilot', 'codex', 'agy', 'opencode', 'qwen', 'crush'].includes(a.id);
-      const open = !menu && !picking && !tasks && !chat.boxTaken && (chat.agentAway ? chat.boxSeen || keysWanted || chat.wantsText || (goneFor > 3000 && known && lines.filter((l) => l.trim()).length > 3) : keysWanted && (kind === 'fullscreen' || kind === 'program'));
+      const open = !asks && !picking && !tasks && !chat.boxTaken && (chat.agentAway ? chat.boxSeen || keysWanted || chat.wantsText || (goneFor > 3000 && known && lines.filter((l) => l.trim()).length > 3) : keysWanted && (kind === 'fullscreen' || kind === 'program'));
       // (A sign-in has a card of its own, with a field for the code it asks for.)
       const pad = open && !(signinCard && (agent ? chat.wantsText === 'code' && signinCard.asksCode() : signinCard.now));
       chatEl('agent-elsewhere').hidden = !pad;
-      card.hidden = !menu && !picking && !tasks && st.hidden && !pad;
+      card.hidden = !asks && !picking && !tasks && st.hidden && !pad;
+      const dlg = pad && !question && !chat.wantsText && a.findDialog ? a.findDialog(lines) : null;
+      const dialog = agentDialog(dlg);
       ccCheckStuck();
-      if (open || menu || picking || tasks) commandOpened();
+      if (open || asks || picking || tasks) commandOpened();
+      // (All of it is here: no need for the screen.)
+      if (picker && chat.autoScreen) { chat.autoScreen = false; if (view.classList.contains('cc-screen')) setTimeout(() => setScreenView(false), 0); }
       if (pad) {
         // (An open question: there is nothing to move through.)
         for (const b of chatEl('agent-elsewhere').querySelectorAll('[data-pad]')) {
-          if (b.dataset.pad === 'esc') b.textContent = question ? 'Skip' : 'Esc';
-          else b.hidden = question;
+          const named = dlg && dlg.keys.find((x) => x.key === (b.dataset.pad === 'esc' ? '\x1b' : b.dataset.pad === 'enter' ? '\r' : null));
+          if (b.dataset.pad === 'esc') b.textContent = question ? 'Skip' : named ? `Esc · ${named.does}` : 'Esc';
+          else { b.hidden = question; if (b.dataset.pad === 'enter') b.textContent = named ? `Enter · ${named.does}` : 'Enter'; }
         }
         chatEl('agent-elsewhere').firstElementChild.textContent = question ? `${a.label} has a question. Send an answer, or skip it.`
           : chat.wantsText ? `${a.label} asks for something: type or paste it below`
           : `${agent ? a.label : 'The program'} has something open. Use these keys:`;
       }
       if (open) {
-        if (ccMode() && !view.classList.contains('cc-screen') && !chat.screenLeft && !chatHandsOn()) { chat.autoScreen = true; setTimeout(() => { if (chat.autoScreen) setScreenView(true); }, 0); }
+        // (A dialog shown right here needs no screen, and the messages stay.)
+        if (dialog && chat.autoScreen) { chat.autoScreen = false; if (view.classList.contains('cc-screen')) setTimeout(() => setScreenView(false), 0); }
+        else if (!dialog && ccMode() && !view.classList.contains('cc-screen') && !chat.screenLeft && !chatHandsOn()) { chat.autoScreen = true; setTimeout(() => { if (chat.autoScreen) setScreenView(true); }, 0); }
       }
       if (boxUp || tasks) {
         chat.screenLeft = false;
@@ -5159,7 +5256,7 @@
       }
       if (agent) {
         const input = chatEl('chat-input');
-        const ph = picking ? 'Pick a conversation above' : menu ? (menu.text || askHint()) : question ? 'Type your answer' : chat.wantsText ? 'Type or paste it here' : pad ? 'Use the keys above' : mode ? `Message · ${mode}` : `Message ${a.label}`;
+        const ph = picking ? 'Pick a conversation above' : picker ? 'Choose above' : menu ? (menu.text || askHint()) : question ? 'Type your answer' : chat.wantsText ? 'Type or paste it here' : pad ? 'Use the keys above' : mode ? `Message · ${mode}` : `Message ${a.label}`;
         if (input.placeholder !== ph) input.placeholder = ph;
       } else if (chat.target && kind === 'program') { // an agent still starting, not known as one yet
         const input = chatEl('chat-input');
@@ -5171,6 +5268,55 @@
       if (menuOwn()) return 'Type your own answer';
       const how = menuTakes();
       return how === 'own' ? 'Pick an option, or type an answer' : how === 'no' ? 'Or type what to do instead' : 'Pick an option above';
+    }
+    // The dialog open over the agent's box (d: findDialog), drawn in the card as
+    // it is on the screen, with a button for each key of its own. Only over the
+    // messages: with the screen in view it is there already, and a long one (all
+    // of /config) is better read there. -> d, or null: not shown.
+    const DIALOG_ROWS = 18;
+    function agentDialog(d) {
+      const box = chatEl('agent-dialog'), extra = chatEl('agent-dialog-keys');
+      const t = nativeTerm.term;
+      const view = chatEl('chat-view').classList;
+      const own = d ? d.keys.filter((k) => k.key !== '\r' && k.key !== '\x1b') : [];
+      const sig = own.map((k) => k.name + k.does).join('|');
+      if (extra.dataset.sig !== sig) {
+        extra.dataset.sig = sig;
+        extra.textContent = '';
+        for (const k of own) {
+          const b = document.createElement('button');
+          b.type = 'button';
+          b.dataset.dkey = k.key;
+          b.textContent = `${k.name} · ${k.does}`;
+          extra.appendChild(b);
+        }
+      }
+      extra.hidden = !own.length;
+      const shown = !!d && d.to - d.from <= DIALOG_ROWS && !!chat.renderer && ccMode() && (!view.contains('cc-screen') || chat.autoScreen);
+      box.hidden = !shown;
+      view.toggle('agent-dialog-open', shown);
+      if (!shown) { box.textContent = ''; chat.dialogHtml = ''; return null; }
+      const buf = t.buffer.active;
+      const rows = [];
+      for (let y = buf.baseY + d.from; y < buf.baseY + d.to; y++) {
+        const l = buf.getLine(y);
+        const empty = !l || !l.translateToString(true).trim();
+        if (empty && (!rows.length || !rows[rows.length - 1])) continue; // one empty row is enough
+        rows.push(empty ? '' : UptelChat.rowsToHtml(buf, y, y + 1, chat.renderer.palette, chat.renderer.theme));
+      }
+      while (rows.length && !rows[rows.length - 1]) rows.pop();
+      const html = rows.map((r) => `<div class="chat-line">${r || '\u200b'}</div>`).join('');
+      if (html !== chat.dialogHtml) {
+        chat.dialogHtml = html;
+        box.innerHTML = html;
+        // Short of room it scrolls: with the row the arrows are on.
+        const at = [...box.children].find((x) => /^\s*❯/.test(x.textContent));
+        if (at) {
+          const a = at.getBoundingClientRect(), b = box.getBoundingClientRect();
+          if (a.top < b.top) box.scrollTop -= b.top - a.top; else if (a.bottom > b.bottom) box.scrollTop += a.bottom - b.bottom;
+        }
+      }
+      return d;
     }
     // A message sent to the agent that is still sitting in its input box a few
     // seconds later was not submitted (the Enter went elsewhere or was eaten).
@@ -5189,7 +5335,7 @@
         if (inBox && st !== 'stuck' && age > 3000) setPendingState(el, 'stuck');
         // The text has left the agent's (visible) box: the agent took it.
         // Commands many agents never echo (Gemini's /help) are confirmed so.
-        else if (!inBox && r && age > 600) setPendingState(el, 'received');
+        else if (!inBox && r && age > 600) pendingTaken(el);
         else if (!inBox && st === 'stuck') setPendingState(el, 'sent');
       }
     }
@@ -5816,7 +5962,7 @@
         pin: m, cmd,
       }));
       chat.attachMenu = { items, selected: -1, pins: true };
-      chat.suggestSig = '';
+      chat.suggestSig = null;
       updateSuggest();
     }
     function setComposerMode(m) {
@@ -5829,7 +5975,7 @@
       // This is the prompt, says the user: remember what it looks like.
       if (m === 'shell' && lineBefore().trim() && !chatEl('chat-input').value) chat.prompt = lineBefore();
       chat.link = null; chat.linkOff = false; chat.rbTok++; chat.rbActive = false;
-      chat.agentId = null; chat.commandsKey = ''; chat.suggestSig = ''; chat.attachMenu = null;
+      chat.agentId = null; chat.commandsKey = ''; chat.suggestSig = null; chat.attachMenu = null;
       chat.composerShell = null;
       syncTarget();
       updateComposerMode();
@@ -5889,7 +6035,7 @@
           items: list.map((c) => ({ label: c.title || '(no prompt yet)', desc: `${a.label} · ${ago(c.mtime)}`, attach: { agent: a.id, id: c.id } })),
           selected: -1,
         };
-        chat.suggestSig = '';
+        chat.suggestSig = null;
         updateSuggest();
       } catch (_) { showToast('Could not list sessions'); }
     }
@@ -5989,7 +6135,7 @@
     }
     async function attachTranscript(att) {
       chat.attachMenu = null;
-      chat.suggestSig = '';
+      chat.suggestSig = null;
       updateSuggest();
       try {
         const r = await fetch(`/api/chat/${currentSession}/${currentIndex}/attach`, {
@@ -6044,6 +6190,41 @@
       if (t.modes && t.modes.sendFocusMode) ntSend('\x1b[O');
     }
 
+    // The agent's box still shows what was just sent from here: it has not drawn
+    // the Enter yet. That is no draft. Over once the box shows anything else, or
+    // when the agent has drawn since and it is still there: that Enter only took
+    // a suggestion (OpenCode's "/rename" waits for the name).
+    function sentStill(r) {
+      const l = chat.leaving;
+      if (!l || !r) return false;
+      const flat = (x) => x.replace(/\s+/g, ''), now = performance.now();
+      const drew = chat.lastWrite > l.at && now - l.at > 1500 && now - chat.lastWrite > 400;
+      if (l.key === chat.windowKey && flat(r.text) === flat(l.text) && (!ntDirect() || (now - l.at < 8000 && !drew))) return true;
+      chat.leaving = null;
+      return false;
+    }
+    // A command was just sent to the agent and its screen has not answered: what
+    // it opens would take what is typed now, Enter and all. A moment more once
+    // the box is empty: the dialog comes after that.
+    function commandOut() {
+      const c = chat.command;
+      if (!c) return false;
+      const now = performance.now(), r = agentRead(), flat = (x) => x.replace(/\s+/g, '');
+      if (c.key === chat.windowKey && now - c.at < 5000 && !chat.picker && !chat.asking && r) {
+        if (flat(r.text) === flat(c.text)) { if (now - c.at < 2500) return true; }
+        else { if (!c.left) c.left = now; if (now - c.left < 300) return true; }
+      }
+      chat.command = null;
+      return false;
+    }
+    const commandSent = (text) => { chat.command = /^\/[\w:.-]+(?:\s|$)/.test(text) ? { key: chat.windowKey, text, at: performance.now(), left: 0 } : null; };
+    // Blank cells between the text in the agent's box and the caret ("/rename "):
+    // they have to be taken out too.
+    function boxTail(b, text) {
+      const l = b.getLine(b.baseY + b.cursorY);
+      const s = l ? l.translateToString(false).slice(0, b.cursorX) : '', t = s.trimEnd();
+      return text && t.endsWith(text.slice(-6)) ? Math.min(2, s.length - t.length) : 0;
+    }
     function linkStart(kind) {
       const t = nativeTerm.term;
       const b = t.buffer.active;
@@ -6072,7 +6253,7 @@
         kind,
         // What the app's line holds now: '' for a fresh shell prompt; an
         // agent's box may already hold text typed in the terminal.
-        sent: box ? box.text : at && !tail ? at.text : '',
+        sent: box ? (sentStill(box) ? '' : box.text + ' '.repeat(boxTail(b, box.text))) : at && !tail ? at.text : '',
         had: at ? at.text + tail : '', // what is being replaced
         ok: null,       // the text its echo was last seen to match (linkCheck)
         adopted: false, // text that came from the app, not typed here
@@ -6248,6 +6429,12 @@
         // it is typed. Anything else gets it on send.
         const r = kind === 'agent' ? agentRead() : null;
         if (kind === 'shell' ? chat.shellBusy : !r || r.cut) return;
+        // (Nor before it has cleared its box: OpenCode clears what comes in between too.)
+        if (kind === 'agent' && (commandOut() || sentStill(r))) { // (kept here till then)
+          clearTimeout(chat.commandTimer);
+          chat.commandTimer = setTimeout(() => { if (chatActive() && !chat.link && chatEl('chat-input').value) onComposerInput(); }, 60);
+          return;
+        }
         linkStart(kind);
         const had = chat.link.had;
         if (kind === 'shell' && had && !v.startsWith(had) && !had.startsWith(v)) showToast(`That line held \u201C${had.slice(0, 60)}\u201D. Replaced.`);
@@ -6390,8 +6577,9 @@
       if (!chat.link && !chat.linkOff && settled && nativeTerm.term && chat.target && chat.target.kind === 'agent') {
         const r = agentRead();
         const mine = input.value;
-        const same = !!r && !!mine && r.text.trimEnd() === mine.trimEnd(); // our own draft, back again
-        if (r && r.text && !r.cut && !r.text.includes('\n') && !/[\u2500-\u259F]/.test(r.text) && r.text.trim()
+        const left = sentStill(r);
+        const same = !left && !!r && !!mine && r.text.trimEnd() === mine.trimEnd(); // our own draft, back again
+        if (r && !left && r.text && !r.cut && !r.text.includes('\n') && !/[\u2500-\u259F]/.test(r.text) && r.text.trim()
             && (same || (mine === '' && (document.activeElement !== input || adopting())))) {
           if (!same) setComposerText(r.text);
           linkStart('agent');
@@ -6472,7 +6660,7 @@
         .then((j) => {
           if (chat.commandsKey !== key || !j || !Array.isArray(j.commands)) return;
           chat.commands = j.commands;
-          chat.suggestSig = ''; // re-render with the list
+          chat.suggestSig = null; // drawn anew, also when there is nothing to show by now
           updateSuggest();
         })
         .catch(() => {})
@@ -6585,10 +6773,11 @@
     //   sending  handed to the network
     //   sent     the server/app has it (socket open; paste request answered)
     //   received the app shows it (screen echo, or the transcript)
+    //   taken    the agent has it, its conversation doesn't show it yet
     //   slow     no echo after a while -- maybe fine, check the screen
     const PENDING_SLOW_MS = 8000;
     const PENDING_TTL_MS = 30000;
-    const PENDING_LABEL = { queued: 'Queued', sending: 'Sending…', sent: 'Sent', received: 'Delivered', slow: 'Not confirmed yet', stuck: 'Still in the input box · tap to send' };
+    const PENDING_LABEL = { queued: 'Queued', sending: 'Sending…', sent: 'Sent', received: 'Delivered', taken: 'Delivered', slow: 'Not confirmed yet', stuck: 'Still in the input box · tap to send' };
     function addPending(text, state) {
       const el = document.createElement('div');
       el.className = 'chat-line chat-pending';
@@ -6616,7 +6805,8 @@
         // however long: it is going to run.
         el.dataset.at = String(Date.now());
         el._slow = setTimeout(() => { if (el.dataset.state === 'sent' || el.dataset.state === 'sending') setPendingState(el, 'slow'); }, PENDING_SLOW_MS);
-        el._timer = setTimeout(() => el.remove(), PENDING_TTL_MS);
+        const expire = () => { if (pendingKept(el) && chat.workStart) el._timer = setTimeout(expire, 5000); else el.remove(); };
+        el._timer = setTimeout(expire, PENDING_TTL_MS);
       }
       const st = el.querySelector('.chat-pending-state');
       if (st) st.textContent = PENDING_LABEL[state] || '';
@@ -6626,6 +6816,36 @@
       }
     }
     function dropPending(el) { clearTimeout(el._timer); clearTimeout(el._slow); el.remove(); }
+    // Shown as messages, a conversation has no other trace of what was sent than
+    // this entry, until the transcript has it: at once as a rule, but for what is
+    // sent while the agent works that can be when the turn is over.
+    // (Also in a new conversation, before there is a transcript to read.)
+    function pendingKept(el) { return !!el.dataset.agent && ccMode() && !!chat.cc; }
+    // The agent took it out of its input box. In a conversation it stays until
+    // it is seen there (ccStart's onUser). A / command may never be: Claude runs
+    // some at once while it works and records nothing. Then it is put there.
+    const TOLD_AFTER_MS = 2500;
+    function pendingTaken(el) {
+      if (!pendingKept(el)) {
+        // The screen shows it. The conversation may be found a moment later
+        // (a new one, the page looks every 3 s) and take the screen's place.
+        if (el.dataset.agent && chat.workStart) chat.unseen.push({ el, at: Date.now() });
+        setPendingState(el, 'received');
+        return;
+      }
+      if (el.dataset.state === 'taken') return;
+      setPendingState(el, 'taken');
+      const st = el.querySelector('.chat-pending-state');
+      if (st && chat.workStart && !UptelClaude.isCommand(el._text)) st.textContent = 'Waiting for its turn';
+      if (!UptelClaude.isCommand(el._text)) return;
+      const key = chat.windowKey;
+      setTimeout(() => {
+        if (!el.isConnected || chat.windowKey !== key || !pendingKept(el)) return;
+        dropPending(el);
+        chat.cc.tell(el._text);
+        chatPin();
+      }, TOLD_AFTER_MS);
+    }
     // Out of this page, or still in its queue for the connection?
     function sentState() { return ntDirect() ? 'sent' : 'queued'; }
     // Socket back / queue drained: what was waiting has now been sent.
@@ -6646,7 +6866,7 @@
     function commandOpened() {
       for (const el of [...chatEl('chat-pending').children]) {
         if (el._text.startsWith('/') && el.dataset.agent && /^(?:sent|slow)$/.test(el.dataset.state)
-          && Date.now() - el.dataset.at > 600) setPendingState(el, 'received');
+          && Date.now() - el.dataset.at > 600) pendingTaken(el);
       }
     }
     function reconcilePending() {
@@ -6660,9 +6880,9 @@
         boxText = r ? r.text : '';
       }
       for (const el of [...box.children]) {
-        if (el.dataset.state === 'received' || el.dataset.state === 'queued') continue;
+        if (el.dataset.state === 'received' || el.dataset.state === 'queued' || el.dataset.state === 'taken') continue;
         const k = el.dataset.key;
-        if (!k || (live.includes(k) && !(boxText && boxText.includes(k)))) setPendingState(el, 'received');
+        if (!k || (live.includes(k) && !(boxText && boxText.includes(k)))) pendingTaken(el);
       }
     }
 
@@ -7415,6 +7635,7 @@
       // With the keyboard up it covers the home-indicator area: no safe-area
       // padding under the composer then.
       view.classList.toggle('chat-kb-open', inset > 80);
+      view.classList.toggle('chat-short', wrap.height - inset < 460);
       chatPin();
     }
     // While following the output, be at its end. Called whenever the box or
@@ -7470,6 +7691,12 @@
         } finally { chat.returning = null; }
         if (chat.windowKey !== key) return;
       }
+      if (!chat.link && (chat.command || chat.leaving)) {
+        if (chat.returning) return;
+        const key = chat.returning = chat.windowKey, until = performance.now() + 2500;
+        try { while (chat.windowKey === key && (commandOut() || (performance.now() < until && sentStill(agentRead())))) await new Promise((r) => setTimeout(r, 50)); } finally { chat.returning = null; }
+        if (chat.windowKey !== key) return;
+      }
       const text = input.value;
       // Sending means "show me what happens next".
       chatLetGo();
@@ -7492,12 +7719,12 @@
       }
       // The agent's box isn't on screen (a picker, a dialog): text would land
       // in whatever is open. Keep it, and show what Claude is showing.
-      if (kind === 'agent' && text && !agentBoxVisible() && !chat.wantsText) {
+      if (kind === 'agent' && text && (chat.picker || !agentBoxVisible()) && !chat.wantsText) {
         if (chat.link) { chat.link = null; chat.rbTok++; }
         const view = chatEl('chat-view').classList;
         // (Until its box is back, unless the screen was their own choice.)
-        if (ccMode() && !view.contains('cc-screen') && !view.contains('agent-picking')) { chat.autoScreen = true; setScreenView(true); }
-        showToast(chat.asking ? 'Pick an option first — your message is kept' : `${tg.name || 'The agent'} isn't at its input box — see the screen (Esc closes most dialogs). Your message is kept.`);
+        if (ccMode() && !chat.picker && !view.contains('cc-screen') && !view.contains('agent-picking') && chatEl('agent-dialog').hidden) { chat.autoScreen = true; setScreenView(true); }
+        showToast(chat.picker ? 'Choose above, or Cancel, first — your message is kept' : chat.asking ? 'Pick an option first — your message is kept' : `${tg.name || 'The agent'} isn't at its input box — see the screen (Esc closes most dialogs). Your message is kept.`);
         return;
       }
       if (kind === 'agent' && text && (ccMode() || chat.ccFresh) && !chat.chatAvail && !chat.ccSentAt && !chat.setup) chat.ccSentAt = Date.now(); // (also just before the empty view comes up)
@@ -7534,6 +7761,8 @@
         if (!wsType('\r')) { if (p) dropPending(p); showToast('Not sent. Your text is kept.'); return; }
         if (p) setPendingState(p, direct);
         if (linked === 'shell') { shellMarkBusy(text); noteLaunch(text); }
+        chat.leaving = linked === 'agent' && text ? { key: chat.windowKey, text, at: performance.now() } : null;
+        if (linked === 'agent') commandSent(text);
         chat.link = null;
         setComposerText('');
         recSave();
@@ -7618,6 +7847,7 @@
           throw new Error(j.error || `HTTP ${r.status}`);
         }
         if (chat.windowKey !== key) return;
+        if (kind === 'agent') commandSent(text);
         if (pending && pending.dataset.state === 'sending') setPendingState(pending, 'sent');
         if (busy) { // it is there: a moment for its echo, which comes another way
           busy.held = false;
@@ -7821,6 +8051,8 @@
         setScreenView(on);
       });
       keepFocusTaps(chatEl('cc-card'), 'button[data-pad]', (b) => { pressKey(b.dataset.pad); chat.stick = true; });
+      keepFocusTaps(chatEl('cc-card'), '#agent-picker button', (b) => { if (pickerCard) pickerCard.tap(b); });
+      keepFocusTaps(chatEl('cc-card'), 'button[data-dkey]', (b) => { if (ntOnline()) ccTypeKeys(b.dataset.dkey); else showToast('Waiting for the connection…'); });
       // Key strip. pointerdown is cancelled so a tap doesn't take focus from
       // the composer (which would drop the soft keyboard mid-conversation).
       keepFocusTaps(chatEl('chat-composer'), '#chat-attach', () => triggerImageUpload());

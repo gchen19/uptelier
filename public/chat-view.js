@@ -1563,18 +1563,25 @@
     return text;
   }
 
+  // Its box in shell mode: "! ls". What is typed there reads "!ls" here, as it was.
+  const SHELL_RE = /^![\s\u00A0]/;
   function readClaudeInput(buf, rows) {
     const base = buf.baseY;
     const txt = (y) => { const l = buf.getLine(y); return l ? l.translateToString(true) : ''; };
-    const lo = Math.max(base, base + rows - 40);
-    for (let b = base + rows - 1; b > lo; b--) {
+    // (Up from the last row there is: the classic renderer leaves the rest of a
+    // tall window empty.)
+    let end = base + rows - 1;
+    while (end > base && !txt(end).trim()) end--;
+    const lo = Math.max(base, end - 39);
+    for (let b = end; b > lo; b--) {
       const tb = txt(b);
       const cutEnd = CUT_END_RE.exec(tb);
       if (!cutEnd && !RULE_RE.test(tb) && !BOX_BOT_RE.test(tb)) continue;
       for (let t = b - 2; t >= Math.max(lo, b - 20); t--) {
         const tt = txt(t);
         const cutTop = CUT_RULE_RE.exec(tt);
-        if (!cutTop && (!(isTopRule(tt) || BOX_TOP_RE.test(tt)) || !PROMPT_RE.test(txt(t + 1)))) continue;
+        if (!cutTop && (!(isTopRule(tt) || BOX_TOP_RE.test(tt)) || !(PROMPT_RE.test(txt(t + 1)) || SHELL_RE.test(txt(t + 1) + ' ')))) continue;
+        const shell = !cutTop && SHELL_RE.test(txt(t + 1) + ' ') ? '!' : '';
         if (boxLeftOver(buf, b)) return null;
         const below = [];
         for (let y = b + 1; y < base + rows; y++) below.push(txt(y));
@@ -1586,14 +1593,14 @@
         const over = parseSuggestMenu(above);
         const menuTop = over ? t - above.length : null;
         const menu = over || parseSuggestMenu(below.filter((l) => !/shift\+tab to cycle/i.test(l)));
-        if (b === t + 2 && promptIsEmpty(buf, t + 1, t + 2)) return { text: '', below, menu, menuTop, top: t, bottom: b };
+        if (b === t + 2 && promptIsEmpty(buf, t + 1, t + 2)) return { text: shell, below, menu, menuTop, top: t, bottom: b };
         const lines = [];
         let avail = 0;
         for (let y = t + 1; y < b; y++) {
           const raw = txt(y);
           let s = raw.replace(/^\s*\u2502/, '').replace(/\u2502\s*$/, '');
           const lead = s.length;
-          s = y === t + 1 && !cutTop ? s.replace(/^\s*[>\u276F][\s\u00A0]?/, '') : s.replace(/^ {1,2}/, '');
+          s = y === t + 1 && !cutTop ? s.replace(/^\s*[>\u276F!][\s\u00A0]?/, '') : s.replace(/^ {1,2}/, '');
           if (y === t + 1) {
             // Width a draft row can hold: the line width less the prompt and
             // any box border.
@@ -1606,7 +1613,7 @@
         // cut: text is only what is in view; hidden: the rows that are not;
         // cutEnd: its end is among them (so the caret is not there).
         const hidden = (cutTop ? +cutTop[1] : 0) + (cutEnd ? +cutEnd[1] : 0);
-        return { text: joinWrapped(lines, avail), cut: !!(cutTop || cutEnd), cutEnd: !!cutEnd, hidden, below, menu, menuTop, top: t, bottom: b };
+        return { text: shell + joinWrapped(lines, avail), cut: !!(cutTop || cutEnd), cutEnd: !!cutEnd, hidden, below, menu, menuTop, top: t, bottom: b };
       }
     }
     return null;

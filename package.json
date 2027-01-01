@@ -16,6 +16,7 @@
     "screenshot": "node scripts/screenshot.js",
     "e2e": "node scripts/e2e.js",
     "e2e:chat": "node e2e/chat-e2e.js",
+    "e2e:midturn": "node e2e/midturn-e2e.js",
     "e2e:terminals": "node e2e/terminals-e2e.js",
     "e2e:notify": "node e2e/notify-e2e.js",
     "e2e:viewers": "node e2e/viewers-e2e.js",

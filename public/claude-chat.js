@@ -252,10 +252,22 @@
   // "│ a row of the question", with nothing at its other end.
   const beside = (l) => /^\s{0,3}[│┃]/.test(l) && !/\S.*[│┃]\s*$/.test(l);
   const alike = (a, b) => !!a && !!b && (a.startsWith(b) || b.startsWith(a));
-  function parseMenu(all, cfg) {
+  // Claude's own input box at the end of the screen: then nothing asks, and a
+  // list like that is one it wrote (or a draft: "❯ 1. ...").
+  function boxAtEnd(lines) {
+    const rule = (l) => /^─{12,}\s*$/.test(l || '');
+    let b = lines.length - 1;
+    while (b >= 0 && b > lines.length - 9 && !rule(lines[b])) b--;
+    if (!rule(lines[b]) || lines.slice(b + 1).some((l) => /^\s*[❯›]|\b(?:enter|esc) to /i.test(l))) return false;
+    for (let t = b - 2; t >= Math.max(0, b - 20); t--) if (/^─.*─\s*$/.test(lines[t])) return /^[❯!][\s\u00a0]/.test(lines[t + 1]);
+    return false;
+  }
+  function parseMenu(screen, cfg) {
+    let all = drawn(screen);
     const at = heldRow(all);
     const held = at >= 0;
     if (held) all = all.slice(0, at);
+    else if (!(cfg && cfg.markers) && boxAtEnd(all)) return null;
     const lines = joinOwnRow(noName(all).map((l) => l.replace(/\s+[█▓▒░▐]\s*$/, ''))); // (a scroll bar at the edge)
     const OPT = cfg && cfg.markers ? optRe(cfg.markers) : OPT_RE;
     const unbox = (l) => l.replace(/[│┃|]/g, ' ');
@@ -575,6 +587,14 @@
     }
     if (opts.length < 2 || sel < 0 || opts.length > 9) return null;
     opts.reverse();
+    // A choice that went on in the next row is one choice still.
+    const wide = Math.max(...screen.map((l) => l.trimEnd().length));
+    for (let k = opts.length - 1; k > 0; k--) {
+      const o = opts[k], up = opts[k - 1];
+      if (o.selected || !/^[a-z]/.test(o.label) || !/ /.test(up.label) || unbox(lines[o.y - 1]).length + 1 + /^\S+/.exec(o.label)[0].length <= wide) continue;
+      up.label += ` ${o.label}`; opts.splice(k, 1);
+    }
+    if (opts.length < 2) return null;
     // Prefer an actual question a little above ("Is this a project ... you
     // trust?") over the nearest text, which may be a link ("Security guide").
     let asked = '';
@@ -634,6 +654,16 @@
   // ("⏵⏵ auto mode on", "⏸ plan mode on") or an "... on" mode name. Narrow
   // windows truncate the end of it ("esc to in…"), so never rely on the tail.
   const MODE_RE = /shift\+tab to cycle|^[\s│┃|]*(?:⏵⏵|⏸)\s|\b(?:mode|edits|permissions) on\b/i;
+  // The line itself, where there may be a dialog instead: that can speak of it
+  // (/help: "shift+tab to cycle modes"; /powerup draws one, in a frame).
+  const FOOT_RE = /^ {0,3}(?:⏵⏵|⏸)\s|\(shift\+tab to cycle\)|^ {0,3}(?:plan|auto|accept edits|bypass permissions|don['’]t ask)(?: mode)? on\b/i;
+  // The screen without the empty rows under it: the classic renderer draws from
+  // the top, and with little said most of a tall window is empty.
+  function drawn(lines) {
+    let n = lines.length;
+    while (n && !lines[n - 1].trim()) n--;
+    return n === lines.length ? lines : lines.slice(0, n);
+  }
   // The spinner line while working: glyph, verb, ellipsis, then a timer or
   // "(esc to interrupt)" -- "✻ Levitating… (2s · ↓ 13 tokens)". Done lines
   // ("✻ Worked for 8s") have no ellipsis.
@@ -643,7 +673,27 @@
   // box; tips and hints may sit between them. Some layouts put
   // "esc to interrupt" on a line of its own, or only on the mode line
   // (full-screen Claude, possibly with no spinner in view: "Working…").
-  function findWorking(lines) {
+  // Under a dialog (the row of ▔ is its top edge) the spinner stands right
+  // above that, however tall the dialog is. A notice ("Set effort level to
+  // high...") is written over that row, up to its last cell or two.
+  // That is its full-screen renderer. The classic one (/tui; also when the other
+  // isn't to be had) draws the edge as a rule, like the two of its input box: it
+  // is one with a title right under it, and not the lower one of a box.
+  const EDGE = /(?:^|\s)▔+\s*$/, LINE = /^─{12,}\s*$/, BOXTOP = /^─.*─\s*$/;
+  function dialogEdge(lines) {
+    for (let y = lines.length - 1; y >= 0; y--) {
+      if (EDGE.test(lines[y])) return y;
+      if (!LINE.test(lines[y])) continue;
+      if (!/^ {1,4}\S/.test(lines[y + 1] || '') || /^\s*Showing detailed transcript\b/.test(lines[y + 1])) return -1; // (ctrl+o)
+      for (let t = y - 2; t >= Math.max(0, y - 30); t--) if (BOXTOP.test(lines[t])) return /^[❯!>]/.test(lines[t + 1]) ? -1 : y;
+      return y;
+    }
+    return -1;
+  }
+  function findWorking(screen) {
+    const all = drawn(screen);
+    const edge = dialogEdge(all);
+    const lines = edge >= 0 && !all.slice(edge + 1).some((l) => FOOT_RE.test(l)) ? all.slice(0, edge) : all;
     // Claude leaves what it drew before behind when it moves between the full
     // screen and the terminal (/tui): only the last footer is its own, and
     // nothing down to the one before counts.
@@ -665,8 +715,62 @@
     return onModeLine ? 'Working…' : '';
   }
 
+  // Is the place where the spinner stands out of sight, so that a screen
+  // without one says nothing about whether Claude works? Its input box is
+  // covered by a dialog (/effort, /config), or a list is open over the box: for
+  // a / command or an @ file it leaves the spinner out until that is gone.
+  function hidesWork(screen) {
+    const lines = drawn(screen);
+    const rule = (l) => /^\s*[─━]{3,}/.test(l) && /[─━]\s*$/.test(l);
+    for (let b = lines.length - 1; b >= Math.max(1, lines.length - 40); b--) {
+      if (!/^\s*[─━╰][─━]{7,}[─━╯]?\s*$/.test(lines[b])) continue;
+      for (let t = b - 2; t >= Math.max(0, b - 20); t--) {
+        if (!rule(lines[t]) && !/^\s*╭[─━]/.test(lines[t])) continue;
+        const m = /^[\s│]*[❯>!][\s\u00a0]?(.*?)[\s│]*$/.exec(lines[t + 1]);
+        if (!m) break;
+        return /^\/[\w:.-]*(?:\s|$)|(?:^|\s)@\S*$/.test(m[1]);
+      }
+    }
+    const edge = dialogEdge(lines);
+    return !lines.slice(-8).some((l) => (edge >= 0 ? FOOT_RE : MODE_RE).test(l));
+  }
+
+  // What is open over Claude's box, when it is drawn as a dialog that fits the
+  // screen. -> { from, to: its first row and the one after its last, keys:
+  // [{ key, name, does }] } or null. (to: without a last line that only names
+  // keys which are in keys, or arrows.)
+  // The keys are the ones it names itself: "←/→ to adjust · s to use this
+  // session only · enter to save · esc to cancel", "tab to toggle".
+  const KEY_SEQ = { enter: '\r', return: '\r', esc: '\x1b', escape: '\x1b', tab: '\t', 'shift+tab': '\x1b[Z', space: ' ' };
+  const HINT = /^(enter|return|esc|escape|tab|shift\+tab|space|[a-z]) to (\S.*)$/i;
+  function parseDialog(lines) {
+    const edge = dialogEdge(lines);
+    if (edge < 0 || lines.slice(edge + 1).some((l) => FOOT_RE.test(l))) return null;
+    const rows = lines.slice(edge + 1).map((l) => l.trim());
+    if (!rows.some(Boolean)) return null;
+    const keys = [];
+    const take = (s) => {
+      const m = HINT.exec(s.trim());
+      if (!m || m[2].length > 40) return;
+      const name = m[1].toLowerCase();
+      const key = KEY_SEQ[name] || name;
+      if (!keys.some((k) => k.key === key)) keys.push({ key, name: name.length > 1 ? name[0].toUpperCase() + name.slice(1) : name, does: m[2].replace(/[.\s]+$/, '') });
+    };
+    // Paragraphs first: a hint may go on in the next row. Then rows.
+    for (const p of rows.join('\n').split(/\n\n+/)) p.replace(/\n/g, ' ').split(' · ').forEach(take);
+    for (const r of rows) if (!r.includes(' · ')) take(r);
+    let to = lines.length;
+    while (!rows[to - edge - 2]) to--;
+    let top = to;
+    while (top > edge + 1 && rows[top - edge - 2]) top--;
+    const last = rows.slice(top - edge - 1, to - edge - 1).join(' ').split(' · ');
+    if (top > edge + 1 && last.every((s) => HINT.test(s) || /^[←→↑↓](?:\/?[←→↑↓])* to \S/.test(s))) to = top;
+    return { from: edge + 1, to, keys };
+  }
+
   // The mode ("⏵⏵ auto mode on") from the mode line, or ''.
-  function findMode(lines) {
+  function findMode(screen) {
+    const lines = drawn(screen);
     for (let y = lines.length - 1; y >= Math.max(0, lines.length - 8); y--) {
       if (MODE_RE.test(lines[y])) {
         return lines[y].replace(BOX, '').replace(/\s*\(shift\+tab to cycle\)/i, '').split(' · ')[0].trim();
@@ -676,13 +780,18 @@
   }
 
   // --- the transcript ------------------------------------------------------
+  const TOLD_MS = 120000;
+  const isCommand = (text) => /^\/[\w:.-]+(?:\s|$)/.test(text);
+  const same = (a, b) => a.replace(/\s+/g, ' ').trim() === b.replace(/\s+/g, ' ').trim();
   class TranscriptView {
     // el: container. opts.onUser(text): a prompt arrived (reconciles the
     // optimistic copy the composer showed).
+    // opts.now(): the time (tests).
     constructor(el, opts = {}) {
       this.el = el;
       this.doc = el.ownerDocument;
       this.onUser = opts.onUser || null;
+      this.now = opts.now || Date.now;
       this.reset();
     }
 
@@ -696,6 +805,11 @@
       this.offset = -1;
       this.cwd = '';      // the folder the agent is in, as far as is known
       this.near = null;   // what the tools of this turn touched
+      this.open = null;   // is a turn going on? null: not known
+      this.tail = null;   // stays last: what waits for Claude
+      this.waiting = [];  // { text, el } in it, in order
+      this.others = 0;    // things in Claude's queue that aren't shown
+      this.told = [];     // { text, el, at } commands shown before (or without) a record of them
     }
 
     // Where the agent was when it wrote an element: on the element, for
@@ -717,8 +831,63 @@
     _div(cls, parent) {
       const d = this.doc.createElement('div');
       d.className = cls;
-      (parent || this.el).appendChild(d);
+      if (parent) parent.appendChild(d);
+      else this.el.insertBefore(d, this.tail);
       return d;
+    }
+
+    // ---- what waits ----
+    // A message sent while Claude works stays at the end of the conversation,
+    // marked, until Claude reads it: then it takes its place there.
+    _wait(text) {
+      if (!this.tail) { this.tail = this.doc.createElement('div'); this.tail.className = 'cc-waiting'; this.el.appendChild(this.tail); }
+      const el = this._div(`${isCommand(text) ? 'cc-cmd' : 'cc-user'} cc-queued`, this.tail);
+      el.textContent = text;
+      el.dataset.wait = 'Queued';
+      this.waiting.push({ text, el });
+    }
+    // Takes one out. -> was it there?
+    _unwait(text) {
+      const k = this.waiting.findIndex((w) => same(w.text, text));
+      if (k < 0) return false;
+      this.waiting.splice(k, 1)[0].el.remove();
+      this._trimTail();
+      return true;
+    }
+    _trimTail() { if (this.tail && !this.waiting.length) { this.tail.remove(); this.tail = null; } }
+    _queue(ev) {
+      if (ev.op === 'add') {
+        if (!ev.text) { this.others++; return false; }
+        this._wait(ev.text);
+        if (this.onUser) this.onUser(ev.text);
+        return true;
+      }
+      if (ev.op === 'clear') {
+        for (const w of this.waiting) w.el.remove();
+        this.waiting = [];
+        this.others = 0;
+        this._trimTail();
+      } else if (this.others) this.others--; // (which one it was isn't said: its own record follows)
+      else if (ev.op === 'next' && this.waiting.length && isCommand(this.waiting[0].text)) {
+        // Runs now. Its record may come only when it is done (/compact), or never.
+        const { text } = this.waiting[0];
+        this._unwait(text);
+        this.tell(text);
+      }
+      return false;
+    }
+    // A command Claude took. While it works it runs some at once (/effort high)
+    // and keeps no record of them.
+    tell(text) {
+      this.turn = null;
+      const el = this._div('cc-cmd');
+      el.textContent = text;
+      this.told.push({ text, el, at: this.now() });
+    }
+    // Claude is idle and has read nothing of what still waits here (it was
+    // closed meanwhile): don't go on saying that it will.
+    settle() {
+      for (const w of this.waiting) w.el.dataset.wait = 'Not confirmed';
     }
 
     _turn() {
@@ -751,20 +920,33 @@
           this.asks.clear();
           this.turn = null;
           this.near = null;
+          this.open = true;
+          const waited = this._unwait(ev.text);
           const b = this._div('cc-user');
           b.textContent = ev.text;
-          if (this.onUser) this.onUser(ev.text);
+          if (this.onUser && !waited) this.onUser(ev.text);
           return true;
         }
         case 'cmd':
         case 'note': {
           this.turn = null;
-          this._div(ev.k === 'cmd' ? 'cc-cmd' : 'cc-note').textContent = ev.text;
+          let known = false;
+          if (ev.k === 'cmd') {
+            // Its record at last: that is where it belongs.
+            this.told = this.told.filter((x) => this.now() - x.at < TOLD_MS);
+            const k = this.told.findIndex((x) => same(x.text, ev.text));
+            if (k >= 0) { this.told.splice(k, 1)[0].el.remove(); known = true; }
+            known = this._unwait(ev.text) || known;
+          }
+          this._div(ev.k === 'cmd' ? 'cc-cmd' : ev.text.includes('\n') ? 'cc-note cc-note-out' : 'cc-note').textContent = ev.text;
           // A slash command the composer sent (/clear, /model): confirmed.
-          if (ev.k === 'cmd' && this.onUser) this.onUser(ev.text);
+          if (ev.k === 'cmd' && this.onUser && !known) this.onUser(ev.text);
           return true;
         }
+        case 'queue': return this._queue(ev);
+        case 'end': this.open = false; return false;
         case 'text': {
+          this.open = true;
           const t = this._div('cc-text', this._turn());
           t.innerHTML = renderMarkdown(ev.text);
           this._at(t, ev);
@@ -772,6 +954,7 @@
         }
         case 'tool': {
           if (ev.asks) this.asks.set(ev.id, ev.asks);
+          this.open = true;
           const d = this.doc.createElement('details');
           d.className = 'cc-tool cc-tool-pending';
           const s = this.doc.createElement('summary');
@@ -817,5 +1000,5 @@
     }
   }
 
-  return { renderMarkdown, parseMenu, mergeMenu, sameMenu, sameQuestion, fullMenu, typedRest, isHeld, ownRow: (label) => CUSTOM_RE.test(label || ''), wantsKeys, wantsText, findWorking, findMode, TranscriptView, esc };
+  return { renderMarkdown, parseMenu, mergeMenu, sameMenu, sameQuestion, fullMenu, typedRest, isHeld, ownRow: (label) => CUSTOM_RE.test(label || ''), wantsKeys, wantsText, findWorking, findMode, hidesWork, parseDialog, isCommand, TranscriptView, esc };
 });

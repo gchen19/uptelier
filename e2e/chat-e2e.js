@@ -1635,6 +1635,7 @@ async function typedAgent(page, h, w, id, line, body) {
 }
 scenarios.agent_opencode_typed = (page, h, w) => typedAgent(page, h, w, 'opencode', OPENCODE, async (P) => {
   await waitFor(async () => (await agentState(page)).box === '', 15000, 200);
+  await waitFor(async () => /Mock Model/.test(await h.screen()), 10000, 200); // (before that a message opens its list of providers)
   await opencodeTalk(page, h, P);
   await say(page, h, '/exit');
 });
