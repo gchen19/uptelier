@@ -135,6 +135,11 @@ jobs:
         env:
           UPTELD_TEST_DEPLOY: '1'
         run: node --test lib/upteld/deploy-guard.test.js
+      - name: The installer and the updater register their tasks
+        if: ${{ !cancelled() }}
+        env:
+          UPTELIER_TEST_TASKS: '1'
+        run: node --test lib/windows-tasks.test.js
 
   test-win-admin:
     # By hand only (Actions -> CI -> Run workflow): this really installs
