@@ -1,0 +1,1 @@
+three 0.160.0, https://www.npmjs.com/package/three, MIT. build/three.module.min.js, unchanged, and the loaders and controls the viewers use (addons).
