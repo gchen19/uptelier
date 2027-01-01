@@ -833,7 +833,10 @@ async function runShellChecks({ browser, url, assert, only = '' }) {
         init: () => {
           let sub = null;
           const make = () => ({ endpoint: 'https://push.example/x', toJSON() { return { endpoint: this.endpoint, keys: { p256dh: 'a', auth: 'b' } }; }, unsubscribe: async () => { sub = null; return true; } });
-          PushManager.prototype.subscribe = async () => (sub = make());
+          PushManager.prototype.subscribe = async () => {
+            if (window.subscribeError) throw window.subscribeError;
+            return (sub = make());
+          };
           PushManager.prototype.getSubscription = async () => sub;
           let state = 'default';
           Object.defineProperty(Notification, 'permission', { get: () => state });
@@ -852,7 +855,11 @@ async function runShellChecks({ browser, url, assert, only = '' }) {
       await page.click('#push-toggle');
       await page.waitForFunction(() => /not allowed/.test(document.getElementById('toast-container').textContent));
       assert(true, 'a refusal is said, not swallowed');
-      await page.evaluate(() => { window.answer = 'granted'; });
+      await page.evaluate(() => { window.answer = 'granted'; window.subscribeError = new DOMException('Registration failed - push service error', 'AbortError'); });
+      await page.click('#push-toggle');
+      await page.waitForFunction(() => /brave:\/\/settings\/privacy/.test(document.getElementById('toast-container').textContent));
+      assert(true, 'a push service error points at the Brave setting');
+      await page.evaluate(() => { window.subscribeError = null; });
       await page.click('#push-toggle');
       await page.waitForSelector('#push-test:not([hidden])');
       assert(calls.includes('POST subscribe') && /Turn off/.test(await page.textContent('#push-toggle')), 'turned on from Settings, in a browser tab');

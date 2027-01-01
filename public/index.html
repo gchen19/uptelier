@@ -13035,7 +13035,12 @@
         showToast('Notifications are on for this device', { type: 'info' });
       } catch (err) {
         console.error('Push enable failed:', err);
-        showToast(`Couldn't turn notifications on: ${(err && err.message) || err}`, { type: 'error' });
+        const msg = (err && err.message) || String(err);
+        if (/push service error/i.test(msg)) {
+          showToast('Couldn\'t turn notifications on: the browser could not reach its push service. In Brave, turn on "Use Google services for push messaging" at brave://settings/privacy and relaunch.', { type: 'error', ttl: 10000 });
+        } else {
+          showToast(`Couldn't turn notifications on: ${msg}`, { type: 'error' });
+        }
       } finally {
         if (banner) banner.hidden = true;
       }
