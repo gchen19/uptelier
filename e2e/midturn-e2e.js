@@ -9,7 +9,7 @@
 //
 // OpenCode too, where it is installed. Ports E2E_PORT (default 7732) and the two
 // after it. Screenshots go to E2E_OUT
-// (default os.tmpdir()/uptelier-midturn). Exit code 1 if anything failed.
+// (default a new folder in os.tmpdir(), named at the end). Exit code 1 if anything failed.
 
 const fs = require('fs');
 const os = require('os');
@@ -22,7 +22,7 @@ const ROOT = path.resolve(__dirname, '..');
 const PORT = +(process.env.E2E_PORT || 7732);
 const BASE = `http://127.0.0.1:${PORT}`;
 const S = 'claude-hub';
-const OUT = process.env.E2E_OUT || path.join(os.tmpdir(), 'uptelier-midturn');
+const OUT = process.env.E2E_OUT || fs.mkdtempSync(path.join(os.tmpdir(), 'uptelier-midturn-'));
 const RUN = path.join(OUT, `run-${process.pid}`);
 const NS = `midturn-${process.pid}`;
 const ONLY = (/--only=(\S+)/.exec(process.argv.slice(2).join(' ')) || [])[1];
@@ -270,7 +270,7 @@ async function run(browser, name) {
     failed++;
     lines.push(`FAIL ${name}: ${what}  ${JSON.stringify(await view().catch(() => null))}`);
     await page.screenshot({ path: path.join(OUT, `fail-${name}-${failed}.png`) }).catch(() => {});
-    fs.writeFileSync(path.join(OUT, `fail-${name}-${failed}.txt`), await screen().catch(() => ''));
+    lines.push((await screen().catch(() => '')).split('\n').filter((l) => l.trim()).map((l) => `    | ${l}`).join('\n'));
   };
   // typed(view): a check with the text in the box, not sent yet.
   const send = async (text, typed) => {
@@ -355,6 +355,6 @@ async function run(browser, name) {
     // The run's own session daemon.
     try { const c = await require('../lib/upteld/client').connect({ ns: NS, stateDir: env.UPTELD_STATE_DIR, autostart: false }); await c.shutdown(); c.close(); } catch (_) { /* gone already */ }
   }
-  console.log(`${passed}/${passed + failed} passed`);
+  console.log(`${passed}/${passed + failed} passed; screenshots in ${OUT}`);
   if (failed) process.exitCode = 1;
 })().catch((e) => { console.error(e); process.exitCode = 1; });
