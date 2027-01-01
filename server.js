@@ -2765,7 +2765,9 @@ server.listen(PORT, BIND_HOST, () => {
   } else {
     console.log('File browser: disabled (set FILEBROWSER_ENABLED=1 to enable)');
   }
-  if (PUSH_ENABLED) {
+  if (PUSH_ENABLED && !pushManager.getPublicKey()) {
+    console.log('Push: not working (see above)');
+  } else if (PUSH_ENABLED) {
     console.log(`Push: enabled (${pushManager.subscriptionCount()} subscription(s) loaded, poll ${PUSH_POLL_MS}ms)`);
   } else {
     console.log('Push: disabled (set PUSH_ENABLED=1 to enable)');
