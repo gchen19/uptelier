@@ -11,7 +11,9 @@
 
 [![CI](https://github.com/gchen19/uptelier/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/gchen19/uptelier/actions/workflows/ci.yml)
 
-Uptelier runs on your own computer and puts every agent working there on one page: Claude Code, Codex, Antigravity CLI, OpenCode, Copilot CLI and others, on macOS, Linux and Windows. Open it on your phone and you are in the same live terminals. You can read, answer, type, and look at what was just made.
+[Website](https://www.uptelier.com/) · [Install](#get-started) · [Every feature](docs/features.md) · [What it can't do yet](docs/limitations.md)
+
+Uptelier is a self-hosted web app for people who run AI coding agents. It runs on your own computer and puts every agent working there on one page: Claude Code, Codex, Antigravity CLI, OpenCode, Copilot CLI and others, on macOS, Linux and Windows. Open it on your phone and you are in the same live terminals. You can read, answer, type, and look at what was just made.
 
 [![A STEP model opened from an agent's message, marked up on the phone, and updated in place when the agent rewrites it](docs/demos/part-review.gif)](docs/demos/part-review.mp4)
 
