@@ -1,0 +1,35 @@
+name: Security
+
+# Known vulnerabilities in what Uptelier brings along. CodeQL (faults in our own
+# code), secret scanning and Dependabot's alerts are settings of the repository, not
+# files. Apart from ci.yml, so that a new finding elsewhere doesn't hold up `edge`.
+on:
+  pull_request:
+  schedule:
+    - cron: '23 6 * * 1'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  dependencies:
+    # Does the pull request add a package with a known vulnerability?
+    if: github.event_name == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/dependency-review-action@v5
+        with:
+          fail-on-severity: moderate
+
+  vendored:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 24
+      - run: node scripts/check-vendored.js
