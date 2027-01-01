@@ -1,7 +1,13 @@
 {
   "name": "uptelier",
   "version": "1.1.0",
-  "description": "Self-hosted dashboard for tending multiple AI coding sessions in tmux",
+  "description": "See and steer your AI coding agents from any screen, including the parts, boards and files they make",
+  "homepage": "https://www.uptelier.com/",
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/gchen19/uptelier.git"
+  },
+  "bugs": "https://github.com/gchen19/uptelier/issues",
   "main": "server.js",
   "bin": {
     "uptel": "bin/uptel",
@@ -30,7 +36,19 @@
     "install-claude-hook": "bash scripts/install-claude-hook.sh",
     "setup": "npm install && bash scripts/install-service.sh"
   },
-  "keywords": [],
+  "keywords": [
+    "ai-agents",
+    "claude-code",
+    "codex",
+    "opencode",
+    "self-hosted",
+    "tailscale",
+    "tmux",
+    "web-terminal",
+    "kicad",
+    "cad-viewer",
+    "gds"
+  ],
   "author": "",
   "license": "MIT",
   "type": "commonjs",
