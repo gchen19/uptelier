@@ -4,6 +4,7 @@
 // attribute that prose.js turns into the real thing afterwards.
 import { Marked } from '../vendor/marked/marked.js';
 
+const ENTITIES = { amp: '&', lt: '<', gt: '>', quot: '"', '#39': "'" };
 const esc = (s) => String(s).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
 
 export function slugger() {
@@ -91,7 +92,7 @@ export function parseMarkdown(src, { math = true } = {}) {
       },
       heading({ tokens, depth, text }) {
         const html = this.parser.parseInline(tokens);
-        const plain = html.replace(/<[^>]+>/g, '').replace(/&amp;/g, '&').replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&quot;/g, '"').replace(/&#39;/g, "'");
+        const plain = html.replace(/<[^>]+>|&(amp|lt|gt|quot|#39);/g, (_, e) => (e ? ENTITIES[e] : ''));
         const id = slug(plain || text);
         outline.push({ depth, text: plain, id });
         return `<h${depth} id="${esc(id)}">${html}</h${depth}>\n`;
