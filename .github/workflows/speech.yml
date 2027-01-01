@@ -8,6 +8,7 @@ on:
   pull_request:
     paths:
       - 'lib/speech*.js'
+      - 'lib/npu.js'
       - '!lib/speech.test.js'
       - 'scripts/speech-check.js'
       - '.github/workflows/speech.yml'

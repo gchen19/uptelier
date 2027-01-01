@@ -57,7 +57,7 @@ The threat model and accepted risks are in [security.md](../security.md).
 - The attach button takes one picture at a time (PNG, JPEG, WebP, GIF, HEIC), not from the clipboard, and no other kind of file.
 - Uploaded photos keep their hidden data, including where they were taken.
 - The path of an uploaded picture is typed at once, without checking that the agent is ready. While it is busy, look where the path landed before you send.
-- [Speaking a message](speech.md) needs the https address, a computer with 5 GB of memory or more for the best model (4 GB for the small ones), and a download first. The dictation of the phone's keyboard works in the message field without any of that.
+- [Speaking a message](speech.md) needs the https address, a computer with 5 GB of memory or more for the best model (4 GB for the small ones), and a download first. It can use an NPU only on Linux, and only AMD's XDNA 2. The dictation of the phone's keyboard works in the message field without any of that.
 - An app on an iPhone's home screen keeps the icon it was added with. After [another icon color](setup.md#a-color-for-each-computer), add it again.
 - An app on an iPhone's home screen asks for the microphone again each time it is started. That is Safari's doing.
 - Spoken text appears when you are done, not while you speak. A recording ends by itself after 5 minutes.

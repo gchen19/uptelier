@@ -6,7 +6,7 @@
 //
 //   node scripts/speech-check.js                    the smallest model
 //   node scripts/speech-check.js --model=parakeet-v3,canary-180m
-//   node scripts/speech-check.js --model=all        2 GB to download
+//   node scripts/speech-check.js --model=all        2 GB to download (not those for an NPU)
 //   --dir=FOLDER    where the downloads are kept for the next time
 //                   (~/.cache/uptelier-speech-check; the models of the app
 //                   itself are not touched)
@@ -76,7 +76,7 @@ async function check(speech, ids, recordings, say) {
   say(`This computer: ${speech.set.probe}x as fast as speech with the small model of the check`);
   for (const id of ids) {
     const m = speech.model(id);
-    const guess = speech.set.probe / m.cost;
+    const guess = m.cost && speech.set.probe / m.cost;
     if (speech.has(m)) speech.use(id); else { await speech.install(id); await finished(m.name); }
     await speech.warm();
     let n = 0, of = 0, seconds = 0, took = 0;
@@ -91,7 +91,7 @@ async function check(speech, ids, recordings, say) {
     }
     const nothing = await speech.transcribe(Buffer.alloc(3 * 32000), 16000);
     const share = 100 * n / of, speed = seconds / took;
-    say(`${m.name}: ${share.toFixed(1)}% of words wrong, ${speed.toFixed(1)}x as fast as speech (the check says ${guess.toFixed(1)}x)`);
+    say(`${m.name}: ${share.toFixed(1)}% of words wrong, ${speed.toFixed(1)}x as fast as speech${guess ? ` (the check says ${guess.toFixed(1)}x)` : ''}`);
     if (share > MOST_WRONG) bad.push(`${m.name}: ${share.toFixed(1)}% of words wrong; at most ${MOST_WRONG}% are expected`);
     if (speed < SLOWEST) bad.push(`${m.name}: ${speed.toFixed(1)}x as fast as speech; at least ${SLOWEST}x is needed`);
     if (nothing) bad.push(`${m.name}: hears "${nothing}" in silence`);
@@ -104,7 +104,7 @@ async function main() {
   const arg = (name) => (process.argv.find((a) => a.startsWith(`--${name}=`)) || '').slice(name.length + 3);
   const dir = path.resolve(arg('dir') || path.join(os.homedir(), '.cache', 'uptelier-speech-check'));
   const small = [...MODELS].sort((a, b) => a.memory - b.memory)[0].id;
-  const ids = arg('model') === 'all' ? MODELS.map((m) => m.id) : (arg('model') || small).split(',');
+  const ids = arg('model') === 'all' ? MODELS.filter((m) => !m.npu).map((m) => m.id) : (arg('model') || small).split(',');
   fs.mkdirSync(dir, { recursive: true });
   console.log(`${process.platform}-${process.arch}, ${os.cpus().length} x ${(os.cpus()[0] || {}).model}, ${(os.totalmem() / 1e9).toFixed(0)} GB, Node ${process.version}`);
   const recs = [];

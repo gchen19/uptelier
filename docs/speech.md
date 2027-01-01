@@ -8,6 +8,7 @@ The recording goes to that computer and nowhere else, and is not kept.
 - [Where the microphone is](#where-the-microphone-is)
 - [Which model](#which-model)
 - [Is the computer fast enough?](#is-the-computer-fast-enough)
+- [On the computer's NPU](#on-the-computers-npu) and [setting it up](#setting-up-the-npu)
 - [Names it should know](#names-it-should-know)
 - [Without a download](#without-a-download)
 - [How the models were tested](#how-the-models-were-tested)
@@ -53,9 +54,88 @@ A model can be chosen on a computer that has the memory it needs and 3 GB more f
 
 **Recommended** is the model with the fewest mistakes that fits in the memory and on the disk and is at least one and a half times as fast as you speak. A slower one can still be downloaded.
 
+## On the computer's NPU
+
+Some computers have an NPU, a part made for models like these. Uptelier can use AMD's XDNA 2 (Ryzen AI 300 and later) on Linux. Where there is one, Settings lists two more models: **Parakeet v3 on the NPU** and **Whisper Turbo on the NPU**. The computer has to be [set up for it](#setting-up-the-npu) once; then download one and tap **Use this one**, as with the others. Canary and Moonshine only run on the processor.
+
+Measured on a Ryzen AI 9 HX 370, with 98 recordings (read, accents, meetings) that are harder than those of the [table below](#how-the-models-were-tested), so compare only within this one:
+
+| | Parakeet v3, processor | Parakeet v3, NPU | Whisper Turbo, processor | Whisper Turbo, NPU |
+|---|---|---|---|---|
+| Speed, short messages | 20× | 66× | 2.8× | 5× |
+| Ten seconds of speech take | 0.5 s | 0.1 s | 2.7 s | 1.3 s |
+| Processor time for a minute of speech | 16 s | 2 s | 70 s | 17 s |
+| Loading, after ten minutes without use | 1 s | 7.5 s | 1 s | 3 s |
+| Words wrong of 100 | 10.8 | 11.3 | 13.7 | 13.7 |
+
+The differences in words wrong are within chance. Loading begins when you tap the microphone, so you only wait for what is left of it when you are done speaking.
+
+What to know before you choose:
+
+- Parakeet is quick on the processor already. What the NPU saves is the processor's time, for whatever else runs; the first message after a pause takes longer. Whisper gains the most.
+- Parakeet on the NPU takes no [names](#names-it-should-know). If they matter to you, stay with the one on the processor. It is also the one recommended, unless the processor is too slow for it.
+- The engine is another one, [FastFlowLM](https://github.com/ROCm/FastFlowLM) (MIT), 89 MB more to download. It answers on a port of this computer only, is told not to look for updates, and ends with the model.
+
+### Setting up the NPU
+
+Once for each computer, with one restart. This was done on a Ryzen AI 9 HX 370 with Ubuntu 24.04 and its 7.0 kernel; on another system the firmware step may not be needed.
+
+**1. See what is there.** On the computer Uptelier runs on:
+
+```bash
+cat /sys/class/accel/accel0/device/{device,revision,fw_version}
+```
+
+| It says | Meaning |
+|---|---|
+| `0x17f0`, `0x10` or `0x11`, `1.1` or later | The firmware is new enough. Go on with step 3 |
+| The same, but the last line is `1.0` something | The firmware is too old. Go on with step 2 |
+| Another first line | An NPU that Uptelier has no engine for |
+| `No such file or directory` | Linux sees no NPU. The computer has none, it is turned off in the BIOS, or the kernel has no driver for it (`modinfo amdxdna`) |
+
+**2. Newer firmware.** Newer releases of `linux-firmware` have it, so try an update of the system first. Ubuntu 24.04 has only the old one. The kernel must look for the new one by its name, `npu_7.sbin`; if this prints nothing, you need a newer kernel first:
+
+```bash
+modinfo -F firmware amdxdna | grep npu_7
+```
+
+Then download it from the kernel's own archive, check it and put it beside the old one, which stays. For revision `0x10`:
+
+```bash
+curl -fLO https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git/plain/amdnpu/17f0_10/npu.sbin.1.1.2.64
+echo "7ed0f242f253b581eb75c8c8b34638d92fba598063b635a541beb94869245469  npu.sbin.1.1.2.64" | sha256sum -c &&
+  sudo install -m 644 npu.sbin.1.1.2.64 /lib/firmware/amdnpu/17f0_10/npu_7.sbin
+```
+
+For revision `0x11` (not tried by us):
+
+```bash
+curl -fLO https://git.kernel.org/pub/scm/linux/kernel/git/firmware/linux-firmware.git/plain/amdnpu/17f0_11/npu.sbin.1.1.2.65
+echo "3e3c996ef1e562e96ee4c4d90faa9faf1132c72da3af1bcf35d592cc34903fed  npu.sbin.1.1.2.65" | sha256sum -c &&
+  sudo install -m 644 npu.sbin.1.1.2.65 /lib/firmware/amdnpu/17f0_11/npu_7.sbin
+```
+
+**3. Let Uptelier use it.** The NPU belongs to the group `render`. Add the user Uptelier runs as:
+
+```bash
+sudo usermod -aG render $USER
+```
+
+**4. Restart the computer.** This loads the firmware and gives Uptelier its new group; restarting only Uptelier, or signing out, is not always enough. It ends the terminals that are open, so finish what runs in them first. Afterwards the command of step 1 should say `1.1` or later.
+
+**5. Choose the model.** In **Settings → Speaking**, download **Parakeet v3 on the NPU** or **Whisper Turbo on the NPU** and tap **Use this one**.
+
+**If Settings still says why it can't be used:**
+
+- **The firmware is too old:** the file of step 2 was not taken. `sudo dmesg | grep -iE "amdxdna|amdnpu"` tells which folder and file the driver looked for.
+- **Uptelier may not use the NPU yet:** `id -nG` should list `render`. If it does, the computer was not restarted since.
+- **Uptelier may lock only so much memory:** the NPU reads from memory that must not be moved, 1 GB of it. Put `* - memlock unlimited` into a file in `/etc/security/limits.d/`, and for the service `DefaultLimitMEMLOCK=infinity` below `[Manager]` in a file in `/etc/systemd/system.conf.d/`. Then restart the computer.
+
+**To undo it,** choose another model and remove those for the NPU in Settings, then `sudo rm` the `npu_7.sbin` of step 2, `sudo gpasswd -d $USER render`, and restart.
+
 ## Names it should know
 
-With Parakeet you can give a list of names in Settings, one on each line: project names, parts, people. The name of the open terminal's project is always on it, and so are a few that come up here (KiCad, Vivado, Tailscale and so on). It leans towards them when what it hears is close.
+With Parakeet on the processor you can give a list of names in Settings, one on each line: project names, parts, people. The name of the open terminal's project is always on it, and so are a few that come up here (KiCad, Vivado, Tailscale and so on). It leans towards them when what it hears is close.
 
 ## Without a download
 
@@ -99,6 +179,6 @@ What these recordings don't have is people talking about code. Say how it does w
 node scripts/speech-check.js
 ```
 
-Downloads the engine and the smallest model (200 MB with the check's), and lets it write down recordings whose words are known: a short one, a long one, one of telephone quality, one that has to be cut in pieces, and silence. It ends with an error if more than 5 words of 100 are wrong, if it is too slow, or if it hears words in the silence. `--model=parakeet-v3` tests another one, `--model=all` every one (2 GB). The downloads stay in `~/.cache/uptelier-speech-check`; the models you use are not touched.
+Downloads the engine and the smallest model (200 MB with the check's), and lets it write down recordings whose words are known: a short one, a long one, one of telephone quality, one that has to be cut in pieces, and silence. It ends with an error if more than 5 words of 100 are wrong, if it is too slow, or if it hears words in the silence. `--model=parakeet-v3` tests another one, `--model=all` every one for the processor (2 GB). Those for the NPU are `parakeet-v3-npu` and `whisper-turbo-npu`. The downloads stay in `~/.cache/uptelier-speech-check`; the models you use are not touched.
 
 The *Speech* workflow runs it on Linux, macOS and Windows for a pull request that changes this code, or when started by hand.
