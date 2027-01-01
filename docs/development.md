@@ -60,6 +60,12 @@ $env:UPTELD_TEST_ADMIN = '1'; node --test lib/upteld/admin-install.test.js
 
 It says at the start what stays behind if it is cut off: end the `node.exe` that runs from that folder, then remove the task and the folder. Don't use `uptel admin uninstall` for it.
 
+Whether the terminal service really starts without administrator rights can only be seen where UAC is on, from an elevated PowerShell (or over SSH) while you are signed in at the computer. It uses a namespace and a folder of its own:
+
+```powershell
+$env:UPTELD_TEST_ELEVATED = '1'; node --test --test-name-pattern "elevated" lib/upteld/autostart.test.js
+```
+
 ## Releasing
 
 A release is a tag. Installed copies are git checkouts, so there are no packages to build.

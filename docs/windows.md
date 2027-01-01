@@ -28,6 +28,8 @@ The server writes to `%USERPROFILE%\.uptelier\logs\uptelier.log`. What starts it
 
 **Restart with `scripts\restart-service.ps1`, not with `Stop-ScheduledTask` alone.** The task's process is `cmd.exe` and the server is its child, so stopping the task leaves the server running. It keeps the port and the log file, and the next one ends at once with nothing in the log (`LastTaskResult: 1`). The script ends what is left, starts the task and waits for an answer.
 
+**"The terminal service was started as administrator"**: Uptelier runs without administrator rights, and Windows keeps it away from a service that has them. End that service, and the terminals in it, from an elevated PowerShell in Uptelier's folder with `node bin\uptel shutdown`. The next terminal you open starts a new one. Current versions start it without those rights, also from an elevated prompt or over SSH; for that, you have to be signed in at the computer.
+
 ## Shells
 
 A new terminal can run any shell found on the machine. On Windows that is Windows PowerShell, PowerShell 7, Command Prompt, Git Bash and every installed WSL distro. A distro that isn't running is listed with a note and starts only when you open it, so a native install never needs WSL. On macOS and Linux it is your login shell first, then those of zsh, bash, fish, Nushell and PowerShell that are installed. With the `wsl` engine it is the chosen distro, PowerShell and Command Prompt. `UPTELIER_SHELLS` adds, changes or hides entries. Agents are started with the right syntax for the shell you pick.
