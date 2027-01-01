@@ -10,6 +10,10 @@ Your phone or computer tells you when an agent asks something, has finished, or 
 
 `VAPID_SUBJECT` is the contact address given to the push services. The default works; Apple refuses a made-up local one such as `me@localhost`.
 
+### If turning them on fails
+
+- **`Registration failed - push service error` in Brave.** Brave blocks Google's push service by default. Open `brave://settings/privacy`, turn on **Use Google services for push messaging**, and quit and relaunch Brave completely. On macOS, also make sure Brave is allowed in **System Settings → Notifications**.
+
 ## When you get one
 
 Uptelier looks at every terminal about every two seconds. It sends nothing for a terminal that somebody has open in Uptelier's page, nor for what was already waiting when the server started. One you have open only in a desktop terminal (`uptel attach`, tmux) still counts as not looked at. The title is [the terminal's name](terminals.md#what-a-terminal-is-called).

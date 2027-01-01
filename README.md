@@ -131,6 +131,10 @@ curl -so /dev/null -w '%{http_code}\n' --resolve <computer>.<tailnet>.ts.net:443
 
 `tailscale ip -4` on the computer prints its IP. If the Mac app's `tailscale` command isn't found, it is `/Applications/Tailscale.app/Contents/MacOS/Tailscale`.
 
+### Notifications won't turn on
+
+- **`Registration failed - push service error` in Brave.** Brave blocks Google's push service by default. Open `brave://settings/privacy`, turn on **Use Google services for push messaging**, and quit and relaunch Brave completely. On macOS, also make sure Brave is allowed in **System Settings → Notifications**. More in [docs/notifications.md](docs/notifications.md#if-turning-them-on-fails).
+
 ## What it does
 
 - **Agents at a glance.** Each terminal shows whether its agent is working, done, stopped or waiting for you, and what it is asking.
