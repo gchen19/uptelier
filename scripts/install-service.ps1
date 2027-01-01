@@ -97,24 +97,27 @@ if ($Uninstall) {
 function Register-UptelierTask {
   param([string]$Execute, [string]$Argument)
 
+  # Not $env:USERDOMAIN: over SSH it can say WORKGROUP, which is no account's domain.
+  $user    = [Security.Principal.WindowsIdentity]::GetCurrent().Name
   $action  = New-ScheduledTaskAction -Execute $Execute -Argument $Argument
-  $trigger = New-ScheduledTaskTrigger -AtLogOn -User $env:USERNAME
+  $trigger = New-ScheduledTaskTrigger -AtLogOn -User $user
   $settings = New-ScheduledTaskSettingsSet `
     -AllowStartIfOnBatteries -DontStopIfGoingOnBatteries -StartWhenAvailable `
     -ExecutionTimeLimit ([TimeSpan]::Zero) `
     -RestartCount 999 -RestartInterval (New-TimeSpan -Minutes 1) `
     -MultipleInstances IgnoreNew -Hidden
   $principal = New-ScheduledTaskPrincipal `
-    -UserId "$env:USERDOMAIN\$env:USERNAME" -LogonType Interactive -RunLevel Limited
+    -UserId $user -LogonType Interactive -RunLevel Limited
 
   try {
+    # -ErrorAction: this cmdlet doesn't follow the script's $ErrorActionPreference.
     Register-ScheduledTask -TaskName $TaskName -Action $action -Trigger $trigger `
-      -Settings $settings -Principal $principal -Force | Out-Null
+      -Settings $settings -Principal $principal -Force -ErrorAction Stop | Out-Null
   } catch {
     throw "Failed to register the Scheduled Task ($($_.Exception.Message)). " +
           "If this is a permissions error, re-run from an elevated PowerShell."
   }
-  Write-Host "Registered Scheduled Task: $TaskName (trigger: at logon of $env:USERNAME)"
+  Write-Host "Registered Scheduled Task: $TaskName (trigger: at logon of $user)"
 }
 
 function Write-UptelierControlHints {

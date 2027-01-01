@@ -74,7 +74,7 @@ The terminal daemon and the `uptel` command also read these from the environment
 | `UPTELD_NS` | `default` | The namespace, where `UPTELIER_UPTELD_NS` is not set |
 | `UPTELD_STATE_DIR` | `~/.uptelier` | Where the daemon keeps its token, its log and the copy of itself that it runs from |
 | `UPTELD_NO_AUTOSTART` | (off) | `1`: the server and `uptel` use a daemon that runs, but don't start one by themselves |
-| `UPTELD_SPAWN` | `wmi` (Windows only) | How the daemon is started. `wmi` keeps it running when the program that started it is ended with everything under it; `detached` is a plain start |
+| `UPTELD_SPAWN` | `wmi` (Windows only) | How the daemon is started. `wmi` keeps it running when the program that started it is ended with everything under it; `detached` is a plain start. Left out, Windows also starts it without administrator rights when the program that asks has them |
 
 With `UPTELD_NS` or `UPTELD_STATE_DIR` set, `uptel` uses the daemon whatever `UPTELIER_ENGINE` says.
 
