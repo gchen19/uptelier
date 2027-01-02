@@ -52,8 +52,8 @@ jobs:
             run: node e2e/speech-e2e.js && node e2e/notify-e2e.js
           - suite: viewers # every kind of file, live reload, Ask the agent
             run: node e2e/viewers-e2e.js
-          - suite: chat # one window on two screens, the notch, an agent's first start, the keys row, a phone on its side
-            run: node e2e/chat-e2e.js --only=sharedsize,notch,setup,keys,landscape && node e2e/chat-e2e.js --engine=tmux --only=sharedsize
+          - suite: chat # one window on two screens, the notch, an agent's first start, the keys row, a phone on its side, Antigravity's lists
+            run: node e2e/chat-e2e.js --only=sharedsize,notch,setup,agylists,keys,landscape && node e2e/chat-e2e.js --engine=tmux --only=sharedsize
     name: browser (${{ matrix.suite }})
     steps:
       - uses: actions/checkout@v7

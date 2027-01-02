@@ -2,9 +2,11 @@
 // A stand-in for the first start of Antigravity CLI, for the chat-view tests:
 // the pages of agy 1.6.4 as they were seen on a phone-sized terminal (sign-in,
 // Google's page, SSO, colours, terms), and the keys it takes there: arrows and
-// Enter, no numbers; a pasted code; shift+arrows scroll. What follows the terms
-// (a message box) is made up. "TICKED"/"DONE" lines at the end say what it was
-// told. Named agy, so that it is taken for one by its process.
+// Enter, no numbers; a pasted code; shift+arrows scroll. What follows is the
+// message box of 1.6.7, with its /model and /config ("agy box" starts there);
+// what Enter and the arrows do in these two is taken from their last row, not
+// tried in the real one. The row over the box says what it was told. Named agy,
+// so that it is taken for one by its process.
 const out = process.stdout;
 const cols = () => out.columns || 80, rows = () => out.rows || 24;
 const LOGO = ['', '    ▄▀▀▄', '   ▀▀▀▀▀▀', '  ▀▀▀▀▀▀▀▀', ' ▄▀▀    ▀▀▄', '▄▀▀      ▀▀▄', ''];
@@ -14,7 +16,49 @@ const link = (t) => `\x1b]8;id=a;${URL}\x1b\\${t}\x1b]8;;\x1b\\`;
 const cut = (s, n) => s.match(new RegExp(`.{1,${n}}`, 'g')) || [''];
 const wrap = (s, n) => s.split(' ').reduce((l, w) => { if ((l[l.length - 1] + ' ' + w).trim().length > n) l.push(w); else l[l.length - 1] = (l[l.length - 1] + ' ' + w).trim(); return l; }, ['']);
 const edge = (s, w) => ' '.repeat(Math.max(0, Math.min(8, w - s.length))) + s;
-let state = 'login', sel = 0, top = 0, ticked = false, text = '', colour = '', code = '', url = '';
+let state = process.argv[2] === 'box' ? 'box' : 'login', sel = 0, top = 0, ticked = false, text = '', colour = '', code = '', url = '';
+
+// Its lists. A model: name, can it be had, its effort. A setting: name, values.
+const MODELS = [['Gemini Helium', true, 'high'], ['Gemini Hydrogen', true, 'medium'], ['Gemini Carbon', false], ['Gemini Neon', false], ['Claude Opus 5.5', false], ['Claude Sonnet 5.5', false]];
+const LEVELS = ['low', 'medium', 'high', 'xhigh'];
+const SETTINGS = ['Agent Mode:auto,plan', 'Animation Speed:medium,fast', 'Artifact Review:asks for review,always', 'Color Scheme:terminal,dark', 'Conversation Picker Grouping:none,folder', 'Copy on Select:on,off', 'Editor Mode:default,vim', 'Notifications:off,on', 'Queued Messages:Queue,Steer', 'Tips:on,off', 'Verbose:off,on', 'Word Wrap:on,off'].map((s) => { const [name, v] = s.split(':'); return { name, values: v.split(','), at: 0 }; });
+let find = '', model = 0, sent = '', more = null;
+const found = () => (state === 'models' ? MODELS.map((m, i) => ({ i, name: m[0] })) : SETTINGS.map((m, i) => ({ i, name: m.name }))).filter((x) => x.name.toLowerCase().includes(find.toLowerCase()));
+function listPage(w) {
+  const all = found(), on = all[sel], L = [];
+  const cell = (k, name, more) => `${k === sel ? '> ' : '  '}${name}${more ? ' '.repeat(Math.max(1, (state === 'models' ? 18 : 29) - name.length)) + more : ''}`.slice(0, w);
+  L.push(state === 'models' ? 'Switch Model' : 'Settings', '', `  Search: ${find}\x1b[7m \x1b[27m`, `          ${'─'.repeat(20)}`, '');
+  if (state === 'models') {
+    L.push(...(all.length ? all.map((x, k) => cell(k, x.name, x.i === model ? '(current)' : '')) : [`  No models match "${find}"`]), '');
+    if (on && !MODELS[on.i][1]) L.push('  Paid plan · Available on paid plans. Not included with your current plan.'.slice(0, w), '  Run /upgrade to unlock.', '');
+    else if (on) {
+      const at = LEVELS.indexOf(MODELS[on.i][2]);
+      L.push(`  Effort  ◂     ${LEVELS.map((_, k) => (k ? (k <= at ? '━' : '─').repeat(8) : '') + (k === at ? '◉' : k < at ? '●' : '○')).join('')}      ▸`.slice(0, w), '               low    medium    high    xhigh'.slice(0, w).replace(/ xh?i?g?$/, ''), '');
+    }
+    L.push(`Keyboard: ${all.length ? '↑/↓ navigate  ' : ''}${on && MODELS[on.i][1] ? '←/→ effort' : find ? 'esc clear search' : 'esc go back'}`);
+    if (on && MODELS[on.i][1]) L.push(`  enter select  esc ${find ? 'clear search' : 'go back'}`);
+  } else {
+    const n = 6;
+    top = Math.max(0, Math.min(top, all.length - n)); if (sel < top) top = sel; if (sel >= top + n) top = sel - n + 1;
+    L.push(...(all.length ? all.slice(top, top + n).map((x, k) => cell(top + k, x.name, SETTINGS[x.i].values[SETTINGS[x.i].at])) : ['  No matching settings found.']), '');
+    if (all.length > n) L.push(`  [${top + 1}-${top + n} of ${all.length} items]`, '');
+    L.push('Keyboard: ↑/↓ navigate  ←/→ change  enter select  esc clear search/exit'.slice(0, w < 60 ? w : undefined).trimEnd());
+  }
+  return [...L, ''];
+}
+function listKey(k) {
+  const all = found(), on = all[sel];
+  if (k === '\x1b[A') sel = Math.max(0, sel - 1);
+  else if (k === '\x1b[B') sel = Math.min(Math.max(0, all.length - 1), sel + 1);
+  else if (k === '\x1b') { if (find) { find = ''; sel = 0; } else go('box'); }
+  else if (k === '\x1b[C' || k === '\x1b[D') {
+    const by = k === '\x1b[C' ? 1 : -1;
+    if (!on) return;
+    if (state === 'models') { if (MODELS[on.i][1]) MODELS[on.i][2] = LEVELS[Math.max(0, Math.min(LEVELS.length - 1, LEVELS.indexOf(MODELS[on.i][2]) + by))]; }
+    else { const s = SETTINGS[on.i]; s.at = (s.at + by + s.values.length) % s.values.length; }
+  } else if (k === '\r') { if (state === 'models' && on && MODELS[on.i][1]) { model = on.i; go('box'); } }
+  else if (k === '\x7f') { find = find.slice(0, -1); sel = 0; } else if (k[0] !== '\x1b' && k >= ' ') { find += k; sel = 0; }
+}
 
 // A page longer than the screen has a window on it, and says so.
 function windowed(body, foot) {
@@ -47,12 +91,26 @@ function draw() {
     L = windowed(['Terms of Service & Data Use', '', ...wrap('AI coding agents are known to have certain security risks, including autonomous code execution, data exfiltration, prompt injection and supply chain risks. Ensure that you monitor and verify all actions taken by the agent.', w), '', '-'.repeat(w), '',
       `  ${mark(sel === 0)}[${ticked ? 'x' : ' '}] ${own[0]}`, ...own.slice(1).map((l) => `      ${l}`), '', '      Links:', '      - Terms of Service:', edge('https://antigravity.google/terms', w), '      - Privacy Policy:', edge('https://policies.google.com/privacy', w)],
     ['', `  ${sel === 1 ? '>  Previous ' : '  [Previous]'}    ${sel === 2 ? '>  Done ' : '  [Done]'}`, '', `  ↑/↓ Navigate · enter ${sel ? 'Confirm' : 'Toggle'}`, '  shift+↑/↓ Scroll']);
-  } else L = [` Antigravity  colour=${colour} code=${code} sso=${url} shares=${ticked}`, '', '─'.repeat(w), `> ${text}`, '─'.repeat(w)];
-  if (!['login', 'sso', 'google', 'error'].includes(state)) L.push('auto · Gemini Helium · high'.padStart(w - 1));
-  out.write(`\x1b[?25l\x1b[2J\x1b[H${L.slice(0, rows()).join('\r\n')}`);
+  } else {
+    L = [` Antigravity  colour=${colour} code=${code} sso=${url} shares=${ticked}`, ` sent=${sent}`.slice(0, w), '', '─'.repeat(w), `> ${state === 'box' ? text : ''}`, '─'.repeat(w)];
+    if (state !== 'box') L.push(...listPage(w));
+    else if (text[0] === '/') L.push(...['/config  Open settings panel', '/model   Set a model'].filter((c) => c.startsWith(text)).map((c, i) => (i ? '  ' : '> ') + c), '', '  ↑/↓ navigate · enter select · tab complete'.slice(0, w), 'esc to cancel');
+  }
+  if (!['login', 'sso', 'google', 'error'].includes(state)) L.push(`auto · ${MODELS[model][0]} · ${MODELS[model][2]}`.padStart(w));
+  // (Its lists are cut off at the top, like the real one, which draws inline.)
+  const inList = state === 'models' || state === 'settings';
+  const back = state === 'box' ? `\x1b[5;${3 + text.length}H\x1b[?25h` : '';
+  const all = inList ? L.slice(-rows()) : L.slice(0, rows());
+  // (A list comes in two pieces, as on a slow link: with only the first it looks
+  // as if nothing were open.)
+  const n = inList ? Math.max(1, all.length - 4) : all.length;
+  clearTimeout(more);
+  out.write(`\x1b[?25l\x1b[2J\x1b[H${all.slice(0, n).join('\r\n')}${back}`);
+  if (inList) more = setTimeout(() => out.write(`\r\n${all.slice(n).join('\r\n')}`), 200);
 }
 function go(to) { state = to; sel = 0; top = 0; text = ''; }
 function key(k) {
+  if (state === 'models' || state === 'settings') { listKey(k); return; }
   const up = k === '\x1b[A', down = k === '\x1b[B', enter = k === '\r', esc = k === '\x1b';
   if (k === '\x03') { out.write('\x1b[?2004l\x1b[?1049l\x1b[?25h'); process.exit(0); }
   if (k === '\x1b[1;2A') top--; else if (k === '\x1b[1;2B') top++;
@@ -69,7 +127,10 @@ function key(k) {
     else if (up) sel = 0; else if (down) sel = sel || 1;
     else if (k === '\x1b[C' && sel) sel = 2; else if (k === '\x1b[D' && sel) sel = 1;
     else if (enter) { if (!sel) ticked = !ticked; else go(sel === 1 ? 'colours' : 'box'); }
-  } else if (k === '\x7f') text = text.slice(0, -1); else if (enter) text = ''; else if (k[0] !== '\x1b' && k >= ' ') text += k;
+  } else if (k === '\x7f') text = text.slice(0, -1); else if (esc) text = ''; else if (enter) {
+    const said = text; find = ''; go(said === '/model' ? 'models' : said === '/config' ? 'settings' : 'box');
+    if (state === 'box' && said) sent = said;
+  } else if (k[0] !== '\x1b' && k >= ' ') text += k;
 }
 process.stdin.setRawMode(true);
 out.write('\x1b[?1049h\x1b[?2004h');

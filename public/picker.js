@@ -540,6 +540,107 @@
   // The same from the text alone, for the server: is one open?
   const opencodeOpen = (lines) => lines.some((l) => /\S\s{3,}esc(?:\/enter)?(?:\s{2,}|\s*$)/.test(l));
 
+  // ---- Antigravity (1.6.7) ------------------------------------------------------
+  //   ─────────────
+  //   >                                 its own box stays in view, and empty:
+  //   ─────────────                     what is typed goes to the field below
+  //   Switch Model
+  //     Search: neon
+  //             ────────────
+  //   > Gemini Helium     (current)     or, in /config, a name and its value
+  //     Gemini Hydrogen
+  //     Effort  ◂  ●━━━━◉────○          moved with left / right
+  //                low  medium  high
+  //     [1-10 of 26 items]
+  //   Keyboard: ↑/↓ navigate  ←/→ effort
+  //     enter select  esc go back
+  const AGY_LEVELS = ['none', 'low', 'medium', 'high', 'xhigh', 'max'];
+  const AGY_RULE = /^─{12,}\s*$/;
+  // The row with its keys, when something is open under its box; else -1. Of any
+  // such page, also one that is no list.
+  function agyFoot(lines) {
+    let y = lines.length - 1;
+    for (let said = 0; y >= 0; y--) {
+      if (/^Keyboard: +\S/.test(lines[y])) return y;
+      if (AGY_RULE.test(lines[y]) || (lines[y].trim() && ++said > 5)) return -1;
+    }
+    return -1;
+  }
+  const agyOpen = (lines) => agyFoot(lines) >= 0;
+  function agy(lines) {
+    const foot = agyFoot(lines);
+    if (foot < 0) return null;
+    let rule = foot - 1;
+    while (rule >= 0 && !AGY_RULE.test(lines[rule])) rule--;
+    // (With the keyboard up its top is out of sight, and the title with it.)
+    const partial = rule < 0;
+    const title = partial ? '' : lines[rule + 1].trim();
+    const rows = lines.slice(partial ? 0 : rule + 2, foot);
+    const at = rows.findIndex((r) => /^ {1,4}Search:(?: |$)/.test(r));
+    if (!partial && (!title || at < 0)) return null; // (/help, /permissions: the screen, with keys)
+    const search = at < 0 ? null : { text: rows[at].replace(/^ *Search: ?/, '').trim(), on: true, key: '' };
+
+    const body = rows.slice(at + 1).filter((r) => !/^\s+─+\s*$/.test(r));
+    const sel = body.findIndex((r) => /^> \S/.test(r));
+    const isRow = (r) => /^[> ] \S/.test(r || '');
+    let from = sel, to = sel;
+    while (sel >= 0 && isRow(body[from - 1])) from--;
+    while (sel >= 0 && isRow(body[to + 1])) to++;
+    const list = sel < 0 ? [] : body.slice(from, to + 1).map((r) => r.trimEnd());
+    if (partial && !list.length) return null;
+    // Where the second column starts: a name as long as its column leaves one space.
+    const col = Math.max(-1, ...list.map((r) => { const m = /^..\S+(?: \S+)*? {2,}(?=\S)/.exec(r); return m ? m[0].length : -1; }));
+    const wide = partial ? Infinity : lines[rule].trimEnd().length;
+    const options = list.map((r, k) => {
+      const cut = col > 0 && r[col - 1] === ' ' ? col : r.length;
+      const current = r.slice(cut).trim() === '(current)';
+      const desc = `${r.slice(cut).trim()}${cut < r.length && r.length >= wide ? '…' : ''}`; // (cut off at the edge)
+      return { label: r.slice(2, cut).trim(), desc: current ? '' : desc, head: '', selected: from + k === sel, current };
+    });
+    if (new Set(options.map((o) => o.label)).size < options.length) return null;
+
+    let level = null, up = false, below = false;
+    const about = [[]];
+    const rest = sel < 0 ? body : body.slice(to + 1);
+    for (let k = 0; k < rest.length; k++) {
+      const r = rest[k], n = /^\s*\[(\d+)-(\d+) of (\d+) items\]\s*$/.exec(r);
+      if (!r.trim()) { about.push([]); continue; }
+      if (n) { up = +n[1] > 1; below = +n[2] < +n[3]; continue; }
+      if (/^\s+Effort\s.*[◉●○]/.test(r)) {
+        const mark = r.indexOf('◉');
+        const names = [...(rest[k + 1] || '').matchAll(/\S+/g)].map((m) => ({ name: m[0].toLowerCase(), at: m.index + m[0].length / 2 }));
+        if (!names.length) return null;
+        const values = names.map((x) => x.name);
+        // (The line runs on past the last name: the edge of the screen cut the next.)
+        const next = AGY_LEVELS[AGY_LEVELS.indexOf(values[values.length - 1]) + 1];
+        if (/[─━]\s*$/.test(r) && next) values.push(next);
+        // (No mark in view: it is past the edge as well.)
+        const value = mark < 0 ? values[values.length - 1] : names.reduce((a, b) => (Math.abs(b.at - mark) < Math.abs(a.at - mark) ? b : a)).name;
+        level = { name: 'Effort', value, values };
+        k++;
+        continue;
+      }
+      // (Some words it doesn't wrap: they end at the edge.)
+      const cut = r.trimEnd().length >= wide && /^\s*[A-Z]/.test(rest[k + 1] || '');
+      about[about.length - 1].push(cut ? `${r.trim()}…` : r.trim());
+    }
+
+    let keys = lines[foot].replace(/^Keyboard:/, '').trimEnd();
+    for (let y = foot + 1; y < lines.length && lines[y].trim(); y++) keys += `  ${lines[y].trim()}`;
+    // (On a narrow screen the row ends at its edge: "↑/↓ navigate  ←/→ change  enter".)
+    const does = (k) => { const m = new RegExp(`(?:^| {2,})${k}(?: (\\S.*?))?(?= {2,}|$)`).exec(keys); return m ? m[1] || '' : null; };
+    // In its settings left and right change the highlighted one at once.
+    const now = options.find((o) => o.selected);
+    const step = now && now.desc && !/›$/.test(now.desc) && /^change\b/.test(does('←/→') || '') ? { name: now.label, value: now.desc } : null;
+    const actions = [];
+    if (options.length && does('enter') !== null) actions.push({ label: capital(does('enter') || 'select'), key: '\r', main: true, cancel: false });
+    actions.push({ label: 'Close', key: '\x1b', main: false, cancel: true });
+    return {
+      title, note: '', options, pick: false, tapKey: '\r', more: up || below, up, below, level, toggles: [], about: about.filter((p) => p.length).map((p) => p.join(' ')).join('\n'),
+      search, actions, tabs: [], step, field: null, text: [], scrolls: false, any: true, ...(partial ? { partial } : {}),
+    };
+  }
+
   // ---- a list longer than its window --------------------------------------------
 
   const same = (a, b) => a.label === b.label && (!a.id || !b.id || a.id === b.id) && (a.head === null || b.head === null || a.head === b.head);
@@ -699,7 +800,7 @@
       name.textContent = p.field ? p.field.name : ''; name.hidden = !name.textContent;
       find.setAttribute('aria-label', (p.field && (p.field.name || s.title)) || 'Search the list');
       if (l && document.activeElement !== find && !jobs && !typed) find.value = l.text;
-      const ph = p.field ? (p.field.text ? '' : p.field.hint) : `Search${s.title ? ` ${s.title.toLowerCase()}` : ''}`;
+      const ph = p.field ? (p.field.text ? '' : p.field.hint) : `Search${s.title ? ` ${s.title.toLowerCase().replace(/^(?:switch|select) /, '')}` : ''}`;
       if (find.placeholder !== ph) find.placeholder = ph;
     }
 
@@ -940,5 +1041,5 @@
     return { show, tap, reset };
   }
 
-  return { claude, opencode, opencodeHead, opencodeOpen, join, create };
+  return { claude, opencode, opencodeHead, opencodeOpen, agy, agyOpen, join, create };
 });

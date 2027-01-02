@@ -4928,11 +4928,12 @@
       const now = performance.now();
       if (p) { chat.picker = p; chat.pickerGoneAt = 0; }
       else if (chat.picker) {
-        // Gone for good once the box is back. After a reconnect the screen
+        // Gone for good once the box is back (boxStays: it is in view all the
+        // time, and half a frame looks the same). After a reconnect the screen
         // starts empty and is drawn again: that can take a slow link a while.
         if (!chat.pickerGoneAt) chat.pickerGoneAt = now;
         const wait = !ntOnline() ? Infinity : now - chat.attachedAt < 2500 ? 2000 : 300;
-        if (now - chat.pickerGoneAt < wait && !agentBoxVisible()) chat.pickerTimer = setTimeout(() => { if (chatActive()) ccUpdateCard(); }, 320);
+        if (now - chat.pickerGoneAt < wait && ((currentAgent() || {}).boxStays || !agentBoxVisible())) chat.pickerTimer = setTimeout(() => { if (chatActive()) ccUpdateCard(); }, 320);
         else { chat.picker = null; chat.pickerGoneAt = 0; }
       }
       if (pickerCard && (p || !chat.picker)) pickerCard.show(p);
