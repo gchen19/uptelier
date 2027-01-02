@@ -1671,13 +1671,26 @@ scenarios.agylists = async (page, h, w) => {
 
   await setText(page, '/config'); await sleep(400); await sendIt(page);
   c = await is((x) => x.title === 'Settings' && x.rows.length >= 6);
-  await check(page, `${P} /config is one too, its value with arrows`, c && c.step === 'auto', await seen());
-  await page.locator('#agent-picker .cc-opt', { hasText: 'Copy on Select' }).tap();
-  await is((x) => x.step === 'on');
-  await page.locator('#agent-picker [data-step="1"]').tap();
-  await check(page, `${P} ... that change the one that was tapped`, await is((x) => x.step === 'off') && /> Copy on Select +off/.test(await h.screen()), await seen());
+  await check(page, `${P} /config is one too, of settings that a tap opens`, c && c.actions.join() === 'Close' && !c.step && !c.about, await seen());
   await page.locator('#agent-picker .pk-more').tap();
   await check(page, `${P} the rest of a long list`, await is((x) => x.rows.length === 12 && /^>?Word Wrap$/.test(x.rows[11]), 15000), await seen());
+  const at = () => page.evaluate(() => document.querySelector('#agent-picker .pk-body').scrollTop);
+  await page.locator('#agent-picker .cc-opt', { hasText: 'Queued Messages' }).tap();
+  const scrolled = await at();
+  c = await is((x) => x.title === 'Queued Messages');
+  // (What went wrong: no rows, and the whole list as small print.)
+  await check(page, `${P} its values, and what the marked one does`, c && c.rows.join() === '>Queue,Steer' && c.find === null && c.about === 'What "Queue" does' && c.actions.join() === 'Save,Back', await seen());
+  await page.locator('#agent-picker .cc-opt', { hasText: 'Steer' }).tap();
+  await check(page, `${P} a tap only marks one`, await is((x) => x.rows.join() === 'Queue,>Steer' && x.about === 'What "Steer" does'), await seen());
+  await act('Back');
+  const value = (v) => page.evaluate(() => [...document.querySelectorAll('#agent-picker .cc-opt')].map((b) => b.textContent).find((t) => /^Queued/.test(t))).then((t) => t === `Queued Messages${v}`);
+  await check(page, `${P} Back: nothing changed, and the list is where it was`, await is((x) => x.title === 'Settings' && x.rows.length === 12) && await value('Queue') && scrolled > 40 && Math.abs(await at() - scrolled) < 2, JSON.stringify([scrolled, await at(), await seen()]));
+  await page.locator('#agent-picker .cc-opt', { hasText: 'Queued Messages' }).tap();
+  await is((x) => x.title === 'Queued Messages');
+  await page.locator('#agent-picker .cc-opt', { hasText: 'Steer' }).tap();
+  await is((x) => x.rows.join() === 'Queue,>Steer');
+  await act('Save');
+  await check(page, `${P} Save: the list shows the new value`, await is((x) => x.title === 'Settings' && x.rows.length === 12) && await waitFor(() => value('Steer'), 3000), await seen());
   await page.fill('#agent-picker .pk-find', 'tips');
   await is((x) => x.rows.join() === '>Tips');
   await act('Close');

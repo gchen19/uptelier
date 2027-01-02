@@ -554,6 +554,14 @@
   //     [1-10 of 26 items]
   //   Keyboard: ↑/↓ navigate  ←/→ effort
   //     enter select  esc go back
+  // Enter on a setting opens its values in between the others:
+  //     Search: type to filter...
+  //     Editor Mode                  default
+  //     Show Tips
+  //     > on (current)
+  //       off
+  //     Terminal Title               off
+  // That is a card of its own; "parent" is the list it goes back to.
   const AGY_LEVELS = ['none', 'low', 'medium', 'high', 'xhigh', 'max'];
   const AGY_RULE = /^─{12,}\s*$/;
   // The row with its keys, when something is open under its box; else -1. Of any
@@ -567,6 +575,33 @@
     return -1;
   }
   const agyOpen = (lines) => agyFoot(lines) >= 0;
+  const paragraphs = (list) => list.filter((p) => p.length).map((p) => p.join(' ')).join('\n');
+  // The values of one setting; at: the highlighted one.
+  function agyValues(body, at, parent) {
+    const isValue = (r) => /^ {2}[> ] \S/.test(r || '');
+    let from = at, to = at;
+    while (isValue(body[from - 1])) from--;
+    while (isValue(body[to + 1])) to++;
+    const name = /^ {2}(\S.*?)\s*$/.exec(body[from - 1] || '');
+    if (!name) return null;
+    const options = body.slice(from, to + 1).map((r, k) => {
+      const m = /^(.*?)(\s+\(current\))?$/.exec(r.slice(4).trim());
+      return { label: m[1], desc: '', head: '', selected: from + k === at, current: !!m[2] };
+    });
+    if (new Set(options.map((o) => o.label)).size < options.length) return null;
+    const about = [[]];
+    let k = to + 1;
+    while (k < body.length && body[k].trim()) k++; // (the settings after it)
+    for (; k < body.length; k++) {
+      if (!body[k].trim()) about.push([]);
+      else if (!/^\s*\[\d+-\d+ of \d+ items\]\s*$/.test(body[k])) about[about.length - 1].push(body[k].trim());
+    }
+    return {
+      title: name[1], parent: parent || 'Settings', note: '', options, pick: false, tapKey: '\r', more: false, up: false, below: false, level: null, toggles: [], about: paragraphs(about),
+      search: null, actions: [{ label: 'Save', key: '\r', main: true, cancel: false }, { label: 'Back', key: '\x1b', main: false, cancel: true }],
+      tabs: [], step: null, field: null, text: [], scrolls: false, any: true,
+    };
+  }
   function agy(lines) {
     const foot = agyFoot(lines);
     if (foot < 0) return null;
@@ -578,9 +613,11 @@
     const rows = lines.slice(partial ? 0 : rule + 2, foot);
     const at = rows.findIndex((r) => /^ {1,4}Search:(?: |$)/.test(r));
     if (!partial && (!title || at < 0)) return null; // (/help, /permissions: the screen, with keys)
-    const search = at < 0 ? null : { text: rows[at].replace(/^ *Search: ?/, '').trim(), on: true, key: '' };
+    const search = at < 0 ? null : { text: rows[at].replace(/^ *Search: ?/, '').trim().replace(/^type to filter\.{3}$/, ''), on: true, key: '' };
 
     const body = rows.slice(at + 1).filter((r) => !/^\s+─+\s*$/.test(r));
+    const open = body.findIndex((r) => /^ {2}> \S/.test(r));
+    if (open >= 0) return agyValues(body, open, title);
     const sel = body.findIndex((r) => /^> \S/.test(r));
     const isRow = (r) => /^[> ] \S/.test(r || '');
     let from = sel, to = sel;
@@ -629,15 +666,15 @@
     for (let y = foot + 1; y < lines.length && lines[y].trim(); y++) keys += `  ${lines[y].trim()}`;
     // (On a narrow screen the row ends at its edge: "↑/↓ navigate  ←/→ change  enter".)
     const does = (k) => { const m = new RegExp(`(?:^| {2,})${k}(?: (\\S.*?))?(?= {2,}|$)`).exec(keys); return m ? m[1] || '' : null; };
-    // In its settings left and right change the highlighted one at once.
-    const now = options.find((o) => o.selected);
-    const step = now && now.desc && !/›$/.test(now.desc) && /^change\b/.test(does('←/→') || '') ? { name: now.label, value: now.desc } : null;
+    // A tap opens a setting. (Left and right would change it at once.)
+    const settings = title ? title === 'Settings' : !level && options.some((o) => o.desc) && !options.some((o) => o.current);
     const actions = [];
-    if (options.length && does('enter') !== null) actions.push({ label: capital(does('enter') || 'select'), key: '\r', main: true, cancel: false });
+    if (!settings && options.length && does('enter') !== null) actions.push({ label: capital(does('enter') || 'select'), key: '\r', main: true, cancel: false });
     actions.push({ label: 'Close', key: '\x1b', main: false, cancel: true });
     return {
-      title, note: '', options, pick: false, tapKey: '\r', more: up || below, up, below, level, toggles: [], about: about.filter((p) => p.length).map((p) => p.join(' ')).join('\n'),
-      search, actions, tabs: [], step, field: null, text: [], scrolls: false, any: true, ...(partial ? { partial } : {}),
+      title, note: '', options, pick: settings, tapKey: '\r', more: up || below, up, below, level, toggles: [],
+      about: settings && options.length ? '' : paragraphs(about), // (of the highlighted one: its own card has it)
+      search, actions, tabs: [], step: null, field: null, text: [], scrolls: false, any: true, ...(partial ? { partial } : {}),
     };
   }
 
@@ -679,7 +716,7 @@
   function create(el, io) {
     const $ = (c) => el.querySelector(`.${c}`);
     const make = (tag, cls, text) => { const e = document.createElement(tag); e.className = cls; if (tag === 'button') e.type = 'button'; if (text) e.textContent = text; return e; };
-    const title = $('pk-title'), note = $('pk-note'), find = $('pk-find'), opts = $('pk-opts'), more = $('pk-more'), level = $('pk-level'), sw = $('pk-switches'), about = $('pk-about'), end = $('pk-end');
+    const title = $('pk-title'), note = $('pk-note'), find = $('pk-find'), opts = $('pk-opts'), more = $('pk-more'), level = $('pk-level'), sw = $('pk-switches'), about = $('pk-about'), end = $('pk-end'), body = $('pk-body');
     const tabs = $('pk-tabs'), name = $('pk-name'), words = $('pk-text'), step = $('pk-step'), scroll = $('pk-scroll');
     const onTab = (p) => ((p.tabs || []).find((t) => t.on) || {}).label || '';
     const line = (p) => p.search || p.field || null; // what there is to type in
@@ -698,7 +735,12 @@
     // that is a part of its own until the two meet.
     function take(p) {
       const fresh = !s || (p.title && s.title && p.title !== s.title) || onTab(p) !== onTab(s.p) || !!p.field !== !!s.p.field || (s.p.search ? s.p.search.text : '') !== (p.search ? p.search.text : '');
-      if (fresh) s = { title: p.title || (s && s.title) || '', parts: [], end: false, top: false, gone: new Set(), drawn: '', p };
+      const back = fresh && s && s.back;
+      if (back && back.title === p.title && (back.p.search || {}).text === (p.search || {}).text) s = { ...back, drawn: '' };
+      else if (fresh) {
+        const list = s && p.parent && p.parent === s.title ? { ...s, scroll: body.scrollTop } : null;
+        s = { title: p.title || (s && s.title) || '', parts: [], end: false, top: false, gone: new Set(), drawn: '', p, ...(list ? { back: list, scroll: 0 } : {}) };
+      }
       // (Not every row says that it is on, and a cut one nothing at all.)
       const later = p.toggles.find((t) => t.later);
       if (later) { s.later = later; s.on = s.on || later.on; if (s.set === s.on) s.set = undefined; }
@@ -802,6 +844,7 @@
       if (l && document.activeElement !== find && !jobs && !typed) find.value = l.text;
       const ph = p.field ? (p.field.text ? '' : p.field.hint) : `Search${s.title ? ` ${s.title.toLowerCase().replace(/^(?:switch|select) /, '')}` : ''}`;
       if (find.placeholder !== ph) find.placeholder = ph;
+      if (s.scroll !== undefined) { body.scrollTop = s.scroll; s.scroll = undefined; }
     }
 
     function show(p0) {
